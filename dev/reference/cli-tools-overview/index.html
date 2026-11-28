@@ -23949,15 +23949,23 @@ raise no <code>pre-existing</code> finding and give exactly one <code>fix_status
 request listed. A summary or location that carries the vrg-ruling marker
 prefix is refused too, so it can go into a <code>vrg-ruling</code> item unchanged. On
 success it prints <code>{"step", "counts", "security", "fix_status"}</code> as JSON on
-stdout. A refusal names the rule, the finding by ID (or by position when
+stdout, plus <code>count_normalised</code> when a coverage count was normalised. A refusal names the rule, the finding by ID (or by position when
 the ID is bad) and, for a bad character, its code point and offset; it
 never repeats the refused value. It reads the two files and the capture
 record, and writes nothing.</p>
 <p>Rule 11 (coverage) checks that the reply's last non-empty line reads
-<code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code> with <code>&lt;read&gt;</code> equal to <code>&lt;total&gt;</code>, the
-request's <code>diff_lines</code>, and in a check that the line before it reads
-<code>Fix diff read: &lt;read&gt; of &lt;total&gt; lines</code> the same way, against the request's
-<code>fix_diff_lines</code>. A short read, a wrong total or a missing line is refused.
+<code>Diff read: through line &lt;n&gt;</code>, where <code>&lt;n&gt;</code> is the last line number <code>Read</code>
+showed the reviewer, and in a check that the line before it reads
+<code>Fix diff read: through line &lt;n&gt;</code> the same way, for the fix diff. The count
+<code>N</code> is the request's <code>diff_lines</code> (<code>fix_diff_lines</code> for the fix diff). <code>&lt;n&gt;</code>
+must equal <code>N</code>, or equal <code>N+1</code> only when the patch file (<code>diff-&lt;step&gt;.patch</code>,
+or <code>fix-&lt;step&gt;.patch</code>, beside the result) ends in a newline, since <code>Read</code>
+shows one phantom line past such a patch. A short read, <code>N+1</code> on a patch
+without a final newline, <code>N+2</code> or more, or a missing or malformed line is
+refused. The old form, <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code>, is accepted for
+one release: <code>&lt;read&gt;</code> is judged as <code>&lt;n&gt;</code> and <code>&lt;total&gt;</code> is never consulted.
+A count accepted as <code>N+1</code> is listed in the summary's <code>count_normalised</code> key
+(<code>"Diff read"</code>, <code>"Fix diff read"</code> or <code>"both"</code>), which is absent otherwise.
 The request's line counts and any <code>diff_parts</code> or <code>fix_diff_parts</code> manifest
 are checked as well: a manifest must sum to its count, and is present exactly
 when the count is over 2000 lines.</p>
@@ -24165,7 +24173,8 @@ after its own step's check is refused), <code>--fix-id</code> for each earlier I
 (it becomes <code>earlier_finding_ids</code>) and <code>--ruled-id</code> for each earlier defect
 the human excused (not sent to the reviewer). It refuses an ID no earlier
 result raised, an ID given to both, a check with no <code>--fix-id</code>, and an
-earlier defect named by neither unless a later result marks it <code>fixed</code>.</p>
+earlier defect named by neither unless a later result marks it <code>fixed</code>.
+Each <code>--earlier-result</code> also reads that result's patch file to judge a coverage count that reads N+1.</p>
 <p>For a fix to an open PR, <code>--pr</code> names the PR by number or URL. The PR must
 be in the <code>--issue</code> repository, open, and a same-repo PR with a trusted
 author headed by the current branch, and its body must be one the trust

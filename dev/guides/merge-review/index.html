@@ -19362,10 +19362,17 @@ schemas and the result check. In short:</p>
   <code>merge-review-result</code> fenced block holding a JSON object, followed by prose
   for the human. The block copies the request's <code>request_id</code>, a fresh random
   value per request, which ties the result to the request it answers. It
-  closes with a <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code> line (and, in a check, a
-  <code>Fix diff read:</code> line before it) that reports how much of the diff it read.
+  closes with a <code>Diff read: through line &lt;n&gt;</code> line (and, in a check, a
+  <code>Fix diff read: through line &lt;n&gt;</code> line before it), where <code>&lt;n&gt;</code> is the last
+  line number it was shown, so the line reports how much of the diff it read.
   A diff over 2000 lines comes in numbered parts, <code>diff_parts</code>, that it reads
-  in full.</li>
+  in full. The check counts the diff's lines itself and accepts <code>&lt;n&gt;</code> equal
+  to that count, or one more when the patch ends in a newline, since <code>Read</code>
+  shows one phantom line past such a patch. Older replies that close with
+  <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code> are still accepted for one release:
+  the check judges <code>&lt;read&gt;</code> the same way and ignores <code>&lt;total&gt;</code>. When a count
+  was accepted as one more, the check's summary names it in
+  <code>count_normalised</code> (<code>"Diff read"</code>, <code>"Fix diff read"</code> or <code>"both"</code>).</li>
 <li><strong>The caller acts only on a checked result.</strong> The result check refuses a
   reply whose coverage line reads less than the whole diff (rule 11), so a
   partial read cannot pass. A result that fails the
