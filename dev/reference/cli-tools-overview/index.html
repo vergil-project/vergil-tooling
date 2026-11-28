@@ -25083,8 +25083,10 @@ open PR the path does not accept (a fork's or an outsider's) is reported
 on an <code>outsider-pr:</code> line of its own, never a finding, and does not
 change the exit status. The output ends with
 <code>&lt;repo&gt; backstop: &lt;n&gt; finding(s); &lt;m&gt; outsider PR(s)</code>. The backstop is
-report-only: it never arms a PR. The audit is a security-signal job: it
-files no issue and posts nothing.</p>
+report-only: it never arms a PR. An accepted PR left unarmed with no lock
+held is an <code>invariant-breach</code> that names the command a human runs to re-arm
+it by hand (<code>cd &lt;main clone&gt; &amp;&amp; vrg-finalize-pr &lt;PR URL&gt;</code>). The audit is a
+security-signal job: it files no issue and posts nothing.</p>
 <table>
 <thead>
 <tr>

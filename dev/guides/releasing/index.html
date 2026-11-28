@@ -20425,7 +20425,7 @@ stages not recorded done.</p>
 <tr>
 <td><code>rearm</code></td>
 <td>deferred</td>
-<td>Offers every open, non-draft PR into <code>develop</code> with auto-merge off back to the one PR path, listing on the tracking issue any PR the path refused or held. Idempotent: a re-run offers only the PRs still unarmed</td>
+<td>Offers every open, non-draft PR into <code>develop</code> with auto-merge off back to the one PR path, listing on the tracking issue any PR the path refused or held. A PR whose base branch kept moving gets a bounded second pass; one still moved is listed with the <code>vrg-finalize-pr</code> command that re-arms it by hand. Idempotent: a re-run offers only the PRs still unarmed</td>
 </tr>
 <tr>
 <td><code>close-tracking</code></td>
