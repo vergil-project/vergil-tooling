@@ -660,9 +660,7 @@ def test_rearm_base_moved_bound_holds_then_reports_command(gh: FakeGitHub, arm: 
     arm.outcomes[moved] = pr_path.BaseMovedError(f"{moved}: Base branch was modified")
     sleeps: list[float] = []
     result = sweeps.rearm_all(REPO, sleep=sleeps.append)
-    assert [call_url for call_url, _pass in arm.calls] == [moved] * (
-        1 + REARM_SECOND_PASS_ATTEMPTS
-    )
+    assert [call_url for call_url, _pass in arm.calls] == [moved] * (1 + REARM_SECOND_PASS_ATTEMPTS)
     assert sleeps == [REARM_SECOND_PASS_DELAY_SECS] * REARM_SECOND_PASS_ATTEMPTS
     assert result.armed == []
     [(url, reason)] = result.refused
