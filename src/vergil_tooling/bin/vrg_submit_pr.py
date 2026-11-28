@@ -163,6 +163,10 @@ has merged or cannot merge), ``--install`` and ``--no-install`` (install is
 part of every release), ``--allow-provenance-violation`` (a provenance
 violation always fails; fix its cause or the classifier) and ``--yes``/``-y``
 (there is no confirmation left to answer).
+
+A run launched from a linked worktree may remove that worktree (the finalize step
+cleans it up). When it does, the run's last output is the ``cd`` out of it that the
+caller must run (issue #5487); the exit code is unchanged.
 """
 
 from __future__ import annotations
@@ -240,7 +244,6 @@ _AGENT_RELAY_REFUSAL = (
 )
 
 
-@cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
@@ -261,6 +264,49 @@ def main(argv: list[str] | None = None) -> int:
         print(refusal, file=sys.stderr)
         return 1
 
+    # The refusals above run no git and change nothing. From here the run may
+    # remove the worktree it was launched from, so that path is recorded first.
+    launch = _launch_record()
+    try:
+        return _run(args)
+    finally:
+        _report_removed_launch(launch)
+
+
+def _launch_record() -> tuple[Path, Path] | None:
+    """The launching linked worktree and the main clone's root, or ``None``.
+
+    Nothing is recorded from the main clone, which the run never removes, or
+    outside a repository (relay mode). A git call that fails here is not a
+    swallowed failure: the run's own modes fail loudly on a missing repository
+    themselves, and this only decides whether a notice is owed afterwards.
+    """
+    try:
+        if git.is_main_worktree():
+            return None
+        return Path.cwd(), git.main_clone_root()
+    except subprocess.CalledProcessError:
+        return None
+
+
+def _report_removed_launch(launch: tuple[Path, Path] | None) -> None:
+    """Print the ``cd`` out of the launch worktree when the run removed it."""
+    if launch is None:
+        return
+    launched, main_clone = launch
+    if launched.exists():
+        return
+    print(
+        f"vrg-submit-pr: removed {launched}, the directory you launched from; "
+        f"run: cd {shlex.quote(str(main_clone))}",
+        file=sys.stderr,
+    )
+
+
+# cli_main wraps the run itself, so an auth error's one-line message is printed
+# before the notice in main's finally, which must be the run's last output.
+@cli_main
+def _run(args: argparse.Namespace) -> int:
     # The release lock guard (vergil-tooling#5427, design F17): while a release holds the
     # repository's lock, nothing is pushed or opened. It refuses with exit 7, or with
     # --wait-for-release waits for the lock to clear, within the deadline (exit 6). A
