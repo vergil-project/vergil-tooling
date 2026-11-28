@@ -1070,7 +1070,11 @@ def _resolve_versions(vergil_toml: str) -> Resolution | None:
     from vergil_tooling.lib.versions import VersionsError
     from vergil_tooling.lib.versions.resolve import resolve_config
 
-    cfg = _parse_raw_config(tomllib.loads(vergil_toml))
+    try:
+        cfg = _parse_raw_config(tomllib.loads(vergil_toml))
+    except (ConfigError, tomllib.TOMLDecodeError) as exc:
+        emit_error(str(exc))
+        raise SystemExit(1) from exc
     try:
         resolution = resolve_config(cfg, repo_root=None)
     except VersionsError as exc:
@@ -1235,8 +1239,9 @@ def step_generate_config(ctx: RepoInitContext) -> None:
             )
 
     # Strict reads of the adopted vergil.toml, as config.py reads it (#5474): a
-    # non-bool [ci] or [publish] boolean stops the wizard here, before any prompt,
-    # rather than being taken as the default. With no adopted toml the defaults apply.
+    # non-bool [ci] or [publish] boolean stops the wizard here, before the
+    # remaining prompts, rather than being taken as the default. With no adopted
+    # toml the defaults apply.
     source = str(ctx.work_dir / CONFIG_FILE) if ctx.work_dir else CONFIG_FILE
     release_default = ctx.release_model != "none"
     try:
