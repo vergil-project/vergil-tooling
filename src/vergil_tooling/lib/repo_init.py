@@ -1072,7 +1072,7 @@ def _resolve_versions(vergil_toml: str) -> Resolution | None:
 
     try:
         cfg = _parse_raw_config(tomllib.loads(vergil_toml))
-    except ConfigError as exc:
+    except (ConfigError, tomllib.TOMLDecodeError) as exc:
         emit_error(str(exc))
         raise SystemExit(1) from exc
     try:

@@ -1156,6 +1156,18 @@ class TestResolveVersions:
         assert "[publish].release must be a boolean (got 'false')" in err
         assert "Traceback" not in err
 
+    def test_malformed_rendered_toml_stops_the_wizard(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        toml = self._APP_MULTI_PIN.replace("[ci]\n", "[ci\n")
+        with pytest.raises(SystemExit) as exc:
+            _resolve_versions(toml)
+        assert exc.value.code == 1
+        err = capsys.readouterr().err
+        assert err.startswith("ERROR: ")
+        assert "Traceback" not in err
+        assert "Expected ']' at the end of a table declaration" in err
+
 
 class TestRenderCdWorkflow:
     def test_docs_job(self) -> None:
