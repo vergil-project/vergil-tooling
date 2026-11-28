@@ -26,7 +26,7 @@ from vergil_tooling.lib.pr_path import PRPathError
 from vergil_tooling.lib.release_lock import refs as lock_refs
 from vergil_tooling.lib.release_lock import stale as lock_stale
 from vergil_tooling.lib.release_lock import status as lock_status
-from vergil_tooling.lib.release_lock.model import LockRecord, RefReadError
+from vergil_tooling.lib.release_lock.model import LockRecord, RefReadError, rearm_command
 from vergil_tooling.lib.release_lock.refs import LockState
 from vergil_tooling.lib.release_lock.stale import IssueReadError, Staleness
 from vergil_tooling.lib.release_lock.status import StatusError
@@ -1513,6 +1513,10 @@ def test_audit_flags_accepted_pr_unarmed_with_no_lock(lock: FakeLock) -> None:
     assert finding.branch == "develop"
     assert "auto-merge off while no release lock is held" in finding.detail
     assert f"https://github.com/{REPO}/pull/21" in finding.detail
+    # The finding names the one remedy: the audit never arms, a human re-arms by hand.
+    assert "the audit never arms it" in finding.detail
+    url = f"https://github.com/{REPO}/pull/21"
+    assert finding.detail.endswith(f"re-arm it by hand with: {rearm_command(url)}")
     assert result.outsiders == []
 
 
