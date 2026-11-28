@@ -29,6 +29,7 @@ from vergil_tooling.lib.config import (
     TypeScriptConfig,
     ValidationConfig,
     VmStanza,
+    _ci_bool,
     _warn_unrecognized_keys,
     container_build_cache_files,
     container_build_command,
@@ -524,6 +525,25 @@ def test_read_config_ci_integration_tests_non_boolean_raises(tmp_path: Path, val
     (tmp_path / "vergil.toml").write_text(toml)
     with pytest.raises(ConfigError, match=r"\[ci\]\.integration-tests must be a boolean"):
         read_config(tmp_path)
+
+
+def test_ci_bool_unset_is_the_default() -> None:
+    assert _ci_bool({}, "images", False, "vergil.toml") is False
+    assert _ci_bool({}, "integration-tests", True, "vergil.toml") is True
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_ci_bool_returns_a_bool_value(value: bool) -> None:
+    assert _ci_bool({"images": value}, "images", True, "vergil.toml") is value
+
+
+@pytest.mark.parametrize("value", ["false", "true", 1, 0])
+def test_ci_bool_non_boolean_names_source_and_key(value: object) -> None:
+    with pytest.raises(
+        ConfigError,
+        match=r"^/repo/vergil\.toml: \[ci\]\.integration-tests must be a boolean \(got ",
+    ):
+        _ci_bool({"integration-tests": value}, "integration-tests", False, "/repo/vergil.toml")
 
 
 def test_read_config_ci_images_defaults_false(tmp_path: Path) -> None:
