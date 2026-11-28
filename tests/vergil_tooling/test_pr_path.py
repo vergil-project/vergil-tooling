@@ -2386,6 +2386,8 @@ def test_update_held_pr_from_a_clone_whose_origin_is_not_github_is_not_updated(
     assert "the origin of" in update.detail
     assert "is not a GitHub repository" in update.detail
     assert "update it from its own worktree" in update.detail
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
 
 
 #: When the release's back-merge merged, in the listing's format.
@@ -2398,7 +2400,7 @@ def _merged(head_ref: str, merged_at: str, oid: str) -> dict[str, object]:
 
 
 def _ordinary_merge_to_develop(tmp_path: Path) -> None:
-    """Move ``develop`` on by one unrelated commit, pushed to the origin, as an ordinary merge does."""
+    """Move ``develop`` on by one unrelated commit, pushed to the origin, as a merge does."""
     seed = tmp_path / "seed"
     _git(seed, "checkout", "--quiet", "develop")
     _write(seed, "src/b.txt", "an unrelated change\n")
@@ -2472,11 +2474,23 @@ def test_update_held_pr_judges_the_latest_release_back_merge_only(
             id="merged-at-not-text",
         ),
         pytest.param(
-            [{"headRefName": "release/post-x", "mergedAt": "yesterday", "mergeCommit": {"oid": "a" * 40}}],
+            [
+                {
+                    "headRefName": "release/post-x",
+                    "mergedAt": "yesterday",
+                    "mergeCommit": {"oid": "a" * 40},
+                }
+            ],
             id="merged-at-not-a-timestamp",
         ),
         pytest.param(
-            [{"headRefName": "release/post-x", "mergedAt": "2026-11-27T10:00:00", "mergeCommit": {"oid": "a" * 40}}],
+            [
+                {
+                    "headRefName": "release/post-x",
+                    "mergedAt": "2026-11-27T10:00:00",
+                    "mergeCommit": {"oid": "a" * 40},
+                }
+            ],
             id="merged-at-without-a-zone",
         ),
         pytest.param(
@@ -2484,7 +2498,13 @@ def test_update_held_pr_judges_the_latest_release_back_merge_only(
             id="merge-commit-null",
         ),
         pytest.param(
-            [{"headRefName": "release/post-x", "mergedAt": RELEASED_AT, "mergeCommit": {"oid": "xyz"}}],
+            [
+                {
+                    "headRefName": "release/post-x",
+                    "mergedAt": RELEASED_AT,
+                    "mergeCommit": {"oid": "xyz"},
+                }
+            ],
             id="merge-commit-not-a-sha",
         ),
     ],

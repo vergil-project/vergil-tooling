@@ -305,9 +305,9 @@ def test_a_fresh_run_judges_a_not_stale_pr_again_and_updates_it_once_a_release_m
     # The first run found the PR not stale. A fresh run (a re-run, with no memory of it) judges
     # the same head again, and this time the PR is stale, so it is updated.
     updated = pr_path.HeldUpdate("updated", PR, detail=PUSHED, old_head=OLD, new_head=NEW)
-    lock = FakeLock(
-        states=[None], update=[pr_path.HeldUpdate("not_stale", PR), updated]
-    ).install(monkeypatch)
+    lock = FakeLock(states=[None], update=[pr_path.HeldUpdate("not_stale", PR), updated]).install(
+        monkeypatch
+    )
 
     assert watch()(snap(OLD, auto_merge_on=True)) == LockView("free", "")
     assert lock.updates == [PR]

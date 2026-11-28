@@ -1012,7 +1012,7 @@ def _rebase_onto_develop(clone: Path, url: str, branch: str, head: str) -> HeldU
 
 
 def _back_merge_entry(entry: object, url: str) -> tuple[str, datetime, str]:
-    """One listed merged PR as ``(head branch, merged at, merge commit)``; any other shape raises."""
+    """One listed merged PR as ``(head branch, merged at, merge commit)``; another shape raises."""
     if not isinstance(entry, dict):
         msg = f"{url}: a merged PR listed for the release back-merges is {entry!r}, not an object"
         raise PRPathError(msg)
@@ -1026,7 +1026,10 @@ def _back_merge_entry(entry: object, url: str) -> tuple[str, datetime, str]:
         and isinstance(oid, str)
         and _SHA_RE.fullmatch(oid)
     ):
-        msg = f"{url}: a listed merged PR has an unexpected shape for the release back-merges: {entry!r}"
+        msg = (
+            f"{url}: a merged PR listed for the release back-merges has an unexpected shape: "
+            f"{entry!r}"
+        )
         raise PRPathError(msg)
     try:
         merged_at = datetime.fromisoformat(merged_text)
