@@ -34,6 +34,9 @@ from vergil_tooling.lib.release_lock.model import (
     ARMING_EXPIRY_SECS,
     ARMING_POLL_SECS,
     ARMING_WAIT_BOUND_SECS,
+    REARM_SECOND_PASS_ATTEMPTS,
+    REARM_SECOND_PASS_DELAY_SECS,
+    rearm_command,
 )
 
 if TYPE_CHECKING:
@@ -500,6 +503,8 @@ class FakeArm:
     def __init__(self, gh: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> None:
         self.gh = gh
         self.outcomes: dict[str, str | Exception] = {}
+        #: A PR's successive outcomes, one per offer, used before its ``outcomes`` entry.
+        self.sequences: dict[str, list[str | Exception]] = {}
         self.details: dict[str, str] = {}
         self.calls: list[tuple[str, str | None]] = []
         #: Run when the PR is offered, before its outcome: another caller's work.
@@ -510,7 +515,8 @@ class FakeArm:
         self.calls.append((pr_url, holder_pass))
         if pr_url in self.before:
             self.before[pr_url]()
-        outcome = self.outcomes.get(pr_url, "armed")
+        queued = self.sequences.get(pr_url)
+        outcome = queued.pop(0) if queued else self.outcomes.get(pr_url, "armed")
         if isinstance(outcome, Exception):
             raise outcome
         pr = self.gh._by_url(pr_url)  # noqa: SLF001
@@ -613,13 +619,15 @@ def test_rearm_base_moved_during_sweep_is_reported_not_failed(gh: FakeGitHub, ar
     """The base moves while the sweep re-arms: that PR is a moved base, not a failure.
 
     The path's retries are used up on PR 1 (the base kept moving), so its arm raises
-    BaseMovedError. The sweep does not raise; it offers PR 2 as well, reports PR 1 as
-    refused with the moved base as the reason, and leaves PR 1 open and unarmed.
+    BaseMovedError. The sweep does not raise; it offers PR 2 as well, then gives PR 1
+    its bounded second pass. PR 1 stays moved, so it is reported refused with the moved
+    base as the reason and the command that re-arms it, and is left open and unarmed.
     """
     moved = gh.add(1, armed=False)
     other = gh.add(2, armed=False)
     arm.outcomes[moved] = pr_path.BaseMovedError(f"{moved}: GraphQL: Base branch was modified")
-    result = sweeps.rearm_all(REPO)
+    sleeps: list[float] = []
+    result = sweeps.rearm_all(REPO, sleep=sleeps.append)
     assert result.armed == [other]
     assert gh.armed(2)
     assert not gh.armed(1)
@@ -629,8 +637,78 @@ def test_rearm_base_moved_during_sweep_is_reported_not_failed(gh: FakeGitHub, ar
         "the base branch moved and GitHub refused the arm after its retries "
         f"({moved}: GraphQL: Base branch was modified); "
     )
+    assert reason.endswith(f"re-arm it with: cd <main clone> && vrg-finalize-pr {moved}")
     assert result.held == []
     assert result.merged == []
+
+
+def test_rearm_base_moved_settles_on_second_pass(gh: FakeGitHub, arm: FakeArm) -> None:
+    """A base that settles after the first pass gets its arm on the second, after one pause."""
+    url = gh.add(1, armed=False)
+    arm.sequences[url] = [pr_path.BaseMovedError(f"{url}: Base branch was modified"), "armed"]
+    sleeps: list[float] = []
+    result = sweeps.rearm_all(REPO, sleep=sleeps.append)
+    assert result == sweeps.RearmResult(armed=[url], merged=[], held=[], refused=[])
+    assert [call_url for call_url, _pass in arm.calls] == [url, url]
+    assert sleeps == [REARM_SECOND_PASS_DELAY_SECS]
+    assert gh.armed(1)
+
+
+def test_rearm_base_moved_bound_holds_then_reports_command(gh: FakeGitHub, arm: FakeArm) -> None:
+    """A PR still moved after the bound is offered 1 + the attempts, paused before each round."""
+    moved = gh.add(1, armed=False)
+    arm.outcomes[moved] = pr_path.BaseMovedError(f"{moved}: Base branch was modified")
+    sleeps: list[float] = []
+    result = sweeps.rearm_all(REPO, sleep=sleeps.append)
+    assert [call_url for call_url, _pass in arm.calls] == [moved] * (
+        1 + REARM_SECOND_PASS_ATTEMPTS
+    )
+    assert sleeps == [REARM_SECOND_PASS_DELAY_SECS] * REARM_SECOND_PASS_ATTEMPTS
+    assert result.armed == []
+    [(url, reason)] = result.refused
+    assert url == moved
+    assert "the base branch moved and GitHub refused the arm after its retries" in reason
+    assert reason.endswith(f"re-arm it with: cd <main clone> && vrg-finalize-pr {moved}")
+    assert rearm_command(moved) in reason
+
+
+def test_rearm_base_moved_then_failed_on_second_pass_is_a_failure(
+    gh: FakeGitHub, arm: FakeArm
+) -> None:
+    url = gh.add(1, armed=False)
+    failure = pr_path.PRPathError(f"{url}: reading the PR failed: HTTP 502")
+    arm.sequences[url] = [pr_path.BaseMovedError(f"{url}: Base branch was modified"), failure]
+    sleeps: list[float] = []
+    with pytest.raises(sweeps.RearmSweepError) as caught:
+        sweeps.rearm_all(REPO, sleep=sleeps.append)
+    assert caught.value.failed == [(url, str(failure))]
+    assert caught.value.result.refused == []
+    assert sleeps == [REARM_SECOND_PASS_DELAY_SECS]
+
+
+def test_rearm_refused_outcomes_are_not_retried(gh: FakeGitHub, arm: FakeArm) -> None:
+    """Only a moved base is offered again: a refusal or a failure is reported at once."""
+    refused = gh.add(1, armed=False)
+    failing = gh.add(2, armed=False)
+    arm.outcomes[refused] = "refused"
+    arm.details[refused] = "the one PR path does not accept it: not a same-repo PR"
+    arm.outcomes[failing] = pr_path.PRPathError(f"{failing}: reading the PR failed")
+    sleeps: list[float] = []
+    with pytest.raises(sweeps.RearmSweepError):
+        sweeps.rearm_all(REPO, sleep=sleeps.append)
+    assert [call_url for call_url, _pass in arm.calls] == [refused, failing]
+    assert sleeps == []
+
+
+def test_rearm_refused_order_is_first_pass_order(gh: FakeGitHub, arm: FakeArm) -> None:
+    """A moved PR between two refusals stays between them, however the second pass goes."""
+    first, moved, last = (gh.add(n, armed=False) for n in (1, 2, 3))
+    for url in (first, last):
+        arm.outcomes[url] = "refused"
+        arm.details[url] = f"{url}: refused"
+    arm.outcomes[moved] = pr_path.BaseMovedError(f"{moved}: Base branch was modified")
+    result = sweeps.rearm_all(REPO, sleep=lambda _secs: None)
+    assert [url for url, _reason in result.refused] == [first, moved, last]
 
 
 def test_rearm_collision_state_read_failure_is_a_failure(
