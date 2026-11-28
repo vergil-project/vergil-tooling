@@ -11,7 +11,7 @@
       
       
       
-        <link rel="prev" href="../">
+        <link rel="prev" href="../v2.1.358/">
       
       
         <link rel="next" href="../v2.1.356/">
@@ -1519,6 +1519,8 @@
       
         
       
+        
+      
     
     
     
@@ -1574,6 +1576,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../v2.1.358/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.358
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19149,6 +19179,7 @@
 <li><strong>guard the run-log write site, not a .vergil/ snapshot (#5409) (#5411)</strong>
   The autouse .vergil/ snapshot guard failed develop's validation, because other processes (vrg-finalize-pr, vrg-validate) write .vergil/ logs while the suite runs. Replace it with a guard at the write site: an autouse fixture wraps progress.RunLog.<strong>init</strong> and fails the test whose log dir resolves to the repository's own .vergil/, naming the test. The original leak (release tail run_pipeline with repo_root=Path()) is still caught. Tests cover the resolver, the guard refusing, a tmp_path run log, and another process writing into .vergil/ not failing a test.</li>
 </ul>
+<p><strong>CI Evidence:</strong> All gates passed — full audit bundle available. <a href="https://github.com/vergil-project/vergil-tooling/releases/download/v2.1.357/v2.1.357-ci-evidence.tar.gz">Download →</a></p>
 
 
 
