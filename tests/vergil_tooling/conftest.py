@@ -33,6 +33,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests.vergil_tooling.batch_repo import batch_repo as batch_repo
+from vergil_tooling.bin import vrg_vm
 from vergil_tooling.lib import (
     automation_identity,
     conan_token,
@@ -45,7 +46,8 @@ from vergil_tooling.lib import (
     tooling_release,
     trusted_authors,
 )
-from vergil_tooling.lib.release_lock import refs
+from vergil_tooling.lib.release_groups import record
+from vergil_tooling.lib.release_lock import refs, status
 from vergil_tooling.lib.versions import window
 from vergil_tooling.lib.versions.resolve import Resolution
 
@@ -56,15 +58,16 @@ if TYPE_CHECKING:
 _RESOLVER_TEST_MODULES = frozenset({"test_identity_mode", "test_vrg_whoami"})
 
 # Modules whose callables a test must not leave replaced (see ``_github_leak_guard``).
-_GUARDED_MODULES = (github, refs, pr_path)
+_GUARDED_MODULES = (github, refs, status, pr_path, record, vrg_vm)
 
 
 @pytest.fixture(autouse=True)
 def _github_leak_guard() -> Iterator[None]:
     """Fail a test that leaves a callable replaced on a guarded module (#5299, #5465).
 
-    The guarded modules are ``vergil_tooling.lib.github``, ``lib.release_lock.refs``
-    and ``lib.pr_path``. A context-manager patch or mock in a fixture can exit in
+    The guarded modules are ``vergil_tooling.lib.github``, ``lib.release_lock.refs``,
+    ``lib.release_lock.status``, ``lib.pr_path``, ``lib.release_groups.record`` and
+    ``bin.vrg_vm``. A context-manager patch or mock in a fixture can exit in
     the wrong order relative to a test's own ``monkeypatch`` of the same name: the
     test's undo then restores the fixture's mock, and the replacement outlives the
     test on that pytest-xdist worker (#5465 was this, on ``refs.read_lock`` and
@@ -90,7 +93,10 @@ def _github_leak_guard() -> Iterator[None]:
         if replaced:
             leaked[module.__name__] = replaced
     if leaked:
-        pytest.fail(f"the test left a guarded module's callables replaced: {leaked} (#5299, #5465)")
+        pytest.fail(
+            "the test left callables replaced on a guarded module (see _GUARDED_MODULES in "
+            f"tests/vergil_tooling/conftest.py), as {{module: names}}: {leaked} (#5299, #5465)"
+        )
 
 
 @pytest.fixture(autouse=True)
