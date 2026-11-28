@@ -69,7 +69,7 @@ The reviewer's reply is a **result**:
    `diff_parts` (or `fix_diff_parts`), every part in full, and reports the
    last line it read, which must be the diff's last line (rule 11 says how
    `<n>` is judged). The old form, `Diff read: <read> of <total> lines`, is
-   still accepted for one release; see rule 11.
+   no longer accepted: a reply in it fails rule 11.
 
 A reply with a second block of the same info string anywhere is not a
 result.
@@ -520,12 +520,10 @@ rules:
     and the diff line is judged first.
 
     The old form, `Diff read: <read> of <total> lines` (and `Fix diff read:
-    <read> of <total> lines`), is accepted for one release. Its `<read>` is
-    read as `<n>` and judged by the same rule against `N`. Its `<total>` is
-    never consulted, so `80 of 80` on a 114-line diff is a short read and is
-    refused, while `368 of 368` against a 367-line diff whose patch ends in a
-    newline is `N+1` and is normalised. A missing or malformed line, a short
-    read, or an `N+1` on a patch without a final newline is refused. The
+    <read> of <total> lines`), is no longer accepted: a line in it is refused
+    by name, whatever its numbers, and no count or patch is read for it. A
+    missing or malformed line, a short read, or an `N+1` on a patch without a
+    final newline is refused. The
     request's own counts are checked first, as
     the request's fields: `diff_lines` (and `fix_diff_lines` in a check) is a
     whole number, and a `diff_parts` (or `fix_diff_parts`) manifest is present

@@ -2014,8 +2014,8 @@ must equal `N`, or equal `N+1` only when the patch file (`diff-<step>.patch`,
 or `fix-<step>.patch`, beside the result) ends in a newline, since `Read`
 shows one phantom line past such a patch. A short read, `N+1` on a patch
 without a final newline, `N+2` or more, or a missing or malformed line is
-refused. The old form, `Diff read: <read> of <total> lines`, is accepted for
-one release: `<read>` is judged as `<n>` and `<total>` is never consulted.
+refused. The old form, `Diff read: <read> of <total> lines`, is no longer
+accepted: a reply in it (or its `Fix diff read:` form) fails rule 11.
 A count accepted as `N+1` is listed in the summary's `count_normalised` key
 (`"Diff read"`, `"Fix diff read"` or `"both"`), which is absent otherwise.
 The request's line counts and any `diff_parts` or `fix_diff_parts` manifest
