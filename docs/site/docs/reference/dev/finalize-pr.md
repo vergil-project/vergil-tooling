@@ -201,23 +201,30 @@ is waiting on:
 - **A PR behind `develop` with no lock held:** a release's bump PR moves
   `develop` on, and a PR the release held still carries the old version,
   so its version check fails until it is rebased. So the first read with no
-  lock held brings each open PR behind `develop` up to date, whether or not
-  this watch saw it held (so a run that starts after the release is done
-  updates it too), through the one PR path. It judges each PR once per head:
-  a PR found current or not updatable at its head is not judged again while
-  that head stays, and a read that finds the lock held forgets those
-  judgments, so the next free read judges the PR again: the PR's branch is rebased onto
-  `origin/develop` and pushed with the lease on its old head, and
-  auto-merge stays on. That runs only from the PR's own worktree (the
-  clone with its branch checked out at the PR's head and a clean tree).
+  lock held judges each open PR behind `develop` for an update, whether or
+  not this watch saw it held (so a run that starts after the release is done
+  updates it too), through the one PR path. Only a PR that a release made
+  stale is updated: one whose head does not contain the tag of the latest
+  completed release (the highest-versioned `v*` tag contained in
+  `origin/develop`, which the release's back-merge brings in). A PR behind
+  `develop` only on ordinary merges, or a repository with no release tag in
+  `develop`, is left alone and re-armed as before. A stale PR's
+  branch is rebased onto `origin/develop` and pushed with the lease on its old
+  head, and auto-merge stays on. That runs only from the PR's own worktree
+  (the clone with its branch checked out at the PR's head and a clean tree).
   From anywhere else (a directory that is no git clone, or a clone whose
-  `origin` is not GitHub) the watch cannot update the PR, so it reports that
-  and says to update it from its worktree if it is behind; it does not guess,
-  and the watch does not fail on it. A pushed rebase shows as
+  `origin` is not GitHub) the watch cannot update a stale PR, so it reports
+  that and says to update it from its worktree if it is behind; it does not
+  guess, and the watch does not fail on it. The watch judges each PR once per
+  head: a PR found current, not stale or not updatable at its head is not
+  judged again while that head stays, and a read that finds the lock held
+  forgets those judgments, so the next free read judges the PR again. A
+  pushed rebase shows as
   `rebased onto develop and pushed <sha> (was <sha>); CI re-running`, and
   the PR stays pending until the next read, which re-arms it if auto-merge
   is off. A rebase that conflicts is aborted, pushes nothing, and ends the
-  PR as *failed: conflict*. A PR that is up to date is left alone.
+  PR as *failed: conflict*. A PR that is up to date, or not stale, is left
+  alone.
 
 The watch may reclaim a stale lock, but never takes or breaks one.
 

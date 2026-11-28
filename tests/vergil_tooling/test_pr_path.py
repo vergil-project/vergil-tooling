@@ -2073,6 +2073,8 @@ def test_held_unarmed_auto_merge_read_failure_raises(
 FEATURE = "feature/7-fix"
 #: The release that moved ``develop`` on: its bump PR changed ``VERSION``.
 DEVELOP_VERSION = "2.1.357"
+#: The tag of that release, on its bump commit.
+RELEASE_TAG = f"v{DEVELOP_VERSION}"
 
 
 def _git(where: Path, *args: str) -> str:
@@ -2133,8 +2135,10 @@ def held_clone(
     _git(seed, "checkout", "--quiet", "develop")
     _write(seed, "VERSION", f"{DEVELOP_VERSION}\n")
     _commit(seed, "bump")
+    # The release: tagged on the bump, which its back-merge brought into develop.
+    _git(seed, "tag", RELEASE_TAG)
     subprocess.run(("git", "init", "--quiet", "--bare", str(origin)), check=True)
-    _git(seed, "push", "--quiet", str(origin), "develop", FEATURE)
+    _git(seed, "push", "--quiet", str(origin), "develop", FEATURE, RELEASE_TAG)
     subprocess.run(("git", "clone", "--quiet", str(origin), str(clone)), check=True)
     _git(clone, "checkout", "--quiet", "-b", FEATURE, f"origin/{FEATURE}")
     _identity(clone)
@@ -2359,4 +2363,134 @@ def test_update_held_pr_from_a_clone_whose_origin_is_not_github_is_not_updated(
     assert "is not a GitHub repository" in update.detail
     assert "update it from its own worktree" in update.detail
     assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
+
+
+def _ordinary_merge_to_develop(tmp_path: Path) -> None:
+    """Move ``develop`` on by one unrelated commit, pushed to the origin, as a merge does."""
+    seed = tmp_path / "seed"
+    _git(seed, "checkout", "--quiet", "develop")
+    _write(seed, "src/b.txt", "an unrelated change\n")
+    _commit(seed, "an ordinary merge")
+    _git(seed, "push", "--quiet", str(tmp_path / "origin.git"), "develop")
+
+
+def test_update_held_pr_behind_only_on_ordinary_merges_is_not_stale(
+    fake: FakeGitHub, held_clone: Path, gates: Gates, pushes: Pushes, tmp_path: Path
+) -> None:
+    # The PR already contains the release's tag (its bump), so it is current; then develop
+    # takes an ordinary merge, and the PR is behind on that alone.
+    _git(held_clone, "rebase", "--quiet", "origin/develop")
+    _git(held_clone, "push", "--quiet", "--force", "origin", FEATURE)
+    before = _git(held_clone, "rev-parse", "HEAD")
+    fake.head = before
+    _ordinary_merge_to_develop(tmp_path)
+
+    assert pr_path.update_held_pr(PR) == pr_path.HeldUpdate("not_stale", PR)
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
+    assert gates.calls == []
+
+
+def test_update_held_pr_with_no_release_tag_is_not_stale(
+    fake: FakeGitHub, held_clone: Path, gates: Gates, pushes: Pushes, tmp_path: Path
+) -> None:
+    # The PR is behind develop and lacks the bump, but no release was ever tagged.
+    _git(tmp_path / "origin.git", "tag", "-d", RELEASE_TAG)
+    _git(held_clone, "tag", "-d", RELEASE_TAG)
+    before = _git(held_clone, "rev-parse", "HEAD")
+
+    assert pr_path.update_held_pr(PR) == pr_path.HeldUpdate("not_stale", PR)
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
+    assert gates.calls == []
+
+
+def test_update_held_pr_ignores_a_tag_not_merged_into_develop(
+    fake: FakeGitHub, held_clone: Path, gates: Gates, pushes: Pushes, tmp_path: Path
+) -> None:
+    # The only release tag is on a commit develop does not contain, so no release is complete.
+    _git(tmp_path / "origin.git", "tag", "-d", RELEASE_TAG)
+    _git(held_clone, "tag", "-d", RELEASE_TAG)
+    _git(tmp_path / "origin.git", "tag", "v9.9.9", FEATURE)
+    before = _git(held_clone, "rev-parse", "HEAD")
+
+    assert pr_path.update_held_pr(PR) == pr_path.HeldUpdate("not_stale", PR)
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
+
+
+def test_update_held_pr_judges_the_highest_release_tag_only(
+    fake: FakeGitHub, held_clone: Path, pushes: Pushes, tmp_path: Path
+) -> None:
+    # The PR contains an older release (the base commit, tagged v2.1.356) but lacks the latest.
+    _git(tmp_path / "origin.git", "tag", "v2.1.356", "develop~1")
+    old = fake.head
+
+    update = pr_path.update_held_pr(PR)
+
+    assert update.outcome == "updated"
+    assert update.old_head == old
+    assert len(pushes.calls) == 1
+
+
+def test_update_held_pr_fetches_release_tags_the_clone_lacks(
+    fake: FakeGitHub, held_clone: Path, pushes: Pushes, tmp_path: Path
+) -> None:
+    # The release was tagged after the clone was made: the update fetches the tag first.
+    _git(held_clone, "tag", "-d", RELEASE_TAG)
+
+    update = pr_path.update_held_pr(PR)
+
+    assert update.outcome == "updated"
+    assert _git(held_clone, "rev-parse", f"{RELEASE_TAG}^{{commit}}") == _git(
+        held_clone, "rev-parse", "origin/develop"
+    )
+
+
+def test_update_held_pr_local_tag_clashing_with_the_origins_raises_naming_the_pr(
+    fake: FakeGitHub, held_clone: Path, pushes: Pushes
+) -> None:
+    # A local tag naming another commit is neither overwritten nor ignored.
+    _git(held_clone, "tag", "-f", RELEASE_TAG, "HEAD")
+    before = _git(held_clone, "rev-parse", "HEAD")
+
+    with pytest.raises(PRPathError, match=f"(?s){PR}: bringing the held PR up to date failed"):
+        pr_path.update_held_pr(PR)
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert _git(held_clone, "rev-parse", RELEASE_TAG) == before
+    assert pushes.calls == []
+
+
+def test_update_held_pr_tag_listing_that_fails_raises_naming_the_pr(
+    fake: FakeGitHub, held_clone: Path, pushes: Pushes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = pr_path._git  # noqa: SLF001 - wrapped to fail one git call
+
+    def failing(clone: Path, *args: str) -> str:
+        if args[0] == "tag":
+            raise subprocess.CalledProcessError(128, ("git", *args), output="", stderr="boom")
+        return real(clone, *args)
+
+    monkeypatch.setattr(pr_path, "_git", failing)
+
+    with pytest.raises(
+        PRPathError, match=f"(?s){PR}: finding the latest release tag merged into develop failed"
+    ):
+        pr_path.update_held_pr(PR)
+    assert pushes.calls == []
+
+
+def test_update_held_pr_unparseable_tag_listing_raises_naming_the_pr(
+    fake: FakeGitHub, held_clone: Path, pushes: Pushes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = pr_path._git  # noqa: SLF001 - wrapped to garble one git call
+
+    def garbled(clone: Path, *args: str) -> str:
+        return "not-a-tag" if args[0] == "tag" else real(clone, *args)
+
+    monkeypatch.setattr(pr_path, "_git", garbled)
+
+    with pytest.raises(PRPathError, match=f"(?s){PR}: git tag listed 'not-a-tag'"):
+        pr_path.update_held_pr(PR)
     assert pushes.calls == []

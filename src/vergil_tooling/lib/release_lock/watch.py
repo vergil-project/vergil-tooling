@@ -26,20 +26,25 @@ an open PR, before they would judge auto-merge off: ``vrg-finalize-pr``'s
   armed, or a read that finds a lock held, starts the count again.
 - **Every open PR, once no lock is held** (including after a hold that a
   reclaim ended, and in a fresh run that never saw the hold): before it is
-  re-armed, it is brought up to date
-  (:func:`vergil_tooling.lib.pr_path.update_held_pr`, vergil-tooling#5414).
-  A PR behind ``develop`` is rebased onto ``origin/develop`` and pushed:
+  re-armed, it is judged for an update
+  (:func:`vergil_tooling.lib.pr_path.update_held_pr`, vergil-tooling#5414,
+  narrowed to the PRs a release made stale by vergil-tooling#5464). Only a PR
+  behind ``develop`` whose head lacks the latest completed release's tag (the
+  highest ``v*`` tag contained in ``origin/develop``) is stale.
+  Such a PR is rebased onto ``origin/develop`` and pushed:
   ``updated``, which the watch reports as pending while CI re-runs; the next
   read re-arms it only if auto-merge is off. A conflicting rebase is
   ``conflicted``, which the watch ends ``failed: conflict``. A PR that is up
-  to date is left alone; one that this clone cannot update reports its
-  detail once per watch run (the detail says so), and is then left as the
-  bullet above has it. The watch judges a PR at most once per head: a PR
-  judged ``current`` or ``not_updated`` at its head is not judged again while
-  that head stays, and a read of a held lock forgets every such judgment, so
-  the next free read judges each PR again (a fresh release may have moved
-  ``develop`` on). The memory lives in one watch run only, so a PR freed
-  between two runs is judged by the first free read of the next run.
+  to date (``current``), or behind only on ordinary merges so that no release
+  made it stale (``not_stale``), is left alone and re-armed as before; one
+  that this clone cannot update reports its detail once per watch run (the
+  detail says so), and is then left as the bullet above has it. The watch
+  judges a PR at most once per head: a PR judged ``current``, ``not_stale`` or
+  ``not_updated`` at its head is not judged again while that head stays, and
+  a read of a held lock forgets every such judgment, so the next free read
+  judges each PR again (a fresh release may have moved ``develop`` on). The
+  memory lives in one watch run only, so a PR freed between two runs is judged
+  by the first free read of the next run, and a stale PR is updated then.
 - **Held, by a live release** (``running``, with a fresh heartbeat):
   ``held``, reported as ``held by release <version> (stage <stage>,
   <health>)``.
@@ -125,8 +130,9 @@ class LockWatch:
         self._updated: dict[str, pr_path.HeldUpdate] = {}
         # The PRs whose not-updated detail this run has reported, so a poll does not repeat it.
         self._reported: set[str] = set()
-        # The head each PR was judged at, when its update was judged current or not_updated:
-        # not judged again while the head stays, and forgotten on every read of a held lock.
+        # The head each PR was judged at, when its update was judged current, not_stale or
+        # not_updated: not judged again while the head stays, and forgotten on every read of a
+        # held lock.
         self._judged: dict[str, str] = {}
         # The re-arms of each PR refused in a row only because the base branch moved; a read
         # of a held lock forgets them, as it forgets the judgments.
@@ -205,7 +211,8 @@ class LockWatch:
         shows the pushed head; only then is it judged and re-armed again. Any
         other PR is judged for an update before anything else, whether or not
         this run saw it held, unless it was already judged at this head since
-        the last read of a held lock (:meth:`_update_once`). Then an armed PR is
+        the last read of a held lock (:meth:`_update_once`). A ``current`` or
+        ``not_stale`` PR is left as it is, so it is re-armed as before. Then an armed PR is
         ``free``, and an unarmed one is re-armed (:meth:`_rearm`). An update's
         detail is reported with the view.
         """
@@ -232,16 +239,16 @@ class LockWatch:
         return self._rearm(snap)
 
     def _update_once(self, snap: Snapshot) -> pr_path.HeldUpdate | None:
-        """*snap*'s update, or ``None`` when its head was already judged current or not updated.
+        """*snap*'s update, or ``None`` when its head was already judged (and left as it is).
 
-        A judgment that leaves the head as it is (``current``, ``not_updated``) is remembered
-        at that head; any other outcome forgets it.
+        A judgment that leaves the head as it is (``current``, ``not_stale``, ``not_updated``)
+        is remembered at that head; any other outcome forgets it.
         """
         url = snap.url
         if self._judged.get(url) == snap.head:
             return None
         update = self._update_held(snap)
-        if update.outcome in ("current", "not_updated"):
+        if update.outcome in ("current", "not_stale", "not_updated"):
             self._judged[url] = snap.head
         else:
             self._judged.pop(url, None)
