@@ -127,8 +127,12 @@ class FakeGitHub:
     base_moved_enables: int = 0
     # Whether another caller merges the PR at the moment such an enable is refused.
     merged_on_base_moved: bool = False
+    # The merged PRs into develop the release lookup lists: a listing, or the error its read raises.
+    release_merges: object = field(default_factory=list)
 
     def read_json(self, *args: str) -> object:
+        if args[:2] == ("pr", "list"):
+            return self._merged_back_merges(args)
         assert args[:3] == ("pr", "view", PR), args
         fields = args[args.index("--json") + 1]
         if fields == "state,autoMergeRequest":
@@ -176,6 +180,27 @@ class FakeGitHub:
             return {"state": self.state, "headRefOid": self.head}
         assert fields == "autoMergeRequest", fields
         return {"autoMergeRequest": self.auto_merge}
+
+    def _merged_back_merges(self, args: tuple[str, ...]) -> object:
+        assert args == (
+            "pr",
+            "list",
+            "--repo",
+            "o/r",
+            "--state",
+            "merged",
+            "--base",
+            "develop",
+            "--search",
+            "head:release/post-",
+            "--limit",
+            "20",
+            "--json",
+            "headRefName,mergedAt,mergeCommit",
+        ), args
+        if isinstance(self.release_merges, Exception):
+            raise self.release_merges
+        return self.release_merges
 
     def read_json_paginated(self, path: str) -> list[dict[str, object]]:
         if path.endswith("/reviews"):
@@ -2139,6 +2164,9 @@ def held_clone(
     _git(clone, "checkout", "--quiet", "-b", FEATURE, f"origin/{FEATURE}")
     _identity(clone)
     fake.head, fake.head_ref = _git(clone, "rev-parse", "HEAD"), FEATURE
+    # The release: its back-merge PR into develop merged with the bump as its merge commit.
+    bump = _git(clone, "rev-parse", "origin/develop")
+    fake.release_merges = [_merged(f"release/post-{DEVELOP_VERSION}", RELEASED_AT, bump)]
     real_remote_repo = github.github_remote_repo
 
     def remote_repo(url: str) -> str | None:
@@ -2358,5 +2386,150 @@ def test_update_held_pr_from_a_clone_whose_origin_is_not_github_is_not_updated(
     assert "the origin of" in update.detail
     assert "is not a GitHub repository" in update.detail
     assert "update it from its own worktree" in update.detail
+
+
+#: When the release's back-merge merged, in the listing's format.
+RELEASED_AT = "2026-11-27T10:00:00Z"
+
+
+def _merged(head_ref: str, merged_at: str, oid: str) -> dict[str, object]:
+    """One merged PR as the release lookup's listing shows it."""
+    return {"headRefName": head_ref, "mergedAt": merged_at, "mergeCommit": {"oid": oid}}
+
+
+def _ordinary_merge_to_develop(tmp_path: Path) -> None:
+    """Move ``develop`` on by one unrelated commit, pushed to the origin, as an ordinary merge does."""
+    seed = tmp_path / "seed"
+    _git(seed, "checkout", "--quiet", "develop")
+    _write(seed, "src/b.txt", "an unrelated change\n")
+    _commit(seed, "an ordinary merge")
+    _git(seed, "push", "--quiet", str(tmp_path / "origin.git"), "develop")
+
+
+def test_update_held_pr_behind_only_on_ordinary_merges_is_not_stale(
+    fake: FakeGitHub, held_clone: Path, gates: Gates, pushes: Pushes, tmp_path: Path
+) -> None:
+    # The PR already contains the release's back-merge (its bump), so it is current; then develop
+    # takes an ordinary merge, and the PR is behind on that alone.
+    _git(held_clone, "rebase", "--quiet", "origin/develop")
+    _git(held_clone, "push", "--quiet", "--force", "origin", FEATURE)
+    before = _git(held_clone, "rev-parse", "HEAD")
+    fake.head = before
+    _ordinary_merge_to_develop(tmp_path)
+
+    assert pr_path.update_held_pr(PR) == pr_path.HeldUpdate("not_stale", PR)
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
+    assert gates.calls == []
+
+
+def test_update_held_pr_with_no_release_merged_is_not_stale(
+    fake: FakeGitHub, held_clone: Path, gates: Gates, pushes: Pushes
+) -> None:
+    # The PR is behind develop and lacks the bump, but no release back-merge has merged at all.
+    fake.release_merges = []
+    before = _git(held_clone, "rev-parse", "HEAD")
+
+    assert pr_path.update_held_pr(PR) == pr_path.HeldUpdate("not_stale", PR)
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
+    assert gates.calls == []
+
+
+def test_update_held_pr_judges_the_latest_release_back_merge_only(
+    fake: FakeGitHub, held_clone: Path, gates: Gates, pushes: Pushes
+) -> None:
+    # The PR contains an older release's back-merge (the base commit) and a non-release merge
+    # later than the bump that its history also has. Only the latest release back-merge (the
+    # bump, listed second) counts: the PR lacks it, so the release made it stale.
+    bump = _git(held_clone, "rev-parse", "origin/develop")
+    base = _git(held_clone, "rev-parse", "origin/develop~1")
+    fake.release_merges = [
+        _merged("release/post-2.1.357", "2026-11-27T10:00:00Z", bump),
+        _merged("release/post-2.1.356", "2026-11-20T10:00:00Z", base),
+        _merged("feature/9-other", "2026-11-28T10:00:00Z", base),
+    ]
+    old = fake.head
+
+    update = pr_path.update_held_pr(PR)
+
+    assert update.outcome == "updated"
+    assert update.old_head == old
+    assert len(pushes.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        pytest.param({"headRefName": "release/post-x"}, id="not-a-list"),
+        pytest.param(["not an object"], id="entry-not-an-object"),
+        pytest.param(
+            [{"mergedAt": RELEASED_AT, "mergeCommit": {"oid": "a" * 40}}],
+            id="head-ref-missing",
+        ),
+        pytest.param(
+            [{"headRefName": "release/post-x", "mergedAt": None, "mergeCommit": {"oid": "a" * 40}}],
+            id="merged-at-not-text",
+        ),
+        pytest.param(
+            [{"headRefName": "release/post-x", "mergedAt": "yesterday", "mergeCommit": {"oid": "a" * 40}}],
+            id="merged-at-not-a-timestamp",
+        ),
+        pytest.param(
+            [{"headRefName": "release/post-x", "mergedAt": "2026-11-27T10:00:00", "mergeCommit": {"oid": "a" * 40}}],
+            id="merged-at-without-a-zone",
+        ),
+        pytest.param(
+            [{"headRefName": "release/post-x", "mergedAt": RELEASED_AT, "mergeCommit": None}],
+            id="merge-commit-null",
+        ),
+        pytest.param(
+            [{"headRefName": "release/post-x", "mergedAt": RELEASED_AT, "mergeCommit": {"oid": "xyz"}}],
+            id="merge-commit-not-a-sha",
+        ),
+    ],
+)
+def test_update_held_pr_malformed_release_listing_raises_naming_the_pr(
+    fake: FakeGitHub,
+    held_clone: Path,
+    gates: Gates,
+    pushes: Pushes,
+    listing: object,
+) -> None:
+    fake.release_merges = listing
+    before = _git(held_clone, "rev-parse", "HEAD")
+
+    with pytest.raises(PRPathError, match=f"(?s){PR}: "):
+        pr_path.update_held_pr(PR)
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
+    assert gates.calls == []
+
+
+def test_update_held_pr_release_listing_that_fails_raises_naming_the_pr(
+    fake: FakeGitHub, held_clone: Path, pushes: Pushes
+) -> None:
+    fake.release_merges = subprocess.CalledProcessError(
+        1, ("gh", "pr", "list"), output="", stderr="HTTP 502"
+    )
+
+    with pytest.raises(
+        PRPathError, match=f"(?s){PR}: listing the merged release back-merges into develop failed"
+    ):
+        pr_path.update_held_pr(PR)
+    assert pushes.calls == []
+
+
+def test_update_held_pr_release_merge_commit_not_in_the_clone_raises_naming_the_pr(
+    fake: FakeGitHub, held_clone: Path, pushes: Pushes
+) -> None:
+    # A release whose merge commit this clone does not have cannot say whether the PR contains it.
+    fake.release_merges = [_merged("release/post-2.1.358", RELEASED_AT, "a" * 40)]
+    before = _git(held_clone, "rev-parse", "HEAD")
+
+    with pytest.raises(PRPathError, match=f"(?s){PR}: bringing the held PR up to date failed"):
+        pr_path.update_held_pr(PR)
+    assert _git(held_clone, "rev-parse", "HEAD") == before
+    assert pushes.calls == []
     assert _git(held_clone, "rev-parse", "HEAD") == before
     assert pushes.calls == []

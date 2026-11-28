@@ -108,15 +108,21 @@ first: ``vrg-reword`` routes a push to an open PR's branch through
 
 :func:`update_held_pr` brings a PR that a release lock held up to date (the
 merge watch calls it on a free read, at most once per head until a hold is
-read again; vergil-tooling#5414). A PR
-whose head is behind ``origin/develop`` cannot pass its
+read again; vergil-tooling#5414). Only a PR that a release made stale is
+updated (vergil-tooling#5464). A PR behind ``origin/develop`` is stale when its
+head does not contain the latest release's back-merge into ``develop``: the
+merged ``release/post-*`` PR with the greatest ``mergedAt``, whose merge commit
+is the release's bump on ``develop``. Such a PR cannot pass its
 ``version / version-bump`` check, since the release's bump PR moved
-``develop`` on. Its update runs only from the PR's own worktree (the
+``develop`` on. A PR behind ``develop`` that already contains that back-merge
+(only later merges moved ``develop`` on), or a PR when no release has merged
+into ``develop``, is not stale: it is left alone, ``not_stale``. A stale PR's
+update runs only from the PR's own worktree (the
 branch checked out at exactly the PR's head, clean): it fetches, rebases
 the branch onto ``origin/develop``, and pushes the rebased head through
 :func:`push_to_open_pr` with the lease on the old head. A conflict aborts
-the rebase and is returned for the human. A PR that is behind but cannot be
-updated from this clone is reported, never guessed at, and left as it is.
+the rebase and is returned for the human. A stale PR that is behind but cannot
+be updated from this clone is reported, never guessed at, and left as it is.
 """
 
 from __future__ import annotations
@@ -127,6 +133,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -170,6 +177,10 @@ _PR_URL_RE = re.compile(r"github\.com/([^/]+/[^/]+)/pull/(\d+)$")
 _OPEN = "OPEN"
 #: The head-branch prefix of a release's back-merge PR into ``develop``.
 POST_RELEASE_PREFIX = "release/post-"
+#: The fields the release lookup reads of each merged back-merge PR, and how many it lists.
+_BACK_MERGE_FIELDS = "headRefName,mergedAt,mergeCommit"
+_BACK_MERGE_LIMIT = "20"
+_SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 #: The errors a step of the path raises when it cannot be completed: each is
 #: re-raised as :class:`PRPathError`, never read as a pass.
@@ -901,12 +912,14 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
 _ORIGIN_DEVELOP = f"refs/remotes/origin/{_DEVELOP}"
 
 #: What :func:`update_held_pr` did with a PR a release lock held. ``current``: its head
-#: already contains ``origin/develop``, nothing was done. ``not_updated``: nothing was done,
-#: and *detail* says why (the path does not accept the PR, or it is behind and this clone
+#: already contains ``origin/develop``, nothing was done. ``not_stale``: its head is behind
+#: ``origin/develop`` but contains the latest release's back-merge, or no release has merged,
+#: so no release made it stale and nothing was done. ``not_updated``: nothing was done,
+#: and *detail* says why (the path does not accept the PR, or it is stale and this clone
 #: cannot update it, or no clone can be read here). ``updated``: rebased onto
 #: ``origin/develop`` and pushed, from *old_head* to *new_head*. ``conflicted``: the rebase
 #: conflicts; it was aborted, the branch is unchanged, and *detail* names the files.
-HeldUpdateOutcome = Literal["current", "not_updated", "updated", "conflicted"]
+HeldUpdateOutcome = Literal["current", "not_stale", "not_updated", "updated", "conflicted"]
 
 
 @dataclass(frozen=True)
@@ -998,10 +1011,99 @@ def _rebase_onto_develop(clone: Path, url: str, branch: str, head: str) -> HeldU
     return HeldUpdate("updated", url, detail=detail, old_head=head, new_head=new)
 
 
-def update_held_pr(pr_url: str) -> HeldUpdate:
-    """Bring *pr_url*, a PR a release lock held, up to ``origin/develop``; see the module docstring.
+def _back_merge_entry(entry: object, url: str) -> tuple[str, datetime, str]:
+    """One listed merged PR as ``(head branch, merged at, merge commit)``; any other shape raises."""
+    if not isinstance(entry, dict):
+        msg = f"{url}: a merged PR listed for the release back-merges is {entry!r}, not an object"
+        raise PRPathError(msg)
+    head_ref = entry.get("headRefName")
+    merged_text = entry.get("mergedAt")
+    merge = entry.get("mergeCommit")
+    oid = merge.get("oid") if isinstance(merge, dict) else None
+    if not (
+        isinstance(head_ref, str)
+        and isinstance(merged_text, str)
+        and isinstance(oid, str)
+        and _SHA_RE.fullmatch(oid)
+    ):
+        msg = f"{url}: a listed merged PR has an unexpected shape for the release back-merges: {entry!r}"
+        raise PRPathError(msg)
+    try:
+        merged_at = datetime.fromisoformat(merged_text)
+    except ValueError as exc:
+        msg = f"{url}: the merge time {merged_text!r} of a listed merged PR is not a timestamp"
+        raise PRPathError(msg) from exc
+    if merged_at.tzinfo is None:
+        msg = f"{url}: the merge time {merged_text!r} of a listed merged PR has no time zone"
+        raise PRPathError(msg)
+    return head_ref, merged_at, oid
 
-    Run from the PR's own worktree, the current clone (:func:`_here`). When
+
+def _latest_release_merge(repo: str, url: str) -> str | None:
+    """The merge commit of the latest release back-merge into ``develop``, ``None`` for none.
+
+    The latest is the merged PR into ``develop`` with a :data:`POST_RELEASE_PREFIX` head branch
+    and the greatest ``mergedAt``. Every listed PR is checked for its shape, and a read that fails
+    raises :class:`PRPathError`, naming *url*: no fallback is taken.
+    """
+    try:
+        listed = github.read_json(
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "merged",
+            "--base",
+            _DEVELOP,
+            "--search",
+            f"head:{POST_RELEASE_PREFIX}",
+            "--limit",
+            _BACK_MERGE_LIMIT,
+            "--json",
+            _BACK_MERGE_FIELDS,
+        )
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        msg = (
+            f"{url}: listing the merged release back-merges into {_DEVELOP} failed: "
+            f"{error_text(exc)}"
+        )
+        raise PRPathError(msg) from exc
+    if not isinstance(listed, list):
+        msg = f"{url}: gh pr list returned {listed!r} for the merged release back-merges"
+        raise PRPathError(msg)
+    entries = [_back_merge_entry(entry, url) for entry in listed]
+    releases = [
+        (merged_at, oid)
+        for head_ref, merged_at, oid in entries
+        if head_ref.startswith(POST_RELEASE_PREFIX)
+    ]
+    if not releases:
+        return None
+    return max(releases)[1]
+
+
+def _release_made_stale(clone: Path, repo: str, url: str, head: str) -> bool:
+    """Whether a release made the PR at *head*, behind ``origin/develop``, stale.
+
+    It did when the latest release's back-merge is not in *head*: the PR was not rebased
+    onto the release. A PR with no release back-merge into ``develop`` has no release to be
+    stale against, and a PR that contains the latest one is only behind on later merges.
+    The merge commit must be in *clone* (it is on ``develop``, which was fetched), else
+    the check raises :class:`PRPathError`.
+    """
+    release = _latest_release_merge(repo, url)
+    if release is None:
+        return False
+    _git(clone, "cat-file", "-e", f"{release}^{{commit}}")
+    return not git.is_ancestor(release, head, repo=clone)
+
+
+def update_held_pr(pr_url: str) -> HeldUpdate:
+    """Bring *pr_url*, a PR a release lock held and a release made stale, up to date.
+
+    See the module docstring. Run from the PR's own worktree, the current clone
+    (:func:`_here`). When
     that clone or its origin cannot be read (the directory is not a git
     clone, or its origin is not a GitHub repository), nothing is read or
     changed and the result is ``not_updated``, saying why and what to do, so
@@ -1009,14 +1111,17 @@ def update_held_pr(pr_url: str) -> HeldUpdate:
     is read and judged by :func:`_refusal`; a PR the path does not accept is
     ``not_updated``. Its head is fetched with ``develop`` and tested with
     ``git merge-base --is-ancestor``: a head that contains ``origin/develop``
-    is ``current``. A head behind it is rebased and pushed only when this
+    is ``current``. A head behind it is stale only when a release made it so
+    (:func:`_release_made_stale`): a head that contains the latest release's
+    back-merge, or a repository with no release back-merge, is ``not_stale``
+    and nothing is done. A stale head is rebased and pushed only when this
     clone has that branch checked out at exactly that head with a clean tree;
     otherwise it is ``not_updated``, with the reason and what to do. The
     clone's origin must be the PR's repository, else ``not_updated``.
 
     A step that cannot be completed once the clone exists (a read, a fetch,
-    the rebase, its abort, the push's own refusal) raises :class:`PRPathError`,
-    naming the PR.
+    the release lookup, the rebase, its abort, the push's own refusal) raises
+    :class:`PRPathError`, naming the PR.
     """
     try:
         clone, origin = _here()
@@ -1045,6 +1150,8 @@ def update_held_pr(pr_url: str) -> HeldUpdate:
         _fetch_develop_and_head(clone, head)
         if git.is_ancestor(_ORIGIN_DEVELOP, head, repo=clone):
             return HeldUpdate("current", url)
+        if not _release_made_stale(clone, repo, url, head):
+            return HeldUpdate("not_stale", url)
         why = _behind_reason(clone, branch, head)
         if why:
             detail = (

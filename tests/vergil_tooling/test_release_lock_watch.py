@@ -267,6 +267,56 @@ def test_a_changed_head_is_judged_again(monkeypatch: pytest.MonkeyPatch) -> None
     assert lock.updates == [PR, PR]
 
 
+def test_a_not_stale_pr_is_judged_once_per_head_and_rearmed_as_a_current_one_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lock = FakeLock(states=[None], update=pr_path.HeldUpdate("not_stale", PR)).install(monkeypatch)
+    lock_watch = watch()
+
+    # Behind develop on ordinary merges only: nothing is updated, and the PR is left armed.
+    for _ in range(3):
+        assert lock_watch(snap(OLD, auto_merge_on=True)) == LockView("free", "")
+    assert lock.updates == [PR]
+    assert lock.arms == []
+
+    # With auto-merge off it is re-armed on each read, as a current PR is, and not judged again.
+    assert lock_watch(snap(OLD)).state == "free"
+    assert lock.arms == [PR]
+    assert lock.updates == [PR]
+
+
+def test_a_held_read_forgets_a_not_stale_judgment(monkeypatch: pytest.MonkeyPatch) -> None:
+    lock = FakeLock(
+        states=[None, record(), None], update=pr_path.HeldUpdate("not_stale", PR)
+    ).install(monkeypatch)
+    lock_watch = watch()
+    assert lock_watch(snap(NEW, auto_merge_on=True)) == LockView("free", "")
+    assert lock_watch(snap(NEW, auto_merge_on=True)).state == "held"
+    assert lock.updates == [PR]
+
+    # The next free read judges the PR again, though its head has not changed.
+    assert lock_watch(snap(NEW, auto_merge_on=True)) == LockView("free", "")
+    assert lock.updates == [PR, PR]
+
+
+def test_a_fresh_run_judges_a_not_stale_pr_again_and_updates_it_once_a_release_made_it_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The first run found the PR not stale. A fresh run (a re-run, with no memory of it) judges
+    # the same head again, and this time the PR is stale, so it is updated.
+    updated = pr_path.HeldUpdate("updated", PR, detail=PUSHED, old_head=OLD, new_head=NEW)
+    lock = FakeLock(
+        states=[None], update=[pr_path.HeldUpdate("not_stale", PR), updated]
+    ).install(monkeypatch)
+
+    assert watch()(snap(OLD, auto_merge_on=True)) == LockView("free", "")
+    assert lock.updates == [PR]
+
+    assert watch()(snap(OLD, auto_merge_on=True)) == LockView("updated", PUSHED)
+    assert lock.updates == [PR, PR]
+    assert lock.arms == []
+
+
 #: One hold read of each kind, and the issue state that makes a broken hold stale (reclaimed).
 HOLD_READS: list[tuple[object, str]] = [
     *((held, "OPEN") for held in HELD_STATES),
