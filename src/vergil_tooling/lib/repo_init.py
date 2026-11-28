@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from vergil_tooling.lib.versions.resolve import Resolution
 
 from vergil_tooling.lib import dependabot, git, github, gitignore, lang_scaffold, repo_config
-from vergil_tooling.lib.config import _ENUMS
+from vergil_tooling.lib.config import _ENUMS, CONFIG_FILE, ConfigError, _ci_bool, _publish_bool
 from vergil_tooling.lib.labels import sync_labels
 from vergil_tooling.lib.output import emit_error, emit_warning
 from vergil_tooling.lib.secrets_inherit import ACTIONS_REPO
@@ -1070,7 +1070,11 @@ def _resolve_versions(vergil_toml: str) -> Resolution | None:
     from vergil_tooling.lib.versions import VersionsError
     from vergil_tooling.lib.versions.resolve import resolve_config
 
-    cfg = _parse_raw_config(tomllib.loads(vergil_toml))
+    try:
+        cfg = _parse_raw_config(tomllib.loads(vergil_toml))
+    except (ConfigError, tomllib.TOMLDecodeError) as exc:
+        emit_error(str(exc))
+        raise SystemExit(1) from exc
     try:
         resolution = resolve_config(cfg, repo_root=None)
     except VersionsError as exc:
@@ -1234,6 +1238,20 @@ def step_generate_config(ctx: RepoInitContext) -> None:
                 "error: --non-interactive is missing required values: " + ", ".join(missing)
             )
 
+    # Strict reads of the adopted vergil.toml, as config.py reads it (#5474): a
+    # non-bool [ci] or [publish] boolean stops the wizard here, before the
+    # remaining prompts, rather than being taken as the default. With no adopted
+    # toml the defaults apply.
+    source = str(ctx.work_dir / CONFIG_FILE) if ctx.work_dir else CONFIG_FILE
+    release_default = ctx.release_model != "none"
+    try:
+        it_default = _ci_bool(ci_raw, "integration-tests", False, source)
+        pr_default = _publish_bool(pub_raw, "release", release_default, source)
+        pd_default = _publish_bool(pub_raw, "docs", True, source)
+    except ConfigError as exc:
+        emit_error(str(exc))
+        raise SystemExit(1) from exc
+
     # No pin by default: a new repo follows the published version window (epic
     # vergil-project/.github#407). An adopted repo keeps its existing pin.
     versions_default = ", ".join(ci_raw.get("versions", []))
@@ -1249,7 +1267,6 @@ def step_generate_config(ctx: RepoInitContext) -> None:
     )
     ctx.ci_versions = [v.strip() for v in raw_versions.split(",") if v.strip()]
 
-    it_default = ci_raw.get("integration-tests", False)
     ctx.integration_tests = _resolve(
         # An answer given before step 1 counts as the flag would (#4462).
         ctx.opt_integration_tests
@@ -1271,8 +1288,6 @@ def step_generate_config(ctx: RepoInitContext) -> None:
             source = "the answer to 'Integration tests?'"
         refuse_integration_tests(ctx, source)
 
-    release_default = ctx.release_model != "none"
-    pr_default = pub_raw.get("release", release_default)
     ctx.publish_release = _resolve(
         ctx.opt_publish_release,
         non_interactive=ni,
@@ -1280,7 +1295,6 @@ def step_generate_config(ctx: RepoInitContext) -> None:
         prompt=lambda: prompt_yes_no("Publish releases?", default=pr_default),
     )
 
-    pd_default = pub_raw.get("docs", True)
     ctx.publish_docs = _resolve(
         ctx.opt_publish_docs,
         non_interactive=ni,

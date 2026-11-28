@@ -20,6 +20,13 @@ from vergil_tooling.lib.github import GitHubAPIError, MissingGitHubTokenError
 from vergil_tooling.lib.merge_review import open_pr
 from vergil_tooling.lib.merge_review import request as req
 from vergil_tooling.lib.merge_review.result import parse_result
+from vergil_tooling.lib.merge_review.schema import (
+    diff_file,
+    diff_part_file,
+    fix_file,
+    fix_part_file,
+)
+from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.progress import StageResult
 from vergil_tooling.lib.proxies import ProxyLinkError
 from vergil_tooling.lib.trusted_authors import TrustedAuthors, TrustedAuthorsNotConfiguredError
@@ -438,12 +445,25 @@ def _finding(finding_id: str, kind: str = "defect", **over: Any) -> dict[str, An
     return finding
 
 
+def _full_coverage(request: dict[str, Any]) -> str:
+    """The closing coverage lines of a reply that read the whole diff (and a check's fix diff)."""
+    lines = []
+    if "fix_diff_lines" in request:
+        fix = request["fix_diff_lines"]
+        lines.append(f"Fix diff read: through line {fix}")
+    diff = request["diff_lines"]
+    lines.append(f"Diff read: through line {diff}")
+    return "\n".join(lines)
+
+
 def _store_result(
     repo: Path,
     step: str,
     findings: list[dict[str, Any]],
     fix_status: dict[str, str] | None = None,
+    coverage: str | None = None,
 ) -> str:
+    """Store a reply to *step*'s request; *coverage* defaults to a full read of the diffs."""
     directory = _merge_review_dir(repo)
     request = json.loads((directory / f"request-{step}.json").read_text())
     block: dict[str, Any] = {
@@ -454,8 +474,9 @@ def _store_result(
     }
     if fix_status is not None:
         block["fix_status"] = [{"id": i, "status": s} for i, s in fix_status.items()]
+    tail = _full_coverage(request) if coverage is None else coverage
     path = directory / f"result-{step}.md"
-    path.write_text(f"```merge-review-result\n{json.dumps(block)}\n```\n\nProse.\n")
+    path.write_text(f"```merge-review-result\n{json.dumps(block)}\n```\n\nProse.\n{tail}\n")
     _capture(path, step, request["request_id"])
     return str(path)
 
@@ -661,6 +682,7 @@ def test_review_request_fields(repo: Path, tmp_path: Path, capsys: Cap) -> None:
         "head_sha",
         "worktree",
         "diff_path",
+        "diff_lines",
         "change_class",
         "design_sources",
         "validate_stages",
@@ -684,11 +706,85 @@ def test_review_request_fields(repo: Path, tmp_path: Path, capsys: Cap) -> None:
     assert request["epic_open_tasks"] == [{"ref": "acme/widget#43", "title": "The next task"}]
     assert "+x = 2" in (directory / "diff-review.patch").read_text()
     assert not (directory / "fix-review.patch").exists()
+    # A small diff is read in one call, so it has no parts.
+    whole = (directory / "diff-review.patch").read_bytes()
+    assert request["diff_lines"] == whole.count(b"\n")
+    assert "diff_parts" not in request
+    assert not list(directory.glob("diff-review.part-*"))
 
 
 def test_review_request_ids_are_new_each_time(repo: Path, capsys: Cap) -> None:
     first = _built(_argv(repo), capsys)["request_id"]
     assert _built(_argv(repo), capsys)["request_id"] != first
+
+
+def _large_change(repo: Path, lines: int = 2500) -> None:
+    """Commit a file of *lines* lines, so the branch's diff is longer than one Read returns."""
+    _write(repo, "src/big.py", "".join(f"BIG = {n}\n" for n in range(lines)))
+    _commit(repo, "large")
+    _record(repo)
+
+
+def _assert_parts_of(directory: Path, whole: bytes, parts: list[dict[str, Any]], name: str) -> None:
+    """Each part is numbered from 01, holds its line count, and the parts concatenate to *whole*."""
+    assert [p["path"] for p in parts] == [
+        str(directory / f"{name}.part-{n:02d}.patch") for n in range(1, len(parts) + 1)
+    ]
+    chunks = [Path(p["path"]).read_bytes() for p in parts]
+    assert [p["lines"] for p in parts] == [chunk.count(b"\n") for chunk in chunks]
+    assert all(1 <= p["lines"] <= 2000 for p in parts)
+    assert b"".join(chunks) == whole
+
+
+def test_large_diff_is_written_in_numbered_parts(repo: Path, capsys: Cap) -> None:
+    _large_change(repo)
+    request = _built(_argv(repo), capsys)
+    directory = _merge_review_dir(repo)
+    whole = (directory / "diff-review.patch").read_bytes()
+    total = whole.count(b"\n")
+    assert total > 2000
+    assert request["diff_lines"] == total
+    assert sum(p["lines"] for p in request["diff_parts"]) == total
+    _assert_parts_of(directory, whole, request["diff_parts"], "diff-review")
+
+
+def test_check_request_carries_a_large_fix_diff_in_parts(repo: Path, capsys: Cap) -> None:
+    review = _built(_argv(repo), capsys)
+    result = _store_result(repo, "review", [_finding("R1")])
+    _fix(repo, "".join(f"FIX = {n}\n" for n in range(2500)))
+    request = _built(_check_argv(repo, review["head_sha"], [result], fix=("R1",)), capsys)
+    directory = _merge_review_dir(repo)
+    fix = (directory / "fix-check.patch").read_bytes()
+    assert request["fix_diff_lines"] == fix.count(b"\n") > 2000
+    assert sum(p["lines"] for p in request["fix_diff_parts"]) == request["fix_diff_lines"]
+    _assert_parts_of(directory, fix, request["fix_diff_parts"], "fix-check")
+    # The whole diff is large too, and its parts are carried.
+    assert request["diff_lines"] > 2000
+    assert request["diff_parts"]
+
+
+def test_small_check_carries_no_fix_parts(repo: Path, capsys: Cap) -> None:
+    review_head, result = _reviewed(repo, capsys, [_finding("R1")])
+    request = _built(_check_argv(repo, review_head, [result], fix=("R1",)), capsys)
+    fix = (_merge_review_dir(repo) / "fix-check.patch").read_bytes()
+    assert request["fix_diff_lines"] == fix.count(b"\n") > 0
+    assert "fix_diff_parts" not in request
+    assert "diff_parts" not in request
+    assert not list(_merge_review_dir(repo).glob("fix-check.part-*"))
+
+
+def test_check_refuses_a_short_read_of_the_review_diff(repo: Path, capsys: Cap) -> None:
+    _large_change(repo)
+    review = _built(_argv(repo), capsys)
+    result = _store_result(
+        repo, "review", [_finding("R1")], coverage="Diff read: through line 2000"
+    )
+    _fix(repo)
+    code, out, err = _run(_check_argv(repo, review["head_sha"], [result], fix=("R1",)), capsys)
+    assert code == 1
+    assert out == ""
+    assert "fails the result check: rule 11 (coverage)" in err
+    assert not (_merge_review_dir(repo) / "request-check.json").exists()
 
 
 def test_request_diffs_from_merge_base(repo: Path, capsys: Cap) -> None:
@@ -1473,6 +1569,8 @@ def test_check_request_fields(repo: Path, capsys: Cap) -> None:
     fix = (directory / "fix-check.patch").read_text()
     assert "-x = 2" in fix
     assert "+x = 3" in fix
+    assert request["fix_diff_lines"] == fix.count("\n")
+    assert "fix_diff_parts" not in request
     whole = (directory / "diff-check.patch").read_text()
     assert "-x = 1" in whole
     assert "+x = 3" in whole
@@ -1484,7 +1582,7 @@ def test_check_request_fields(repo: Path, capsys: Cap) -> None:
         "findings": [],
         "fix_status": [{"id": "R1", "status": "fixed"}, {"id": "R2", "status": "fixed"}],
     }
-    reply = f"```merge-review-result\n{json.dumps(block)}\n```\n"
+    reply = f"```merge-review-result\n{json.dumps(block)}\n```\n\n{_full_coverage(request)}\n"
     assert parse_result(reply, request).fix_status == {"R1": "fixed", "R2": "fixed"}
 
 
@@ -1614,6 +1712,56 @@ def test_check_refuses_bad_earlier_request(
     code, _out, err = _run(_check_argv(repo, review_head, [result], fix=("R1",)), capsys)
     assert code == 1
     assert message in err
+
+
+def _review_reply_reading(repo: Path, capsys: Cap, extra: int) -> tuple[Path, str]:
+    """Store a review reply reading ``N + extra`` diff lines; return ``(private dir, path)``."""
+    review = _built(_argv(repo), capsys)
+    result = _store_result(
+        repo,
+        "review",
+        [_finding("R1")],
+        coverage=f"Diff read: through line {review['diff_lines'] + extra}",
+    )
+    return _merge_review_dir(repo), result
+
+
+def test_earlier_result_reading_n_plus_one_on_newline_patch_is_accepted(
+    repo: Path, capsys: Cap
+) -> None:
+    directory, result = _review_reply_reading(repo, capsys, 1)
+    assert (directory / "diff-review.patch").read_bytes().endswith(b"\n")
+    checked = req.read_earlier_results(directory, "check", [result])
+    assert [path for path, _ in checked] == [result]
+    assert checked[0][1].normalised == ("Diff read",)
+
+
+def test_earlier_result_reading_n_plus_one_on_unterminated_patch_is_refused(
+    repo: Path, capsys: Cap
+) -> None:
+    directory, result = _review_reply_reading(repo, capsys, 1)
+    patch = directory / "diff-review.patch"
+    patch.write_bytes(patch.read_bytes().rstrip(b"\n"))
+    with pytest.raises(req.RequestError, match="fails the result check") as exc:
+        req.read_earlier_results(directory, "check", [result])
+    assert exc.value.exit_code == 1
+
+
+def test_earlier_result_reading_n_plus_one_with_missing_patch_is_refused(
+    repo: Path, capsys: Cap
+) -> None:
+    directory, result = _review_reply_reading(repo, capsys, 1)
+    (directory / "diff-review.patch").unlink()
+    with pytest.raises(req.RequestError, match="cannot read the diff patch file") as exc:
+        req.read_earlier_results(directory, "check", [result])
+    assert exc.value.exit_code == 1
+
+
+def test_earlier_result_reading_n_passes_without_reading_the_patch(repo: Path, capsys: Cap) -> None:
+    directory, result = _review_reply_reading(repo, capsys, 0)
+    (directory / "diff-review.patch").unlink()
+    checked = req.read_earlier_results(directory, "check", [result])
+    assert checked[0][1].normalised == ()
 
 
 def test_check_refuses_wrong_earlier_result_count(repo: Path, capsys: Cap) -> None:
@@ -1758,9 +1906,52 @@ def test_check_fix_base_refuses_unreadable_stored_request(
 
 def test_file_names() -> None:
     assert req.request_file("check-2") == "request-check-2.json"
-    assert req.diff_file("review") == "diff-review.patch"
-    assert req.fix_file("check") == "fix-check.patch"
+    assert diff_file("review") == "diff-review.patch"
+    assert fix_file("check") == "fix-check.patch"
     assert req.commits_file("check") == "commits-check.patch"
+    assert diff_part_file("review", 1) == "diff-review.part-01.patch"
+    assert diff_part_file("check-2", 12) == "diff-check-2.part-12.patch"
+    assert fix_part_file("check", 100) == "fix-check.part-100.patch"
+
+
+def test_split_lines_concatenates_back_exactly() -> None:
+    data = b"a\nbb\n\nccc\r\ndd\n\xff\n"
+    for size in range(1, 8):
+        chunks = req.split_lines(data, size)
+        assert b"".join(chunks) == data
+        assert all(1 <= chunk.count(b"\n") <= size for chunk in chunks)
+        assert sum(chunk.count(b"\n") for chunk in chunks) == data.count(b"\n")
+
+
+def test_split_lines_keeps_an_unterminated_tail_in_the_last_chunk() -> None:
+    # The unterminated "c" joins the last chunk, so no chunk is a line without a newline.
+    chunks = req.split_lines(b"a\nb\nc", 1)
+    assert chunks == [b"a\n", b"b\nc"]
+    assert sum(chunk.count(b"\n") for chunk in chunks) == 2
+    assert req.split_lines(b"", 3) == []
+    assert req.split_lines(b"no newline", 3) == [b"no newline"]
+
+
+def test_split_lines_refuses_a_non_positive_size() -> None:
+    with pytest.raises(ValueError, match="max_lines must be at least 1"):
+        req.split_lines(b"a\n", 0)
+
+
+def test_plan_parts_is_empty_at_the_read_limit() -> None:
+    data = b"x\n" * req.MAX_READ_LINES
+    assert req.plan_parts(data, lambda n: Path(f"/p/{n}")) == []
+
+
+def test_plan_parts_numbers_each_part_of_a_large_diff() -> None:
+    data = b"".join(f"line {n}\n".encode() for n in range(1, 2501))
+    parts = req.plan_parts(data, lambda n: Path(f"/p/part-{n:02d}.patch"))
+    assert [path.name for path, _chunk in parts] == ["part-01.patch", "part-02.patch"]
+    assert [chunk.count(b"\n") for _path, chunk in parts] == [2000, 500]
+    assert b"".join(chunk for _path, chunk in parts) == data
+    assert req.part_manifest(parts) == [
+        {"path": "/p/part-01.patch", "lines": 2000},
+        {"path": "/p/part-02.patch", "lines": 500},
+    ]
 
 
 # -- a fix to an open PR -------------------------------------------------------------
@@ -1769,22 +1960,32 @@ BATCH_BODY = "Summary.\n\nCloses #42\nCloses #43\n"
 PR_NUMBER = 7
 
 
+def _head(repo: Path) -> str:
+    """The commit ``HEAD`` names in *repo*: the head a fake PR reports when it is at ``HEAD``."""
+    return _git(repo, "rev-parse", "HEAD")
+
+
 def _pr_node(
     number: int = PR_NUMBER,
     *,
     state: str = "OPEN",
     head: str = "feature",
+    head_oid: str = "f" * 40,
     author: Any = AGENT_BOT,
     fork: str | None = None,
     title: str = "A fix",
 ) -> dict[str, Any]:
-    """A branch lookup's ``PullRequest`` node; a *fork* owner makes it a cross-repo PR."""
+    """A branch lookup's ``PullRequest`` node; a *fork* owner makes it a cross-repo PR.
+
+    *head_oid* is the PR's ``headRefOid``. The default names no commit of the
+    test repository, so a request that reads it must pass the PR's real head.
+    """
     return {
         "number": number,
         "url": f"https://github.com/acme/widget/pull/{number}",
         "title": title,
         "headRefName": head,
-        "headRefOid": "f" * 40,
+        "headRefOid": head_oid,
         "baseRefName": "develop",
         "state": state,
         "createdAt": _CREATED,
@@ -1804,10 +2005,11 @@ def _open_pr(
     nodes: list[dict[str, Any]] | None = None,
     body_author: Any = AGENT_BOT,
     editor: Any = None,
+    head_oid: str = "f" * 40,
 ) -> dict[str, Any]:
     """The PR fake's answer: PR #7's branch lookup nodes, and its item (body by the agent)."""
     return {
-        "nodes": [_pr_node(state=state, head=head)] if nodes is None else nodes,
+        "nodes": [_pr_node(state=state, head=head, head_oid=head_oid)] if nodes is None else nodes,
         "item": _body_item(body, _page([]), author=body_author, editor=editor, kind="PullRequest"),
     }
 
@@ -1831,7 +2033,7 @@ def test_batch_pr_request_carries_every_issues_scope(
     other_comments: dict[int, list[Any]],
 ) -> None:
     first, second = _batch_branch(repo)
-    pr_pages["pr"] = _open_pr()
+    pr_pages["pr"] = _open_pr(head_oid=second)
     task_pages["bodies"] = {43: "Do the other thing.\n"}
     other_comments[43] = [
         _page(
@@ -1861,6 +2063,9 @@ def test_batch_pr_request_carries_every_issues_scope(
         {"sha": second, "subject": "the other issue's change (#43)", "issue": "acme/widget#43"},
     ]
     assert request["batch_commits_path"] == str(directory / "commits-review.patch")
+    # The PR is at the reviewed HEAD, so the fix is empty; its head is the one GitHub reports.
+    assert request["pr_head_sha"] == second
+    assert request["fix_commits"] == []
     # The batch's other issue is in the request's scope, not an open task of the epic.
     assert request["epic_open_tasks"] == []
     patch = (directory / "commits-review.patch").read_text()
@@ -1873,29 +2078,104 @@ def test_batch_pr_request_carries_every_issues_scope(
 def test_batch_pr_request_maps_a_fixup_to_its_issue(
     repo: Path, capsys: Cap, pr_pages: dict[str, Any]
 ) -> None:
-    _batch_branch(repo)
+    _, second = _batch_branch(repo)
     _write(repo, "src/x.py", "x = 3\n")
     fixup = _commit(repo, "fixup! the task's change (#42)")
     _record(repo)
-    pr_pages["pr"] = _open_pr()
+    # The PR was submitted at the batch's second commit; the fixup is the fix.
+    pr_pages["pr"] = _open_pr(head_oid=second)
     request = _built(_argv(repo, "review", "--pr", "https://github.com/Acme/Widget/pull/7"), capsys)
     assert request["batch_commits"][-1] == {
         "sha": fixup,
         "subject": "fixup! the task's change (#42)",
         "issue": ISSUE,
     }
+    assert request["pr_head_sha"] == second
+    assert request["fix_commits"] == [{"sha": fixup, "subject": "fixup! the task's change (#42)"}]
 
 
 @pytest.mark.parametrize("body", ["Ref #42\n", "Closes #42\n", "Closes acme/widget#42\n"])
 def test_single_issue_pr_request_is_unchanged(
     repo: Path, capsys: Cap, pr_pages: dict[str, Any], body: str
 ) -> None:
-    pr_pages["pr"] = _open_pr(body=body)
+    pr_pages["pr"] = _open_pr(body=body, head_oid=_head(repo))
     plain = _built(_argv(repo), capsys)
     with_pr = _built(_argv(repo, "review", "--pr", "7"), capsys)
-    assert set(with_pr) == set(plain)
+    # Only the fix fields are new; a request without --pr carries neither.
+    assert set(plain).isdisjoint({"pr_head_sha", "fix_commits"})
+    assert set(with_pr) == set(plain) | {"pr_head_sha", "fix_commits"}
     assert with_pr["epic_open_tasks"] == plain["epic_open_tasks"]
     assert not (_merge_review_dir(repo) / "commits-review.patch").exists()
+
+
+def test_single_issue_pr_at_head_has_no_fix_commits(
+    repo: Path, capsys: Cap, pr_pages: dict[str, Any]
+) -> None:
+    pr_pages["pr"] = _open_pr(body="Ref #42\n", head_oid=_head(repo))
+    request = _built(_argv(repo, "review", "--pr", "7"), capsys)
+    assert request["pr_head_sha"] == _head(repo)
+    assert request["fix_commits"] == []
+    assert "batch_issues" not in request
+
+
+def test_single_issue_pr_lists_its_fix_commits_oldest_first(
+    repo: Path, capsys: Cap, pr_pages: dict[str, Any]
+) -> None:
+    pr_head = _head(repo)
+    _fix(repo, "x = 3\n")
+    first = _head(repo)
+    _fix(repo, "x = 4\n")
+    second = _head(repo)
+    pr_pages["pr"] = _open_pr(body="Ref #42\n", head_oid=pr_head)
+    request = _built(_argv(repo, "review", "--pr", "7"), capsys)
+    assert request["pr_head_sha"] == pr_head
+    assert request["fix_commits"] == [
+        {"sha": first, "subject": "fix"},
+        {"sha": second, "subject": "fix"},
+    ]
+    assert first != second
+
+
+def test_single_issue_pr_refuses_a_merge_commit_in_its_fix_range(
+    repo: Path, capsys: Cap, pr_pages: dict[str, Any]
+) -> None:
+    pr_head = _head(repo)
+    _git(repo, "checkout", "-q", "-b", "side", "develop")
+    _write(repo, "src/z.py", "z = 1\n")
+    _commit(repo, "side")
+    _git(repo, "checkout", "-q", "feature")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    _record(repo)
+    pr_pages["pr"] = _open_pr(body="Ref #42\n", head_oid=pr_head)
+    code, _out, err = _run(_argv(repo, "review", "--pr", "7"), capsys)
+    assert code == 1
+    assert "is a merge commit" in err
+
+
+def test_pr_head_not_an_ancestor_gives_null_fix_commits(
+    repo: Path, capsys: Cap, pr_pages: dict[str, Any]
+) -> None:
+    # The PR's head is a commit the branch no longer holds: the branch was rebased since submit.
+    _git(repo, "checkout", "-q", "-b", "rewritten", "develop")
+    _write(repo, "src/y.py", "y = 1\n")
+    rewritten = _commit(repo, "the change, rewritten")
+    _git(repo, "checkout", "-q", "feature")
+    pr_pages["pr"] = _open_pr(body="Ref #42\n", head_oid=rewritten)
+    request = _built(_argv(repo, "review", "--pr", "7"), capsys)
+    assert request["pr_head_sha"] == rewritten
+    assert request["fix_commits"] is None
+
+
+def test_pr_head_this_clone_lacks_refuses(
+    repo: Path, capsys: Cap, pr_pages: dict[str, Any]
+) -> None:
+    missing = "e" * 40
+    pr_pages["pr"] = _open_pr(body="Ref #42\n", head_oid=missing)
+    code, out, err = _run(_argv(repo, "review", "--pr", "7"), capsys)
+    assert code == 1
+    assert out == ""
+    assert f"cannot read the PR head {missing[:12]}" in err
+    assert not (_merge_review_dir(repo) / "request-review.json").exists()
 
 
 _NOT_MATCHED = (
@@ -1993,7 +2273,7 @@ def test_open_pr_matches_the_same_repo_pr_beside_a_fork_on_the_branch(
 ) -> None:
     _batch_branch(repo)
     fork = _pr_node(8, fork="drive-by", author=OUTSIDER, title=SPAM_TEXT)
-    pr_pages["pr"] = _open_pr(nodes=[fork, _pr_node()])
+    pr_pages["pr"] = _open_pr(nodes=[fork, _pr_node(head_oid=_head(repo))])
     code, out, err = _run(_argv(repo, "review", "--pr", "7"), capsys)
     assert code == 0, err
     request = json.loads(Path(out.strip()).read_text())
@@ -2201,10 +2481,61 @@ def test_batch_commits_refuses_an_unreadable_history(
     assert message in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    ("ancestor", "output", "message"),
+    [
+        (subprocess.CalledProcessError(128, ["git", "merge-base"]), "", "cannot read the PR head"),
+        (
+            True,
+            subprocess.CalledProcessError(128, ["git", "rev-list"]),
+            "cannot read the fix commits",
+        ),
+        (True, "not one record", "cannot parse the git rev-list line"),
+    ],
+    ids=["unknown-head", "unreadable-history", "unparsable-record"],
+)
+def test_fix_commits_refuses_a_git_failure(
+    monkeypatch: pytest.MonkeyPatch, ancestor: object, output: object, message: str
+) -> None:
+    def is_ancestor(*args: str) -> bool:
+        if isinstance(ancestor, Exception):
+            raise ancestor
+        return bool(ancestor)
+
+    def read_output(*args: str) -> str:
+        if isinstance(output, Exception):
+            raise output
+        return str(output)
+
+    monkeypatch.setattr("vergil_tooling.lib.git.is_ancestor", is_ancestor)
+    monkeypatch.setattr("vergil_tooling.lib.git.read_output", read_output)
+    with pytest.raises(req.RequestError) as exc:
+        open_pr.fix_commits("a" * 40, "b" * 40)
+    assert message in str(exc.value)
+    assert exc.value.exit_code == 1
+
+
+def test_fix_commits_is_null_when_the_head_is_not_an_ancestor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("vergil_tooling.lib.git.is_ancestor", lambda *_args: False)
+    assert open_pr.fix_commits("a" * 40, "b" * 40) is None
+
+
+def test_fix_commits_refuses_a_merge_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    merge = "\x1f".join(["c" * 40, "a" * 40 + " " + "d" * 40, "merge side"])
+    monkeypatch.setattr("vergil_tooling.lib.git.is_ancestor", lambda *_args: True)
+    monkeypatch.setattr("vergil_tooling.lib.git.read_output", lambda *_args: merge)
+    with pytest.raises(req.RequestError) as exc:
+        open_pr.fix_commits("a" * 40, "b" * 40)
+    assert "is a merge commit" in str(exc.value)
+    assert exc.value.exit_code == 1
+
+
 def _batch_reviewed(repo: Path, capsys: Cap, pr_pages: dict[str, Any]) -> tuple[str, str]:
     """A batch PR's review with one defect, and its fix: ``(review head, result path)``."""
     _batch_branch(repo)
-    pr_pages["pr"] = _open_pr()
+    pr_pages["pr"] = _open_pr(head_oid=_head(repo))
     review = _built(_argv(repo, "review", "--pr", "7"), capsys)
     result = _store_result(repo, "review", [_finding("R1")])
     _write(repo, "src/x.py", "x = 3\n")
@@ -2222,6 +2553,24 @@ def test_batch_pr_check_carries_the_batch(
     assert [entry["issue"] for entry in request["batch_issues"]] == ["acme/widget#43"]
     assert [c["issue"] for c in request["batch_commits"]] == [ISSUE, "acme/widget#43", ISSUE]
     assert request["batch_commits_path"].endswith("commits-check.patch")
+    # The check's fix commits are read from the PR's head as it is now: the fixup is the fix.
+    assert request["pr_head_sha"] == review_head
+    assert [c["subject"] for c in request["fix_commits"]] == ["fixup! the task's change (#42)"]
+
+
+def test_check_of_a_single_issue_pr_lists_the_fix_commits_so_far(
+    repo: Path, capsys: Cap, pr_pages: dict[str, Any]
+) -> None:
+    # The PR stays at the reviewed head (the fix is not pushed to it), so the fix is what follows.
+    pr_pages["pr"] = _open_pr(body="Ref #42\n", head_oid=_head(repo))
+    review = _built(_argv(repo, "review", "--pr", "7"), capsys)
+    result = _store_result(repo, "review", [_finding("R1")])
+    _fix(repo)
+    fixed = _head(repo)
+    argv = [*_check_argv(repo, review["head_sha"], [result], fix=("R1",)), "--pr", "7"]
+    request = _built(argv, capsys)
+    assert request["pr_head_sha"] == review["head_sha"]
+    assert request["fix_commits"] == [{"sha": fixed, "subject": "fix"}]
 
 
 def test_batch_pr_check_refuses_a_dropped_batch(
@@ -2251,3 +2600,131 @@ def test_ensure_dir_refuses_pr(capsys: Cap) -> None:
     with pytest.raises(SystemExit) as exc:
         vrg_merge_review_request.main(["--issue", ISSUE, "--ensure-dir", "--pr", "7"])
     assert exc.value.code == 2
+
+
+# -- a batch member: its own commit, never a later issue's ----------------------
+
+MEMBER_PATHS = {41: "src/one.py", 42: "src/two.py", 43: "src/three.py"}
+# Issue 42, the --issue, first, middle and last in the branch.
+MEMBER_ORDERS = [(42, 41, 43), (41, 42, 43), (41, 43, 42)]
+
+
+def _member_repo(
+    repo: Path,
+    order: tuple[int, ...] = (41, 42, 43),
+    *,
+    fixup: bool = False,
+    paths: dict[int, str] | None = None,
+) -> dict[int, str]:
+    """Commit issues 41 to 43 in *order* on a feature branch cut from develop, with their marker.
+
+    The marker lists the three issues and names the develop tip as its
+    ``base_sha``. A *fixup* of issue 42 follows its commit. Returns each
+    issue's own commit, by issue number.
+    """
+    files = {**MEMBER_PATHS, **(paths or {})}
+    _git(repo, "checkout", "-q", "-B", "feature", "develop")
+    _git(repo, "update-ref", "refs/remotes/origin/develop", "develop")
+    develop = _git(repo, "rev-parse", "develop")
+    batch_marker.write_markers(repo, ["#41", "#42", "#43"], base_sha=develop)
+    owns: dict[int, str] = {}
+    for number in order:
+        _write(repo, files[number], f"{number}\n")
+        owns[number] = _commit(repo, f"the issue {number} (#{number})")
+        if fixup and number == 42:
+            _write(repo, files[42], "42, fixed\n")
+            _commit(repo, "fixup! the issue 42 (#42)")
+    _record(repo)
+    return owns
+
+
+def _sha_of_subject(repo: Path, subject: str) -> str:
+    """The sha of the one commit of ``origin/develop..HEAD`` whose subject is *subject*."""
+    lines = _git(repo, "log", "--format=%H%x1f%s", "origin/develop..HEAD").splitlines()
+    found = [line.split("\x1f", 1)[0] for line in lines if line.split("\x1f", 1)[1] == subject]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def _develop_moves_on(repo: Path) -> None:
+    """Commit on develop and move ``origin/develop`` to it; the feature branch is left alone."""
+    _git(repo, "checkout", "-q", "develop")
+    _write(repo, "README.md", "# moved on\n")
+    _commit(repo, "develop moves on")
+    _git(repo, "update-ref", "refs/remotes/origin/develop", "develop")
+    _git(repo, "checkout", "-q", "feature")
+
+
+def _diff_of(request: dict[str, Any]) -> str:
+    return Path(request["diff_path"]).read_text()
+
+
+@pytest.mark.parametrize("order", MEMBER_ORDERS)
+@pytest.mark.parametrize("fixup", [False, True])
+def test_member_review_holds_only_its_own_change(
+    repo: Path, capsys: Cap, order: tuple[int, ...], fixup: bool
+) -> None:
+    owns = _member_repo(repo, order, fixup=fixup)
+    request = _built(_argv(repo), capsys)
+    diff = _diff_of(request)
+    assert "src/two.py" in diff
+    assert ("+42, fixed" in diff) is fixup
+    assert "src/one.py" not in diff
+    assert "src/three.py" not in diff
+    # The parent of issue 42's own commit: the develop tip, or the commit before it.
+    assert request["base_sha"] == _git(repo, "rev-parse", f"{owns[42]}^")
+    assert request["head_sha"] == _git(repo, "rev-parse", "HEAD")
+    assert request["change_class"] == "code"
+
+
+@pytest.mark.parametrize("order", MEMBER_ORDERS)
+@pytest.mark.parametrize("fixup", [False, True])
+def test_member_review_after_a_clean_rebase(
+    repo: Path, capsys: Cap, order: tuple[int, ...], fixup: bool
+) -> None:
+    _member_repo(repo, order, fixup=fixup)
+    stale = batch_marker.read_marker(repo, "#42")
+    assert stale is not None
+    _develop_moves_on(repo)
+    _git(repo, "rebase", "-q", "origin/develop")
+    _record(repo)
+    request = _built(_argv(repo), capsys)
+    own = _sha_of_subject(repo, "the issue 42 (#42)")
+    diff = _diff_of(request)
+    assert "src/two.py" in diff
+    assert ("+42, fixed" in diff) is fixup
+    for path in ("src/one.py", "src/three.py", "README.md"):
+        assert path not in diff
+    # The marker's base is the develop tip from before the rebase: never used.
+    assert request["base_sha"] == _git(repo, "rev-parse", f"{own}^")
+    assert request["base_sha"] != stale.base_sha
+
+
+def test_member_review_classes_its_own_change(repo: Path, capsys: Cap) -> None:
+    _member_repo(repo, paths={42: "docs/guide/two.md"})
+    request = _built(_argv(repo), capsys)
+    assert request["change_class"] == "docs-only"
+    diff = _diff_of(request)
+    assert "docs/guide/two.md" in diff
+    assert "src/three.py" not in diff
+
+
+def test_member_review_refuses_a_fixup_behind_another_commit(repo: Path, capsys: Cap) -> None:
+    _member_repo(repo, (41, 42, 43))
+    _write(repo, MEMBER_PATHS[42], "42, fixed\n")
+    _commit(repo, "fixup! the issue 42 (#42)")
+    _record(repo)
+    code, out, err = _run(_argv(repo), capsys)
+    assert code == 1
+    assert out == ""
+    assert "fold it into its commit first" in err
+    assert not (_merge_review_dir(repo) / "request-review.json").exists()
+
+
+def test_member_review_refuses_an_unreadable_marker(repo: Path, capsys: Cap) -> None:
+    _member_repo(repo)
+    batch_marker.marker_path(repo, "#42").write_text("{")
+    code, out, err = _run(_argv(repo), capsys)
+    assert code == 1
+    assert out == ""
+    assert "is not valid JSON" in err

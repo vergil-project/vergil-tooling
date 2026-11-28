@@ -29,6 +29,7 @@ from vergil_tooling.lib.config import (
     TypeScriptConfig,
     ValidationConfig,
     VmStanza,
+    _ci_bool,
     _warn_unrecognized_keys,
     container_build_cache_files,
     container_build_command,
@@ -396,6 +397,65 @@ def test_read_config_markdownlint_ignore_not_a_list(tmp_path: Path) -> None:
         read_config(tmp_path)
 
 
+def test_read_config_markdownlint_paths(tmp_path: Path) -> None:
+    toml = _VALID_TOML + '[markdownlint]\npaths = ["skills", "docs/extra/guide.md"]\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    cfg = read_config(tmp_path)
+    assert cfg.markdownlint == MarkdownlintConfig(
+        ignore=[], paths=["skills", "docs/extra/guide.md"]
+    )
+
+
+def test_read_config_markdownlint_paths_default_empty(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_VALID_TOML)
+    cfg = read_config(tmp_path)
+    assert cfg.markdownlint.paths == []
+
+
+def test_read_config_markdownlint_paths_not_a_list(tmp_path: Path) -> None:
+    toml = _VALID_TOML + '[markdownlint]\npaths = "skills"\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"\[markdownlint\]\.paths must be a list of strings"):
+        read_config(tmp_path)
+
+
+def test_read_config_markdownlint_paths_not_strings(tmp_path: Path) -> None:
+    toml = _VALID_TOML + "[markdownlint]\npaths = [1]\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"\[markdownlint\]\.paths must be a list of strings"):
+        read_config(tmp_path)
+
+
+def test_read_config_markdownlint_paths_absolute_rejected(tmp_path: Path) -> None:
+    toml = _VALID_TOML + '[markdownlint]\npaths = ["/etc/docs"]\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"paths entry '/etc/docs' must be repo-relative"):
+        read_config(tmp_path)
+
+
+def test_read_config_markdownlint_paths_dotdot_rejected(tmp_path: Path) -> None:
+    toml = _VALID_TOML + '[markdownlint]\npaths = ["skills", "../other/notes"]\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"paths entry '\.\./other/notes' must not contain"):
+        read_config(tmp_path)
+
+
+def test_read_config_markdownlint_paths_empty_entry_rejected(tmp_path: Path) -> None:
+    toml = _VALID_TOML + '[markdownlint]\npaths = [""]\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"paths entry '' must name a file or directory"):
+        read_config(tmp_path)
+
+
+@pytest.mark.parametrize("entry", [".", "./"])
+def test_read_config_markdownlint_paths_repo_root_rejected(tmp_path: Path, entry: str) -> None:
+    toml = _VALID_TOML + f'[markdownlint]\npaths = ["{entry}"]\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    pattern = rf"paths entry '{re.escape(entry)}' must name a file or directory, not the repo root"
+    with pytest.raises(ConfigError, match=pattern):
+        read_config(tmp_path)
+
+
 # -- [ci] section --------------------------------------------------------------
 
 _CI_TOML = (
@@ -443,6 +503,47 @@ def test_read_config_ci_no_integration_tests(tmp_path: Path) -> None:
     cfg = read_config(tmp_path)
     assert cfg.ci is not None
     assert cfg.ci.integration_tests is False
+
+
+def test_read_config_ci_integration_tests_true(tmp_path: Path) -> None:
+    toml = _BASE_TOML + "[ci]\nintegration-tests = true\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    assert read_config(tmp_path).ci.integration_tests is True
+
+
+def test_read_config_ci_integration_tests_false(tmp_path: Path) -> None:
+    toml = _BASE_TOML + "[ci]\nintegration-tests = false\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    assert read_config(tmp_path).ci.integration_tests is False
+
+
+@pytest.mark.parametrize("value", ['"true"', '"false"', "1", "0"])
+def test_read_config_ci_integration_tests_non_boolean_raises(tmp_path: Path, value: str) -> None:
+    # A non-boolean [ci].integration-tests is rejected, not coerced: "false"
+    # would otherwise read as true and require a gate the repo never runs.
+    toml = _BASE_TOML + f"[ci]\nintegration-tests = {value}\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"\[ci\]\.integration-tests must be a boolean"):
+        read_config(tmp_path)
+
+
+def test_ci_bool_unset_is_the_default() -> None:
+    assert _ci_bool({}, "images", False, "vergil.toml") is False
+    assert _ci_bool({}, "integration-tests", True, "vergil.toml") is True
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_ci_bool_returns_a_bool_value(value: bool) -> None:
+    assert _ci_bool({"images": value}, "images", True, "vergil.toml") is value
+
+
+@pytest.mark.parametrize("value", ["false", "true", 1, 0])
+def test_ci_bool_non_boolean_names_source_and_key(value: object) -> None:
+    with pytest.raises(
+        ConfigError,
+        match=r"^/repo/vergil\.toml: \[ci\]\.integration-tests must be a boolean \(got ",
+    ):
+        _ci_bool({"integration-tests": value}, "integration-tests", False, "/repo/vergil.toml")
 
 
 def test_read_config_ci_images_defaults_false(tmp_path: Path) -> None:
@@ -604,6 +705,66 @@ def test_publish_install_must_be_a_string(tmp_path: Path) -> None:
     toml = _VALID_TOML + "\n[publish]\ninstall = 1\n"
     (tmp_path / "vergil.toml").write_text(toml)
     with pytest.raises(ConfigError, match=r"\[publish\]\.install must be a string"):
+        read_config(tmp_path)
+
+
+def test_publish_reload_plugins_defaults_false(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_VALID_TOML)
+    cfg = read_config(tmp_path)
+    assert cfg.publish.reload_plugins is False
+
+
+def test_publish_reload_plugins_true_parsed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    toml = _VALID_TOML + "\n[publish]\nreload-plugins = true\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    cfg = read_config(tmp_path)
+    assert cfg.publish.reload_plugins is True
+    # A known key: no unrecognized-key warning.
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("value", ['"true"', "1", "0"])
+def test_publish_reload_plugins_must_be_a_bool(tmp_path: Path, value: str) -> None:
+    toml = _VALID_TOML + f"\n[publish]\nreload-plugins = {value}\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"\[publish\]\.reload-plugins must be a boolean"):
+        read_config(tmp_path)
+
+
+def test_publish_release_defaults_false(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_VALID_TOML)
+    cfg = read_config(tmp_path)
+    assert cfg.publish.release is False
+
+
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
+def test_publish_release_and_docs_bool_parsed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], value: str, expected: bool
+) -> None:
+    toml = _VALID_TOML + f"\n[publish]\nrelease = {value}\ndocs = {value}\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    cfg = read_config(tmp_path)
+    assert cfg.publish.release is expected
+    assert cfg.publish.docs is expected
+    # Known keys: no unrecognized-key warning.
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("value", ['"true"', '"false"', "1", "0"])
+def test_publish_release_must_be_a_bool(tmp_path: Path, value: str) -> None:
+    toml = _VALID_TOML + f"\n[publish]\nrelease = {value}\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"\[publish\]\.release must be a boolean"):
+        read_config(tmp_path)
+
+
+@pytest.mark.parametrize("value", ['"true"', '"false"', "1", "0"])
+def test_publish_docs_must_be_a_bool(tmp_path: Path, value: str) -> None:
+    toml = _VALID_TOML + f"\n[publish]\ndocs = {value}\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"\[publish\]\.docs must be a boolean"):
         read_config(tmp_path)
 
 

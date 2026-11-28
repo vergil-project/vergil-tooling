@@ -7,6 +7,7 @@ import re
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -154,9 +155,9 @@ _DEPRECATED_INSTALL_KEY = "consumer-refresh"
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "project": frozenset(_PROJECT_FIELDS),
     "dependencies": frozenset({"vergil"}),
-    "markdownlint": frozenset({"ignore"}),
+    "markdownlint": frozenset({"ignore", "paths"}),
     "ci": frozenset({"versions", "integration-tests", "primary-version", "images"}),
-    "publish": frozenset({"release", "docs", "install", _DEPRECATED_INSTALL_KEY}),
+    "publish": frozenset({"release", "docs", "install", _DEPRECATED_INSTALL_KEY, "reload-plugins"}),
     "container": frozenset(
         {"env-prefixes", "system-packages", "build-command", "build-cache-files"}
     ),
@@ -228,6 +229,9 @@ class ProjectConfig:
 @dataclass
 class MarkdownlintConfig:
     ignore: list[str]
+    # Extra repo-relative markdown the gate lints beyond its default scope: a
+    # directory is searched recursively for ``*.md``, a file is linted as is.
+    paths: list[str] = field(default_factory=list)
 
 
 def _version_sort_key(version: str) -> tuple[int, ...]:
@@ -268,6 +272,10 @@ class PublishConfig:
     # The install stage's command block, with <VERSION> and <MINOR>
     # placeholders; None when none is configured.
     install: str | None
+    # Whether a finished release tells the human to run /reload-plugins (or
+    # restart) in every running Claude Code session. Only a plugin repo sets
+    # it; default false.
+    reload_plugins: bool = False
 
 
 @dataclass
@@ -1289,6 +1297,37 @@ def _publish_install(publish_raw: dict[str, Any], source: str) -> str | None:
     return value
 
 
+def _publish_bool(publish_raw: dict[str, Any], key: str, default: bool, source: str) -> bool:
+    """``[publish].<key>`` as a bool, falling back to ``default`` when unset.
+
+    Strictly boolean, so a mistyped value (e.g. ``release = "false"``)
+    surfaces loudly rather than being coerced.
+    """
+    value = publish_raw.get(key, default)
+    if not isinstance(value, bool):
+        msg = f"{source}: [publish].{key} must be a boolean (got {value!r})"
+        raise ConfigError(msg)
+    return value
+
+
+def _ci_bool(ci_raw: dict[str, Any], key: str, default: bool, source: str) -> bool:
+    """``[ci].<key>`` as a bool, falling back to ``default`` when unset.
+
+    Strictly boolean, so a mistyped value (e.g. ``integration-tests = "false"``)
+    surfaces loudly rather than being coerced.
+    """
+    value = ci_raw.get(key, default)
+    if not isinstance(value, bool):
+        msg = f"{source}: [ci].{key} must be a boolean (got {value!r})"
+        raise ConfigError(msg)
+    return value
+
+
+def _publish_reload_plugins(publish_raw: dict[str, Any], source: str) -> bool:
+    """``[publish].reload-plugins``, default false; a non-bool value is an error."""
+    return _publish_bool(publish_raw, "reload-plugins", False, source)
+
+
 def _parse_raw_config(raw: dict[str, Any], source: str = CONFIG_FILE) -> VergilConfig:
     """Parse and validate a raw TOML dict into VergilConfig.
 
@@ -1340,7 +1379,30 @@ def _parse_raw_config(raw: dict[str, Any], source: str = CONFIG_FILE) -> VergilC
     if not isinstance(ml_ignore, list) or not all(isinstance(p, str) for p in ml_ignore):
         msg = f"{source}: [markdownlint].ignore must be a list of strings"
         raise ConfigError(msg)
-    markdownlint = MarkdownlintConfig(ignore=ml_ignore)
+    ml_paths = ml_raw.get("paths", [])
+    if not isinstance(ml_paths, list) or not all(isinstance(p, str) for p in ml_paths):
+        msg = f"{source}: [markdownlint].paths must be a list of strings"
+        raise ConfigError(msg)
+    for entry in ml_paths:
+        if not entry:
+            msg = f"{source}: [markdownlint].paths entry '' must name a file or directory"
+            raise ConfigError(msg)
+        if PurePosixPath(entry) == PurePosixPath("."):
+            msg = (
+                f"{source}: [markdownlint].paths entry '{entry}' must name a file or directory, "
+                "not the repo root"
+            )
+            raise ConfigError(msg)
+        if PurePosixPath(entry).is_absolute() or PureWindowsPath(entry).is_absolute():
+            msg = (
+                f"{source}: [markdownlint].paths entry '{entry}' must be repo-relative, "
+                "not absolute"
+            )
+            raise ConfigError(msg)
+        if ".." in re.split(r"[/\\]", entry):
+            msg = f"{source}: [markdownlint].paths entry '{entry}' must not contain '..'"
+            raise ConfigError(msg)
+    markdownlint = MarkdownlintConfig(ignore=ml_ignore, paths=ml_paths)
 
     ci_raw = raw.get("ci")
     if ci_raw is None:
@@ -1361,22 +1423,21 @@ def _parse_raw_config(raw: dict[str, Any], source: str = CONFIG_FILE) -> VergilC
         raise ConfigError(msg)
     # Strictly boolean: a coerced "false" would read as true and require a gate
     # the repo never runs, blocking every merge.
-    images = ci_raw.get("images", False)
-    if not isinstance(images, bool):
-        msg = f"{source}: [ci].images must be a boolean (got {images!r})"
-        raise ConfigError(msg)
+    images = _ci_bool(ci_raw, "images", False, source)
+    integration_tests = _ci_bool(ci_raw, "integration-tests", False, source)
     ci = CiConfig(
         versions=versions,
-        integration_tests=bool(ci_raw.get("integration-tests", False)),
+        integration_tests=integration_tests,
         primary_version=primary_version or "",
         images=images,
     )
 
     publish_raw = raw.get("publish", {})
     publish = PublishConfig(
-        release=bool(publish_raw.get("release", False)),
-        docs=bool(publish_raw.get("docs", True)),
+        release=_publish_bool(publish_raw, "release", False, source),
+        docs=_publish_bool(publish_raw, "docs", True, source),
         install=_publish_install(publish_raw, source),
+        reload_plugins=_publish_reload_plugins(publish_raw, source),
     )
 
     container_raw = raw.get("container")

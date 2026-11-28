@@ -26,7 +26,7 @@ where it runs. No git hooks are installed: every check runs inside a
 | Semgrep scan | `vrg-validate` (semgrep stage) | Yes | `security / semgrep` |
 | Trivy scan | `vrg-validate` (trivy stage) | Yes | `security / trivy` |
 | CodeQL scan | `ci-security.yml` | -- (CI-only) | `security / codeql` |
-| GitHub code scanning results | GitHub, from the uploaded SARIF | -- (CI-only) | `Trivy`, `Semgrep OSS`, `CodeQL` |
+| GitHub code scanning results | GitHub, from the uploaded SARIF | -- (CI-only) | `Trivy`, `CodeQL` |
 | Strict docs build | `vrg-validate` (docs stage) | Yes | `docs / docs` |
 | Version bump | `ci-version-bump.yml` | -- (CI-only) | `version / version-bump` |
 | Package build and install tests | `ci-package.yml` | -- (CI-only) | `package / evidence` |
@@ -84,7 +84,7 @@ shell suites (vergil-actions#1108).
 | PR CI check | Decision | Reason |
 | ----------- | -------- | ------ |
 | `security / codeql` | CI-only | It needs GitHub code scanning, its CLI is not in the dev images, and building its database is heavy. |
-| `Trivy`, `Semgrep OSS`, `CodeQL` | CI-only | GitHub computes them from the uploaded SARIF for the changed lines, so they cannot run locally. The local semgrep and trivy stages cover the findings behind them. |
+| `Trivy`, `CodeQL` | CI-only | GitHub computes them from the uploaded SARIF for the changed lines, so they cannot run locally. The local semgrep and trivy stages cover the findings behind them. Semgrep's own result is gated by `security / semgrep`; its GHAS `Semgrep OSS` check is not required (vergil-project/vergil-tooling#5227). |
 | `version / version-bump` | CI-only | It compares the branch's version with `main`'s, so its result depends on where the release cycle stands, not on the change. |
 | `package / evidence` | CI-only | It builds the `.deb` and `.rpm` packages and install-tests them across the distro matrix, which needs nested containers and a long run. |
 | `images / evidence` | CI-only | It builds and scans the changed images on each architecture's own runner. |
@@ -183,8 +183,11 @@ dev images come from
    `README.md` follows the structural conventions. See the
    [repo-profile reference](../reference/lint/repo-profile.md).
 2. markdownlint on `docs/site/**/*.md`, `docs/security/**/*.md`,
-   `README.md` and `epics/`, in one pass with the canonical config bundled in vergil-tooling. See the
-   [Markdown Validation](../reference/lint/markdown-standards.md)
+   `README.md` and `epics/`, in one pass with the canonical config bundled
+   in vergil-tooling. A repo may add more files or folders with
+   `[markdownlint].paths` in `vergil.toml`; see the
+   [Extra paths](../reference/lint/markdown-standards.md#extra-paths)
+   section. See the [Markdown Validation](../reference/lint/markdown-standards.md)
    reference.
 3. docs-links: a link to a mike-versioned Vergil docs site must carry a
    version segment after the site name (`latest`, `dev` or a version

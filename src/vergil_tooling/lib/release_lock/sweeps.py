@@ -410,7 +410,10 @@ def rearm_all(repo: str, *, holder_pass: str | None = None) -> RearmResult:
     module docstring). A PR that cannot be offered (a :class:`PRPathError`
     or a failed read) does not stop the sweep: every other PR is offered
     first, then :class:`RearmSweepError` names each failure and carries the
-    result. A failed listing raises :class:`SweepError`.
+    result. A base branch that moved through every retry
+    (:class:`pr_path.BaseMovedError`) is not a failure: the PR is reported
+    as refused, with the moved base as its reason, and the sweep goes on. A
+    failed listing raises :class:`SweepError`.
     """
     armed: list[str] = []
     merged: list[str] = []
@@ -432,6 +435,17 @@ def rearm_all(repo: str, *, holder_pass: str | None = None) -> RearmResult:
             except SweepError as read_exc:
                 failed.append((url, f"{exc}; then {read_exc}"))
                 continue
+        except pr_path.BaseMovedError as exc:
+            # The base moved through every retry of the path: the refusal landed
+            # nothing, the PR is open and unarmed, and a re-run offers it again.
+            refused.append(
+                (
+                    url,
+                    "the base branch moved and GitHub refused the arm after its retries "
+                    f"({exc}); the PR is left open and unarmed",
+                )
+            )
+            continue
         except pr_path.PRPathError as exc:
             failed.append((url, str(exc)))
             continue

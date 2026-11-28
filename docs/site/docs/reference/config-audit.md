@@ -76,6 +76,11 @@ order:
    the AI agent modes, `user` and `audit`, by name, and exits 2. It also
    exits 2 when the identity cannot be resolved, for example when
    `VRG_AUTOMATION_APP` is set but the token belongs to another App.
+   A human run also reads the login its sync PR is opened as, for the
+   PR body (`gh api user`). If that login cannot be read, for example
+   because `gh` is not logged in, the run exits 2 and does not fall back
+   to the job wording. The automation identity reads no login, so this
+   exit-2 case applies only to a human run.
    A run that passes logs the mode it resolved, such as
    `identity: human` or `identity: automation (<slug>[bot])`.
 2. **The GitHub side.** The same audit and convergence as `apply`. For
@@ -101,10 +106,16 @@ order:
    against `develop`, then armed through the one PR path, which turns
    squash auto-merge on, pinned to the pushed commit, and reads it back.
    When GitHub refuses auto-merge because the PR can already merge, the
-   path merges it directly and `update` does not wait. A PR the path
-   refuses to arm fails the run, naming the PR and the path's reason.
+   path merges it directly and `update` does not wait. When a running
+   release holds the release lock, the path leaves the PR open and
+   unarmed (held), which counts as success: `update` reports the PR,
+   does not wait, and does not close or replace it, and the release's
+   unlock sweep arms it. A PR the path refuses to arm fails the run,
+   naming the PR and the path's reason.
    An earlier run's sync PR is closed and its branch deleted first,
    whether or not there is new drift. With no change, no PR is opened.
+   The PR body names who opened it: the repo-config sync job, or, for a
+   hand run, the person's login.
 5. **Wait until merged.** `update` then watches the PR until it has
    merged. The watch never merges the PR itself: GitHub's auto-merge
    merges it once its checks are green, and a PR whose auto-merge is
@@ -113,7 +124,9 @@ order:
    checks pass. Only where `develop` still requires an up-to-date
    branch is a PR that falls behind updated, up to 5 times. A failed
    check, a conflict, a PR closed by someone else, the update cap or
-   the deadline ends the watch, naming the PR and the reason. The
+   the deadline ends the watch, naming the PR and the reason. If a
+   release takes the lock and disarms the PR during the watch, the
+   watch ends as held, which is still success (see step 4). The
    deadline is `$VRG_MECHANIZED_PR_DEADLINE` seconds, 2400 (40
    minutes) by default, so the watch ends inside the one hour the ops
    job's App installation token lasts.
@@ -131,9 +144,9 @@ to date.
 
 | Exit | Meaning |
 |---|---|
-| 0 | The GitHub side converged and the managed files are in sync: no sync PR was needed, or the one opened this run merged |
+| 0 | The GitHub side converged and the managed files are in sync: no sync PR was needed, or the one opened this run merged or is held for a running release |
 | 1 | Drift that could not be fixed: a check with no fixer, a fix that cannot be computed, an undeclared ruleset parameter, a branch named like a rolling tag, which must be deleted by hand, or a workflow GitHub disabled for inactivity, which must be re-enabled by hand. The sync PR for the fixable drift is still opened, and exit 1 applies once it has merged |
-| 2 | Something could not be audited or converged: an agent identity, a setting not checked, a failed GitHub write, clone or PR, or a sync PR that did not merge (the error names the PR and the reason). 2 outranks 1. A setting not checked or a failed write opens nothing |
+| 2 | Something could not be audited or converged: an agent identity, the human's login unreadable, a setting not checked, a failed GitHub write, clone or PR, or a sync PR that did not merge (the error names the PR and the reason). 2 outranks 1. A setting not checked or a failed write opens nothing |
 
 ## The `apply` command (deprecated)
 
@@ -164,7 +177,11 @@ minutes, the life of the App's installation token (see the vergil-actions
 reference).
 
 Drift that a fixer can correct arrives as one sync PR, which merges
-within the run. Anything `update` cannot converge, fix or audit gives a
+within the run. When a running release holds the release lock, the PR
+is left open and unarmed (held), which counts as success: `update`
+reports the PR, does not wait, and does not close or replace it, and the
+release's unlock sweep arms it; the same if a release takes the lock
+during the wait. Anything `update` cannot converge, fix or audit gives a
 non-zero [exit code](#update-exit-codes) and **turns the scheduled run
 red**, so a non-conforming repo cannot silently persist.
 

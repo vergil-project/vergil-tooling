@@ -68,9 +68,11 @@ and then read the lock:
 - Lock free: renew the arming ref by compare-and-swap, turn auto-merge on (or
   merge) under :func:`retry.bounded`'s :data:`ARM_CALL_BOUND_SECS`, retries
   included, then delete the ref. A renewal that finds the ref gone is
-  ``refused`` with ``arming ref expired``. An arm call stopped at the bound
-  raises and leaves the ref, since the stopped call may still land: a
-  release expires it, and so does the next arm of the PR (below).
+  ``refused`` with ``arming ref expired``. A refusal because the base branch
+  moved that every retry gets raises :class:`BaseMovedError` (its ref deleted:
+  it landed nothing, so the caller may offer the PR again). An arm call stopped
+  at the bound raises and leaves the ref, since the stopped call may still
+  land: a release expires it, and so does the next arm of the PR (below).
 - Lock held, or unreadable: delete the ref and report ``held`` (*detail*
   ``held for release <version>``, or the read error), with the PR unarmed.
 - The create finds a ref already there (another caller is arming the PR):
@@ -103,6 +105,24 @@ fails them. It never touches auto-merge, so the PR stays armed throughout.
 :func:`open_develop_pr_url` is the lookup the tooling's other pushes make
 first: ``vrg-reword`` routes a push to an open PR's branch through
 :func:`push_to_open_pr`, and report-ready refuses one.
+
+:func:`update_held_pr` brings a PR that a release lock held up to date (the
+merge watch calls it on a free read, at most once per head until a hold is
+read again; vergil-tooling#5414). Only a PR that a release made stale is
+updated (vergil-tooling#5464). A PR behind ``origin/develop`` is stale when its
+head does not contain the latest completed release's tag: the highest-versioned
+``v*`` tag whose commit ``origin/develop`` contains (a release is tagged on ``main``
+and its back-merge brings the tag into ``develop``). Such a PR cannot pass its
+``version / version-bump`` check, since the release's bump PR moved
+``develop`` on. A PR behind ``develop`` that already contains that tag
+(only later merges moved ``develop`` on), or a PR when no release tag is in
+``develop``, is not stale: it is left alone, ``not_stale``. A stale PR's
+update runs only from the PR's own worktree (the
+branch checked out at exactly the PR's head, clean): it fetches, rebases
+the branch onto ``origin/develop``, and pushes the rebased head through
+:func:`push_to_open_pr` with the lease on the old head. A conflict aborts
+the rebase and is returned for the human. A stale PR that is behind but cannot
+be updated from this clone is reported, never guessed at, and left as it is.
 """
 
 from __future__ import annotations
@@ -156,6 +176,9 @@ _PR_URL_RE = re.compile(r"github\.com/([^/]+/[^/]+)/pull/(\d+)$")
 _OPEN = "OPEN"
 #: The head-branch prefix of a release's back-merge PR into ``develop``.
 POST_RELEASE_PREFIX = "release/post-"
+#: The refspec that fetches the origin's release tags, never forced, and what a listed one is.
+_TAG_REFSPEC = "refs/tags/v*:refs/tags/v*"
+_TAG_REF_RE = re.compile(r"refs/tags/v\S+")
 
 #: The errors a step of the path raises when it cannot be completed: each is
 #: re-raised as :class:`PRPathError`, never read as a pass.
@@ -176,6 +199,17 @@ class PRPathError(RuntimeError):
 
 class ArmingCollisionError(PRPathError):
     """Another caller held the PR's arming ref, and the PR was still unarmed after the wait."""
+
+
+class BaseMovedError(PRPathError):
+    """The arm was refused because the base branch kept moving, through every retry.
+
+    GitHub refused the enable (or the direct merge) with "Base branch was
+    modified" on each of :data:`BASE_MOVED_ATTEMPTS` tries inside the arm call's
+    bound. The refusal landed nothing, the PR was read back and is still open,
+    and its arming ref is deleted, so a caller may offer the PR to the path
+    again (the merge watch does, on its next poll, vergil-tooling#5390).
+    """
 
 
 class _ArmCallStoppedError(PRPathError):
@@ -491,6 +525,9 @@ def _enable_bounded(pr: _PR, head: str, method: MergeMethod) -> ArmResult:
     :data:`BASE_MOVED_RETRY_SECS`. Each retry first reads the PR, and a PR
     another caller merged at *head* meanwhile is a success, reported as
     ``merged`` with no further enable or merge (#5406).
+
+    When every such try is refused, :class:`BaseMovedError` is raised, the
+    refusal kept as its cause; any other refusal is :class:`PRPathError`.
     """
     url = pr.snap.url
     try:
@@ -499,6 +536,8 @@ def _enable_bounded(pr: _PR, head: str, method: MergeMethod) -> ArmResult:
     except retry.DeadlineExceededError as exc:
         msg = f"{exc}; it was stopped and is not retried"
         raise _ArmCallStoppedError(msg) from exc
+    except auto_merge.BaseBranchModifiedError as exc:
+        raise BaseMovedError(str(exc)) from exc
     except auto_merge.AutoMergeError as exc:
         raise PRPathError(str(exc)) from exc
     outcome: ArmOutcome = "merged" if result.merged_now else "armed"
@@ -526,7 +565,8 @@ def _enable_retrying_a_moved_base(
                     f"{exc}; GitHub refused it {BASE_MOVED_ATTEMPTS} times because the base "
                     "branch kept moving"
                 )
-                raise auto_merge.AutoMergeError(msg) from exc
+                # Typed as it was refused, so _enable_bounded can raise BaseMovedError.
+                raise auto_merge.BaseBranchModifiedError(msg) from exc
             print(
                 f"{url}: the base branch moved (attempt {attempt}/{BASE_MOVED_ATTEMPTS}); "
                 f"reading the PR again and trying again in {BASE_MOVED_RETRY_SECS:g}s"
@@ -814,7 +854,8 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
     ``--force-with-lease=<branch>:<lease>`` when *lease* is given (a rebased
     head; *lease* is the head the caller expects origin to have), a plain
     push otherwise. A head that fails a check is not pushed. Auto-merge is
-    never touched, so it stays on throughout.
+    never touched: it is left as it was, which is off while a release holds
+    the PR.
 
     A branch with no open PR into ``develop``, a PR the path does not
     accept, a PR that closes part of a release group, and a head that fails a
@@ -863,3 +904,230 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
         msg = f"{url}: pushing {head[:12]} to {branch} failed: {error_text(exc)}"
         raise PRPathError(msg) from exc
     return PushResult(pushed=True, pr_url=url, detail=f"pushed {head[:12]} to {branch}")
+
+
+#: The remote-tracking ref of ``develop``, which a held PR is rebased onto.
+_ORIGIN_DEVELOP = f"refs/remotes/origin/{_DEVELOP}"
+
+#: What :func:`update_held_pr` did with a PR a release lock held. ``current``: its head
+#: already contains ``origin/develop``, nothing was done. ``not_stale``: its head is behind
+#: ``origin/develop`` but contains the latest release's tag, or no release tag is in develop,
+#: so no release made it stale and nothing was done. ``not_updated``: nothing was done,
+#: and *detail* says why (the path does not accept the PR, or it is stale and this clone
+#: cannot update it, or no clone can be read here). ``updated``: rebased onto
+#: ``origin/develop`` and pushed, from *old_head* to *new_head*. ``conflicted``: the rebase
+#: conflicts; it was aborted, the branch is unchanged, and *detail* names the files.
+HeldUpdateOutcome = Literal["current", "not_stale", "not_updated", "updated", "conflicted"]
+
+
+@dataclass(frozen=True)
+class HeldUpdate:
+    """What :func:`update_held_pr` did with *pr_url*; see :data:`HeldUpdateOutcome`."""
+
+    outcome: HeldUpdateOutcome
+    pr_url: str
+    detail: str = ""
+    old_head: str = ""
+    new_head: str = ""
+
+
+def _git(clone: Path, *args: str) -> str:
+    return git.read_output("-C", str(clone), *args)
+
+
+def _fetch_develop_and_head(clone: Path, head: str) -> None:
+    """Fetch ``develop`` and the PR's *head* into *clone*, moving no other remote-tracking ref."""
+    _git(
+        clone,
+        "fetch",
+        "--no-write-fetch-head",
+        "origin",
+        f"+refs/heads/{_DEVELOP}:{_ORIGIN_DEVELOP}",
+        head,
+    )
+    _git(clone, "cat-file", "-e", f"{head}^{{commit}}")
+
+
+def _behind_reason(clone: Path, branch: str, head: str) -> str:
+    """Why *clone* cannot update the behind PR *branch* at *head*, ``""`` when it can.
+
+    It can only when *branch* is checked out at exactly *head*, with a clean tree.
+    """
+    checked_out = _git(clone, "rev-parse", "--abbrev-ref", "HEAD")
+    if checked_out != branch:
+        return f"this clone has {checked_out!r} checked out, not {branch}"
+    at = _git(clone, "rev-parse", "HEAD")
+    if at != head:
+        return f"{branch} is at {at[:12]} in this clone, not the PR's head {head[:12]}"
+    if _git(clone, "status", "--porcelain"):
+        return "this clone's tree has uncommitted changes"
+    return ""
+
+
+def _unmerged_paths(clone: Path) -> list[str]:
+    """The paths a rebase left unmerged, NUL-separated from git."""
+    listed = _git(clone, "diff", "--name-only", "--diff-filter=U", "-z")
+    return [path for path in listed.split("\0") if path]
+
+
+def _rebase_in_progress(clone: Path) -> bool:
+    """Whether *clone* has a rebase in progress (git's own state directories)."""
+    return any(
+        (clone / _git(clone, "rev-parse", "--git-path", name)).exists()
+        for name in ("rebase-merge", "rebase-apply")
+    )
+
+
+def _rebase_onto_develop(clone: Path, url: str, branch: str, head: str) -> HeldUpdate:
+    """Rebase *branch* at *head* onto ``origin/develop`` and push it with the lease on *head*.
+
+    A conflict aborts the rebase and is returned as ``conflicted``. Any other
+    failure raises :class:`PRPathError`, after an abort of a rebase in progress.
+    A rebased head the push path refuses raises too, with its detail.
+    """
+    try:
+        _git(clone, "rebase", _ORIGIN_DEVELOP)
+    except subprocess.CalledProcessError as exc:
+        conflicts = _unmerged_paths(clone)
+        if _rebase_in_progress(clone):
+            _git(clone, "rebase", "--abort")
+        if not conflicts:
+            msg = f"{url}: rebasing {branch} onto {_DEVELOP} failed: {error_text(exc)}"
+            raise PRPathError(msg) from exc
+        detail = (
+            f"the rebase of {branch} onto {_DEVELOP} conflicts in {', '.join(conflicts)}; "
+            f"it was aborted and the branch is unchanged at {head[:12]}. A human resolves the "
+            "conflict, then pushes it with vrg-submit-pr --push --force-with-lease"
+        )
+        return HeldUpdate("conflicted", url, detail=detail, old_head=head)
+    new = _git(clone, "rev-parse", "--verify", "HEAD^{commit}")
+    pushed = push_to_open_pr(branch, head=new, lease=head)
+    if not pushed.pushed:
+        msg = f"{url}: the rebased head {new[:12]} was not pushed: {pushed.detail}"
+        raise PRPathError(msg)
+    detail = f"rebased onto {_DEVELOP} and pushed {new[:12]} (was {head[:12]}); CI re-running"
+    return HeldUpdate("updated", url, detail=detail, old_head=head, new_head=new)
+
+
+def _fetch_release_tags(clone: Path) -> None:
+    """Fetch the origin's ``v*`` tags into *clone*, moving no branch or remote-tracking ref.
+
+    The refspec has no ``+``, so a local tag that names another commit than the origin's
+    makes the fetch fail rather than being overwritten or ignored.
+    """
+    _git(clone, "fetch", "--no-write-fetch-head", "origin", _TAG_REFSPEC)
+
+
+def _latest_release_commit(clone: Path, url: str) -> str | None:
+    """The commit of the latest release tag merged into ``origin/develop``, ``None`` for none.
+
+    A release is tagged ``v<version>`` on ``main`` and its back-merge brings that commit into
+    ``develop``, so the latest is the highest-versioned ``v*`` tag that ``origin/develop``
+    contains. A listing line that is not a ``refs/tags/v*`` name raises :class:`PRPathError`
+    naming *url*, as does a failing git call: no fallback is taken.
+    """
+    try:
+        listed = _git(
+            clone,
+            "tag",
+            "--list",
+            "v*",
+            "--merged",
+            _ORIGIN_DEVELOP,
+            "--sort=-version:refname",
+            "--format=%(refname)",
+        )
+        lines = listed.splitlines()
+        if not lines:
+            return None
+        if not _TAG_REF_RE.fullmatch(lines[0]):
+            msg = f"{url}: git tag listed {lines[0]!r}, not a v* tag, for the latest release"
+            raise PRPathError(msg)
+        return _git(clone, "rev-parse", "--verify", f"{lines[0]}^{{commit}}")
+    except subprocess.CalledProcessError as exc:
+        msg = (
+            f"{url}: finding the latest release tag merged into {_DEVELOP} failed: "
+            f"{error_text(exc)}"
+        )
+        raise PRPathError(msg) from exc
+
+
+def _release_made_stale(clone: Path, url: str, head: str) -> bool:
+    """Whether a release made the PR at *head*, behind ``origin/develop``, stale.
+
+    It did when the latest completed release's tag is not in *head*: the PR was not rebased
+    onto the release. With no release tag merged into ``develop`` there is no release to be
+    stale against, and a PR that contains the latest one is only behind on later merges.
+    """
+    release = _latest_release_commit(clone, url)
+    if release is None:
+        return False
+    return not git.is_ancestor(release, head, repo=clone)
+
+
+def update_held_pr(pr_url: str) -> HeldUpdate:
+    """Bring *pr_url*, a PR a release lock held and a release made stale, up to date.
+
+    See the module docstring. Run from the PR's own worktree, the current clone
+    (:func:`_here`). When
+    that clone or its origin cannot be read (the directory is not a git
+    clone, or its origin is not a GitHub repository), nothing is read or
+    changed and the result is ``not_updated``, saying why and what to do, so
+    a caller run from anywhere else is not failed. The PR
+    is read and judged by :func:`_refusal`; a PR the path does not accept is
+    ``not_updated``. Its head is fetched with ``develop`` and tested with
+    ``git merge-base --is-ancestor``: a head that contains ``origin/develop``
+    is ``current``. A head behind it is stale only when a release made it so
+    (:func:`_release_made_stale`): a head that contains the latest release's
+    tag, or a repository with no release tag in ``develop``, is ``not_stale``
+    and nothing is done. A stale head is rebased and pushed only when this
+    clone has that branch checked out at exactly that head with a clean tree;
+    otherwise it is ``not_updated``, with the reason and what to do. The
+    clone's origin must be the PR's repository, else ``not_updated``.
+
+    A step that cannot be completed once the clone exists (a read, a fetch,
+    the release lookup, the rebase, its abort, the push's own refusal) raises
+    :class:`PRPathError`, naming the PR.
+    """
+    try:
+        clone, origin = _here()
+    except PRPathError as exc:
+        detail = (
+            f"not updated: the current clone or its origin cannot be read here ({exc}); if the "
+            f"PR is behind {_DEVELOP}, update it from its own worktree: rebase its branch onto "
+            f"origin/{_DEVELOP}, then vrg-submit-pr --push --force-with-lease"
+        )
+        return HeldUpdate("not_updated", pr_url, detail=detail)
+    repo, _number = _repo_and_number(pr_url)
+    if origin.lower() != repo.lower():
+        detail = (
+            f"not updated: its base cannot be checked from this clone of {origin}; run from a "
+            f"clone of {repo} to bring it up to date"
+        )
+        return HeldUpdate("not_updated", pr_url, detail=detail)
+    pr = _read(pr_url)
+    url = pr.snap.url
+    reason = _refusal(pr)
+    if reason is not None:
+        detail = f"not updated: the one PR path does not accept it: {reason}"
+        return HeldUpdate("not_updated", url, detail=detail)
+    head, branch = pr.snap.head, cast("str", pr.branch)
+    try:
+        _fetch_develop_and_head(clone, head)
+        _fetch_release_tags(clone)
+        if git.is_ancestor(_ORIGIN_DEVELOP, head, repo=clone):
+            return HeldUpdate("current", url)
+        if not _release_made_stale(clone, url, head):
+            return HeldUpdate("not_stale", url)
+        why = _behind_reason(clone, branch, head)
+        if why:
+            detail = (
+                f"behind {_DEVELOP} and not updated from this clone: {why}; update it from its "
+                f"worktree: rebase {branch} onto origin/{_DEVELOP}, then vrg-submit-pr --push "
+                "--force-with-lease"
+            )
+            return HeldUpdate("not_updated", url, detail=detail)
+        return _rebase_onto_develop(clone, url, branch, head)
+    except subprocess.CalledProcessError as exc:
+        msg = f"{url}: bringing the held PR up to date failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc

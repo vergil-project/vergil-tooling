@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.358] - 2026-11-28
+
+### Bug fixes
+
+- scope a batch issue's review request to its own commit (#5429)
+- stop requiring the Semgrep OSS code-scanning check (#5432)
+- fail vrg-commit when the staged-changes check errors (#5453)
+- retry a fetch's ref-lock race, bounded (#5431)
+- report the PR's real auto-merge state after a push (#5455)
+- reject a non-bool [publish].release or [publish].docs (#5459)
+- mark the merge-review request answered when respond posts (#5462)
+- retry the git fetch ref-lock race at the remaining raw fetches (#5466)
+- reject a non-boolean [ci].integration-tests (#5463) (#5470)
+- re-arm a held PR after the release even when develop moved (#5473)
+- make rule 11 implement the through-line protocol (#5475)
+- read the adopted vergil.toml's [ci] and [publish] booleans strictly (#5476)
+- update only the PRs a release made stale (#5480)
+- hand a moved base at the first arm to the finalize watch (#5468)
+- report a moved base in the re-arm sweep as refused, not failed (#5469)
+- stop vrg-repo-init with a message, not a traceback, on a bad rendered config (#5482)
+
+### Documentation
+
+- describe the held outcome of the one PR path (#5417)
+- document batches as the unit of release and release groups (#5424)
+- document the hand-run opener and its exit 2 in update (#5420)
+- document the release lock, its stages and the held-PR behaviour (#5467)
+
+### Features
+
+- judge a fix against the fix it was meant to make (#5433)
+- fail fast while a release holds the lock; add --wait-for-release (#5435)
+- vrg-state-dir takes the hoshin and design-review kinds (#5439)
+- run from the main clone when launched from a linked worktree (#5441)
+- require a full read of the diff in the request and the result check (#5436)
+- remind the human to reload Claude Code plugins after a plugin release (#5452)
+- let a repo add markdownlint paths (#5458)
+- bring a held PR up to date with the release's version bump before re-arming it (#5421)
+
+### Testing
+
+- pin that a failed git.run raises, worktree removal included (#5430)
+- isolate the state the parallel workers share (#5478)
+
 ## [2.1.357] - 2026-11-28
 
 ### Bug fixes

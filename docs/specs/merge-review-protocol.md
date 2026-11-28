@@ -58,6 +58,18 @@ The reviewer's reply is a **result**:
    `request_id` and `step`.
 2. Free prose follows the block. The prose is for the human. The caller
    never routes, decides or posts anything on the strength of the prose.
+3. The reply closes with the coverage lines, which report how much of the
+   diff the reviewer read. The last non-empty line is exactly
+   `Diff read: through line <n>`, where `<n>` is the last line number that
+   `Read` showed the reviewer. The line carries no total. In a check, the
+   non-empty line before that one is exactly `Fix diff read: through line
+   <n>`, the same way, for the fix diff. Trailing whitespace and a CR are not
+   part of the line. The number is a decimal integer, with no sign and no
+   leading zero except `0`. The reviewer reads a diff over 2000 lines in its
+   `diff_parts` (or `fix_diff_parts`), every part in full, and reports the
+   last line it read, which must be the diff's last line (rule 11 says how
+   `<n>` is judged). The old form, `Diff read: <read> of <total> lines`, is
+   still accepted for one release; see rule 11.
 
 A reply with a second block of the same info string anywhere is not a
 result.
@@ -122,8 +134,10 @@ The refusal names both repositories.
 | File | Written by | Holds |
 |---|---|---|
 | `request-<step>.json` | `vrg-merge-review-request` | The request. |
-| `diff-<step>.patch` | `vrg-merge-review-request` | `git diff <base_sha> <head_sha>`: the whole branch. |
+| `diff-<step>.patch` | `vrg-merge-review-request` | `git diff <base_sha> <head_sha>`: the whole branch; on a batch member before handoff, `git diff <base_sha> <last>`, its own commit alone ([A batch member](#a-batch-member)). |
 | `fix-<step>.patch` | `vrg-merge-review-request` | A check only: `git diff <fix_base_sha> <head_sha>`, the fix alone. |
+| `diff-<step>.part-<NN>.patch` | `vrg-merge-review-request` | Only when the diff is over 2000 lines: the diff's parts, numbered from `01`, of at most 2000 lines each, whose concatenation is `diff-<step>.patch` ([The request](#the-request)). `diff-<step>.patch` is still written whole. |
+| `fix-<step>.part-<NN>.patch` | `vrg-merge-review-request` | A check only, and only when the fix diff is over 2000 lines: the fix diff's parts, in the same way. |
 | `commits-<step>.patch` | `vrg-merge-review-request` | A batch PR only: each commit of `<base_sha>..<head_sha>`, oldest first, with its own patch ([A batch PR](#a-batch-pr)). |
 | `result-<step>.md` | The plugin's capture hook | The reviewer's reply, stored byte for byte. |
 | `reply-<step>.md` | The plugin's capture hook | The same bytes inside a fenced block in a collapsed `<details>` section: the publishable copy. |
@@ -173,10 +187,12 @@ The request is a JSON object, `request-<step>.json`. Every step carries:
 | `issue_body` | string | The issue's body as GitHub holds it, as data. The builder fetches it itself. |
 | `issue_comments` | list of objects | The human's unedited comments on the issue, as data, each `{"author": "<login>", "created_at": "<ISO 8601 with time zone>", "body": "..."}`, oldest first; empty when there are none. The builder fetches and filters them itself. |
 | `issue_comments_excluded_edited` | integer | How many of the human's comments the builder left out of `issue_comments` because they had been edited; 0 when none. |
-| `base_sha` | string | The merge base of the base branch and `HEAD`. |
+| `base_sha` | string | The merge base of the base branch and `HEAD`; on a batch member before handoff, the parent of its own commit, read from the branch ([A batch member](#a-batch-member)). |
 | `head_sha` | string | The commit under review. |
 | `worktree` | string | Absolute path of the worktree, for reading surrounding code. |
-| `diff_path` | string | Absolute path of `diff-<step>.patch`. |
+| `diff_path` | string | Absolute path of `diff-<step>.patch`: the change under review, from `base_sha`. |
+| `diff_lines` | integer | The number of newline characters in `diff-<step>.patch`: what `wc -l` prints. |
+| `diff_parts` | list of objects | Present only when `diff_lines` is over 2000. The diff split on line boundaries into numbered parts of at most 2000 lines, in order, each `{"path": "<absolute path>", "lines": <integer>}`; the paths are `diff-<step>.part-<NN>.patch` ([Files](#files)). The `lines` sum to `diff_lines`. A diff that large is read part by part, each part in full. |
 | `change_class` | string | `"docs-only"` or `"code"`. |
 | `design_sources` | list of strings | Absolute paths of the design documents the issue's epic lists, such as its spec and plan; empty when there are none. |
 | `validate_stages` | list of strings | The `vrg-validate` stages that passed at `head_sha`. |
@@ -188,6 +204,8 @@ A check (`check` or `check-<k>`) adds:
 |---|---|---|
 | `fix_base_sha` | string | The `HEAD` the previous step judged: the review's for `check`, the previous check's for `check-<k>`. |
 | `fix_diff_path` | string | Absolute path of `fix-<step>.patch`. |
+| `fix_diff_lines` | integer | The number of newline characters in `fix-<step>.patch`. |
+| `fix_diff_parts` | list of objects | Present only when `fix_diff_lines` is over 2000: the parts of the fix diff, in the same shape as `diff_parts`, at `fix-<step>.part-<NN>.patch`. Their `lines` sum to `fix_diff_lines`. |
 | `earlier_result_paths` | list of strings | Absolute paths of every earlier step's result, in step order: `result-review.md`, then `result-check.md` for a `check-2`, and so on. |
 | `earlier_finding_ids` | list of strings | The earlier finding IDs the implementer was asked to change: every defect, and each item whose ruling calls for a code change. |
 
@@ -242,6 +260,72 @@ changed file is an addition or edit on the documentation allow-list, and
 allow-list entries are read from `vergil.toml` as committed at `base_sha`,
 never from the working tree.
 
+### A batch member
+
+One issue of a batch (several issues on one branch, one commit each, handed
+off as one PR) before handoff is reviewed as its own change, not as the
+branch. Its request is scoped to its own commit, `<own>`, the one commit
+whose subject ends in its `(#N)` ref, with the `fixup!` commits of that
+commit folded in, the run of them right after it (`<last>`, the run's last
+commit, or `<own>` with no fixup). The builder then sets:
+
+- `base_sha` to the parent of `<own>`, read from the branch. The
+  batch marker's `base_sha` is not used, so a clean rebase onto a moved
+  `origin/develop` changes no issue's request.
+- `diff-<step>.patch` to the change from `base_sha` to `<last>`: this
+  issue's change alone, with no later commit of the batch in it.
+- `change_class` from the files changed between `base_sha` and `<last>`,
+  against the allow-list committed at `base_sha`.
+- `head_sha` to `HEAD`, so a check's `fix_base_sha` and `fix-<step>.patch`
+  are unchanged.
+
+The builder's `--base` is required but is not used for a batch member. It
+refuses, naming the reason, when the batch marker cannot be read, when no
+single own commit ends in the issue's ref, or when a `fixup!` of the issue's
+commit comes after another commit, since it must be folded first. A
+request with no batch marker, or with `--pr`, is built as before.
+
+Only the `--issue`'s own commit is in the diff. The reviewer is not given
+the later issues' commits, so a middle issue's review shows nothing a later
+issue did. Its `issue_body` and `issue_comments` are that issue's scope, as
+for any task.
+
+### A fix to an open PR
+
+A fix to an open, submitted PR is judged against the fix it was meant to
+make, not against the commit's original description. `--pr <N|URL>` names the
+PR, and the builder reads it itself. Every step of a request with `--pr`,
+single-issue or [batch](#a-batch-pr), adds two fields that say which commits
+are the fix:
+
+| Field | Type | Value |
+|---|---|---|
+| `pr_head_sha` | string | The PR's head commit as GitHub reports it (`headRefOid`): the commit the PR was submitted at. |
+| `fix_commits` | list of objects, or `null` | The commits of `<pr_head_sha>..<head_sha>`, oldest first, each `{"sha", "subject"}`; an empty list when `head_sha` is `pr_head_sha`. `null` when `pr_head_sha` is not an ancestor of `head_sha`, which means the branch was rebased since submit: no commit can then be told apart as the fix, so none is guessed. `null` is the explicit "could not tell" value, never an empty list, which means no fix commits. |
+
+A check's builder reads the PR again, so its `fix_commits` grow with each fix
+added after the PR's head. A request without `--pr` carries neither field.
+A git failure, such as a `pr_head_sha` this clone does not hold, is a
+refusal. So is a merge commit in `<pr_head_sha>..<head_sha>`: a fix to the PR
+adds linear commits.
+
+How the reviewer handles `null` is defined in
+[vergil-project/vergil-claude-plugin#1509](https://github.com/vergil-project/vergil-claude-plugin/issues/1509),
+not here. As that issue defines it, the reviewer judges every commit against
+the issue's after-submit text and the human's rulings, and says it could not
+identify the fix commits.
+
+The reviewer judges each commit listed in `fix_commits` against the fix it was
+meant to make. On a batch PR that is the after-submit text of the issue the
+commit belongs to, as its subject's `(#N)` names it. That text is what the
+issue says
+after the PR was submitted (its after-submit section, or edits the human
+recorded in the comments), or a trusted human ruling in `issue_comments`. It
+does not judge a fix against the commit's original description or the
+unamended issue body. A fix that does what that text or ruling says is not a
+finding. The reviewer's rule itself is carried in the plugin's merge-reviewer
+agent; this document fixes only the fields the builder supplies.
+
 ### A batch PR
 
 A fix to an open, submitted PR is reviewed as the whole branch against
@@ -258,8 +342,8 @@ the builder reads the PR itself:
   order: each must be in the PR's repository and listed once, and the
   `--issue` must be one of them.
 - A PR with one `Closes` line or none is a single-issue PR. Its body must
-  link the `--issue` (`Ref` or `Closes`), and the request is exactly the
-  one built without `--pr`.
+  link the `--issue` (`Ref` or `Closes`), and the request is the one built
+  without `--pr` plus the [fix fields](#a-fix-to-an-open-pr).
 
 Every step of a batch PR's run adds three fields:
 
@@ -311,6 +395,8 @@ The reply opens with one fenced block whose info string is
 ```
 
 R1: the prose explains each finding for the human.
+
+Diff read: through line 10
 ````
 
 | Field | Type | Value |
@@ -373,8 +459,11 @@ on stdout:
 ```
 
 `security` is the number of security findings; `fix_status` maps each
-listed ID to its status (empty in a review). On any violation it exits 1
-with `ERROR: <rule>` on stderr, naming the rule broken. The rules:
+listed ID to its status (empty in a review). The summary also carries
+`count_normalised`, and only when a coverage line's count was normalised
+(rule 11): `"Diff read"`, `"Fix diff read"`, or `"both"`. On any violation it
+exits 1 with `ERROR: <rule>` on stderr, naming the rule broken. The eleven
+rules:
 
 1. **Shape.** The first content of the reply, after optional whitespace, is
    a fenced block with info string `merge-review-result`, and the reply has
@@ -413,6 +502,36 @@ with `ERROR: <rule>` on stderr, naming the rule broken. The rules:
     the SHA-256 of the result file's bytes as read. This rule is checked
     first, after the request's own fields and before rule 1, so a result
     changed after the capture is refused as such.
+11. **Coverage.** The [result](#the-result)'s closing coverage lines show
+    the whole diff was read. The last non-empty line is exactly
+    `Diff read: through line <n>`. `<n>` is judged against `N`, the driver's
+    own count for the diff: the newline count (`wc -l`) of the patch the
+    request was built from, which is the request's `diff_lines`. `<n>` is
+    accepted when it equals `N`. It is also accepted when it equals `N+1`,
+    but only when the patch file's last byte is a newline, because `Read`
+    shows one phantom line past such a patch. The patch is the whole diff,
+    `diff-<step>.patch`, in the result file's directory. Any other `<n>` is
+    refused: below `N`; `N+1` on a patch that does not end in a newline;
+    `N+2` or more; or a malformed line. A line that reads `N+1` and is
+    accepted is normalised, and the summary's `count_normalised` names it.
+    In a check, the non-empty line before it is exactly `Fix diff read:
+    through line <n>`, judged the same way against the request's
+    `fix_diff_lines` and `fix-<step>.patch`. Each line is judged on its own,
+    and the diff line is judged first.
+
+    The old form, `Diff read: <read> of <total> lines` (and `Fix diff read:
+    <read> of <total> lines`), is accepted for one release. Its `<read>` is
+    read as `<n>` and judged by the same rule against `N`. Its `<total>` is
+    never consulted, so `80 of 80` on a 114-line diff is a short read and is
+    refused, while `368 of 368` against a 367-line diff whose patch ends in a
+    newline is `N+1` and is normalised. A missing or malformed line, a short
+    read, or an `N+1` on a patch without a final newline is refused. The
+    request's own counts are checked first, as
+    the request's fields: `diff_lines` (and `fix_diff_lines` in a check) is a
+    whole number, and a `diff_parts` (or `fix_diff_parts`) manifest is present
+    exactly when its count is over 2000, lists each part's `path` (a string)
+    and `lines` (from 1 to 2000), and sums to the count. A refusal of either
+    kind names this rule, or the request, and the numbers, never other prose.
 
 A refusal never echoes a refused value: it names the rule, the finding by ID
 (or by position when the ID itself is bad), and for a character, its code

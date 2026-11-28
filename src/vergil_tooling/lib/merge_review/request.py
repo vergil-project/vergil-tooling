@@ -21,7 +21,12 @@ from vergil_tooling.lib import epic_audit, epic_chain, epics, github, proxies, t
 from vergil_tooling.lib.epics import parse_issue_ref
 from vergil_tooling.lib.merge_review.capture import capture_path, check_capture
 from vergil_tooling.lib.merge_review.result import ResultError, check_request, parse_result
-from vergil_tooling.lib.merge_review.schema import REQUEST_SCHEMA, earlier_steps
+from vergil_tooling.lib.merge_review.schema import (
+    MAX_READ_LINES,
+    REQUEST_SCHEMA,
+    earlier_steps,
+    patch_checker,
+)
 from vergil_tooling.lib.rulings import RulingError
 from vergil_tooling.lib.rulings.comments import read_stream
 from vergil_tooling.lib.rulings.draft_ref import require_remote_is
@@ -32,7 +37,7 @@ from vergil_tooling.lib.trusted_authors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from vergil_tooling.lib.epics import IssueRef
     from vergil_tooling.lib.merge_review.result import Result
@@ -69,19 +74,51 @@ def request_file(step: str) -> str:
     return f"request-{step}.json"
 
 
-def diff_file(step: str) -> str:
-    """The whole branch's diff file name for *step*."""
-    return f"diff-{step}.patch"
-
-
-def fix_file(step: str) -> str:
-    """A check's fix diff file name for *step*."""
-    return f"fix-{step}.patch"
-
-
 def commits_file(step: str) -> str:
     """A batch PR's per-commit patch file name for *step*."""
     return f"commits-{step}.patch"
+
+
+_LINE_RE = re.compile(rb"[^\n]*\n")
+
+
+def split_lines(data: bytes, max_lines: int) -> list[bytes]:
+    """Split *data* on line boundaries into chunks of at most *max_lines* newlines.
+
+    A line is the bytes up to and including a newline. Bytes after the last
+    newline, if any, join the last chunk, so the chunks always concatenate
+    back to *data* exactly, and each chunk's newline count is at most
+    *max_lines*.
+    """
+    if max_lines < 1:
+        msg = "max_lines must be at least 1"
+        raise ValueError(msg)
+    lines = _LINE_RE.findall(data)
+    if not lines:
+        return [data] if data else []
+    chunks = [b"".join(lines[i : i + max_lines]) for i in range(0, len(lines), max_lines)]
+    chunks[-1] += data[sum(len(line) for line in lines) :]
+    return chunks
+
+
+def plan_parts(data: bytes, part_path: Callable[[int], Path]) -> list[tuple[Path, bytes]]:
+    """The numbered parts of a diff *data* of more than :data:`MAX_READ_LINES` lines.
+
+    Each part holds at most :data:`MAX_READ_LINES` lines and is written to
+    ``part_path(number)``, numbered from 1. A diff at or under the limit has
+    no parts, so the result is empty.
+    """
+    if data.count(b"\n") <= MAX_READ_LINES:
+        return []
+    return [
+        (part_path(number), chunk)
+        for number, chunk in enumerate(split_lines(data, MAX_READ_LINES), start=1)
+    ]
+
+
+def part_manifest(parts: Sequence[tuple[Path, bytes]]) -> list[dict[str, object]]:
+    """The request's manifest of *parts*: each ``{"path", "lines"}``, lines being its newlines."""
+    return [{"path": str(path), "lines": chunk.count(b"\n")} for path, chunk in parts]
 
 
 def parse_task_issue(ref: str) -> IssueRef:
@@ -95,22 +132,35 @@ def parse_task_issue(ref: str) -> IssueRef:
     return issue
 
 
-def check_clone_is_issue_repo(issue: IssueRef, command: str = "vrg-merge-review-request") -> None:
-    """Refuse unless the current clone's ``origin`` is *issue*'s repository.
+def check_clone_is_repo(
+    owner: str,
+    repo: str,
+    command: str = "vrg-merge-review-request",
+    what: str = "the issue's repo",
+) -> None:
+    """Refuse unless the current clone's ``origin`` is the ``owner/repo`` repository.
 
     The private directory is resolved from the current directory's main
     clone, so a run from a clone of another repository would write there,
     where a resumed run never looks. The check is
     :func:`vergil_tooling.lib.rulings.draft_ref.require_remote_is`, the one
     ``vrg-ruling draft`` makes: every push URL of ``origin`` must name the
-    issue's repository on github.com. The refusal names both repositories
-    and never a URL, and tells the caller to run *command* in a clone of the
-    issue's repository.
+    repository on github.com. The refusal names both repositories, calls the
+    expected one *what*, never a URL, and tells the caller to run *command*
+    in a clone of that repository.
     """
     try:
-        require_remote_is(f"{issue.owner}/{issue.repo}", command=command)
+        require_remote_is(f"{owner}/{repo}", command=command, what=what)
     except RulingError as exc:
         refuse(str(exc))
+
+
+def check_clone_is_issue_repo(issue: IssueRef, command: str = "vrg-merge-review-request") -> None:
+    """Refuse unless the current clone's ``origin`` is *issue*'s repository.
+
+    :func:`check_clone_is_repo` for the issue's own repository.
+    """
+    check_clone_is_repo(issue.owner, issue.repo, command=command)
 
 
 def check_validated(record: ValidateRecord, head: str, *, worktree_clean: bool) -> None:
@@ -381,8 +431,10 @@ def read_earlier_results(
     checked as ``vrg-merge-review-check`` checks it, against
     ``request-<earlier>.json`` in *private_dir*: first its capture record
     (:func:`check_capture`, rule 10), so a result edited after its own
-    step's check is refused, then :func:`parse_result`. Returns
-    ``(absolute path, checked result)`` pairs.
+    step's check is refused, then :func:`parse_result`. The patches beside
+    each result (``diff-<earlier>.patch``, ``fix-<earlier>.patch``) are read
+    only when a coverage line reports ``N+1`` lines, as the check CLI reads
+    them. Returns ``(absolute path, checked result)`` pairs.
     """
     steps = earlier_steps(step)
     if len(result_paths) != len(steps):
@@ -409,7 +461,16 @@ def read_earlier_results(
                 step=earlier,
                 request_id=check_request(request).request_id,
             )
-            checked.append((str(path), parse_result(text, request)))
+            checked.append(
+                (
+                    str(path),
+                    parse_result(
+                        text,
+                        request,
+                        patch_ends_with_newline=patch_checker(path.parent, earlier, ResultError),
+                    ),
+                )
+            )
         except ResultError as exc:
             refuse(f"the {earlier} result {path} fails the result check: {exc}")
     return checked
@@ -474,10 +535,17 @@ def earlier_finding_ids(
 
 @dataclass(frozen=True)
 class CheckFields:
-    """The fields a check adds to the request."""
+    """The fields a check adds to the request.
+
+    ``fix_diff_lines`` is the newline count of the fix diff, and
+    ``fix_diff_parts`` its manifest, which only a fix diff over
+    :data:`MAX_READ_LINES` lines carries.
+    """
 
     fix_base_sha: str
     fix_diff_path: str
+    fix_diff_lines: int
+    fix_diff_parts: list[dict[str, object]]
     earlier_result_paths: list[str]
     earlier_finding_ids: list[str]
 
@@ -498,8 +566,26 @@ class BatchFields:
 
 
 @dataclass(frozen=True)
+class FixFields:
+    """The fields every ``--pr`` request adds: which commits are the fix to the open PR.
+
+    ``pr_head_sha`` is ``pr_head_sha``, the PR's head commit as GitHub reports
+    it. ``commits`` is ``fix_commits``: the commits after it up to ``HEAD``,
+    oldest first, each ``{"sha", "subject"}``; ``None`` (JSON ``null``) when
+    the PR head is no longer an ancestor of ``HEAD``, the branch was rebased.
+    """
+
+    pr_head_sha: str
+    commits: list[dict[str, str]] | None
+
+
+@dataclass(frozen=True)
 class RequestFields:
-    """Every field a review's request carries; ``batch`` only on a batch PR."""
+    """Every field a review's request carries; ``batch`` and ``fix`` only with a ``--pr``.
+
+    ``diff_parts`` is the manifest of the diff's parts, which only a diff over
+    :data:`MAX_READ_LINES` lines carries.
+    """
 
     request_id: str
     step: str
@@ -510,15 +596,18 @@ class RequestFields:
     head_sha: str
     worktree: str
     diff_path: str
+    diff_lines: int
+    diff_parts: list[dict[str, object]]
     change_class: str
     design_sources: list[str]
     validate_stages: list[str]
     epic_open_tasks: list[dict[str, str]]
     batch: BatchFields | None = None
+    fix: FixFields | None = None
 
 
 def build_request(fields: RequestFields, check: CheckFields | None) -> dict[str, object]:
-    """The request object, a batch PR's and a check's fields added when given."""
+    """The request object, a batch PR's, a ``--pr``'s and a check's fields added when given."""
     request: dict[str, object] = {
         "schema": REQUEST_SCHEMA,
         "request_id": fields.request_id,
@@ -532,18 +621,27 @@ def build_request(fields: RequestFields, check: CheckFields | None) -> dict[str,
         "head_sha": fields.head_sha,
         "worktree": fields.worktree,
         "diff_path": fields.diff_path,
+        "diff_lines": fields.diff_lines,
         "change_class": fields.change_class,
         "design_sources": fields.design_sources,
         "validate_stages": fields.validate_stages,
         "epic_open_tasks": fields.epic_open_tasks,
     }
+    if fields.diff_lines > MAX_READ_LINES:
+        request["diff_parts"] = fields.diff_parts
     if fields.batch is not None:
         request["batch_issues"] = fields.batch.issues
         request["batch_commits"] = fields.batch.commits
         request["batch_commits_path"] = fields.batch.commits_path
+    if fields.fix is not None:
+        request["pr_head_sha"] = fields.fix.pr_head_sha
+        request["fix_commits"] = fields.fix.commits
     if check is not None:
         request["fix_base_sha"] = check.fix_base_sha
         request["fix_diff_path"] = check.fix_diff_path
+        request["fix_diff_lines"] = check.fix_diff_lines
+        if check.fix_diff_lines > MAX_READ_LINES:
+            request["fix_diff_parts"] = check.fix_diff_parts
         request["earlier_result_paths"] = check.earlier_result_paths
         request["earlier_finding_ids"] = check.earlier_finding_ids
     return request

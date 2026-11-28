@@ -7410,7 +7410,8 @@ def test_restart_named_instance_targets_handle_lima(
     started: list[str] = []
     monkeypatch.setattr(vrg_vm, "stop_vm", lambda i: stopped.append(i))
     monkeypatch.setattr(vrg_vm, "start_vm", lambda i: started.append(i))
-    monkeypatch.setattr(vrg_vm, "inject_credentials", lambda transport, identity: None)
+    # inject_credentials is already stubbed by the autouse _stub_guest_transport; a
+    # monkeypatch of it here would outlive that fixture's patch (#5465).
     args = _restart_args(workspace="lmf/mq", name="cloud-x86")
     assert vrg_vm._cmd_restart(args) == 0
     assert stopped == ["vergil-user.lmf.mq.cloud-x86"]

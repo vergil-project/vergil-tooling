@@ -27,8 +27,9 @@ vergil-project/.github#1664, spec §5.4), which opens nothing: run in the
 worktree of an open PR's branch, it pushes the checked-out ``HEAD`` to that
 branch through the one PR path (:func:`vergil_tooling.lib.pr_path.push_to_open_pr`),
 which runs the provenance check and the agent gates against the new head
-before it pushes, and never pushes a head that fails them. Auto-merge stays
-on throughout. ``--force-with-lease`` is for a rebased head: the lease is
+before it pushes, and never pushes a head that fails them. It never changes
+the PR's auto-merge: that is left as it was, which is off while a release
+holds the PR. ``--force-with-lease`` is for a rebased head: the lease is
 the branch's remote-tracking ref, the head this clone last saw on origin. A
 branch frozen by ``report-ready`` is refused, as ``vrg-git`` refuses its
 push. It exits 0 once the head is pushed, 1 when it is refused, naming why.
@@ -48,7 +49,12 @@ for a single-issue PR, rebase for a batch PR, a merge commit for a back-merge
 or a dependency-update PR. A PR the path refuses fails its submit with
 auto-merge off. A PR a release holds (the release lock is held, spec
 §5.5) is left unarmed and reported as ``held for release <version>; the
-release re-arms it``, and goes on to the finalize watch. A PR whose
+release re-arms it``, and goes on to the finalize watch. A PR whose arm
+GitHub refuses because the base branch moved through every retry of the path
+(:class:`vergil_tooling.lib.pr_path.BaseMovedError`) is likewise left open and
+unarmed, reported as ``the base branch moved and GitHub refused the arm after
+its retries``, and goes on to the finalize watch, which re-arms it; a base that
+keeps moving makes the watch fail loudly. A PR whose
 submit fails is named in the final summary and the other PRs continue; a
 provenance violation always fails that PR's submit and leaves its auto-merge
 off (vergil-tooling#4695). Submit never rebases a branch:
@@ -135,6 +141,21 @@ again), with two adjustments: when any PR failed to submit it returns at
 least 3 (and 3 in place of a 6), and a tool error from finalize (1, or any
 code finalize does not define) always wins. When no PR opened, a failed
 submit exits 3. A usage error, or a refusal before anything opened, exits 1.
+A release holding the repository's lock exits 7 (:data:`EXIT_LOCKED_BY_RELEASE`):
+nothing is pushed and no PR opened, a status of its own, distinct from 6. Under
+``--wait-for-release`` the wait's deadline exits 6 (:data:`EXIT_HELD_BY_RELEASE`),
+again with nothing pushed; a lock that cannot be read exits 1.
+
+**The release lock** (vergil-tooling#5427, human ruling F17). Before any mode runs,
+and not for ``--dry-run``, submit reads the repository's release lock
+(:func:`vergil_tooling.lib.release_lock.submit_guard.clear`). A lock held by a
+release refuses it, naming the lock's record and how to wait (exit 7). With
+``--wait-for-release`` it polls the lock within the deadline, reporting the
+release's version, stage and health, and, once the lock clears, a push-mode run
+rebases onto a moved ``origin/develop`` and pushes once (exit 6 at the deadline).
+A stale lock is reclaimed by the merge watch's rule, and a lock that cannot be
+read is held, or, if the read fails, exits 1. This reverses the epic's stance that
+CI keeps running on PRs throughout a release, for submit.
 
 **Removed flags** are refused by name before any side effect: ``--finalize``
 (submit always finalizes), ``--no-finalize`` (submit returns once each PR
@@ -185,6 +206,10 @@ from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
 from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.release import gate
 from vergil_tooling.lib.release_groups import pr_check
+from vergil_tooling.lib.release_lock import refs as lock_refs
+from vergil_tooling.lib.release_lock import status as lock_status
+from vergil_tooling.lib.release_lock import submit_guard
+from vergil_tooling.lib.release_lock.model import ReleaseLockError
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
     load_trusted_authors,
@@ -236,8 +261,18 @@ def main(argv: list[str] | None = None) -> int:
         print(refusal, file=sys.stderr)
         return 1
 
+    # The release lock guard (vergil-tooling#5427, design F17): while a release holds the
+    # repository's lock, nothing is pushed or opened. It refuses with exit 7, or with
+    # --wait-for-release waits for the lock to clear, within the deadline (exit 6). A
+    # dry run pushes nothing, so it is not guarded.
+    waited = False
+    if not args.dry_run:
+        exit_status, waited = _lock_gate(args)
+        if exit_status is not None:
+            return exit_status
+
     if args.push or args.force_with_lease:
-        return _run_push_mode(args)
+        return _run_push_mode(args, waited=waited)
 
     # The finalize run's batch deadline is checked before any PR opens, so a
     # malformed $VRG_FINALIZE_DEADLINE refuses the run with nothing done.
@@ -401,8 +436,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Push mode: from the worktree of an open PR's branch into develop, push "
         "HEAD to that branch through the one PR path, which runs the provenance check "
-        "and the agent gates on the new head before pushing it. Opens no PR and leaves "
-        "auto-merge on. Takes no other mode's arguments.",
+        "and the agent gates on the new head before pushing it. Opens no PR and does not "
+        "change auto-merge. Takes no other mode's arguments.",
     )
     parser.add_argument(
         "--force-with-lease",
@@ -411,6 +446,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="With --push, for a rebased head: push with a lease on the branch's "
         "remote-tracking ref, so a head pushed elsewhere since the last fetch is "
         "never overwritten.",
+    )
+    parser.add_argument(
+        "--wait-for-release",
+        dest="wait_for_release",
+        action="store_true",
+        help="When a release holds the repository's lock, wait for the lock to clear instead "
+        "of failing fast. The wait reports the release's version, stage and health, and "
+        "ends at the deadline ($VRG_FINALIZE_DEADLINE, 7200 seconds by default), exiting 6 "
+        "with nothing pushed. Without this flag a held lock exits 7 with nothing pushed. "
+        "With --push, a head whose develop moved while the lock was held is rebased onto "
+        "origin/develop, then pushed once.",
     )
     parser.add_argument("--yes", "-y", action="store_true", help=argparse.SUPPRESS)
     progress.add_progress_args(parser, ())
@@ -491,8 +537,130 @@ def _push_mode_refusal(args: argparse.Namespace) -> str | None:
     return None
 
 
-def _run_push_mode(args: argparse.Namespace) -> int:
+def _lock_gate(args: argparse.Namespace) -> tuple[int | None, bool]:
+    """Clear the repository's release lock for this submit (see :mod:`.submit_guard`).
+
+    Returns ``(exit status, waited)``: the status to exit with now, or ``None`` to
+    go on; and whether the submit waited for a held lock to clear. Every failure
+    names what failed and exits 1 with nothing pushed.
+    """
+    try:
+        repo = lock_status.origin_repo()
+    except (subprocess.CalledProcessError, OSError) as exc:
+        msg = (
+            "vrg-submit-pr: cannot read origin's URL, so the repository's release lock "
+            f"cannot be checked: {error_text(exc)}; nothing was pushed and no PR was opened."
+        )
+        print(msg, file=sys.stderr)
+        return 1, False
+    if repo is None:
+        print(
+            "vrg-submit-pr: origin does not name a GitHub repository, so the repository's "
+            "release lock cannot be checked; nothing was pushed and no PR was opened.",
+            file=sys.stderr,
+        )
+        return 1, False
+    try:
+        waited = submit_guard.clear(repo, wait=args.wait_for_release)
+    except submit_guard.LockedByReleaseError as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_LOCKED_BY_RELEASE, False
+    except submit_guard.LockWaitTimedOutError as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_HELD_BY_RELEASE, False
+    except submit_guard.LockGuardError as exc:
+        print(exc, file=sys.stderr)
+        return 1, False
+    return None, waited
+
+
+_ORIGIN_DEVELOP = "origin/develop"
+
+
+class _RebaseError(Exception):
+    """A rebase of a waited-for head onto ``origin/develop`` could not be completed."""
+
+
+def _rebase_onto_develop() -> bool:
+    """Fetch ``develop`` from origin and rebase ``HEAD`` onto it if develop moved.
+
+    Returns ``True`` when it rebased.
+
+    Only ``develop`` is fetched. Fetching the PR's branch would move its
+    remote-tracking ref, which is the lease a rebased push is made under: the
+    head this clone last saw on origin, not the remote's tip now. A conflicting
+    rebase is aborted, so the worktree is left as it was, and raises
+    :class:`_RebaseError` naming it. A failed fetch or ancestry check raises it too.
+    """
+    try:
+        git.run("fetch", "origin", _DEVELOP)
+        if git.is_ancestor(_ORIGIN_DEVELOP, "HEAD"):
+            return False
+    except subprocess.CalledProcessError as exc:
+        msg = (
+            "fetching origin develop and checking it against origin/develop failed: "
+            f"{error_text(exc)}"
+        )
+        raise _RebaseError(msg) from exc
+    try:
+        git.run("rebase", _ORIGIN_DEVELOP)
+    except subprocess.CalledProcessError as exc:
+        try:
+            git.run("rebase", "--abort")
+        except subprocess.CalledProcessError as abort:
+            msg = (
+                f"rebasing onto {_ORIGIN_DEVELOP} failed ({error_text(exc)}), and aborting "
+                f"the rebase failed too ({error_text(abort)}): the worktree may be mid-rebase"
+            )
+            raise _RebaseError(msg) from abort
+        msg = (
+            f"rebasing onto {_ORIGIN_DEVELOP} failed, most likely a conflict "
+            f"({error_text(exc)}); the rebase was aborted"
+        )
+        raise _RebaseError(msg) from exc
+    return True
+
+
+def _hold_note() -> str:
+    """What the release lock says about a PR open with auto-merge off (vergil-tooling#5446).
+
+    Names the release holding the lock. When the lock cannot be read, or no
+    release holds it, says so: the failure is named, never dropped.
+    """
+    try:
+        repo = lock_status.origin_repo()
+    except (subprocess.CalledProcessError, OSError) as exc:
+        return f" (the release lock could not be read: {error_text(exc)})"
+    if repo is None:
+        return " (the release lock could not be read: origin names no GitHub repository)"
+    try:
+        state = lock_refs.read_lock(repo)
+    except ReleaseLockError as exc:
+        return f" (the release lock could not be read: {error_text(exc)})"
+    if not state.held:
+        return " (no release holds the lock)"
+    if state.record is None:
+        return f" (the release lock is held but its record is unreadable: {state.error})"
+    return f" (held for release {state.record.version})"
+
+
+def _push_state(pr_url: str) -> str:
+    """The PR's state as read now; with auto-merge off, the release holding its lock.
+
+    Every state is read through :func:`pr_path.describe_state`, never assumed.
+    """
+    text = pr_path.describe_state(pr_url)
+    if text.endswith("auto-merge off"):
+        return text + _hold_note()
+    return text
+
+
+def _run_push_mode(args: argparse.Namespace, *, waited: bool = False) -> int:
     """Push the worktree's ``HEAD`` to its open PR's branch through the one PR path.
+
+    *waited* is set when the submit waited for a held release lock to clear. Then
+    a develop that moved meanwhile is rebased under the head before the push, and
+    the push uses the lease, as a rebased head must.
 
     Exit 0 once the head is pushed, 1 when the push is refused or a step
     cannot be completed, naming why. Nothing is pushed on a refusal.
@@ -518,14 +686,29 @@ def _run_push_mode(args: argparse.Namespace) -> int:
     if check.frozen:
         print(check.message, file=sys.stderr)
         return 1
+    rebased = False
+    if waited:
+        try:
+            rebased = _rebase_onto_develop()
+        except _RebaseError as exc:
+            print(f"{_PUSH_PREFIX}: {exc}; nothing was pushed", file=sys.stderr)
+            return 1
+        if rebased:
+            print(
+                f"{_PUSH_PREFIX}: rebased onto {_ORIGIN_DEVELOP}, which moved while the "
+                "release held the lock"
+            )
+            head = git.read_output("rev-parse", "--verify", "HEAD^{commit}")
     lease = None
-    if args.force_with_lease:
+    if args.force_with_lease or rebased:
+        # The wait's fetch covers develop only, so this is still the head this
+        # clone last saw on origin, not origin's tip now.
         tracking = f"refs/remotes/origin/{branch}"
         try:
             lease = git.read_output("rev-parse", "--verify", f"{tracking}^{{commit}}")
         except subprocess.CalledProcessError as exc:
             print(
-                f"{_PUSH_PREFIX}: --force-with-lease needs {tracking}, the head this clone "
+                f"{_PUSH_PREFIX}: the lease needs {tracking}, the head this clone "
                 f"last saw on origin, and it cannot be read ({error_text(exc)}); run "
                 "`vrg-git fetch origin` first",
                 file=sys.stderr,
@@ -540,7 +723,10 @@ def _run_push_mode(args: argparse.Namespace) -> int:
         where = f" ({result.pr_url})" if result.pr_url else ""
         print(f"{_PUSH_PREFIX}: refused{where}: {result.detail}", file=sys.stderr)
         return 1
-    print(f"{_PUSH_PREFIX}: {result.detail} ({result.pr_url}); auto-merge stays on.")
+    print(
+        f"{_PUSH_PREFIX}: {result.detail} ({result.pr_url}); "
+        f"the PR is now {_push_state(result.pr_url)}."
+    )
     return 0
 
 
@@ -721,6 +907,9 @@ def _create_or_adopt(sub: _Submission) -> str:
 EXIT_OK = 0
 EXIT_NOT_ALL_MERGED = 3
 EXIT_HELD_BY_RELEASE = finalize_watch.EXIT_HELD_BY_RELEASE
+#: A submit refused because a release holds the repository's lock (vergil-tooling#5427):
+#: nothing pushed, no PR opened. Distinct from :data:`EXIT_HELD_BY_RELEASE`, the wait's deadline.
+EXIT_LOCKED_BY_RELEASE = 7
 _FINALIZE_OUTCOMES = frozenset({EXIT_OK, EXIT_NOT_ALL_MERGED, 4, 5, EXIT_HELD_BY_RELEASE})
 
 # What progress.run_pipeline returns when the rollup is interrupted.
@@ -750,8 +939,9 @@ def _chain_finalize(cmd: list[str]) -> int:
     """Run *cmd*, the one ``vrg-finalize-pr`` over the opened PRs, and return its exit code.
 
     Runs as a subprocess from the main worktree root, because vrg-finalize-pr
-    refuses to run from a secondary worktree (it removes worktrees during
-    cleanup) and template mode chdir'd into one. The child inherits the TTY,
+    removes worktrees during cleanup and template mode chdir'd into one
+    (finalize would otherwise switch to the main clone itself and then remove
+    the launching worktree). The child inherits the TTY,
     so its live progress display behaves exactly as a manual run.
     """
     print()
@@ -789,8 +979,10 @@ def _dry_run_plan(args: argparse.Namespace) -> str:
 class SubmitSummary:
     """What one submit run did (epic vergil-project/.github#1218, spec §6.2).
 
-    *opened* holds the URL of every PR opened with auto-merge on, or merged
-    at once because it could already merge. *failed* holds a ``(branch or
+    *opened* holds the URL of every PR opened with auto-merge on, merged
+    at once because it could already merge, or left open and unarmed for the
+    finalize watch (held by a release, or its arm refused because the base
+    moved). *failed* holds a ``(branch or
     PR, reason)`` pair for every PR whose submit failed: the branch when it
     failed before the PR opened, the PR's URL once it had, its reason then
     naming the head it opened at and the step that failed. *left_open* holds
@@ -979,7 +1171,10 @@ def _arm(pr_url: str, head: str) -> pr_path.ArmResult:
     is returned too: the PR stays open and unarmed, the release re-arms it,
     and the finalize watch follows it as any other. A ``refused`` result
     raises :class:`_SubmitFailedError` with its reason, so the PR's submit
-    fails with auto-merge left off.
+    fails with auto-merge left off. A base branch that moved through every
+    retry raises :class:`pr_path.BaseMovedError` (a :class:`pr_path.PRPathError`)
+    for the caller to hand the PR to the finalize watch
+    (:meth:`_SubmitRun._base_moved`), not to fail it.
     """
     result = pr_path.arm(pr_url, clone=git.main_worktree_root(), head=head)
     if result.outcome in ("armed", "merged", "held"):
@@ -1029,6 +1224,21 @@ class _SubmitRun:
             self.fatal = exc
             raise
 
+    def _base_moved(self, pr_url: str, exc: pr_path.BaseMovedError) -> None:
+        """Report *pr_url* as opened and unarmed because the base moved; finalize re-arms it.
+
+        The arm was refused after the path's retries, and the refusal landed
+        nothing, so the PR is open with auto-merge off. It is watched like a
+        held PR; a base that keeps moving makes the watch fail loudly.
+        """
+        self.opened.append(pr_url)
+        outcome = (
+            f"the base branch moved and GitHub refused the arm after its retries ({exc}); "
+            "the finalize watch will re-arm it"
+        )
+        print(f"{pr_url}: {outcome}.")
+        progress.note(f"{_pr_label(pr_url)} {outcome}")
+
     def _submit(self, sub: _Submission) -> None:
         try:
             pr_url = _open_one(sub)
@@ -1047,16 +1257,30 @@ class _SubmitRun:
             step = "the provenance check"
             _check_provenance(pr_url)
             step = "turning auto-merge on"
-            result = _arm(pr_url, sub.expected_head)
+            try:
+                result = _arm(pr_url, sub.expected_head)
+            except pr_path.BaseMovedError as exc:
+                # The base moved through every retry of the path's own arm: the PR is
+                # open and unarmed, and the finalize watch re-arms it (as the merge
+                # watch does, vergil-tooling#5390). Not a failed submit.
+                self._base_moved(pr_url, exc)
+                return
         except _PER_PR_ERRORS as exc:
             reason = f"opened at {sub.expected_head[:12]}; {step} failed: {_failure_reason(exc)}"
             self.failed.append((pr_url, reason))
             self.left_open.append(pr_url)
             raise progress.StageFailedError(f"{_pr_label(pr_url)} {reason}") from exc
         except Exception as exc:
+            # The state read runs while the original error is in flight: a read
+            # failure must not replace it, so it is named in the note instead.
+            try:
+                state = pr_path.describe_state(pr_url)
+            except Exception as read_exc:
+                failure = f"{type(read_exc).__name__}: {read_exc}"
+                state = f"unknown (its state could not be read: {failure})"
             exc.add_note(
-                f"{pr_url} was opened at {sub.expected_head[:12]}; {step} failed, "
-                "so its auto-merge is not on."
+                f"{pr_url} was opened at {sub.expected_head[:12]}; {step} failed; "
+                f"the PR is now {state}."
             )
             raise
         self.opened.append(pr_url)
@@ -1173,9 +1397,13 @@ def _finish(summary: SubmitSummary, args: argparse.Namespace) -> int:
     if not summary.opened:
         _print_failed(summary)
         if summary.left_open:
+            # Read each PR's state now: nothing is assumed about how the failed step left it.
+            states = "\n".join(
+                f"  {url}: {pr_path.describe_state(url)}" for url in summary.left_open
+            )
             print(
                 f"\nNothing was finalized: {len(summary.left_open)} PR(s) opened but a later "
-                "step failed (named above), so they are open without auto-merge.",
+                f"step failed (named above); the PRs stand as follows (read just now):\n{states}",
                 file=sys.stderr,
             )
         else:

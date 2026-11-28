@@ -9,6 +9,13 @@ private directory, ``build/.vergil-state/issue-implement/<N>/merge-review/``
 in the main clone, and prints the request's path. See
 ``docs/specs/merge-review-protocol.md``.
 
+The request also carries each diff's line count (``diff_lines``, and
+``fix_diff_lines`` for a check), which the reviewer's closing coverage line
+must report in full. A diff over 2000 lines, one ``Read`` call's limit, is
+also written in numbered parts, ``diff-<step>.part-<NN>.patch`` (and
+``fix-<step>.part-<NN>.patch``), listed in the request as ``diff_parts``
+(``fix_diff_parts``) with each part's line count.
+
 Before it reads or writes anything, in either mode, it refuses unless the
 current clone's ``origin`` is the ``--issue`` repository (every push URL
 names it on github.com); the refusal names both repositories.
@@ -18,6 +25,16 @@ It refuses, naming the reason, unless the worktree is clean and the last
 that started clean at ``HEAD``, exited 0 and passed every stage. The base
 SHA is the merge base of ``--base`` and ``HEAD``; the change class comes
 from the files changed since it, against the allow-list committed there.
+
+One issue of a batch before handoff is the exception: when ``--pr`` is not
+given and the ``--issue`` has a batch marker, the request is scoped to that
+issue's own commit, with its ``fixup!`` commits folded in. Its ``base_sha`` is
+the parent of that commit, read from the branch (the marker's ``base_sha`` and
+``--base`` are not used), so a clean rebase changes no issue's request;
+``diff-<step>.patch`` holds that change alone, and the change class is judged
+from the parent. ``head_sha`` stays ``HEAD``, so a check's fix diff is
+unchanged. A batch member whose own commit cannot be found, or whose fixup
+sits behind another commit, is refused.
 
 The builder reads the body of the ``--issue`` itself, and derives the
 epic's open tasks from its native parent: when the parent carries ``epic``
@@ -45,8 +62,19 @@ its subject's trailing `` (#N)`` names) and ``batch_commits_path`` (each
 commit's own patch), and leaves the batch's issues out of
 ``epic_open_tasks``. It refuses a merge commit, a commit that names no issue
 of the PR, and an issue with no commit. A single-issue PR must link the
-``--issue`` and adds nothing to the request. A check refuses batch issues
-other than those its previous step's request carried.
+``--issue``; apart from the fix fields below, its request is the one built
+without ``--pr``. A check refuses batch issues other than those its previous
+step's request carried.
+
+Every ``--pr`` request, single-issue or batch, also says which commits are
+the fix to the open PR: ``pr_head_sha`` is the PR's head commit as GitHub
+reports it, and ``fix_commits`` the commits of ``pr_head_sha..HEAD``, oldest
+first, each ``{"sha", "subject"}`` (empty when ``HEAD`` is the PR's head).
+When ``pr_head_sha`` is no longer an ancestor of ``HEAD`` (the branch was
+rebased since submit), ``fix_commits`` is JSON ``null``, and the reviewer
+judges no commit as a fix. A request without ``--pr`` carries neither field.
+The reviewer judges each fix commit against the fix it was meant to make, as
+the protocol's "A fix to an open PR" sets out.
 
 A check (``check`` or ``check-<k>``) also takes ``--fix-base``, the ``HEAD``
 the previous step judged, refused unless it is the ``head_sha`` of that
@@ -82,15 +110,18 @@ from vergil_tooling.lib.await_file import atomic_write
 from vergil_tooling.lib.build_dir import BuildDirError
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.config import ConfigError
-from vergil_tooling.lib.merge_review import open_pr
+from vergil_tooling.lib.merge_review import open_pr, schema
+from vergil_tooling.lib.merge_review import record as record_module
 from vergil_tooling.lib.merge_review import request as req
-from vergil_tooling.lib.merge_review.change_class import classify_branch
+from vergil_tooling.lib.merge_review.change_class import classify_between, classify_branch
 from vergil_tooling.lib.merge_review.schema import STEP_RE, is_check
 from vergil_tooling.lib.merge_review.state import StateDirError, ensure_private_dir
+from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.validate_record import ValidateRecordError, read_record
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.epics import IssueRef
+    from vergil_tooling.lib.merge_review.record import BatchSpan
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -197,12 +228,20 @@ def _build(args: argparse.Namespace, issue: IssueRef) -> Path:
     head = git.commit_sha("HEAD")
     record = read_record(worktree)
     req.check_validated(record, head, worktree_clean=git.working_tree_status() == "")
-    base_sha, change_class = classify_branch(args.base, head)
-    batch = (
-        []
+    span = _member_span(args, issue, worktree, head)
+    if span is None:
+        base_sha, change_class = classify_branch(args.base, head)
+        reviewed_end = head
+    else:
+        base_sha = span.parent
+        change_class = classify_between(span.parent, span.last)
+        reviewed_end = span.last
+    pr = (
+        None
         if args.pr is None
-        else open_pr.batch_issues(open_pr.parse_pr(args.pr, issue), issue, git.current_branch())
+        else open_pr.read_pr(open_pr.parse_pr(args.pr, issue), issue, git.current_branch())
     )
+    batch = [] if pr is None else pr.batch
     task = req.fetch_task_context(issue, batch)
     design_sources = req.design_source_paths(args.design_source)
     issue_comments = req.fetch_human_comments(issue)
@@ -210,10 +249,12 @@ def _build(args: argparse.Namespace, issue: IssueRef) -> Path:
 
     others = [ref for ref in batch if ref.number != issue.number]
     batch_fields = _batch_fields(others, batch, base_sha, head)
+    fix_fields = None if pr is None else _fix_fields(pr.head_sha, head)
 
     private_dir = ensure_private_dir(git.main_worktree_root(), issue.number)
     check: req.CheckFields | None = None
     fix_patch = b""
+    fix_parts: list[tuple[Path, bytes]] = []
     if fix_base_sha is not None:
         earlier = req.read_earlier_results(private_dir, step, args.earlier_result)
         req.check_fix_base(private_dir, step, fix_base_sha)
@@ -222,13 +263,22 @@ def _build(args: argparse.Namespace, issue: IssueRef) -> Path:
             [result for _path, result in earlier], args.fix_id, args.ruled_id
         )
         fix_patch = git.diff_patch(fix_base_sha, head)
+        fix_parts = req.plan_parts(
+            fix_patch, lambda number: private_dir / schema.fix_part_file(step, number)
+        )
         check = req.CheckFields(
             fix_base_sha=fix_base_sha,
-            fix_diff_path=str(private_dir / req.fix_file(step)),
+            fix_diff_path=str(private_dir / schema.fix_file(step)),
+            fix_diff_lines=fix_patch.count(b"\n"),
+            fix_diff_parts=req.part_manifest(fix_parts),
             earlier_result_paths=[path for path, _result in earlier],
             earlier_finding_ids=finding_ids,
         )
-    diff_path = private_dir / req.diff_file(step)
+    diff_bytes = git.diff_patch(base_sha, reviewed_end)
+    diff_parts = req.plan_parts(
+        diff_bytes, lambda number: private_dir / schema.diff_part_file(step, number)
+    )
+    diff_path = private_dir / schema.diff_file(step)
     commits_path = private_dir / req.commits_file(step)
     batch_request = (
         None
@@ -248,23 +298,51 @@ def _build(args: argparse.Namespace, issue: IssueRef) -> Path:
             head_sha=head,
             worktree=str(worktree),
             diff_path=str(diff_path),
+            diff_lines=diff_bytes.count(b"\n"),
+            diff_parts=req.part_manifest(diff_parts),
             change_class=change_class,
             design_sources=design_sources,
             validate_stages=list(record.passed),
             epic_open_tasks=task.epic_open_tasks,
             batch=batch_request,
+            fix=fix_fields,
         ),
         check,
     )
-    # The request names the diffs, so it is written last.
-    atomic_write(diff_path, git.diff_patch(base_sha, head))
+    # The request names the diffs and their parts, so it is written last.
+    atomic_write(diff_path, diff_bytes)
+    for part_path, chunk in diff_parts:
+        atomic_write(part_path, chunk)
     if batch_request is not None:
         atomic_write(commits_path, git.log_patch(base_sha, head))
     if check is not None:
         atomic_write(Path(check.fix_diff_path), fix_patch)
+        for part_path, chunk in fix_parts:
+            atomic_write(part_path, chunk)
     request_path = private_dir / req.request_file(step)
     atomic_write(request_path, json.dumps(request, indent=2) + "\n")
     return request_path
+
+
+def _member_span(
+    args: argparse.Namespace, issue: IssueRef, repo: Path, head: str
+) -> BatchSpan | None:
+    """The span of a batch member's own commit, or ``None`` when the request is not one.
+
+    A request is a batch member's when it has no ``--pr`` and the ``--issue``
+    has a batch marker in the main clone. A marker that cannot be read, or a
+    member whose own commit cannot be found, is a refusal.
+    """
+    if args.pr is not None:
+        return None
+    issue_ref = f"#{issue.number}"
+    try:
+        marker = batch_marker.read_marker(git.main_worktree_root(), issue_ref)
+        if marker is None:
+            return None
+        return record_module.batch_member_span(repo, marker, issue_ref, head)
+    except (batch_marker.BatchMarkerError, record_module.RecordError) as exc:
+        req.refuse(str(exc))
 
 
 def _batch_fields(
@@ -290,6 +368,11 @@ def _batch_fields(
             }
         )
     return issues, commits
+
+
+def _fix_fields(pr_head_sha: str, head: str) -> req.FixFields:
+    """A ``--pr`` request's fix fields: the PR's head and the commits after it, or ``None``."""
+    return req.FixFields(pr_head_sha=pr_head_sha, commits=open_pr.fix_commits(pr_head_sha, head))
 
 
 def _fix_base(fix_base: str, head: str) -> str:

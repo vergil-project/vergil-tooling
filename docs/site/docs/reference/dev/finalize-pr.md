@@ -31,8 +31,15 @@ finalize is run by hand only to watch PRs again after a fix to a PR that
 did not merge, or to settle `develop` after something merged on GitHub
 (`--cleanup-only`).
 
-Must be run from the **main worktree**: the cleanup removes worktrees,
-which is unsafe when the calling shell's CWD is inside one.
+It may be launched from a linked worktree of the repo. Finalize then
+resolves the repo's **main clone** (the parent of
+`git rev-parse --path-format=absolute --git-common-dir`), prints a line on
+stderr saying it is switching to that clone, changes into it, and does all
+its work there. Its cleanup may remove the worktree it was launched from:
+the run keeps the cleanup and, when that worktree is gone at the end,
+prints a stderr line saying it removed the directory the caller launched
+from, so the caller's shell must `cd` out of it. A launch from outside any
+repo is still an error.
 
 ## Choosing the PRs
 
@@ -174,14 +181,50 @@ is waiting on:
   held by that release, with its health, and the watch polls every five
   minutes. A lock that is stale (its tracking issue is closed, or it names
   none and its heartbeat is old) is reclaimed, and the reclaim's re-arm
-  sweep re-arms the PRs it held. A broken release whose tracking issue is
-  open is the human's to finish: the watch says why it is not reclaimed.
+  sweep re-arms the PRs it held. The reclaim ends the hold: the read that
+  reclaims it reports the PR as free and updates nothing, and the next read,
+  which finds the lock free, brings the PR up to date (see below). A broken
+  release whose tracking issue is open is the human's to finish: the watch
+  says why it is not reclaimed.
 - **A lock that cannot be read:** the PR shows as
   `held by an unreadable release lock (<error>)`, polled every five
   minutes, and never reclaimed: only `vrg-release-lock break` clears it.
 - **No lock held, and the PR unarmed:** the watch re-arms it through the
   one PR path, the one way it turns auto-merge on. A re-arm the path
-  refuses ends the PR as *failed: refused*.
+  refuses ends the PR as *failed: refused*. A re-arm refused only because
+  the base branch moved (another PR merged into `develop` while the path
+  tried, through its own retries) does not end it: the PR shows as
+  `re-arm refused because the base branch moved; ... (attempt k/5)`, stays
+  pending, and the next poll re-reads it and re-arms it. Five such
+  refusals in a row for one PR stop the run with exit 1, naming the PR. A
+  read that finds a release lock held starts the count again.
+- **A PR behind `develop` with no lock held:** a release's bump PR moves
+  `develop` on, and a PR the release held still carries the old version,
+  so its version check fails until it is rebased. So the first read with no
+  lock held judges each open PR behind `develop` for an update, whether or
+  not this watch saw it held (so a run that starts after the release is done
+  updates it too), through the one PR path. Only a PR that a release made
+  stale is updated: one whose head does not contain the tag of the latest
+  completed release (the highest-versioned `v*` tag contained in
+  `origin/develop`, which the release's back-merge brings in). A PR behind
+  `develop` only on ordinary merges, or a repository with no release tag in
+  `develop`, is left alone and re-armed as before. A stale PR's
+  branch is rebased onto `origin/develop` and pushed with the lease on its old
+  head, and auto-merge stays on. That runs only from the PR's own worktree
+  (the clone with its branch checked out at the PR's head and a clean tree).
+  From anywhere else (a directory that is no git clone, or a clone whose
+  `origin` is not GitHub) the watch cannot update a stale PR, so it reports
+  that and says to update it from its worktree if it is behind; it does not
+  guess, and the watch does not fail on it. The watch judges each PR once per
+  head: a PR found current, not stale or not updatable at its head is not
+  judged again while that head stays, and a read that finds the lock held
+  forgets those judgments, so the next free read judges the PR again. A
+  pushed rebase shows as
+  `rebased onto develop and pushed <sha> (was <sha>); CI re-running`, and
+  the PR stays pending until the next read, which re-arms it if auto-merge
+  is off. A rebase that conflicts is aborted, pushes nothing, and ends the
+  PR as *failed: conflict*. A PR that is up to date, or not stale, is left
+  alone.
 
 The watch may reclaim a stale lock, but never takes or breaks one.
 
@@ -625,7 +668,7 @@ needs that update; a conflict is resolved by rebasing the branch.
 | Code | Meaning |
 | ---- | ------- |
 | 0 | Full success: every PR merged with no provenance violation, the validate passed and, with `--wait-cd`, CD did not fail. Also a prompt declined, or `--all` with no open PR. |
-| 1 | A tool or usage error: a removed or contradictory flag, not run from the main worktree, non-TTY stdin or stdout in interactive mode, a watch that could not read a PR, or a settle step other than the validate that failed (closing an issue, the sync and cleanup, a dirty working tree) |
+| 1 | A tool or usage error: a removed or contradictory flag, a main clone that cannot be resolved from a linked worktree, non-TTY stdin or stdout in interactive mode, a watch that could not read a PR, or a settle step other than the validate that failed (closing an issue, the sync and cleanup, a dirty working tree) |
 | 3 | Develop is healthy, but not every PR merged, or one merged with a provenance violation |
 | 4 | Develop did not validate: the validate failed or could not run, or, with `--wait-cd`, CD did not succeed. 4 takes precedence over 1, 3 and 6 |
 | 5 | Full success, but the chained release failed |

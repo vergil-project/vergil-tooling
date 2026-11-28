@@ -214,13 +214,21 @@ always watches every opened PR merge and settles `develop` once.
 `--finalize`, `--no-finalize`, `--install`, `--no-install` and `--yes` are
 removed and refused by name. See [vrg-submit-pr](dev/submit-pr.md).
 
+**While a release holds the repository's lock**, no mode pushes or opens a PR:
+`vrg-submit-pr` exits 7, naming the lock's holder, version, stage and health,
+and says to re-run with `--wait-for-release`, which waits for the lock to clear
+(within `$VRG_FINALIZE_DEADLINE`) and exits 6 at the deadline with nothing pushed.
+A push-mode wait rebases onto a moved `origin/develop` and pushes once. This
+reverses the epic's stance that CI keeps running on PRs throughout a release,
+for submit. See [The release lock](dev/submit-pr.md#the-release-lock).
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_submit_pr` |
 | Args | positional `branches` (relay mode); or `--issue` (required), `--summary` (required), `--linkage` (default: Ref; `vrg-submit-pr` auto-selects `Closes` for a managed task — `Fixes`/`Resolves` are banned), `--notes`, `--title`; `--all`/`--select` (from the repo root), `--base` (`develop` only), `--release`, `--dry-run`, `--output-window`, `--output-format`. `--finalize`, `--no-finalize`, `--install`, `--no-install`, `--allow-provenance-violation` and `--yes` are removed and are an error |
 | Preconditions | Git repo, `gh` CLI on PATH; relay mode: named branches on origin with a resolvable ready-state and matching `head_sha` |
 | Failure mode | A PR whose push, `gh pr create`, provenance check or auto-merge fails is named in the summary and the rest go on; loud refusal, with nothing opened, on a missing ready-state, a state that is not ready, any head other than the recorded `head_sha`, a base other than `develop`, or a removed flag |
-| Exit codes | finalize's: 0 full success, 3 not every PR merged (at least 3 when a submit failed, and 3 in place of a 6), 4 develop did not validate, 5 the release failed, 6 every PR that did not merge held by release; 1 a usage error, a refusal, or a tool error from finalize |
+| Exit codes | finalize's: 0 full success, 3 not every PR merged (at least 3 when a submit failed, and 3 in place of a 6), 4 develop did not validate, 5 the release failed, 6 every PR that did not merge held by release, or with `--wait-for-release` the lock still held at the deadline (nothing pushed); 7 a release holds the repository's lock and the submit did not wait (nothing pushed); 1 a usage error, a refusal, or a tool error from finalize |
 | Status | Active |
 
 ### vrg-pr-workflow
@@ -395,7 +403,13 @@ a PR a release holds is reported as held on stderr, naming the release,
 its version, its stage and its health, and the wait goes on, every five
 minutes while the release is broken or the lock unreadable, reclaiming a
 stale lock. With no lock held, an unarmed PR is re-armed through the one
-PR path.
+PR path. A PR behind `develop` with no lock held is brought up to date
+first when a release made it stale (its head does not contain the tag of
+the latest completed release, the highest `v*` tag in `develop`), whether or not this run saw it held,
+once per PR head (a PR already judged at its head is not judged again until
+the head moves or a hold is seen). A PR behind `develop` only on ordinary
+merges is left alone. A pushed rebase keeps the wait
+going, and a conflicting one ends it with reason `conflict`.
 
 On exit 0, 1 or 6 it prints one JSON object with `pr`, `outcome` (`merged`,
 `cannot_merge` or `held_by_release`), `reason` (`null` when merged),
@@ -515,7 +529,10 @@ new `develop` version, the install, which runs the `[publish].install`
 commands once `promote` has moved `vX.Y` to the release, a `Released:`
 record on every issue the release contains, and finally the
 close of the tracking issue, which any failed stage or missing record holds back, so a
-`--resume` can finish the release. On a fresh start, preflight refuses while any
+`--resume` can finish the release. When `[publish].reload-plugins` is `true`, a
+finished release ends with the reload reminder for running Claude Code
+sessions; see [the reload reminder](../guides/releasing.md#the-reload-reminder).
+On a fresh start, preflight refuses while any
 `release: X.Y.Z` tracking issue is open, naming its recovery (only
 `--supersede X.Y.Z`, which starts a fresh release that absorbs open release
 `X.Y.Z`'s issues and closes its tracking issue, passes over that release), and while an open PR
@@ -1983,10 +2000,27 @@ raise no `pre-existing` finding and give exactly one `fix_status` per ID the
 request listed. A summary or location that carries the vrg-ruling marker
 prefix is refused too, so it can go into a `vrg-ruling` item unchanged. On
 success it prints `{"step", "counts", "security", "fix_status"}` as JSON on
-stdout. A refusal names the rule, the finding by ID (or by position when
+stdout, plus `count_normalised` when a coverage count was normalised. A refusal names the rule, the finding by ID (or by position when
 the ID is bad) and, for a bad character, its code point and offset; it
 never repeats the refused value. It reads the two files and the capture
 record, and writes nothing.
+
+Rule 11 (coverage) checks that the reply's last non-empty line reads
+`Diff read: through line <n>`, where `<n>` is the last line number `Read`
+showed the reviewer, and in a check that the line before it reads
+`Fix diff read: through line <n>` the same way, for the fix diff. The count
+`N` is the request's `diff_lines` (`fix_diff_lines` for the fix diff). `<n>`
+must equal `N`, or equal `N+1` only when the patch file (`diff-<step>.patch`,
+or `fix-<step>.patch`, beside the result) ends in a newline, since `Read`
+shows one phantom line past such a patch. A short read, `N+1` on a patch
+without a final newline, `N+2` or more, or a missing or malformed line is
+refused. The old form, `Diff read: <read> of <total> lines`, is accepted for
+one release: `<read>` is judged as `<n>` and `<total>` is never consulted.
+A count accepted as `N+1` is listed in the summary's `count_normalised` key
+(`"Diff read"`, `"Fix diff read"` or `"both"`), which is absent otherwise.
+The request's line counts and any `diff_parts` or `fix_diff_parts` manifest
+are checked as well: a manifest must sum to its count, and is present exactly
+when the count is over 2000 lines.
 
 | Attribute | Value |
 |---|---|
@@ -2075,7 +2109,12 @@ into the task's private directory,
 and prints the request's path. It writes `request-<step>.json`,
 `diff-<step>.patch` (`git diff <base_sha> <head_sha>`, where `base_sha` is
 the merge base of `--base` and `HEAD`) and, for a check,
-`fix-<step>.patch` (`git diff <fix_base_sha> <head_sha>`). Before it reads
+`fix-<step>.patch` (`git diff <fix_base_sha> <head_sha>`). A diff over 2000
+lines is also written in numbered parts, `diff-<step>.part-<NN>.patch` (and
+`fix-<step>.part-<NN>.patch` for a fix), listed in the request as
+`diff_parts` (`fix_diff_parts`), with each part's line count; the request
+carries `diff_lines` (and `fix_diff_lines`) for the reviewer's coverage line.
+Before it reads
 or writes anything, with or without `--ensure-dir`, it refuses unless the
 current clone's `origin` is the `--issue` repository (every push URL names
 it on github.com), naming both repositories. It refuses,
@@ -2124,6 +2163,7 @@ after its own step's check is refused), `--fix-id` for each earlier ID asked to 
 the human excused (not sent to the reviewer). It refuses an ID no earlier
 result raised, an ID given to both, a check with no `--fix-id`, and an
 earlier defect named by neither unless a later result marks it `fixed`.
+Each `--earlier-result` also reads that result's patch file to judge a coverage count that reads N+1.
 
 For a fix to an open PR, `--pr` names the PR by number or URL. The PR must
 be in the `--issue` repository, open, and a same-repo PR with a trusted
@@ -2138,8 +2178,16 @@ for the `--issue`), `batch_commits` (every commit under review as
 commit with its own patch), and leaves the batch's issues out of
 `epic_open_tasks`. It refuses a merge commit, a commit naming no issue of the
 PR, an issue with no commit, and a check whose batch issues differ from its
-previous step's. A single-issue PR must link the `--issue`, and its request
-is the one built without `--pr`. See the protocol's
+previous step's. Every `--pr` request, single-issue or batch, also adds
+`pr_head_sha` (the PR's head commit as GitHub reports it) and `fix_commits`
+(the commits after it, `{"sha", "subject"}`, oldest first; a merge commit in
+that range is refused; `null` when that head is no longer an ancestor of
+`HEAD`, the branch having been rebased, and is the explicit "could not tell"
+value, never an empty list, with how the reviewer handles it defined in
+[vergil-project/vergil-claude-plugin#1509](https://github.com/vergil-project/vergil-claude-plugin/issues/1509)),
+so the reviewer judges each as the fix it was meant to make. A single-issue PR
+must link the `--issue`, and apart from those fields its request is the one
+built without `--pr`. See the protocol's
 [A batch PR](https://github.com/vergil-project/vergil-tooling/blob/develop/docs/specs/merge-review-protocol.md#a-batch-pr).
 
 Before writing, and on its own with `--ensure-dir`, it checks the private
@@ -2160,27 +2208,44 @@ makes there, and writes only to the path it prints.
 
 ### vrg-state-dir
 
-Create and check a task's private state directory,
-`build/.vergil-state/<kind>/<N>/` in the main clone, as
+Create and check a skill's private state directory under `build/.vergil-state/`
+in the main clone, as
 [doctrine §1.5](https://github.com/vergil-project/vergil-claude-plugin/blob/develop/docs/paad-review-doctrine.md#15-state-directories)
-requires, and print its absolute path. `--kind` is `operational` (the
-security items of `issue-validate` and `issue-deploy`), `issue-implement` or
-`upstream-report`. `build` must be a real directory (it is created when
-absent), and each level from `.vergil-state` down to `<N>` must be a real
-directory, not a symlink, with mode exactly 700; an absent level is created
-mode 700. A level that fails stops the command before anything is created
-below it. These are the checks
+requires, and print its absolute path. `--kind` is one of:
+
+- `operational` (the security items of `issue-validate` and `issue-deploy`),
+  `issue-implement` or `upstream-report`, each with `--issue OWNER/NAME#N`,
+  checking `build/.vergil-state/<kind>/<N>/`.
+- `design-review`, with `--issue OWNER/NAME#M` (the planning issue) and
+  `--round ID`, a `S`, `P` or `A` then digits (`S1`, `P12`, `A3`), checking
+  `build/.vergil-state/design-review/<M>/<ID>/`. The tool is idempotent: an
+  existing private round directory is accepted. Whether a round may pre-exist
+  is the caller's decision under doctrine §1.5, not the tool's.
+- `hoshin`, with `--repo OWNER/NAME`, `--date YYYY-MM-DD` (a real calendar
+  date) and `--mode start` or `--mode end`, checking
+  `build/.vergil-state/hoshin/<date>-<mode>/`. There is no issue, so `--issue`
+  does not apply to it.
+
+An option the kind does not take, a required one left out, or a malformed
+`--round`, `--date`, `--repo` or `--mode` is a usage error (exit 2, nothing on
+stdout, nothing created).
+
+`build` must be a real directory (it is created when absent), and each level
+from `.vergil-state` down to the kind's last level must be a real directory,
+not a symlink, with mode exactly 700; an absent level is created mode 700. A
+level that fails stops the command before anything is created below it. These
+are the checks
 [`vrg-merge-review-request --ensure-dir`](#vrg-merge-review-request) makes,
 through the same code. Before it creates or checks anything, it refuses
-unless the current clone's `origin` is the `--issue` repository, naming both
-repositories. The caller runs it before every write it makes there, and
-writes only to the path it prints.
+unless the current clone's `origin` is the `--issue` repository, or the
+`--repo` repository for `hoshin`, naming both repositories. The caller runs it
+before every write it makes there, and writes only to the path it prints.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_state_dir` (library: `lib/merge_review/state.py`, `lib/build_dir.py`) |
-| Args | `--kind {operational,issue-implement,upstream-report} --issue OWNER/NAME#N --ensure` |
-| Preconditions | Run in a clone (or worktree) of the `--issue` repository |
+| Args | `--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure`, with `--issue OWNER/NAME#N` (every kind but `hoshin`), `--round ID` (`design-review`), or `--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}` (`hoshin`) |
+| Preconditions | Run in a clone (or worktree) of the `--issue` repository, or of the `--repo` repository for `hoshin` |
 | Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
 | Exit codes | 0 the path was printed, 1 a refusal or error, 2 bad arguments |
 | Status | Active |
@@ -2783,9 +2848,9 @@ See the [GitHub Config Audit reference](config-audit.md).
 |---|---|
 | Source | `vergil_tooling.bin.vrg_github_repo_config` |
 | Args | `audit` \| `diff` \| `update` \| `apply` (deprecated); `--repo OWNER/REPO`, `--config PATH`; `--in-tree-templates` (`audit` only, vergil-tooling only) |
-| Preconditions | Local checks clone the repo's `develop` over HTTPS (git's credential helper must reach it); GitHub checks require `gh` credentials; `update` needs the `human` or `automation` identity mode |
+| Preconditions | Local checks clone the repo's `develop` over HTTPS (git's credential helper must reach it); GitHub checks require `gh` credentials; `update` needs the `human` or `automation` identity mode, and a human `update` needs `gh` logged in so its login can be read |
 | Failure mode | `DiffItem` list on drift; clean diagnostic on unreachable GitHub state |
-| Exit codes | 0 compliant (for `diff`: whether or not it finds drift; for `update`: converged and in sync, or the sync PR opened this run merged), 1 non-compliant (drift; for `update`, drift it could not fix), 2 could not complete, including a setting not checked (for `update`, also an agent identity or a sync PR that did not merge) |
+| Exit codes | 0 compliant (for `diff`: whether or not it finds drift; for `update`: converged and in sync, or the sync PR opened this run merged or is held for a running release), 1 non-compliant (drift; for `update`, drift it could not fix), 2 could not complete, including a setting not checked (for `update`, also an agent identity, a human login unreadable, or a sync PR that did not merge) |
 | Status | Active |
 
 ### vrg-agent-audit
@@ -3358,9 +3423,11 @@ release from before `skip` existed refuses a record that carries one.
 `--markdown FILE...` is the ad-hoc markdown lint: it runs no stage and
 writes no run record, and markdownlints only the given files exactly as
 the common stage would, against the bundled config. A file the common
-stage does not lint (outside its scope, under a `[markdownlint].ignore`
-path, or gitignored) is named and skipped, so the result never disagrees
-with the gate. `--fix` lets markdownlint fix what it can. A bare
+stage does not lint (outside its scope, including the repo's
+`[markdownlint].paths` extras, under a `[markdownlint].ignore` path, or
+gitignored) is named and skipped, so the result never disagrees with the
+gate. Once the release carrying `[markdownlint].paths` is published, a
+file under a listed path is linted here too. `--fix` lets markdownlint fix what it can. A bare
 `markdownlint <file>` uses markdownlint's defaults instead, line length
 included, so it flags lines the gate passes.
 
@@ -3379,8 +3446,10 @@ Not a command on `PATH`: the module `vrg-validate` runs as its common
 stage. Shared validation checks for all repos: the
 [repo-profile](lint/repo-profile.md) check (`vergil.toml` and the
 `README.md` structure), markdownlint on published markdown
-(`docs/site/**/*.md`, `docs/security/**/*.md`, `README.md` and `epics/**/*.md`) using the bundled canonical config,
-the docs-links guard (over the same markdown less `epics/archive/`, a link
+(`docs/site/**/*.md`, `docs/security/**/*.md`, `README.md` and `epics/**/*.md`, plus
+the repo's `[markdownlint].paths` extras) using the bundled canonical config,
+the docs-links guard (over the default markdown less `epics/archive/`; the
+`[markdownlint].paths` extras are not in its scope, a link
 to a mike-versioned Vergil docs site must carry a `latest`, `dev` or
 version-number segment after the site name, and a link to a site the org
 does not publish fails), shellcheck on
