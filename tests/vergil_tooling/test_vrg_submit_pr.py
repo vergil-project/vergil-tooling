@@ -119,29 +119,35 @@ def _released_repo() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _lock_free() -> Iterator[None]:
+def _lock_free(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default every submit to a repository whose release lock is free.
 
     The submit guard reads the lock before any mode runs; the lock tests at the
-    end of this file override these reads with a :class:`FakeLock`.
+    end of this file override these reads with a :class:`FakeLock`. The patches
+    go through ``monkeypatch`` so a test's own ``monkeypatch`` of the same names
+    unwinds before them, not after (vergil-tooling#5465).
     """
     free = LockState(sha=None, record=None, error="")
-    with (
-        patch("vergil_tooling.lib.release_lock.status.origin_repo", return_value="o/r"),
-        patch("vergil_tooling.lib.release_lock.refs.read_lock", return_value=free),
-    ):
-        yield
+    monkeypatch.setattr(
+        "vergil_tooling.lib.release_lock.status.origin_repo", MagicMock(return_value="o/r")
+    )
+    monkeypatch.setattr(
+        "vergil_tooling.lib.release_lock.refs.read_lock", MagicMock(return_value=free)
+    )
 
 
 @pytest.fixture(autouse=True)
-def _pr_state_read() -> Iterator[None]:
+def _pr_state_read(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default every read of a PR's state (``pr_path.describe_state``) to an armed PR.
 
     The messages that report where a push or a failed step left a PR read it
     after the step (vergil-tooling#5446). Tests that name another state re-patch it.
+    Set through ``monkeypatch`` so the undo order matches the tests' (vergil-tooling#5465).
     """
-    with patch(_MOD + ".pr_path.describe_state", return_value="open, auto-merge on (SQUASH)"):
-        yield
+    monkeypatch.setattr(
+        _MOD + ".pr_path.describe_state",
+        MagicMock(return_value="open, auto-merge on (SQUASH)"),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -236,19 +242,21 @@ def _armed(*, merged: bool = False) -> pr_path.ArmResult:
 
 
 @pytest.fixture(autouse=True)
-def _auto_merge_on() -> Iterator[None]:
+def _auto_merge_on(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default every submit to a clean provenance check and the one PR path arming it.
 
     Both would hit GitHub. The CLI mode pins the PR to the local HEAD, so
     ``git.commit_sha`` is neutralized too. Tests of the per-PR loop re-patch
-    the innermost attribute to drive a violation or a refusal.
+    the innermost attribute to drive a violation or a refusal. The patches go
+    through ``monkeypatch`` so a test's own ``monkeypatch`` of ``pr_path.arm``
+    unwinds before them (vergil-tooling#5465).
     """
-    with (
-        patch(_MOD + ".pr_provenance.check_pr", return_value=pr_provenance.ProvenanceResult()),
-        patch(_MOD + ".pr_path.arm", return_value=_armed()),
-        patch(_MOD + ".git.commit_sha", return_value="c0ffee"),
-    ):
-        yield
+    monkeypatch.setattr(
+        _MOD + ".pr_provenance.check_pr",
+        MagicMock(return_value=pr_provenance.ProvenanceResult()),
+    )
+    monkeypatch.setattr(_MOD + ".pr_path.arm", MagicMock(return_value=_armed()))
+    monkeypatch.setattr(_MOD + ".git.commit_sha", MagicMock(return_value="c0ffee"))
 
 
 _REAL_RUN_GATES = _run_gates
