@@ -609,6 +609,30 @@ def test_rearm_failed_arm_raises_after_trying_all(gh: FakeGitHub, arm: FakeArm) 
     assert isinstance(caught.value, sweeps.SweepError)
 
 
+def test_rearm_base_moved_during_sweep_is_reported_not_failed(gh: FakeGitHub, arm: FakeArm) -> None:
+    """The base moves while the sweep re-arms: that PR is a moved base, not a failure.
+
+    The path's retries are used up on PR 1 (the base kept moving), so its arm raises
+    BaseMovedError. The sweep does not raise; it offers PR 2 as well, reports PR 1 as
+    refused with the moved base as the reason, and leaves PR 1 open and unarmed.
+    """
+    moved = gh.add(1, armed=False)
+    other = gh.add(2, armed=False)
+    arm.outcomes[moved] = pr_path.BaseMovedError(f"{moved}: GraphQL: Base branch was modified")
+    result = sweeps.rearm_all(REPO)
+    assert result.armed == [other]
+    assert gh.armed(2)
+    assert not gh.armed(1)
+    [(url, reason)] = result.refused
+    assert url == moved
+    assert reason.startswith(
+        "the base branch moved and GitHub refused the arm after its retries "
+        f"({moved}: GraphQL: Base branch was modified); "
+    )
+    assert result.held == []
+    assert result.merged == []
+
+
 def test_rearm_collision_state_read_failure_is_a_failure(
     gh: FakeGitHub, arm: FakeArm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
