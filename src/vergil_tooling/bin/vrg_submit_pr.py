@@ -244,6 +244,7 @@ _AGENT_RELAY_REFUSAL = (
 )
 
 
+@cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
@@ -303,8 +304,8 @@ def _report_removed_launch(launch: tuple[Path, Path] | None) -> None:
     )
 
 
-# cli_main wraps the run itself, so an auth error's one-line message is printed
-# before the notice in main's finally, which must be the run's last output.
+# cli_main also wraps the run, so an auth error's one-line message is printed inside
+# the run, before main's finally prints the notice, which must be the last output.
 @cli_main
 def _run(args: argparse.Namespace) -> int:
     # The release lock guard (vergil-tooling#5427, design F17): while a release holds the
