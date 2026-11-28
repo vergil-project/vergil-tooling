@@ -26,7 +26,7 @@ def _no_planning_close_preview() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _no_group_records() -> Iterator[None]:
+def _no_group_records(monkeypatch: pytest.MonkeyPatch) -> None:
     """Read no release-group records from GitHub: every issue is in no group.
 
     The whole-group rule runs at report-ready and in the batch hard rules; its
@@ -35,12 +35,15 @@ def _no_group_records() -> Iterator[None]:
     they need. The single-issue check also names this clone's repo to parse its ``#N``
     against; the clones here have a local bare origin, so the repo is the GitHub one it
     stands for.
+
+    Uses ``monkeypatch``, not ``with patch``: a test that replaces ``groups_of`` with its
+    own ``monkeypatch`` would otherwise restore this fixture's mock after this fixture had
+    already restored the real function, leaving the mock behind for later tests (#5465).
     """
-    with (
-        patch("vergil_tooling.lib.release_groups.record.groups_of", return_value=[]),
-        patch("vergil_tooling.bin.vrg_pr_workflow._clone_repo", return_value="acme/tools"),
-    ):
-        yield
+    monkeypatch.setattr("vergil_tooling.lib.release_groups.record.groups_of", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        "vergil_tooling.bin.vrg_pr_workflow._clone_repo", lambda *_a, **_k: "acme/tools"
+    )
 
 
 @pytest.fixture(autouse=True)
