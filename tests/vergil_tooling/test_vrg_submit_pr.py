@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -64,6 +65,9 @@ from vergil_tooling.bin.vrg_submit_pr import (
     _chain_finalize as _real_chain_finalize,
 )
 from vergil_tooling.bin.vrg_submit_pr import (
+    _launch_record as _real_launch_record,
+)
+from vergil_tooling.bin.vrg_submit_pr import (
     _published_pr as _real_published_pr,
 )
 from vergil_tooling.lib import (
@@ -101,6 +105,7 @@ from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 from vergil_tooling.lib.worktrees import Worktree
 
 if TYPE_CHECKING:
+    import argparse
     from collections.abc import Callable, Iterator
 
     from vergil_tooling.lib.pr_workflow.state import WorkflowState
@@ -301,9 +306,13 @@ def _in_worktree() -> Iterator[None]:
     """Default every test to running inside a worktree (legacy behavior).
 
     Root-launch tests override by patching is_main_worktree directly —
-    the innermost patch wins.
+    the innermost patch wins. The launch record (issue #5487) is defaulted to
+    none, so a test's git reads stay its own; the launch tests restore the real one.
     """
-    with patch(_MOD + ".git.is_main_worktree", return_value=False):
+    with (
+        patch(_MOD + ".git.is_main_worktree", return_value=False),
+        patch(_MOD + "._launch_record", return_value=None),
+    ):
         yield
 
 
@@ -6185,3 +6194,147 @@ def _push_as_pr_path_does(repo: Path) -> Callable[..., pr_path.PushResult]:
         return _pushed()
 
     return push
+
+
+# The real worktree check, captured before the autouse fixture patches it, so the
+# launch tests run the real detection against a real repository (issue #5487).
+_REAL_IS_MAIN_WORKTREE = git.is_main_worktree
+
+
+@pytest.fixture
+def launch_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Path, Path]]:
+    """A real clone, whose path has a space, with one linked worktree; the CWD is that worktree.
+
+    Yields ``(main clone, linked worktree)``, both resolved.
+    """
+    clone = tmp_path / "my clone"
+    clone.mkdir()
+    _git(clone, "init", "-q", "-b", "develop")
+    _git(
+        clone,
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+    )
+    worktree = clone / ".worktrees" / "issue-1-feature"
+    _git(clone, "worktree", "add", "-q", "-b", "feature/1-feature", str(worktree))
+    monkeypatch.chdir(worktree)
+    with (
+        patch(_MOD + ".git.is_main_worktree", side_effect=_REAL_IS_MAIN_WORKTREE),
+        patch(_MOD + "._launch_record", _real_launch_record),
+    ):
+        yield clone.resolve(), worktree.resolve()
+
+
+def _notice(launched: Path, clone: Path) -> str:
+    return (
+        f"vrg-submit-pr: removed {launched}, the directory you launched from; "
+        f"run: cd {shlex.quote(str(clone))}"
+    )
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_main_notes_last_the_cd_out_of_a_removed_launch_worktree(
+    launch_worktree: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+    code: int,
+) -> None:
+    clone, worktree = launch_worktree
+
+    def work(_args: argparse.Namespace) -> int:
+        # The run's cleanup removes the worktree the caller launched from.
+        _git(clone, "worktree", "remove", str(worktree))
+        print("step output", file=sys.stderr)
+        return code
+
+    with patch(_MOD + "._run_template_mode", side_effect=work):
+        result = main([])
+
+    assert result == code
+    assert not worktree.exists()
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[-1] == _notice(worktree, clone)
+    assert "step output" in lines
+
+
+def test_main_notes_the_cd_even_when_the_run_raises(
+    launch_worktree: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clone, worktree = launch_worktree
+
+    def work(_args: argparse.Namespace) -> int:
+        _git(clone, "worktree", "remove", str(worktree))
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    with (
+        patch(_MOD + "._run_template_mode", side_effect=work),
+        pytest.raises(RuntimeError, match="boom"),
+    ):
+        main([])
+
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[-1] == _notice(worktree, clone)
+
+
+def test_main_stays_quiet_when_the_launch_worktree_stays(
+    launch_worktree: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _clone, worktree = launch_worktree
+
+    with patch(_MOD + "._run_template_mode", return_value=0):
+        result = main([])
+
+    assert result == 0
+    assert worktree.exists()
+    assert "run: cd" not in capsys.readouterr().err
+
+
+def test_main_from_the_main_clone_notes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clone = tmp_path / "my clone"
+    clone.mkdir()
+    _git(clone, "init", "-q", "-b", "develop")
+    monkeypatch.chdir(clone)
+
+    with (
+        patch(_MOD + ".git.is_main_worktree", side_effect=_REAL_IS_MAIN_WORKTREE),
+        patch(_MOD + "._launch_record", _real_launch_record),
+        patch(_MOD + "._run_template_mode", return_value=0),
+    ):
+        result = main([])
+
+    assert result == 0
+    assert "run: cd" not in capsys.readouterr().err
+
+
+def test_main_notes_nothing_when_git_cannot_resolve_the_launch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Outside a repository (relay mode): nothing is recorded, so nothing is owed.
+    monkeypatch.chdir(tmp_path)
+    failure = subprocess.CalledProcessError(128, ("git", "rev-parse"), stderr="fatal: no")
+
+    with (
+        patch(_MOD + ".git.is_main_worktree", side_effect=failure),
+        patch(_MOD + "._launch_record", _real_launch_record),
+        patch(_MOD + "._run_template_mode", return_value=0) as run,
+    ):
+        result = main([])
+
+    assert result == 0
+    run.assert_called_once()
+    assert "run: cd" not in capsys.readouterr().err
