@@ -1616,6 +1616,92 @@ _ADOPTED_TOML = (
 )
 
 
+class TestAdoptedBoolReads:
+    """The adopted vergil.toml's [ci] and [publish] booleans are read strictly (#5474).
+
+    The reads go through the same strict readers as config.py, so a non-bool
+    value stops the wizard with the key named, and a valid bool is the default.
+    """
+
+    @pytest.mark.parametrize(
+        ("old", "new", "key"),
+        [
+            (
+                "integration-tests = false",
+                'integration-tests = "false"',
+                "[ci].integration-tests",
+            ),
+            ("release = true", 'release = "false"', "[publish].release"),
+            ("docs = false", 'docs = "false"', "[publish].docs"),
+        ],
+    )
+    def test_non_bool_adopted_value_stops_the_wizard(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        old: str,
+        new: str,
+        key: str,
+    ) -> None:
+        ctx = RepoInitContext(org="vergil-project", name="vergil-vm", adopt=True)
+        ctx.work_dir = tmp_path
+        toml_path = tmp_path / "vergil.toml"
+        toml_path.write_text(_ADOPTED_TOML.replace(old, new))
+
+        inputs = iter([""] * 12)
+
+        with (
+            patch("builtins.input", side_effect=lambda _="": next(inputs)),
+            patch("vergil_tooling.lib.repo_init.git.run") as mock_git,
+            pytest.raises(SystemExit) as exc,
+        ):
+            step_generate_config(ctx)
+
+        assert exc.value.code == 1
+        err = capsys.readouterr().err
+        assert err.startswith(f"ERROR: {toml_path}: {key} must be a boolean (got 'false')")
+        # Stopped before anything was written or pushed.
+        assert toml_path.read_text() == _ADOPTED_TOML.replace(old, new)
+        mock_git.assert_not_called()
+
+    def test_valid_adopted_bools_are_the_defaults(self, tmp_path: Path) -> None:
+        ctx = RepoInitContext(org="vergil-project", name="vergil-vm", adopt=True)
+        ctx.work_dir = tmp_path
+        (tmp_path / "vergil.toml").write_text(_ADOPTED_TOML)
+
+        # Every default accepted: integration tests off, releases on, docs off.
+        inputs = iter([""] * 12)
+
+        with (
+            patch("builtins.input", side_effect=lambda _="": next(inputs)),
+            patch("vergil_tooling.lib.repo_init.git.run"),
+        ):
+            step_generate_config(ctx)
+
+        assert ctx.integration_tests is False
+        assert ctx.publish_release is True
+        assert ctx.publish_docs is False
+
+    def test_valid_adopted_publish_bools_flip_the_defaults(self, tmp_path: Path) -> None:
+        ctx = RepoInitContext(org="vergil-project", name="vergil-vm", adopt=True)
+        ctx.work_dir = tmp_path
+        flipped = _ADOPTED_TOML.replace("release = true", "release = false").replace(
+            "docs = false", "docs = true"
+        )
+        (tmp_path / "vergil.toml").write_text(flipped)
+
+        inputs = iter([""] * 12)
+
+        with (
+            patch("builtins.input", side_effect=lambda _="": next(inputs)),
+            patch("vergil_tooling.lib.repo_init.git.run"),
+        ):
+            step_generate_config(ctx)
+
+        assert ctx.publish_release is False
+        assert ctx.publish_docs is True
+
+
 class TestStepGenerateConfig:
     def test_prompts_and_writes_vergil_toml(self, tmp_path: Path) -> None:
         ctx = RepoInitContext(org="vergil-project", name="vergil-vm")
