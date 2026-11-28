@@ -1310,6 +1310,19 @@ def _publish_bool(publish_raw: dict[str, Any], key: str, default: bool, source: 
     return value
 
 
+def _ci_bool(ci_raw: dict[str, Any], key: str, default: bool, source: str) -> bool:
+    """``[ci].<key>`` as a bool, falling back to ``default`` when unset.
+
+    Strictly boolean, so a mistyped value (e.g. ``integration-tests = "false"``)
+    surfaces loudly rather than being coerced.
+    """
+    value = ci_raw.get(key, default)
+    if not isinstance(value, bool):
+        msg = f"{source}: [ci].{key} must be a boolean (got {value!r})"
+        raise ConfigError(msg)
+    return value
+
+
 def _publish_reload_plugins(publish_raw: dict[str, Any], source: str) -> bool:
     """``[publish].reload-plugins``, default false; a non-bool value is an error."""
     return _publish_bool(publish_raw, "reload-plugins", False, source)
@@ -1410,14 +1423,8 @@ def _parse_raw_config(raw: dict[str, Any], source: str = CONFIG_FILE) -> VergilC
         raise ConfigError(msg)
     # Strictly boolean: a coerced "false" would read as true and require a gate
     # the repo never runs, blocking every merge.
-    images = ci_raw.get("images", False)
-    if not isinstance(images, bool):
-        msg = f"{source}: [ci].images must be a boolean (got {images!r})"
-        raise ConfigError(msg)
-    integration_tests = ci_raw.get("integration-tests", False)
-    if not isinstance(integration_tests, bool):
-        msg = f"{source}: [ci].integration-tests must be a boolean (got {integration_tests!r})"
-        raise ConfigError(msg)
+    images = _ci_bool(ci_raw, "images", False, source)
+    integration_tests = _ci_bool(ci_raw, "integration-tests", False, source)
     ci = CiConfig(
         versions=versions,
         integration_tests=integration_tests,
