@@ -208,8 +208,10 @@ already merge is merged directly). PRs open against `develop` only, and
 submit never rebases a branch. After the table the PRs open as a
 progress rollup, one stage per PR named after its branch, like
 `vrg-release`'s: each ends on one ✓/✗ line with its outcome, and the detail
-goes to `.vergil/vrg-submit-pr-<stamp>.log`. A PR whose submit fails is
-named in the summary and the others go on. Then one `vrg-finalize-pr <pr>,<pr>,…`
+goes to `.vergil/vrg-submit-pr-<stamp>.log`. A PR whose arm GitHub refuses
+because the base branch moved through every retry is not a failed submit:
+it stays open with auto-merge off and the finalize watch re-arms it. A PR
+whose submit fails is named in the summary and the others go on. Then one `vrg-finalize-pr <pr>,<pr>,…`
 always watches every opened PR merge and settles `develop` once.
 `--finalize`, `--no-finalize`, `--install`, `--no-install` and `--yes` are
 removed and refused by name. See [vrg-submit-pr](dev/submit-pr.md).
@@ -403,7 +405,12 @@ a PR a release holds is reported as held on stderr, naming the release,
 its version, its stage and its health, and the wait goes on, every five
 minutes while the release is broken or the lock unreadable, reclaiming a
 stale lock. With no lock held, an unarmed PR is re-armed through the one
-PR path. A PR behind `develop` with no lock held is brought up to date
+PR path. A re-arm refused only because the base branch moved (another PR
+merged into `develop` while the path tried) does not end the wait: it is
+reported on stderr as `re-arm refused because the base branch moved; ...
+(attempt k/5)` and the PR is re-armed on the next poll, as `vrg-finalize-pr`'s
+watch does; five such refusals in a row stop the wait with an error. A PR
+behind `develop` with no lock held is brought up to date
 first when a release made it stale (its head does not contain the tag of
 the latest completed release, the highest `v*` tag in `develop`), whether or not this run saw it held,
 once per PR head (a PR already judged at its head is not judged again until

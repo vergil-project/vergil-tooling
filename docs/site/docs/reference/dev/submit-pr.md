@@ -101,6 +101,17 @@ chose the selection, and each body is on its opened PR:
    with that method, or the PR merged at that head, means the write
    landed (a retry after a lost response), and counts as done.
 
+   When the base branch moved through every retry of the one PR path
+   (another PR merged into `develop` while it tried), GitHub refuses the
+   arm and nothing lands. That is not a failed submit: the PR stays open
+   with auto-merge off, submit counts it as opened and prints
+   `<PR URL>: the base branch moved and GitHub refused the arm after its
+   retries (...); the finalize watch will re-arm it`, and the chained
+   finalize watch re-arms it (see
+   [Under the release lock](finalize-pr.md#under-the-release-lock)). A
+   base that keeps moving makes the watch fail loudly, after five such
+   refusals in a row.
+
 Submit **never rebases a branch**: rebasing before handoff is the
 agent's job, and `develop` does not require a branch to be up to date,
 so ready PRs merge in parallel. A PR whose submit fails is named, with
