@@ -33,6 +33,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests.vergil_tooling.batch_repo import batch_repo as batch_repo
+from vergil_tooling.bin import vrg_vm
 from vergil_tooling.lib import (
     automation_identity,
     conan_token,
@@ -40,10 +41,13 @@ from vergil_tooling.lib import (
     host_pins,
     identity_mode,
     local_settings,
+    pr_path,
     progress,
     tooling_release,
     trusted_authors,
 )
+from vergil_tooling.lib.release_groups import record
+from vergil_tooling.lib.release_lock import refs, status
 from vergil_tooling.lib.versions import window
 from vergil_tooling.lib.versions.resolve import Resolution
 
@@ -53,27 +57,46 @@ if TYPE_CHECKING:
 # Modules that test identity resolution directly and set the signals themselves.
 _RESOLVER_TEST_MODULES = frozenset({"test_identity_mode", "test_vrg_whoami"})
 
+# Modules whose callables a test must not leave replaced (see ``_github_leak_guard``).
+_GUARDED_MODULES = (github, refs, status, pr_path, record, vrg_vm)
+
 
 @pytest.fixture(autouse=True)
 def _github_leak_guard() -> Iterator[None]:
-    """Fail a test that leaves a callable on ``vergil_tooling.lib.github`` replaced (#5299).
+    """Fail a test that leaves a callable replaced on a guarded module (#5299, #5465).
 
-    A context-manager patch or mock in a fixture can exit in the wrong order
-    relative to a test's own ``monkeypatch`` of the same name: the test's undo
-    then restores the fixture's mock, and the replacement outlives the test. Use
-    ``monkeypatch`` in fixtures instead. This guard must be set up before any
-    fixture that requests ``monkeypatch``, so its teardown runs after every
-    monkeypatch undo. Pytest sets up same-module autouse fixtures in alphabetical
-    order, so the name sorts before ``_hermetic_identity``. A leaked name is
-    restored so it cannot cascade into later tests, then the test fails.
+    The guarded modules are ``vergil_tooling.lib.github``, ``lib.release_lock.refs``,
+    ``lib.release_lock.status``, ``lib.pr_path``, ``lib.release_groups.record`` and
+    ``bin.vrg_vm``. A context-manager patch or mock in a fixture can exit in
+    the wrong order relative to a test's own ``monkeypatch`` of the same name: the
+    test's undo then restores the fixture's mock, and the replacement outlives the
+    test on that pytest-xdist worker (#5465 was this, on ``refs.read_lock`` and
+    ``pr_path.arm``). Use ``monkeypatch`` in fixtures instead. This guard must be
+    set up before any fixture that requests ``monkeypatch``, so its teardown runs
+    after every monkeypatch undo. Pytest sets up same-module autouse fixtures in
+    alphabetical order, so the name sorts before ``_hermetic_identity``. Each leaked
+    name is restored so it cannot cascade into later tests, then the test fails
+    naming the module and the names.
     """
-    before = {name: value for name, value in vars(github).items() if callable(value)}
+    before = {
+        module: {name: value for name, value in vars(module).items() if callable(value)}
+        for module in _GUARDED_MODULES
+    }
     yield
-    leaked = sorted(name for name, value in before.items() if vars(github).get(name) is not value)
-    for name in leaked:
-        setattr(github, name, before[name])
+    leaked: dict[str, list[str]] = {}
+    for module, names in before.items():
+        replaced = sorted(
+            name for name, value in names.items() if vars(module).get(name) is not value
+        )
+        for name in replaced:
+            setattr(module, name, names[name])
+        if replaced:
+            leaked[module.__name__] = replaced
     if leaked:
-        pytest.fail(f"the test left vergil_tooling.lib.github replaced: {leaked} (#5299)")
+        pytest.fail(
+            "the test left callables replaced on a guarded module (see _GUARDED_MODULES in "
+            f"tests/vergil_tooling/conftest.py), as {{module: names}}: {leaked} (#5299, #5465)"
+        )
 
 
 @pytest.fixture(autouse=True)
