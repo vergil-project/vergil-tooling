@@ -1650,6 +1650,40 @@ class TestFinalizeByDefault:
         out = capsys.readouterr().out
         assert f"{_URL1}: held for release 2.1.400; the release re-arms it." in out
 
+    def test_base_moved_at_first_arm_hands_pr_to_finalize_watch(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A base moved at the first arm is not a failed submit: finalize watches it and exits 0."""
+        a, b = _batch_wt("issue-1-a"), _batch_wt("issue-2-b")
+        moved = pr_path.BaseMovedError("Base branch was modified")
+        with patch(_MOD + ".pr_path.arm", side_effect=[moved, _armed()]):
+            rc, calls = _run_batch([a, b], ["--release"], urls=[_URL1, _URL2])
+        assert rc == 0
+        assert calls == [("vrg-finalize-pr", f"{_URL1},{_URL2}", "--release")]
+        captured = capsys.readouterr()
+        assert "Failed to submit" not in captured.err
+        assert "Release skipped" not in captured.err
+        assert "Done: 2 PR(s) submitted, finalized and released." in captured.out
+        assert "the finalize watch will re-arm it" in captured.out
+
+    def test_base_moved_persists_finalize_fails_loudly(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The base keeps moving and the finalize watch gives up (exit 1): submit exits 1.
+
+        Submit itself does not retry the arm; the watch's give-up surfaces as finalize's
+        exit code, which submit reports with each opened PR named and its state.
+        """
+        moved = pr_path.BaseMovedError("Base branch was modified")
+        with patch(_MOD + ".pr_path.arm", side_effect=moved):
+            rc, calls = _run_batch([_batch_wt("issue-1-a")], [], urls=[_URL1], run=lambda _c: 1)
+        assert rc == 1
+        assert calls == [("vrg-finalize-pr", _URL1)]
+        err = capsys.readouterr().err
+        assert "vrg-submit-pr: vrg-finalize-pr exited 1; the PRs stand as follows" in err
+        assert f"  {_URL1}: open, auto-merge off" in err
+        assert f"Re-run the finalize alone with: vrg-finalize-pr {_URL1}" in err
+
     @pytest.mark.parametrize(
         ("argv", "flags"),
         [
@@ -2549,6 +2583,29 @@ def test_arm_refused_fails_the_pr_with_its_reason() -> None:
             "the gates refused its head h0: merge review: no record covers it",
         )
     ]
+
+
+def test_base_moved_at_first_arm_is_opened_unarmed_not_failed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The base moved through the arm's retries: the PR is opened, unarmed, and not a failure."""
+    moved = pr_path.BaseMovedError("GraphQL: Base branch was modified. Review and try again.")
+    with (
+        patch(_MOD + "._push_branch"),
+        patch(_MOD + "._create_pr", return_value="https://x/pull/1"),
+        patch(_MOD + ".submission.record_submission"),
+        patch(_MOD + ".git.main_worktree_root", return_value=Path("/repo")),
+        patch(_MOD + ".pr_path.arm", side_effect=moved) as arm,
+    ):
+        summary = _submit_all([_submission()], _ARGS)
+    arm.assert_called_once_with("https://x/pull/1", clone=Path("/repo"), head="h0")
+    assert summary == SubmitSummary(opened=["https://x/pull/1"], failed=[], left_open=[])
+    out = capsys.readouterr().out
+    assert (
+        "https://x/pull/1: the base branch moved and GitHub refused the arm after its retries "
+        "(GraphQL: Base branch was modified. Review and try again.); "
+        "the finalize watch will re-arm it." in out
+    )
 
 
 class TestSubmitRollup:
