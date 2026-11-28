@@ -404,8 +404,8 @@ its version, its stage and its health, and the wait goes on, every five
 minutes while the release is broken or the lock unreadable, reclaiming a
 stale lock. With no lock held, an unarmed PR is re-armed through the one
 PR path. A PR behind `develop` with no lock held is brought up to date
-first when a release made it stale (its head does not contain the latest
-release's back-merge into `develop`), whether or not this run saw it held,
+first when a release made it stale (its head does not contain the tag of
+the latest completed release, the highest `v*` tag in `develop`), whether or not this run saw it held,
 once per PR head (a PR already judged at its head is not judged again until
 the head moves or a hold is seen). A PR behind `develop` only on ordinary
 merges is left alone. A pushed rebase keeps the wait

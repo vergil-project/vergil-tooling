@@ -204,10 +204,11 @@ is waiting on:
   lock held judges each open PR behind `develop` for an update, whether or
   not this watch saw it held (so a run that starts after the release is done
   updates it too), through the one PR path. Only a PR that a release made
-  stale is updated: one whose head does not contain the latest release's
-  back-merge into `develop` (the merged `release/post-*` PR with the latest
-  merge time). A PR behind `develop` only on ordinary merges, or a repository
-  with no release merged, is left alone and re-armed as before. A stale PR's
+  stale is updated: one whose head does not contain the tag of the latest
+  completed release (the highest-versioned `v*` tag contained in
+  `origin/develop`, which the release's back-merge brings in). A PR behind
+  `develop` only on ordinary merges, or a repository with no release tag in
+  `develop`, is left alone and re-armed as before. A stale PR's
   branch is rebased onto `origin/develop` and pushed with the lease on its old
   head, and auto-merge stays on. That runs only from the PR's own worktree
   (the clone with its branch checked out at the PR's head and a clean tree).

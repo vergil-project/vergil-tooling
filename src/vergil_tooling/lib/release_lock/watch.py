@@ -29,8 +29,9 @@ an open PR, before they would judge auto-merge off: ``vrg-finalize-pr``'s
   re-armed, it is judged for an update
   (:func:`vergil_tooling.lib.pr_path.update_held_pr`, vergil-tooling#5414,
   narrowed to the PRs a release made stale by vergil-tooling#5464). Only a PR
-  behind ``develop`` whose head lacks the latest release's back-merge is
-  stale. Such a PR is rebased onto ``origin/develop`` and pushed:
+  behind ``develop`` whose head lacks the latest completed release's tag (the
+  highest ``v*`` tag contained in ``origin/develop``) is stale.
+  Such a PR is rebased onto ``origin/develop`` and pushed:
   ``updated``, which the watch reports as pending while CI re-runs; the next
   read re-arms it only if auto-merge is off. A conflicting rebase is
   ``conflicted``, which the watch ends ``failed: conflict``. A PR that is up
