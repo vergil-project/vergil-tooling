@@ -49,7 +49,12 @@ for a single-issue PR, rebase for a batch PR, a merge commit for a back-merge
 or a dependency-update PR. A PR the path refuses fails its submit with
 auto-merge off. A PR a release holds (the release lock is held, spec
 §5.5) is left unarmed and reported as ``held for release <version>; the
-release re-arms it``, and goes on to the finalize watch. A PR whose
+release re-arms it``, and goes on to the finalize watch. A PR whose arm
+GitHub refuses because the base branch moved through every retry of the path
+(:class:`vergil_tooling.lib.pr_path.BaseMovedError`) is likewise left open and
+unarmed, reported as ``the base branch moved and GitHub refused the arm after
+its retries``, and goes on to the finalize watch, which re-arms it; a base that
+keeps moving makes the watch fail loudly. A PR whose
 submit fails is named in the final summary and the other PRs continue; a
 provenance violation always fails that PR's submit and leaves its auto-merge
 off (vergil-tooling#4695). Submit never rebases a branch:
@@ -974,8 +979,10 @@ def _dry_run_plan(args: argparse.Namespace) -> str:
 class SubmitSummary:
     """What one submit run did (epic vergil-project/.github#1218, spec §6.2).
 
-    *opened* holds the URL of every PR opened with auto-merge on, or merged
-    at once because it could already merge. *failed* holds a ``(branch or
+    *opened* holds the URL of every PR opened with auto-merge on, merged
+    at once because it could already merge, or left open and unarmed for the
+    finalize watch (held by a release, or its arm refused because the base
+    moved). *failed* holds a ``(branch or
     PR, reason)`` pair for every PR whose submit failed: the branch when it
     failed before the PR opened, the PR's URL once it had, its reason then
     naming the head it opened at and the step that failed. *left_open* holds
@@ -1164,7 +1171,10 @@ def _arm(pr_url: str, head: str) -> pr_path.ArmResult:
     is returned too: the PR stays open and unarmed, the release re-arms it,
     and the finalize watch follows it as any other. A ``refused`` result
     raises :class:`_SubmitFailedError` with its reason, so the PR's submit
-    fails with auto-merge left off.
+    fails with auto-merge left off. A base branch that moved through every
+    retry raises :class:`pr_path.BaseMovedError` (a :class:`pr_path.PRPathError`)
+    for the caller to hand the PR to the finalize watch
+    (:meth:`_SubmitRun._base_moved`), not to fail it.
     """
     result = pr_path.arm(pr_url, clone=git.main_worktree_root(), head=head)
     if result.outcome in ("armed", "merged", "held"):
@@ -1214,6 +1224,21 @@ class _SubmitRun:
             self.fatal = exc
             raise
 
+    def _base_moved(self, pr_url: str, exc: pr_path.BaseMovedError) -> None:
+        """Report *pr_url* as opened and unarmed because the base moved; finalize re-arms it.
+
+        The arm was refused after the path's retries, and the refusal landed
+        nothing, so the PR is open with auto-merge off. It is watched like a
+        held PR; a base that keeps moving makes the watch fail loudly.
+        """
+        self.opened.append(pr_url)
+        outcome = (
+            f"the base branch moved and GitHub refused the arm after its retries ({exc}); "
+            "the finalize watch will re-arm it"
+        )
+        print(f"{pr_url}: {outcome}.")
+        progress.note(f"{_pr_label(pr_url)} {outcome}")
+
     def _submit(self, sub: _Submission) -> None:
         try:
             pr_url = _open_one(sub)
@@ -1232,7 +1257,14 @@ class _SubmitRun:
             step = "the provenance check"
             _check_provenance(pr_url)
             step = "turning auto-merge on"
-            result = _arm(pr_url, sub.expected_head)
+            try:
+                result = _arm(pr_url, sub.expected_head)
+            except pr_path.BaseMovedError as exc:
+                # The base moved through every retry of the path's own arm: the PR is
+                # open and unarmed, and the finalize watch re-arms it (as the merge
+                # watch does, vergil-tooling#5390). Not a failed submit.
+                self._base_moved(pr_url, exc)
+                return
         except _PER_PR_ERRORS as exc:
             reason = f"opened at {sub.expected_head[:12]}; {step} failed: {_failure_reason(exc)}"
             self.failed.append((pr_url, reason))
