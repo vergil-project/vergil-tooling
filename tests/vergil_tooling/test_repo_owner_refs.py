@@ -1,0 +1,136 @@
+"""The ownership ref and its history ref (epic vergil-project/.github#1818, spec §5.1).
+
+Exercised against a local bare repository served as ``origin``; see
+:mod:`tests.vergil_tooling.release_lock_stubs`.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, Origin, make_origin
+from vergil_tooling.lib import retry
+from vergil_tooling.lib.ref_store import transport
+from vergil_tooling.lib.release_lock.model import ReleaseLockError
+from vergil_tooling.lib.repo_owner import history, refs
+from vergil_tooling.lib.repo_owner.model import (
+    OwnerReadError,
+    OwnerRecord,
+    OwnerWriteError,
+    RunIdentity,
+    to_json,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_TOKEN = "a" * 40
+_OTHER = "b" * 40
+
+
+def _record(epic: str = "org/repo#1818", token: str = "r1") -> OwnerRecord:
+    return OwnerRecord(
+        epic=epic,
+        task="org/.github#5300",
+        group=("org/repo",),
+        run=RunIdentity(identity="human", host="mac.local", run_dir="/state/run", token=token),
+        taken_at="2026-11-29T10:00:00Z",
+    )
+
+
+@pytest.fixture
+def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
+    return make_origin(tmp_path, monkeypatch)
+
+
+def test_take_owner_create_only_second_returns_none(origin: Origin) -> None:
+    first = refs.take_owner(REPO, _record(token="r1"))
+    assert first is not None
+    assert origin.sha(refs.OWNER_REF) == first
+    assert refs.take_owner(REPO, _record(epic="org/other#1", token="r2")) is None
+    assert origin.sha(refs.OWNER_REF) == first
+
+
+def test_delete_owner_cas_mismatch_keeps_ref(origin: Origin) -> None:
+    sha = refs.take_owner(REPO, _record())
+    assert sha is not None
+    assert refs.delete_owner(REPO, expected=_OTHER) is False
+    assert origin.sha(refs.OWNER_REF) == sha
+    assert refs.delete_owner(REPO, expected=sha) is True
+    assert origin.sha(refs.OWNER_REF) is None
+
+
+def test_read_owner_reports_the_record_it_took(origin: Origin) -> None:
+    del origin
+    sha = refs.take_owner(REPO, _record())
+    state = refs.read_owner(REPO)
+    assert state.held
+    assert state.sha == sha
+    assert state.record == _record()
+    assert state.error == ""
+
+
+def test_read_owner_absent_is_not_held(origin: Origin) -> None:
+    del origin
+    state = refs.read_owner(REPO)
+    assert not state.held
+    assert state.record is None
+
+
+def test_unparseable_owner_ref_reads_as_held(origin: Origin) -> None:
+    sha = origin.commit(refs.OWNER_FILE, "{not json")
+    origin.set_ref(refs.OWNER_REF, sha)
+    state = refs.read_owner(REPO)
+    assert state.held
+    assert state.record is None
+    assert "not valid JSON" in state.error
+
+
+def test_owner_read_has_no_trusted_author_check(origin: Origin) -> None:
+    sha = origin.commit(refs.OWNER_FILE, to_json(_record()), author="Anyone", email="any@x.invalid")
+    origin.set_ref(refs.OWNER_REF, sha)
+    state = refs.read_owner(REPO)
+    assert state.held
+    assert state.record == _record()
+
+
+def test_applied_then_failed_push_reconciled_as_success(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each push lands and then reports a transient failure: the write still succeeds.
+    FlakyPush(monkeypatch, apply=True)
+    sha = refs.take_owner(REPO, _record())
+    assert sha is not None
+    assert origin.sha(refs.OWNER_REF) == sha
+
+    FlakyPush(monkeypatch, apply=True)
+    assert refs.delete_owner(REPO, expected=sha) is True
+    assert origin.sha(refs.OWNER_REF) is None
+
+    FlakyPush(monkeypatch, apply=True)
+    history.append(
+        REPO,
+        action="take",
+        record=to_json(_record()),
+        actor="human",
+        at="2026-11-29T10:00:00Z",
+        reason="",
+    )
+    assert [entry.action for entry in history.read_history(REPO)] == ["take"]
+
+
+def test_owner_errors_not_release_lock_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    make_origin(tmp_path, monkeypatch)
+    missing = str(tmp_path / "no-such-origin.git")
+    monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
+    monkeypatch.setattr(retry, "compute_delay", lambda attempt: 0.0)
+
+    with pytest.raises(OwnerReadError) as read_failure:
+        refs.read_owner(REPO)
+    assert not isinstance(read_failure.value, ReleaseLockError)
+
+    with pytest.raises(OwnerWriteError) as write_failure:
+        refs.take_owner(REPO, _record())
+    assert not isinstance(write_failure.value, ReleaseLockError)
