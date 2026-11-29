@@ -1407,7 +1407,9 @@ def test_read_evidence_job_attempts_maps_each_gate_to_the_attempt_that_ran_it(
 ) -> None:
     """A carried-over evidence job maps to the earlier attempt that ran it."""
     jobs = [
-        _job("version / version-bump", "2026-11-24T23:10:00Z", "2026-11-24T23:11:00Z", run_attempt=2),
+        _job(
+            "version / version-bump", "2026-11-24T23:10:00Z", "2026-11-24T23:11:00Z", run_attempt=2
+        ),
         # Carried over from attempt 1: its own run_attempt is 1.
         _job("security / evidence", "2026-11-24T22:59:40Z", "2026-11-24T22:59:56Z", run_attempt=1),
         _job("version / evidence", "2026-11-24T23:10:30Z", "2026-11-24T23:11:30Z", run_attempt=2),
@@ -1447,7 +1449,9 @@ def test_read_evidence_job_attempts_no_evidence_job_has_no_entry(
 def test_read_evidence_job_attempts_refuses_a_malformed_run_attempt(
     monkeypatch: pytest.MonkeyPatch, bad: object
 ) -> None:
-    jobs = [_job("security / evidence", "2026-11-24T22:59:40Z", "2026-11-24T22:59:56Z", run_attempt=bad)]
+    jobs = [
+        _job("security / evidence", "2026-11-24T22:59:40Z", "2026-11-24T22:59:56Z", run_attempt=bad)
+    ]
     _serve_pages(monkeypatch, {_JOBS_ATTEMPT_2: jobs})
 
     with pytest.raises(
@@ -1545,7 +1549,9 @@ def test_download_per_attempt_copies_choose_the_newest_unexpired(
     required = (EvidenceGate(name="security", checks=()),)
 
     with caplog.at_level("WARNING", logger="vergil_tooling.lib.ci_evidence"):
-        download_evidence_artifacts("o/r", 45505436055, tmp_path, required, job_attempts={"security": 1})
+        download_evidence_artifacts(
+            "o/r", 45505436055, tmp_path, required, job_attempts={"security": 1}
+        )
 
     assert calls == ["repos/o/r/actions/artifacts/4/zip"]
     assert "ci-evidence-security-attempt-1" in caplog.text
@@ -1589,7 +1595,11 @@ def test_download_copy_of_another_attempt_is_not_taken(
         github,
         "read_json_paginated",
         lambda *a, **k: [
-            {"name": "ci-evidence-security-attempt-1", "id": 2, "created_at": "2026-11-24T22:59:50Z"},
+            {
+                "name": "ci-evidence-security-attempt-1",
+                "id": 2,
+                "created_at": "2026-11-24T22:59:50Z",
+            },
             {"name": "ci-evidence-security", "id": 5, "created_at": "2026-11-24T23:10:40Z"},
         ],
     )
@@ -1667,7 +1677,11 @@ def test_download_per_attempt_copy_is_not_filtered_by_the_attempt_window(
         github,
         "read_json_paginated",
         lambda *a, **k: [
-            {"name": "ci-evidence-security-attempt-1", "id": 2, "created_at": "2026-11-24T23:10:40Z"},
+            {
+                "name": "ci-evidence-security-attempt-1",
+                "id": 2,
+                "created_at": "2026-11-24T23:10:40Z",
+            },
             {"name": "ci-evidence-security", "id": 5, "created_at": "2026-11-24T22:59:50Z"},
         ],
     )

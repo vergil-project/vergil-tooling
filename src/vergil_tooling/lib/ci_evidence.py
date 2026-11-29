@@ -1234,10 +1234,7 @@ def read_evidence_job_attempts(repo: str, run_id: int, attempt: int) -> dict[str
             continue
         run_attempt = job.get("run_attempt")
         if not isinstance(run_attempt, int) or isinstance(run_attempt, bool) or run_attempt < 1:
-            msg = (
-                f"evidence job {name!r} of {label} has no usable run_attempt "
-                f"({run_attempt!r})"
-            )
+            msg = f"evidence job {name!r} of {label} has no usable run_attempt ({run_attempt!r})"
             raise EvidenceArtifactError(msg)
         if gate in attempts:
             msg = f"{label} lists evidence job {name!r} more than once"
