@@ -673,7 +673,7 @@ needs that update; a conflict is resolved by rebasing the branch.
 | 4 | Develop did not validate: the validate failed or could not run, or, with `--wait-cd`, CD did not succeed. 4 takes precedence over 1, 3 and 6 |
 | 5 | Full success, but the chained release failed |
 | 6 | Develop is healthy, and every PR that did not merge is *held by release* (`EXIT_HELD_BY_RELEASE`, shared with `vrg-pr-await`). Not a failure: run the same command again. 3 takes precedence when any PR failed, timed out or merged with a provenance violation |
-| 130 | Interrupted (Ctrl-C) |
+| 130 | Interrupted (Ctrl-C); 128 + the signal number when a stop signal ends the run: 143 for SIGTERM, 129 for SIGHUP |
 
 ## Environment
 

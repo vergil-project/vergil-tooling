@@ -9,6 +9,7 @@ import contextlib
 import io
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -104,6 +105,101 @@ class PipelineError(Exception):
         super().__init__(f"{len(failures)} stage{plural} failed ({names})")
 
 
+class TerminatedBySignal(KeyboardInterrupt):
+    """A pipeline stage was stopped by SIGTERM or SIGHUP.
+
+    Raised from the signal handler :func:`run_pipeline` installs, so it takes
+    the same route as Ctrl-C (a KeyboardInterrupt) through the stage loop, and
+    the run still writes its summary, log and results. *signum* is the signal
+    number and *signame* its name (``SIGTERM``).
+    """
+
+    def __init__(self, signum: int) -> None:
+        self.signum = signum
+        self.signame = signal.Signals(signum).name
+        super().__init__(self.signame)
+
+
+def interrupt_text(exc: KeyboardInterrupt) -> str:
+    """The reason an interrupted stage shows: ``terminated by SIGTERM``, or ``interrupted``."""
+    if isinstance(exc, TerminatedBySignal):
+        return f"terminated by {exc.signame}"
+    return "interrupted"
+
+
+def interrupt_exit_code(exc: KeyboardInterrupt) -> int:
+    """The exit status of an interrupted run: ``128 + signum`` for a signal, else 130 (Ctrl-C)."""
+    if isinstance(exc, TerminatedBySignal):
+        return 128 + exc.signum
+    return 130
+
+
+def _raise_terminated(signum: int, _frame: object) -> None:
+    raise TerminatedBySignal(signum)
+
+
+# The signals a pipeline turns into TerminatedBySignal; SIGHUP only where it exists.
+_STAGE_SIGNALS: list[signal.Signals] = [signal.SIGTERM] + (
+    [signal.SIGHUP] if hasattr(signal, "SIGHUP") else []
+)
+
+
+def _swap_stage_signals(handler: Any) -> dict[signal.Signals, Any]:
+    """Install *handler* for the stage signals and return the handlers it replaced.
+
+    Only the main thread may install signal handlers, so off it this does
+    nothing and returns an empty dict.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    return {signum: signal.signal(signum, handler) for signum in _STAGE_SIGNALS}
+
+
+def _restore_stage_signals(previous: dict[signal.Signals, Any]) -> None:
+    for signum, handler in previous.items():
+        # signal.signal gives None for a handler set outside Python: restore SIG_DFL.
+        signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+
+def _block_stage_signals_here() -> None:
+    """Block the stage signals in the calling thread for the rest of its life.
+
+    A thread that does not block them can be the one the kernel hands a
+    process-directed SIGTERM or SIGHUP to, and the Python handler then runs on
+    the main thread at once, even inside :func:`defer_stop_signals`. The
+    subprocess runner's pump threads call this first, so they never take one.
+    Where ``signal.pthread_sigmask`` is absent this does nothing.
+    """
+    if not hasattr(signal, "pthread_sigmask"):
+        return
+    signal.pthread_sigmask(signal.SIG_BLOCK, set(_STAGE_SIGNALS))
+
+
+@contextlib.contextmanager
+def defer_stop_signals() -> Generator[None]:
+    """Hold the stage signals back until the block ends, then let any that came deliver.
+
+    For a write that must finish whole: a SIGTERM or SIGHUP that reaches the
+    calling thread inside the block stays pending and is raised only once the
+    block has exited, so the write is never cut short. The mask is per thread.
+    A process-directed signal goes to any thread that does not block it, so the
+    block holds it only while every other thread in the process blocks the
+    stage signals too: the subprocess runner's pump threads do
+    (:func:`_block_stage_signals_here`), but any other thread that is alive and
+    does not block them can take the signal, and the Python handler then
+    raises inside the block. Where ``signal.pthread_sigmask`` is absent this is
+    a plain yield.
+    """
+    if not hasattr(signal, "pthread_sigmask"):
+        yield
+        return
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, set(_STAGE_SIGNALS))
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 def format_elapsed(seconds: float) -> str:
     """Format a per-stage duration: ``3.2s`` or ``1m01s``."""
     if seconds < 60:
@@ -188,6 +284,7 @@ def build_summary(
     *,
     success_label: str | None = None,
     failure_exit: int | None = 1,
+    interrupted: str | None = None,
 ) -> str:
     """Build the plain-text final summary shared by all renderers.
 
@@ -199,6 +296,11 @@ def build_summary(
     *failure_exit* is the exit status the failure line names (``· exit 1``).
     ``None`` leaves it off, for a command whose exit status is decided after
     the pipeline (``vrg-submit-pr`` goes on to finalize the PRs it opened).
+
+    *interrupted*, when given, is the reason the run stopped between its
+    stages (``terminated by SIGTERM``, or ``interrupted``). The summary then
+    names that stop and that the run did not complete, in place of the
+    clean-completion line, whatever the stages before it recorded.
     """
     warnings = [r for r in results if r.status in ("warn", "skipped")]
     failures = [r for r in results if r.status in ("failed", "interrupted")]
@@ -211,6 +313,13 @@ def build_summary(
         lines.append("✗  failures:")
         lines.extend(f"   {r.name} — {r.error}" for r in failures)
         lines.append("")
+    if interrupted is not None:
+        detail = "" if interrupted == "interrupted" else f" ({interrupted})"
+        lines.append(
+            f"✗  {label} interrupted{detail}: the run did not complete"
+            f"  (total: {format_total(total_elapsed)})"
+        )
+    elif failures:
         lines.append(f"{label} completed with errors  (total: {format_total(total_elapsed)})")
         suffix = f" · exit {failure_exit}" if failure_exit is not None else ""
         lines.append(f"PipelineError: {PipelineError(failures)}{suffix}")
@@ -640,6 +749,7 @@ def run(
     transcript_errors: list[OSError] = []
 
     def _pump(stream: IO[str], name: str) -> None:
+        _block_stage_signals_here()
         for raw in stream:
             line = raw.rstrip("\n")
             captured[name].append(line)
@@ -810,8 +920,15 @@ def run_pipeline(
     *failure_exit* is passed to :func:`build_summary`: the exit status its
     failure line names, or ``None`` to name none.
 
+    While the stages run, SIGTERM and SIGHUP (on the main thread) stop the
+    running stage as Ctrl-C does, as a :class:`TerminatedBySignal`, so a run
+    killed by its caller still writes its summary and log. A signal that lands
+    between stages ends the run the same way, with the summary written and no
+    stage recorded as interrupted.
+
     Returns 0 on success, 1 if any fail_defer/fail_fast stage failed,
-    130 on KeyboardInterrupt.
+    130 on KeyboardInterrupt (Ctrl-C), and 128 + the signal number when a
+    stage was stopped by SIGTERM (143) or SIGHUP (129).
     """
     global _session  # noqa: PLW0603
     out = sys.stdout
@@ -823,8 +940,10 @@ def run_pipeline(
     session = _Session(renderer=renderer, log=log)
     _session = session
     results: list[StageResult] = []
-    interrupted = False
+    interrupt_code: int | None = None
+    between_stages: str | None = None
     start_total = time.monotonic()
+    previous_signals = _swap_stage_signals(_raise_terminated)
     try:
         for stage in stages:
             if stage.skip_flag is not None and getattr(args, stage.skip_flag, False):
@@ -845,14 +964,14 @@ def run_pipeline(
                     contextlib.redirect_stderr(_EmitWriter()),
                 ):
                     stage.fn(ctx)
-            except KeyboardInterrupt:
-                result = StageResult(
-                    stage.name, "interrupted", time.monotonic() - start, "interrupted"
-                )
-                log.write(f"=== {stage.name}: interrupted ===")
+            except KeyboardInterrupt as exc:
+                reason = interrupt_text(exc)
+                result = StageResult(stage.name, "interrupted", time.monotonic() - start, reason)
+                suffix = "" if reason == "interrupted" else f" ({reason})"
+                log.write(f"=== {stage.name}: interrupted{suffix} ===")
                 renderer.end_stage(result)
                 results.append(result)
-                interrupted = True
+                interrupt_code = interrupt_exit_code(exc)
                 break
             # SystemExit included: a stage calling sys.exit() is a stage
             # failure to record and summarize, not a silent process exit.
@@ -892,25 +1011,38 @@ def run_pipeline(
                     log.write(f"=== {stage.name}: ok ({done}) ===")
                 renderer.end_stage(result)
                 results.append(result)
+    except KeyboardInterrupt as exc:
+        # A stop signal that lands between stages, outside any stage's own try,
+        # ends the run like one within a stage: the summary still prints below,
+        # and names the stop rather than a completed run.
+        interrupt_code = interrupt_exit_code(exc)
+        between_stages = interrupt_text(exc)
     finally:
-        _session = None
-        if results_sink is not None:
-            results_sink.extend(results)
-        text = build_summary(
-            label,
-            results,
-            time.monotonic() - start_total,
-            log.path,
-            success_label=success_label() if success_label is not None else None,
-            failure_exit=failure_exit,
-        )
-        renderer.summary(text)
-        renderer.close()
-        log.write(text)
-        if owns_log:
-            log.close()
-    if interrupted:
-        return 130
+        # A stop signal arriving while the summary is written is ignored, not
+        # raised into it; the previous handlers come back after the summary.
+        _swap_stage_signals(signal.SIG_IGN)
+        try:
+            _session = None
+            if results_sink is not None:
+                results_sink.extend(results)
+            text = build_summary(
+                label,
+                results,
+                time.monotonic() - start_total,
+                log.path,
+                success_label=success_label() if success_label is not None else None,
+                failure_exit=failure_exit,
+                interrupted=between_stages,
+            )
+            renderer.summary(text)
+            renderer.close()
+            log.write(text)
+            if owns_log:
+                log.close()
+        finally:
+            _restore_stage_signals(previous_signals)
+    if interrupt_code is not None:
+        return interrupt_code
     if any(r.status == "failed" for r in results):
         return 1
     return 0

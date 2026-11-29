@@ -210,4 +210,4 @@ The fix flow is in
 | ---- | ------- |
 | 0 | Updated and merged, nothing to update, the update for this `develop` version had already merged, or the update's PR was held for a running release (reported, not merged) |
 | 1 | A failure was recorded, a precondition failed, or the command was refused |
-| 130 | Interrupted (Ctrl-C) |
+| 130 | Interrupted (Ctrl-C); 128 + the signal number when a stop signal ends the run: 143 for SIGTERM, 129 for SIGHUP |

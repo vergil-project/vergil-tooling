@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import re
+import signal
 import subprocess
 import sys
+import threading
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -18,6 +21,7 @@ from vergil_tooling.lib import progress
 from vergil_tooling.lib.progress import PipelineError, Stage, StageResult
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 _MOD = "vergil_tooling.lib.progress"
@@ -765,6 +769,215 @@ def test_pipeline_interrupt_exits_130(tmp_path: Path, capsys: pytest.CaptureFixt
     out = capsys.readouterr().out
     assert "slow — interrupted" in out
     assert "full log →" in out
+
+
+def _signal_self(signum: int) -> Callable[[object], None]:
+    return lambda ctx: os.kill(os.getpid(), signum)
+
+
+@pytest.mark.parametrize(
+    ("signum", "signame", "code"),
+    [(signal.SIGTERM, "SIGTERM", 143), (signal.SIGHUP, "SIGHUP", 129)],
+)
+def test_pipeline_signal_exits_128_plus_signum(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    signum: int,
+    signame: str,
+    code: int,
+) -> None:
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    calls: list[str] = []
+    stages = [
+        Stage("slow", _signal_self(signum), mode="fail_defer"),
+        Stage("after", lambda ctx: calls.append("after"), mode="fail_defer"),
+    ]
+    assert _pipeline(tmp_path, stages, _args()) == code
+    assert calls == []
+    out = capsys.readouterr().out
+    assert f"slow — terminated by {signame}" in out
+    assert "full log →" in out
+    logs = list((tmp_path / ".vergil").glob("test-cmd-*.log"))
+    assert len(logs) == 1
+    assert f"=== slow: interrupted (terminated by {signame}) ===" in logs[0].read_text()
+    # The stage handlers are gone once the run has finished.
+    assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
+@pytest.mark.parametrize(
+    ("signum", "signame", "code"),
+    [(signal.SIGTERM, "SIGTERM", 143), (signal.SIGHUP, "SIGHUP", 129)],
+)
+def test_pipeline_signal_between_stages_still_summarizes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    signum: int,
+    signame: str,
+    code: int,
+) -> None:
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    calls: list[str] = []
+    stages = [
+        Stage("one", lambda ctx: calls.append("one"), mode="fail_defer"),
+        Stage("two", lambda ctx: calls.append("two"), mode="fail_defer"),
+    ]
+    # The signal lands in the renderer's start_stage for the second stage, which
+    # runs outside that stage's own try, between the two stages.
+    original_start_stage = progress.PlainRenderer.start_stage
+
+    def start_stage(self: progress.PlainRenderer, name: str) -> None:
+        if name == "two":
+            os.kill(os.getpid(), signum)
+        original_start_stage(self, name)
+
+    monkeypatch.setattr(progress.PlainRenderer, "start_stage", start_stage)
+    assert _pipeline(tmp_path, stages, _args()) == code
+    assert calls == ["one"]
+    out = capsys.readouterr().out
+    assert "✓ one" in out
+    # The summary names the stop and that the run did not finish, never "complete".
+    assert f"interrupted (terminated by {signame}): the run did not complete" in out
+    assert "test complete" not in out
+    assert "full log →" in out
+    # The stage handlers are gone once the run has finished.
+    assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
+def test_pipeline_interrupt_between_stages_names_the_stop(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    stages = [Stage("one", lambda ctx: calls.append("one"), mode="fail_defer")]
+    original_start_stage = progress.PlainRenderer.start_stage
+
+    def start_stage(self: progress.PlainRenderer, name: str) -> None:
+        if name == "one":
+            raise KeyboardInterrupt
+        original_start_stage(self, name)
+
+    monkeypatch.setattr(progress.PlainRenderer, "start_stage", start_stage)
+    assert _pipeline(tmp_path, stages, _args()) == 130
+    assert calls == []
+    out = capsys.readouterr().out
+    assert "✗  test interrupted: the run did not complete" in out
+    assert "test complete" not in out
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_defer_stop_signals_holds_a_signal_until_the_block_ends(signum: int) -> None:
+    delivered: list[int] = []
+    previous = signal.signal(signum, lambda sig, _frame: delivered.append(sig))
+    mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    try:
+        with progress.defer_stop_signals():
+            signal.pthread_kill(threading.get_ident(), signum)
+            inside = list(delivered)
+        after = list(delivered)
+        mask_after = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    finally:
+        signal.signal(signum, signal.SIG_DFL if previous is None else previous)
+    assert inside == []
+    assert after == [signum]
+    assert mask_after == mask_before
+
+
+def test_block_stage_signals_here_is_a_no_op_without_pthread_sigmask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delattr(signal, "pthread_sigmask")
+    progress._block_stage_signals_here()
+
+
+def test_defer_stop_signals_is_a_plain_yield_without_pthread_sigmask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delattr(signal, "pthread_sigmask")
+    ran: list[str] = []
+    with progress.defer_stop_signals():
+        ran.append("block")
+    assert ran == ["block"]
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+def test_pump_thread_blocks_the_stage_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    # emit runs on the pump thread that reads the child's output, so the mask
+    # read there is the one a pump thread has for its whole life.
+    masks: list[frozenset[int]] = []
+
+    def record_mask(_line: str) -> None:
+        masks.append(frozenset(signal.pthread_sigmask(signal.SIG_BLOCK, set())))
+
+    monkeypatch.setattr(progress, "emit", record_mask)
+    mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    assert progress.run((sys.executable, "-c", "print('out1')")) == 0
+    assert masks
+    for mask in masks:
+        assert {int(signum) for signum in progress._STAGE_SIGNALS} <= mask
+    # The calling thread's own mask is not changed by the pump threads.
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == mask_before
+
+
+# A fresh interpreter has no threads but the main one and the blocking worker, so
+# the kernel's only choices for a process-directed signal are the two of them.
+_PROCESS_DIRECTED_SCRIPT = """
+import os, signal, sys, threading
+from vergil_tooling.lib import progress
+
+signum = int(sys.argv[1])
+delivered = []
+signal.signal(signum, lambda sig, _frame: delivered.append(sig))
+ready = threading.Event()
+release = threading.Event()
+
+def other_thread():
+    progress._block_stage_signals_here()
+    ready.set()
+    release.wait()
+
+worker = threading.Thread(target=other_thread, daemon=True)
+worker.start()
+ready.wait()
+with progress.defer_stop_signals():
+    os.kill(os.getpid(), signum)
+    inside = list(delivered)
+after = list(delivered)
+release.set()
+worker.join()
+print(inside, after)
+"""
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_defer_stop_signals_holds_a_process_directed_signal(signum: int) -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", _PROCESS_DIRECTED_SCRIPT, str(signum)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    # Not delivered while the block runs, though the kernel offered it to the
+    # other thread; delivered once the block has ended.
+    assert done.stdout.strip() == f"[] [{int(signum)}]"
+
+
+def test_pipeline_installs_no_signal_handler_off_main_thread(tmp_path: Path) -> None:
+    seen: list[object] = []
+    stages = [
+        Stage("one", lambda ctx: seen.append(signal.getsignal(signal.SIGTERM)), mode="fail_fast")
+    ]
+    before = signal.getsignal(signal.SIGTERM)
+    codes: list[int] = []
+    worker = threading.Thread(target=lambda: codes.append(_pipeline(tmp_path, stages, _args())))
+    worker.start()
+    worker.join()
+    assert codes == [0]
+    assert seen == [before]
 
 
 def test_pipeline_traceback_in_log(tmp_path: Path) -> None:

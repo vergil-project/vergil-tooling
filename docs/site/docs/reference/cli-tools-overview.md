@@ -569,7 +569,7 @@ and the [Releasing guide](../guides/releasing.md).
 | Args | `minor`/`major` (optional positional), `--without-deps`, `--allow-pending-deps`, `--resume [X.Y.Z]`, `--supersede X.Y.Z` (not with `--resume`), `--skip-audit`, `--output-window`, `--output-format`. `--no-promote`, `--no-install` and `--install` are removed and are an error |
 | Preconditions | Human identity; `gh` authenticated and a reachable container runtime (docker or nerdctl) for `vrg-container-run`, which runs `git-cliff`. A fresh start also needs the root checkout on a clean `develop` that has not diverged from `origin/develop` (one that is only behind is fast-forwarded); a `--resume` runs only the host, auth and config checks |
 | Failure mode | Fail-fast stages stop the run; deferred stages (including `update-deps`) record the failure, let later stages run except those the hold rule holds back, and are summarized at the end, with the tracking issue left open for `--resume` |
-| Exit codes | 0 success, 1 any failure or refusal, 2 usage error (such as `--supersede` with `--resume`), 130 interrupted |
+| Exit codes | 0 success, 1 any failure or refusal, 2 usage error (such as `--supersede` with `--resume`), 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP) |
 | Status | Active |
 
 ### vrg-release-group
@@ -890,7 +890,7 @@ the [dependency-update reference](dependency-update-config.md).
 | Args | `--only NAME[,NAME]`, `--skip NAME[,NAME]`, `--vergil X.Y` (mutually exclusive), `--output-window`, `--output-format` |
 | Preconditions | Human identity; on `develop`, clean working tree, local develop matches `origin/develop`; `gh` authenticated; no existing `deps/update-<version>` branch |
 | Failure mode | Updater, validation and merge failures are recorded, the worktree is cleaned up, then the run exits non-zero |
-| Exit codes | 0 success or no-op, 1 failure or refusal, 130 interrupted |
+| Exit codes | 0 success or no-op, 1 failure or refusal, 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP) |
 | Status | Active |
 
 ### vrg-upstream-refresh
