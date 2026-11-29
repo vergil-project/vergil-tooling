@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import signal
 import subprocess
+import threading
 import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -844,6 +846,39 @@ class TestProvisionMonitor:
         (tmp_path / "serial.log").write_bytes(b"final line\n")
         stop = threading.Event()
         stop.set()
-        with patch("vergil_tooling.lib.lima.progress.emit") as m_emit:
-            _provision_monitor(tmp_path, "30m", stop, poll_secs=0.01, heartbeat_secs=0.03)
+        # _provision_monitor blocks SIGTERM and SIGHUP on the thread it runs on;
+        # here that is the main thread, so put its signal mask back afterwards.
+        has_mask = hasattr(signal, "pthread_sigmask")
+        mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set()) if has_mask else set()
+        try:
+            with patch("vergil_tooling.lib.lima.progress.emit") as m_emit:
+                _provision_monitor(tmp_path, "30m", stop, poll_secs=0.01, heartbeat_secs=0.03)
+        finally:
+            if has_mask:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask_before)
         assert [c.args[0] for c in m_emit.call_args_list] == ["[guest] final line"]
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+def test_provision_monitor_thread_blocks_the_stop_signals(tmp_path: Path) -> None:
+    from vergil_tooling.lib import lima
+
+    # The final drain runs on the monitor thread, so the mask read there is the
+    # one that thread has for its whole life.
+    masks: list[frozenset[int]] = []
+
+    def record(*_args: object) -> None:
+        masks.append(frozenset(signal.pthread_sigmask(signal.SIG_BLOCK, set())))
+
+    stop = threading.Event()
+    stop.set()
+    mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    with patch.object(lima, "_drain_serial_logs", side_effect=record):
+        thread = threading.Thread(target=lima._provision_monitor, args=(tmp_path, "30m", stop))
+        thread.start()
+        thread.join()
+    assert masks
+    for mask in masks:
+        assert {int(signal.SIGTERM), int(signal.SIGHUP)} <= mask
+    # The calling thread's own mask is not changed by the monitor thread.
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == mask_before

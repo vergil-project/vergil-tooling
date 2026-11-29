@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import signal
 import subprocess
 import urllib.error
 from pathlib import Path
@@ -2961,3 +2962,30 @@ class TestAzureTransport:
 
         transport = b.transport()
         assert isinstance(transport, IapTransport)
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+def test_cloud_init_drain_thread_blocks_the_stop_signals() -> None:
+    from vergil_tooling.lib import progress
+
+    # emit runs on the drain thread, so the mask read there is the one it has
+    # for its whole life.
+    masks: list[frozenset[int]] = []
+
+    def record(_line: str) -> None:
+        masks.append(frozenset(signal.pthread_sigmask(signal.SIG_BLOCK, set())))
+
+    proc = MagicMock()
+    proc.stdout = iter(["line one\n"])
+    transport = MagicMock()
+    transport.popen.return_value = proc
+    mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    tail = vm_cloud._CloudInitTail(transport)
+    with patch.object(progress, "emit", side_effect=record):
+        tail.start()
+        assert tail._thread is not None  # noqa: SLF001 - the thread the tail started
+        tail._thread.join()  # noqa: SLF001
+    assert masks
+    for mask in masks:
+        assert {int(signal.SIGTERM), int(signal.SIGHUP)} <= mask
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == mask_before
