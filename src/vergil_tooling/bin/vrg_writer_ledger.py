@@ -5,7 +5,8 @@ the task repository's main clone, one line per commit: its kind, its full
 SHA and its subject, tab separated. The subcommands:
 
 - ``add --issue owner/name#N --kind {writer,security-fix,rebase} --commit SHA
-  [--commit SHA ...]`` appends a line for each commit. Each subject is read
+  [--commit SHA ...]`` appends a line for each commit; ``--issue`` may be given
+  once, and a repeat is a usage error. Each subject is read
   from git, and every commit must be an ancestor of ``HEAD``. All commits are
   checked before any line is written. A line already on the ledger is skipped
   with a note on stderr, so a re-run is safe. Each line written is printed on
@@ -113,6 +114,21 @@ def _check(main_root: Path, issues: list[int], args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+class _Once(argparse.Action):
+    """Store the value, refusing a second occurrence of the option with a usage error."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} may be given only once")
+        setattr(namespace, self.dest, values)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=_COMMAND,
@@ -125,7 +141,12 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     add = sub.add_parser("add", help="Append a line for each commit, its subject read from git")
-    add.add_argument("--issue", required=True, help="The task issue, owner/name#N")
+    add.add_argument(
+        "--issue",
+        required=True,
+        action=_Once,
+        help="The task issue, owner/name#N (given once; a repeat is a usage error)",
+    )
     add.add_argument(
         "--kind",
         required=True,

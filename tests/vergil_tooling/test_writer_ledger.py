@@ -326,6 +326,26 @@ def test_add_refuses_a_bad_issue_reference(repo: Path, capsys: Cap) -> None:
     assert "--issue must be owner/name#N" in err
 
 
+def test_add_refuses_a_repeated_issue_with_a_usage_error(repo: Path, capsys: Cap) -> None:
+    sha = _commit(repo, "feat: repeated issue")
+    argv = [
+        "add",
+        "--issue",
+        ISSUE,
+        "--issue",
+        "acme/widget#2",
+        "--kind",
+        "writer",
+        "--commit",
+        sha,
+    ]
+    with pytest.raises(SystemExit) as caught:
+        vrg_writer_ledger.main(argv)
+    assert caught.value.code == 2
+    assert capsys.readouterr().out == ""
+    assert not _ledger(repo).exists()
+
+
 def test_add_refuses_a_commit_argument_that_is_an_option(repo: Path, capsys: Cap) -> None:
     code, out, err = _run(["add", "--issue", ISSUE, "--kind", "writer", "--commit=-x"], capsys)
     assert (code, out) == (1, "")
