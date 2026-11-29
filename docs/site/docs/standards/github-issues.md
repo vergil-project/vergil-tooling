@@ -1014,7 +1014,10 @@ with the same lines, states and marks as `vrg-queue adhoc`. Its home is always
 the org's `.github`, and the epic is looked up, never created: an org with
 none gives an empty list. With `--repo`, only the epic's tasks in that repo
 are listed. Like `adhoc`, it appears only when named. It is the listing for
-`/vergil:hoshin`'s stale-task check.
+`/vergil:hoshin`'s stale-task check. With `--json` it prints an object,
+`{"tasks": [...], "owned_repos": [...]}`: the tasks, and the repos the fleet
+owns through a coordinated release, each with its staleness. The
+[CLI reference](../reference/cli-tools-overview.md#vrg-queue) gives the fields.
 
 ### Routing: `vrg-intake-route`
 
