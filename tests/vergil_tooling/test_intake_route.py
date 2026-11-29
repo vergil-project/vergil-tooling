@@ -141,6 +141,8 @@ class Env:
         # Who wrote and last edited the item's body, as the trust layer reads it.
         self.body_author: Any = trust_stubs.HUMAN
         self.body_editor: Any = None
+        # The issue the trust layer serves *issue_view*'s body and comments for.
+        self.routed: IssueRef = ITEM
         # Closing-PR URL -> state (OPEN, CLOSED, MERGED); each one's trusted
         # body closes the item, unless *closing_pr_answers* holds its answer.
         self.closing_prs: dict[str, str] = {}
@@ -366,7 +368,7 @@ class Env:
             editor=self.body_editor,
             nodes=nodes,
         )
-        items = {(f"{ITEM.owner}/{ITEM.repo}", ITEM.number): item}
+        items = {(f"{self.routed.owner}/{self.routed.repo}", self.routed.number): item}
         # Each search hit's body, as the trust layer reads it again: by the
         # trusted human, or by an outsider for the numbers in *untrusted_hits*.
         for hit in self.search_results if isinstance(self.search_results, list) else []:
@@ -1601,6 +1603,7 @@ def test_route_planning_ensures_in_progress_label_in_items_repo(env: Env) -> Non
     # well as the home, so epic-create can label it (#3520).
     tool_item = IssueRef("org", "tool", 36)
     env.native_parent[tool_item] = INTAKE
+    env.transfer = MEMBER_MOVED_URL
     with (
         patch(f"{_MOD}.epics.ensure_planning_epic", _REAL_ENSURE_PLANNING_EPIC),
         patch(f"{_MOD}.epics.resolve_epic_home", return_value="org/.github"),
@@ -1612,7 +1615,212 @@ def test_route_planning_ensures_in_progress_label_in_items_repo(env: Env) -> Non
         ("org/.github", ("in-progress",)),
         ("org/tool", ("in-progress",)),
     ]
-    assert env.calls("reparent") == [(PLANNING, tool_item)]
+    # The item is moved into the planning epic's repo, then linked under the epic.
+    assert env.calls("reparent") == [(PLANNING, MEMBER_MOVED)]
+
+
+# -- planning: a member-repo item moves into the planning home (#4995) -------
+
+# A member-repo item, and where a planning move puts it: the planning epic's repo.
+MEMBER = IssueRef("org", "tool", 36)
+MEMBER_MOVED = IssueRef("org", ".github", 370)
+MEMBER_MOVED_URL = "https://github.com/org/.github/issues/370"
+MEMBER_RECREATED = IssueRef("org", ".github", 371)
+MEMBER_RECREATED_URL = "https://github.com/org/.github/issues/371"
+
+
+def _member(env: Env, parent: IssueRef | None = INTAKE) -> None:
+    """The routed item is the member-repo issue MEMBER, under *parent*, and a transfer moves it."""
+    env.routed = MEMBER
+    env.parent = parent
+    env.native_parent[MEMBER] = parent
+    env.transfer = MEMBER_MOVED_URL
+
+
+def test_route_planning_moves_member_item_home_by_transfer(env: Env) -> None:
+    _member(env)
+    result = route(MEMBER, ToPlanning(), today=TODAY)
+    assert result == RouteResult(final=MEMBER_MOVED, moved_by="transfer")
+    env.ensure_planning_epic.assert_called_once_with("org/tool")
+    assert _transfer_calls(env)[0].args == (
+        "issue",
+        "transfer",
+        "36",
+        "org/.github",
+        "--repo",
+        "org/tool",
+    )
+    # Unlinked from intake before the transfer, then settled under planning.
+    assert env.calls("remove") == [(INTAKE, MEMBER)]
+    assert env.calls("reparent") == [(PLANNING, MEMBER_MOVED)]
+    assert env.native_parent[MEMBER_MOVED] == PLANNING
+    assert env.calls("add") == []
+
+
+def test_route_planning_moves_unparented_member_item_home(env: Env) -> None:
+    _member(env, parent=None)
+    result = route(MEMBER, ToPlanning(), today=TODAY)
+    assert result == RouteResult(final=MEMBER_MOVED, moved_by="transfer")
+    assert env.calls("remove") == []
+    assert env.calls("reparent") == [(PLANNING, MEMBER_MOVED)]
+
+
+def test_route_planning_item_already_in_home_is_not_transferred(env: Env) -> None:
+    env.native_parent[ITEM] = INTAKE
+    result = route(ITEM, ToPlanning(), today=TODAY)
+    assert result == RouteResult(final=ITEM, moved_by="none")
+    assert _transfer_calls(env) == []
+
+
+def test_route_planning_labels_are_ensured_in_home_before_the_transfer(
+    env: Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # GitHub drops the labels the target lacks on a transfer, so they are made first.
+    _member(env)
+    order: list[str] = []
+    env.ensure_labels.side_effect = lambda *_: order.append("labels")
+    env.effects["remove"] = lambda *a: order.append("unlink") or a[2]()
+    env.read_output.side_effect = lambda *a: (
+        (order.append("transfer") if a[:2] == ("issue", "transfer") else None)
+        or env._read_output(*a)
+    )
+    route(MEMBER, ToPlanning(), today=TODAY)
+    assert order == ["labels", "unlink", "transfer"]
+    env.ensure_labels.assert_called_once_with("org/.github", ["bug"])
+    # 'off-registry' is outside the registry, so the transfer may drop it: reported.
+    assert (
+        "label(s) the transfer of org/tool#36 may drop, as org/.github lacks them (not in the "
+        "label registry): off-registry"
+    ) in capsys.readouterr().err
+
+
+def test_route_planning_member_item_recreated_when_transfer_refused(
+    env: Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _member(env)
+    _transfer_fails(env)
+    env.created_url = MEMBER_RECREATED_URL
+    env.issue_view = {**env.issue_view, "labels": [{"name": "bug"}, {"name": "epic-size:M"}]}
+    result = route(MEMBER, ToPlanning(), today=TODAY)
+    assert result == RouteResult(final=MEMBER_RECREATED, moved_by="recreate")
+    kwargs = env.create_issue.call_args.kwargs
+    assert kwargs["repo"] == "org/.github"
+    # A planning item stays an epic candidate, so its size is carried into the copy.
+    assert kwargs["labels"] == ["bug", "epic-size:M"]
+    # Relinked under intake, then the copy linked under planning once the original closed.
+    assert env.calls("add") == [(INTAKE, MEMBER), (PLANNING, MEMBER_RECREATED)]
+    assert env.native_parent[MEMBER_RECREATED] == PLANNING
+    env.run.assert_any_call(
+        "issue",
+        "close",
+        "36",
+        "--repo",
+        "org/tool",
+        "--reason",
+        "not planned",
+        "--comment",
+        f"Moved to {MEMBER_RECREATED_URL}",
+    )
+    assert "transfer failed (" in capsys.readouterr().err
+
+
+def test_route_planning_member_security_item_retargets_after_transfer(env: Env) -> None:
+    _member(env)
+    env.make_security_item()
+    env.tracked = {GHSA: (MEMBER,)}
+    result = route(MEMBER, ToPlanning(), today=TODAY)
+    assert result == RouteResult(final=MEMBER_MOVED, moved_by="transfer")
+    env.retarget.assert_called_once_with(
+        "org/.github", GHSA, (MEMBER_MOVED,), source=MEMBER, renamed=(MEMBER,)
+    )
+
+
+def test_route_planning_member_retarget_failure_reports_moved(env: Env) -> None:
+    _member(env)
+    env.make_security_item()
+    env.tracked = {GHSA: (MEMBER,)}
+    env.retarget.side_effect = RETARGET_FAILED
+    with pytest.raises(RuntimeError) as excinfo:
+        route(MEMBER, ToPlanning(), today=TODAY)
+    assert not isinstance(excinfo.value, RouteRefusedError)
+    assert str(excinfo.value) == (
+        f"org/tool#36 moved to org/.github#370, but advisory {GHSA} was not retargeted; "
+        f"run: vrg-security-record retarget {GHSA} --from 'org/tool#36' --to 'org/.github#370'"
+    )
+
+
+def test_route_planning_member_item_sized_under_its_moved_ref(env: Env) -> None:
+    _member(env)
+    _sized_labels(env, "bug")
+    route(MEMBER, ToPlanning(sizing=SIZING), today=TODAY)
+    assert _sizing_calls(env) == [
+        ("issue", "comment", "370", "--repo", "org/.github", "--body", SIZING_BODY),
+        (
+            "issue",
+            "edit",
+            "370",
+            "--repo",
+            "org/.github",
+            "--add-label",
+            "epic-size:M",
+        ),
+    ]
+    env.ensure_labels.assert_called_with("org/.github", ["epic-size:M"])
+
+
+def test_route_planning_member_sizing_failure_names_the_moved_item(env: Env) -> None:
+    _member(env)
+    env.run.side_effect = github.GitHubAPIError(1, ["gh"], "", "HTTP 502")
+    with pytest.raises(intake_route.RouteHalfAppliedError) as excinfo:
+        route(MEMBER, ToPlanning(sizing=SIZING), today=TODAY)
+    message = str(excinfo.value)
+    assert message.startswith("org/.github#370 is now in the planning epic org/.github#8, unsized")
+    assert message.endswith(
+        "Size it with: vrg-intake-route 'org/.github#370' size --tasks 14 --confidence med "
+        "--reason 'One sentence.'"
+    )
+
+
+def test_route_planning_member_brainstorm_is_recorded_under_its_moved_ref(env: Env) -> None:
+    _member(env, parent=DEV_EPIC)
+    env.issue_view = {
+        **env.issue_view,
+        "title": "Follow-on brainstorm: what comes next",
+        "labels": [],
+    }
+    route(MEMBER, ToPlanning(), today=TODAY)
+    assert [c.args for c in _comment_calls(env)] == [
+        (
+            "issue",
+            "comment",
+            "400",
+            "--repo",
+            "org/.github",
+            "--body",
+            "Follow-on brainstorm handed to planning: org/.github#370 (now under org/.github#8)",
+        ),
+        (
+            "issue",
+            "comment",
+            "370",
+            "--repo",
+            "org/.github",
+            "--body",
+            "Handed to planning from: org/.github#400",
+        ),
+    ]
+
+
+def test_route_planning_member_item_refused_before_the_move_when_planning_is_closed(
+    env: Env,
+) -> None:
+    _member(env)
+    env.epic_state = "closed"
+    with pytest.raises(epics.ClosedEpicError):
+        route(MEMBER, ToPlanning(), today=TODAY)
+    assert _transfer_calls(env) == []
+    assert env.calls("remove") == []
+    env.ensure_labels.assert_not_called()
 
 
 # -- planning: a follow-on brainstorm out of a development epic (#4296) -------
