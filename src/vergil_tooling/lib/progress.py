@@ -265,6 +265,7 @@ def build_summary(
     *,
     success_label: str | None = None,
     failure_exit: int | None = 1,
+    interrupted: str | None = None,
 ) -> str:
     """Build the plain-text final summary shared by all renderers.
 
@@ -276,6 +277,11 @@ def build_summary(
     *failure_exit* is the exit status the failure line names (``· exit 1``).
     ``None`` leaves it off, for a command whose exit status is decided after
     the pipeline (``vrg-submit-pr`` goes on to finalize the PRs it opened).
+
+    *interrupted*, when given, is the reason the run stopped between its
+    stages (``terminated by SIGTERM``, or ``interrupted``). The summary then
+    names that stop and that the run did not complete, in place of the
+    clean-completion line, whatever the stages before it recorded.
     """
     warnings = [r for r in results if r.status in ("warn", "skipped")]
     failures = [r for r in results if r.status in ("failed", "interrupted")]
@@ -288,6 +294,13 @@ def build_summary(
         lines.append("✗  failures:")
         lines.extend(f"   {r.name} — {r.error}" for r in failures)
         lines.append("")
+    if interrupted is not None:
+        detail = "" if interrupted == "interrupted" else f" ({interrupted})"
+        lines.append(
+            f"✗  {label} interrupted{detail}: the run did not complete"
+            f"  (total: {format_total(total_elapsed)})"
+        )
+    elif failures:
         lines.append(f"{label} completed with errors  (total: {format_total(total_elapsed)})")
         suffix = f" · exit {failure_exit}" if failure_exit is not None else ""
         lines.append(f"PipelineError: {PipelineError(failures)}{suffix}")
@@ -908,6 +921,7 @@ def run_pipeline(
     _session = session
     results: list[StageResult] = []
     interrupt_code: int | None = None
+    between_stages: str | None = None
     start_total = time.monotonic()
     previous_signals = _swap_stage_signals(_raise_terminated)
     try:
@@ -979,8 +993,10 @@ def run_pipeline(
                 results.append(result)
     except KeyboardInterrupt as exc:
         # A stop signal that lands between stages, outside any stage's own try,
-        # ends the run like one within a stage: the summary still prints below.
+        # ends the run like one within a stage: the summary still prints below,
+        # and names the stop rather than a completed run.
         interrupt_code = interrupt_exit_code(exc)
+        between_stages = interrupt_text(exc)
     finally:
         # A stop signal arriving while the summary is written is ignored, not
         # raised into it; the previous handlers come back after the summary.
@@ -996,6 +1012,7 @@ def run_pipeline(
                 log.path,
                 success_label=success_label() if success_label is not None else None,
                 failure_exit=failure_exit,
+                interrupted=between_stages,
             )
             renderer.summary(text)
             renderer.close()

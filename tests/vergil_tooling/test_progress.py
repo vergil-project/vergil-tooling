@@ -805,14 +805,15 @@ def test_pipeline_signal_exits_128_plus_signum(
 
 
 @pytest.mark.parametrize(
-    ("signum", "code"),
-    [(signal.SIGTERM, 143), (signal.SIGHUP, 129)],
+    ("signum", "signame", "code"),
+    [(signal.SIGTERM, "SIGTERM", 143), (signal.SIGHUP, "SIGHUP", 129)],
 )
 def test_pipeline_signal_between_stages_still_summarizes(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     signum: int,
+    signame: str,
     code: int,
 ) -> None:
     before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
@@ -838,6 +839,28 @@ def test_pipeline_signal_between_stages_still_summarizes(
     assert "full log →" in out
     # The stage handlers are gone once the run has finished.
     assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
+def test_pipeline_interrupt_between_stages_names_the_stop(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    stages = [Stage("one", lambda ctx: calls.append("one"), mode="fail_defer")]
+    original_start_stage = progress.PlainRenderer.start_stage
+
+    def start_stage(self: progress.PlainRenderer, name: str) -> None:
+        if name == "one":
+            raise KeyboardInterrupt
+        original_start_stage(self, name)
+
+    monkeypatch.setattr(progress.PlainRenderer, "start_stage", start_stage)
+    assert _pipeline(tmp_path, stages, _args()) == 130
+    assert calls == []
+    out = capsys.readouterr().out
+    assert "✗  test interrupted: the run did not complete" in out
+    assert "complete  (total" not in out
 
 
 @pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
