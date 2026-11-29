@@ -120,9 +120,9 @@ permissions exactly as documented.
    !!! note "Actions is Read and write so the user agent can rerun a failed job"
        The user agent reruns a failed job of a run on its own PR when a
        CI failure comes from GitHub itself (for example an outage) rather
-       than from the code: `vrg-gh run rerun <run-id> --failed` reruns a
-       run's failed jobs, and `vrg-gh run rerun <run-id> --job <job-id>`
-       reruns one job. The App grant is wider than a rerun; the wrapper,
+       than from the code. `vrg-gh run rerun` takes a run id with
+       `--failed`, `--job <id>` and `--repo <owner/repo>`, other flags
+       refused. The App grant is wider than a rerun; the wrapper,
        not the App, limits the agent to rerun. `vrg-gh` still refuses
        `run cancel`, `run delete` and `run download`. Raising Actions on
        an existing App changes its permission set, so **each
