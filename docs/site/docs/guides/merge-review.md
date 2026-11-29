@@ -111,7 +111,13 @@ still open.
 
 `vrg-merge-review-close` posts the closing comment and adds its **record
 line**, right below the eligibility line (below the `Branch as reviewed:`
-line on a fix to an open PR):
+line on a fix to an open PR). On a fix to an open PR it also sets that
+`Branch as reviewed:` line itself, from the run's own state files, so the
+closing comment's value does not depend on what the agent wrote: `yes` only
+when the run stopped for a human ruling and reached no other stop, ran no
+fix step, left its branch at the reviewed head and raised no security item;
+otherwise `no`. A body line that disagrees with the run's files is refused.
+A state file that cannot be read counts as not met.
 
 ```text
 Merge review record: head=<sha> fingerprint=<hex> outcome=<eligible | not-eligible (<reason>)>
