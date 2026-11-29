@@ -68,7 +68,9 @@ routes each container allows:
   the issues in its own repo, so a member-repo item is first moved into that
   repo (#4995): the one-off machinery transfers it, settles its parent under
   the planning epic and retargets its advisories, or recreates it when GitHub
-  refuses the transfer, and the route's result is the moved ref. Its labels are
+  refuses the transfer (a sized item is refused instead: a recreate copies no
+  comments, so its sizing record would be lost), and the route's result is the
+  moved ref. Its labels are
   ensured in ``.github`` before the transfer, so the transfer keeps them, and
   a recreate keeps its ``epic-size:*`` label. An item already in ``.github`` is
   only linked. It also takes a **follow-on brainstorm** out of a development epic
@@ -983,6 +985,7 @@ def _move_to(
     except subprocess.CalledProcessError as exc:
         if unlinked is not None:
             _relink_after_failed_transfer(ref, unlinked, dest, exc)
+        _refuse_sized_recreate(ref, dest, exc)
         new = _recreate(ref, dest, exc, tracked, body, keep_size=planning)
         # A recreated issue has no parent to carry over: link it, then check.
         _link_and_check(ref, epic, new, None)
@@ -1032,6 +1035,26 @@ def _carry_labels(ref: IssueRef, dest: str) -> None:
             f"(not in the label registry): {', '.join(uncarried)}",
             file=sys.stderr,
         )
+
+
+def _refuse_sized_recreate(ref: IssueRef, dest: str, exc: subprocess.CalledProcessError) -> None:
+    """Refuse the recreate fallback for a sized *ref*: a copy would lose its sizing record.
+
+    A recreate copies no comments, so the dated sizing comment would stay
+    behind with nothing in *dest* to carry it. Only labels are read here;
+    nothing is created or closed, and the refusal names the item.
+    """
+    sized = sorted(
+        name for name in _label_names(_view(ref, "labels")) if name.startswith(LABEL_PREFIX)
+    )
+    if not sized:
+        return
+    detail = " ".join(error_text(exc).split())
+    raise RouteRefusedError(
+        f"cannot move {ref.slug} to {dest}: the transfer was refused ({detail}), and recreating "
+        f"it would lose its sizing comment record, as comments are not copied; it carries "
+        f"{', '.join(sized)}. Nothing was created or closed; {ref.slug} stays where it was"
+    )
 
 
 def _unlink_before_transfer(ref: IssueRef, old_parent: IssueRef | None) -> IssueRef | None:

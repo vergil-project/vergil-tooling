@@ -1697,16 +1697,16 @@ def test_route_planning_labels_are_ensured_in_home_before_the_transfer(
 def test_route_planning_member_item_recreated_when_transfer_refused(
     env: Env, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # An unsized item has no sizing comment to lose, so the recreate fallback still runs.
     _member(env)
     _transfer_fails(env)
     env.created_url = MEMBER_RECREATED_URL
-    env.issue_view = {**env.issue_view, "labels": [{"name": "bug"}, {"name": "epic-size:M"}]}
+    env.issue_view = {**env.issue_view, "labels": [{"name": "bug"}]}
     result = route(MEMBER, ToPlanning(), today=TODAY)
     assert result == RouteResult(final=MEMBER_RECREATED, moved_by="recreate")
     kwargs = env.create_issue.call_args.kwargs
     assert kwargs["repo"] == "org/.github"
-    # A planning item stays an epic candidate, so its size is carried into the copy.
-    assert kwargs["labels"] == ["bug", "epic-size:M"]
+    assert kwargs["labels"] == ["bug"]
     # Relinked under intake, then the copy linked under planning once the original closed.
     assert env.calls("add") == [(INTAKE, MEMBER), (PLANNING, MEMBER_RECREATED)]
     assert env.native_parent[MEMBER_RECREATED] == PLANNING
@@ -1722,6 +1722,26 @@ def test_route_planning_member_item_recreated_when_transfer_refused(
         f"Moved to {MEMBER_RECREATED_URL}",
     )
     assert "transfer failed (" in capsys.readouterr().err
+
+
+def test_route_planning_member_sized_item_refused_when_transfer_refused(env: Env) -> None:
+    # A recreate copies no comments, so a sized item must not be recreated: it is refused,
+    # named, and left where it was. Nothing is created or closed.
+    _member(env)
+    _transfer_fails(env)
+    env.issue_view = {**env.issue_view, "labels": [{"name": "bug"}, {"name": "epic-size:M"}]}
+    with pytest.raises(RouteRefusedError) as raised:
+        route(MEMBER, ToPlanning(), today=TODAY)
+    message = str(raised.value)
+    assert "org/tool#36" in message
+    assert "sizing comment record" in message
+    assert "comments are not copied" in message
+    assert "epic-size:M" in message
+    env.create_issue.assert_not_called()
+    assert not any(c.args[:2] == ("issue", "close") for c in env.run.call_args_list)
+    # The unlink before the refused transfer is undone, so the item stays under intake.
+    assert env.calls("add") == [(INTAKE, MEMBER)]
+    assert env.native_parent[MEMBER] == INTAKE
 
 
 def test_route_planning_member_security_item_retargets_after_transfer(env: Env) -> None:
