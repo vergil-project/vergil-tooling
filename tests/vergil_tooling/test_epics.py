@@ -4836,6 +4836,25 @@ def test_rollup_waits_for_open_item_in_continuation(graph: FakeSubIssueGraph) ->
     assert graph.events == [("close", HEAD, "completed"), ("close", C2, "completed")]
 
 
+def test_rollup_prints_a_line_per_closed_epic_head_first(
+    graph: FakeSubIssueGraph, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head_items, c2_items = _chained(graph)
+    for ref in head_items:
+        graph.close(ref)
+    for ref in c2_items[1:]:
+        graph.close(ref)
+    graph.close(c2_items[0])
+    capsys.readouterr()
+    epics.rollup(c2_items[0])
+    out = capsys.readouterr().out
+    assert out == (
+        f"Rolling up epic {HEAD.slug} — all child tasks closed.\n"
+        f"closed epic {HEAD.slug}\n"
+        f"closed continuation {C2.slug} of epic {HEAD.slug}\n"
+    )
+
+
 def test_rollup_continuation_close_is_noop(graph: FakeSubIssueGraph) -> None:
     head_items, c2_items = _chained(graph)
     for ref in head_items + c2_items:
