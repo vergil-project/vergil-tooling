@@ -2229,7 +2229,7 @@ requires, and print its absolute path. `--kind` is one of:
   optional `--round ID`, a `S`, `P` or `A` then digits (`S1`, `P12`, `A3`).
   Without `--round` it checks and prints the planning issue's directory alone,
   `build/.vergil-state/design-review/<M>/`, before any round exists (the
-  design-review seal step runs it there). With `--round ID` it checks
+  design-review seal step can use it there). With `--round ID` it checks
   `build/.vergil-state/design-review/<M>/<ID>/`. The tool is idempotent: an
   existing directory is accepted and its contents are left untouched. Whether
   a round may pre-exist is the caller's decision under doctrine §1.5, not the
