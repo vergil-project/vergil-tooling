@@ -346,6 +346,17 @@ def test_planning_without_sizing_prints_only_routed(capsys: pytest.CaptureFixtur
     assert capsys.readouterr().out == "Routed org/.github#352: planning.\n"
 
 
+def test_planning_member_item_prints_the_moved_ref(capsys: pytest.CaptureFixture[str]) -> None:
+    # A member-repo item is moved into the planning epic's repo, and Routed names it.
+    moved = RouteResult(IssueRef("org", ".github", 370), "transfer")
+    rc, mock_route = _run(["org/tool#36", "planning"], moved)
+    assert rc == 0
+    mock_route.assert_called_once_with(IssueRef("org", "tool", 36), ToPlanning(sizing=None))
+    assert capsys.readouterr().out == (
+        "Routed org/tool#36: planning, now org/.github#370 (by transfer).\n"
+    )
+
+
 def test_planning_tasks_without_reason_refused(capsys: pytest.CaptureFixture[str]) -> None:
     rc, mock_route = _run(["org/.github#352", "planning", "--tasks", "14"])
     assert rc == 1

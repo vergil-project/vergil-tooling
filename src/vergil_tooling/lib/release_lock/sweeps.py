@@ -2,8 +2,9 @@
 
 Spec §5.1, §5.3 (steps 1.3, 1.4 and 2.2) and §5.4 of epic
 vergil-project/.github#1664. A release that has written the lock quiesces
-``develop`` with :func:`quiesce`, and at the unlock re-arms it with
-:func:`rearm_all`:
+``develop`` with :func:`quiesce`, and in its ``rearm`` stage, while it still
+holds the lock and before its ``unlock`` stage, re-arms it with
+:func:`rearm_all`, passing the lock's token as the holder's pass:
 
 - :func:`wait_for_arming_refs` waits until every arming ref is gone,
   deleting one that has expired (the rule below).

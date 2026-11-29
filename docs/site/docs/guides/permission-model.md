@@ -201,7 +201,7 @@ rejected as not recognized.
 | `run list` | yes | yes | — | CI status |
 | `run view` | yes | yes | — | CI status |
 | `run watch` | yes | yes | — | Blocking wait for CI |
-| `run rerun` | yes | yes | — | Retry a failed CI job (`--failed` allowed) |
+| `run rerun` | yes | yes | — | Retry a failed CI job: a run id with `--failed`, `--job <id>` and `--repo <owner/repo>`, other flags refused; needs the user App's Actions: write grant. `run cancel`, `run delete` and `run download` stay refused |
 | `run job-log` | yes | yes | yes | One job's log, read-only; see [`run job-log`](#run-job-log) |
 | `workflow list` | yes | yes | yes | Read-only CI configuration |
 | `workflow view` | yes | yes | yes | Read-only CI configuration |
@@ -300,6 +300,12 @@ references differs from the current body's. The closing-keyword family
 is `Closes` (and its variants) and the autoclose family `Fixes` and
 `Resolves`, plain or in `- <label>:` form. Prose edits pass, and so do
 edits on any other base and title-only edits.
+
+The dependency-update tooling's body edits (`vrg-update-deps` through
+`github.edit_pr_body`) do not go through `vrg-gh`. Its PR bodies carry no
+closing line, and `edit_pr_body` enforces that at its boundary: it
+refuses a body with any closing line before `gh pr edit` runs, and does
+not read the PR.
 
 The wrapper reads the current base and body with `gh pr view` on the
 same target and `--repo`. The lookup fails closed: a read that fails, a

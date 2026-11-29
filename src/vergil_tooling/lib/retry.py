@@ -52,6 +52,7 @@ import contextlib
 import contextvars
 import logging
 import random
+import re
 import subprocess
 import time
 from dataclasses import dataclass
@@ -154,6 +155,47 @@ def is_retryable_read(exc: subprocess.CalledProcessError) -> bool:
         return True
     detail = ((exc.stderr or "") + (exc.stdout or "")).lower()
     return any(p in detail for p in _READ_RETRYABLE_PATTERNS)
+
+
+def is_rate_limited(exc: subprocess.CalledProcessError) -> bool:
+    """Return True if the error is GitHub refusing a call for exceeding a rate limit.
+
+    gh prints the GraphQL limit as "API rate limit already exceeded for user ID"
+    or "API rate limit exceeded for installation ID". The call is refused before
+    it runs, so :func:`github.graphql` waits for the limit to reset and retries
+    (#5449); this is deliberately not in :data:`_RETRYABLE_PATTERNS`, whose
+    backoff is far too short for a limit that resets on the hour.
+    """
+    detail = ((exc.stderr or "") + (exc.stdout or "")).lower()
+    return "rate limit" in detail
+
+
+def is_secondary_rate_limited(exc: subprocess.CalledProcessError) -> bool:
+    """Return True if GitHub refused the call for a *secondary* rate limit (#5530).
+
+    A secondary limit (abuse protection) names itself "secondary rate limit", and
+    reports how long to wait as a ``Retry-After`` interval (see
+    :func:`retry_after_secs`) rather than a reset time. It is also
+    :func:`is_rate_limited`, so the caller tells the two apart here.
+    """
+    detail = ((exc.stderr or "") + (exc.stdout or "")).lower()
+    return "secondary rate limit" in detail
+
+
+_RETRY_AFTER_PATTERN = re.compile(r"retry-after:\s*(\d+)", re.IGNORECASE)
+
+
+def retry_after_secs(exc: subprocess.CalledProcessError) -> float | None:
+    """The ``Retry-After`` interval in seconds reported with *exc*, or None if none is in it.
+
+    Only the delta-seconds form is read; an HTTP-date, or no ``Retry-After`` at
+    all, gives None and the caller backs off instead, logging why.
+    """
+    detail = (exc.stderr or "") + (exc.stdout or "")
+    match = _RETRY_AFTER_PATTERN.search(detail)
+    if match is None:
+        return None
+    return float(match.group(1))
 
 
 class DeadlineExceededError(Exception):

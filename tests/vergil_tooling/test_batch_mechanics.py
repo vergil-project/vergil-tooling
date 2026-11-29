@@ -103,9 +103,16 @@ def test_fold_into_middle_of_chain_of_four(
     assert not result.ok
     assert len(result.reasons) == 2
     assert f"commit {folded[2][:12]} (" in result.reasons[0]
-    assert f"predates the review of commit {folded[1][:12]}" in result.reasons[0]
+    # Both name the last reviewed commit, folded[1], as the anchor of the break.
+    assert (
+        f"the review chain is broken after commit {folded[1][:12]}, the last reviewed commit"
+        in result.reasons[0]
+    )
     assert f"commit {folded[3][:12]} (" in result.reasons[1]
-    assert f"predates the review of commit {folded[2][:12]}" in result.reasons[1]
+    assert (
+        f"the review chain is broken after commit {folded[1][:12]}, the last reviewed commit"
+        in result.reasons[1]
+    )
     assert not any(f"commit {folded[0][:12]}" in reason for reason in result.reasons)
 
     thread.record(THREE, folded[2], commit_fingerprint(batch_repo.path, folded[2]))
@@ -537,8 +544,11 @@ def test_batch_gates_reports_uncovered_after_fold(
     assert [c["covered"] for c in commits] == [True, False, False, False]
     assert commits[1]["sha"] == _branch(batch_repo)[1]
     assert commits[1]["reason"] is not None
-    # Commit 3's record predates the review of the folded commit 2, which is the break.
-    assert f"predates the review of commit {_branch(batch_repo)[1][:12]}" in commits[2]["reason"]
+    # Commit 3's record no longer counts: the chain is broken after commit 1, the last reviewed.
+    assert (
+        f"the review chain is broken after commit {_branch(batch_repo)[0][:12]},"
+        " the last reviewed commit" in commits[2]["reason"]
+    )
 
 
 def test_batch_gates_all_covered_exits_0(

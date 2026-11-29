@@ -15,7 +15,9 @@ are read, and only an agent-posted comment can be a record.
 
 The closing comment's lines, in order, are the eligibility line, the
 ``Branch as reviewed:`` line (a fix to an open PR only), the record line, and
-then the rest the skill writes (the closing state of every item).
+then the rest the skill writes (the closing state of every item). The branch
+line's value is computed from the run's own state files
+(:func:`branch_as_reviewed`), never taken from the comment's body.
 :func:`parse_record` reads a record only in that place, under an eligibility
 line with the same outcome, so a record line quoted anywhere else (in a step
 comment's appended reviewer reply, say) is never a record.
@@ -41,6 +43,7 @@ yields a record, or an empty list of records, by default.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from dataclasses import dataclass
@@ -48,6 +51,7 @@ from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import git, trust
 from vergil_tooling.lib.change_fingerprint import change_fingerprint, commit_fingerprint
+from vergil_tooling.lib.merge_review import state
 from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.rulings import comments
 
@@ -85,9 +89,17 @@ _RECORD_RE = re.compile(
 )
 #: The closing comment's first line, as the merge-review skill writes it.
 _ELIGIBILITY_RE = re.compile(
-    r"Merge review: done: (?P<outcome>" + _OUTCOME + r"); accepted-risk (?:0|[1-9][0-9]*)"
+    r"Merge review: done: (?P<outcome>" + _OUTCOME + r"); accepted-risk (?P<risk>0|[1-9][0-9]*)"
 )
 _BRANCH_RE = re.compile(r"Branch as reviewed: (?:yes|no)")
+
+#: The merge-review dir's files the ``Branch as reviewed:`` value is computed from.
+OPEN_PR_FILE = "open-pr.json"
+STOP_REASON_FILE = "stop-reason.txt"
+REVIEW_REQUEST_FILE = "request-review.json"
+SCREEN_FILE = "screen-review.json"
+#: The stop items that are not a Decide stop: a run that raised one is never unchanged.
+_NON_DECIDE_STOP_IDS = frozenset({"M1", "D1", "D2", "B1"})
 
 #: A batch commit's trailing issue ref, `` (#N)``.
 _SUBJECT_REF_RE = re.compile(r" \(#([1-9][0-9]*)\)$")
@@ -211,25 +223,45 @@ def records(issue_ref: str, *, authors: TrustedAuthors) -> list[Record]:
     return found
 
 
-def closing_body(body: str, outcome: str, record_line: str) -> str:
-    """The closing comment *body* with *record_line* in its place.
-
-    *body* is the closing comment as the merge-review skill writes it: the
-    eligibility line for *outcome* first, then the ``Branch as reviewed:``
-    line on a fix to an open PR, then the rest. Every line is kept, and the
-    record line goes right below the first one or two. A body with no such
-    eligibility line, an outcome other than *outcome*, or a record line of
-    its own is refused.
-    """
-    check_outcome(outcome)
-    lines = body.split("\n")
-    eligibility = _ELIGIBILITY_RE.fullmatch(lines[0])
+def _eligibility(body: str) -> re.Match[str]:
+    """The match of *body*'s first line as the eligibility line, or a refusal."""
+    eligibility = _ELIGIBILITY_RE.fullmatch(body.split("\n", 1)[0])
     if eligibility is None:
         msg = (
             "the body's first line must be the eligibility line,"
             " 'Merge review: done: <outcome>; accepted-risk <w>'"
         )
         raise RecordError(msg)
+    return eligibility
+
+
+def accepted_risk(body: str) -> int:
+    """The ``accepted-risk <w>`` count on the eligibility line of the closing comment *body*."""
+    return int(_eligibility(body)["risk"])
+
+
+def _branch_text(branch: str) -> str:
+    return f"Branch as reviewed: {branch}"
+
+
+def closing_body(body: str, outcome: str, record_line: str, branch: str | None) -> str:
+    """The closing comment *body* with *record_line* in its place and its branch line set.
+
+    *body* is the closing comment as the merge-review skill writes it: the
+    eligibility line for *outcome* first, then the rest. *branch* is the
+    ``Branch as reviewed:`` value :func:`branch_as_reviewed` computed from the
+    run's files, ``yes`` or ``no``, or ``None`` when the run is not a fix to an
+    open PR and so has no such line. The line is written from *branch*, never
+    taken from the body: a body line that says otherwise, or any body line
+    where there is none, is refused, and a body with no line gets it inserted.
+    The record line goes right below the eligibility line (below the branch
+    line, when there is one). Every other line is kept. A body with no such
+    eligibility line, an outcome other than *outcome*, or a record line of its
+    own is refused too.
+    """
+    check_outcome(outcome)
+    lines = body.split("\n")
+    eligibility = _eligibility(body)
     if eligibility["outcome"] != outcome:
         msg = (
             f"the body's eligibility line gives the outcome {eligibility['outcome']!r},"
@@ -239,12 +271,128 @@ def closing_body(body: str, outcome: str, record_line: str) -> str:
     if any(line.startswith(RECORD_PREFIX) for line in lines):
         msg = f"the body already has a line starting {RECORD_PREFIX!r}; the record line is computed"
         raise RecordError(msg)
-    index = _record_index(lines)
-    text = "\n".join([*lines[:index], record_line, *lines[index:]])
+    rest = lines[1:]
+    body_branch = rest[0] if rest and _BRANCH_RE.fullmatch(rest[0]) is not None else None
+    if body_branch is not None:
+        rest = rest[1:]
+        if branch is None:
+            msg = (
+                "the body has a 'Branch as reviewed:' line, but the run is not a fix to an"
+                " open PR, so the closing comment has none: drop the line"
+            )
+            raise RecordError(msg)
+        if body_branch != _branch_text(branch):
+            msg = (
+                f"the body's {body_branch!r} disagrees with the run's files, which give"
+                f" {_branch_text(branch)!r}: the line is computed from the run, so make the"
+                " body's line match it or drop it"
+            )
+            raise RecordError(msg)
+    branch_lines = [] if branch is None else [_branch_text(branch)]
+    text = "\n".join([lines[0], *branch_lines, record_line, *rest])
     if len(text.encode("utf-8")) > MAX_BODY:
         msg = f"the closing comment is over {MAX_BODY} bytes; nothing was posted"
         raise RecordError(msg)
     return text
+
+
+@dataclass(frozen=True)
+class BranchAsReviewed:
+    """The ``Branch as reviewed:`` value a run's files give, and the files that could not be read.
+
+    ``value`` is ``None`` when the run is not a fix to an open PR (no line), and
+    ``yes`` or ``no`` otherwise. ``unreadable`` names each file that exists but
+    cannot be read: its fact then counts as not met, so the value is ``no``.
+    """
+
+    value: str | None
+    unreadable: tuple[str, ...] = ()
+
+
+def _present(path: Path) -> bool:
+    """Whether *path* exists, a symlink to nothing included."""
+    return path.is_symlink() or path.exists()
+
+
+def _read_file(path: Path, unreadable: list[str]) -> str | None:
+    """The text of *path*, or ``None`` when it is absent or cannot be read (then noted)."""
+    if not _present(path):
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError, ValueError:  # ValueError: not UTF-8
+        unreadable.append(path.name)
+        return None
+
+
+def _read_json(path: Path, unreadable: list[str]) -> object | None:
+    """The JSON value of *path*, or ``None`` when it is absent or cannot be read (then noted)."""
+    text = _read_file(path, unreadable)
+    if text is None:
+        return None
+    try:
+        value: object = json.loads(text)
+    except ValueError:  # JSONDecodeError
+        unreadable.append(path.name)
+        return None
+    return value
+
+
+def _decide_stops_only(items: object) -> bool:
+    """Whether a ruling file's *items* are a list that holds no non-Decide stop item."""
+    if not isinstance(items, list):
+        return False
+    return all(
+        isinstance(item, dict) and item.get("id") not in _NON_DECIDE_STOP_IDS for item in items
+    )
+
+
+def branch_as_reviewed(
+    main_root: Path, issue_number: int, head: str, risk: int
+) -> BranchAsReviewed:
+    """The ``Branch as reviewed:`` value of a run on task *issue_number* closing at *head*.
+
+    Read from the run's merge-review dir in the main clone, *main_root*. There
+    is no line, ``None``, unless the dir holds ``open-pr.json``: the run is a
+    fix to an open PR. Then the value is ``yes`` only when every fact the
+    files can answer holds, the merge-review skill's "Branch as reviewed"
+    rule read mechanically:
+
+    - ``stop-reason.txt`` is ``human-ruling``;
+    - no ruling file holds a stop item other than a Decide stop (``M1``,
+      ``D1``, ``D2`` or ``B1``), so the run reached no other stop;
+    - there is no ``request-check*.json`` (the run ran no fix step) and *head*
+      is the ``head_sha`` of ``request-review.json``;
+    - ``screen-review.json``'s ``security_ids`` is empty and *risk*, the
+      eligibility line's accepted-risk count, is 0.
+
+    A fact whose file cannot be read is not met, so the value is ``no``, and
+    the file is named in ``unreadable``. Whether every item was closed by a
+    ruling that changes nothing, carried out, is in the run's responses, not
+    its files, and is not computed here. A run's state that cannot be checked
+    (the private dir fails its level checks) raises :class:`RecordError`.
+    """
+    try:
+        path = state.existing_merge_review_dir(main_root, issue_number)
+    except state.StateDirError as exc:
+        raise RecordError(str(exc)) from exc
+    if path is None or not _present(path / OPEN_PR_FILE):
+        return BranchAsReviewed(value=None)
+    unreadable: list[str] = []
+    stop_reason = _read_file(path / STOP_REASON_FILE, unreadable)
+    review = _read_json(path / REVIEW_REQUEST_FILE, unreadable)
+    screen = _read_json(path / SCREEN_FILE, unreadable)
+    rulings = [_read_json(ruling, unreadable) for ruling in sorted(path.glob("ruling-*.json"))]
+    facts = [
+        stop_reason is not None and stop_reason.strip() == "human-ruling",
+        all(_decide_stops_only(items) for items in rulings),
+        not any(path.glob("request-check*.json")),
+        isinstance(review, dict) and review.get("head_sha") == head,
+        isinstance(screen, dict) and screen.get("security_ids") == [],
+        risk == 0,
+    ]
+    value = "yes" if all(facts) else "no"
+    return BranchAsReviewed(value=value, unreadable=tuple(unreadable))
 
 
 @dataclass(frozen=True)

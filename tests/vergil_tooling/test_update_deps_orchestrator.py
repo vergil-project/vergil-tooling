@@ -238,8 +238,8 @@ def test_finalize_reports_a_held_pr_and_keeps_its_branch(monkeypatch, capsys) ->
     finalize_stage(state)
     out = capsys.readouterr().out
     assert (
-        "Dependency update https://x/pr/1 is held for release 2.1.244; the unlock sweep arms it."
-        in out
+        "Dependency update https://x/pr/1 is held for release 2.1.244; "
+        "the release's re-arm sweep arms it." in out
     )
     assert "Dependency update merged" not in out
 

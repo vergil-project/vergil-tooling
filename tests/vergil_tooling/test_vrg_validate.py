@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 import subprocess
 from contextlib import contextmanager
 from dataclasses import replace
@@ -66,6 +67,7 @@ from vergil_tooling.lib.languages import (
     Transcript,
     language_commands,
 )
+from vergil_tooling.lib.progress import TerminatedBySignal
 from vergil_tooling.lib.repo_init import (
     RepoInitContext,
     render_vergil_toml,
@@ -702,6 +704,22 @@ def test_main_runs_pipeline_with_command_name(tmp_path: Path) -> None:
     kwargs = m_pipeline.call_args.kwargs
     assert kwargs["command"] == "vrg-validate"
     assert kwargs["repo_root"] == tmp_path
+
+
+def test_main_records_signal_exit_status(tmp_path: Path) -> None:
+    """A stop signal that escapes the pipeline is recorded as 128 + its number, not 130."""
+    _write_config(tmp_path, "python")
+    with (
+        patch(_MOD + ".git.repo_root", return_value=tmp_path),
+        patch(
+            _MOD + ".progress.run_pipeline",
+            side_effect=TerminatedBySignal(signal.SIGTERM),
+        ),
+        patch(_MOD + ".write_record") as m_record,
+        pytest.raises(TerminatedBySignal),
+    ):
+        main(["--check", "common"])
+    assert m_record.call_args.kwargs["exit_code"] == 143
 
 
 # -- Version resolution config check (epic vergil-project/.github#407) ---------

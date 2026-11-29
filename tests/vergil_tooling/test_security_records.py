@@ -279,25 +279,48 @@ def test_list_advisories_projects_ids_states_package_and_tracking(
             "affected": "tool",
             "submission": False,
             "tracking": ["Tracking issue: org/.github#10", "Tracking issue: org/tool#12"],
+            "created_at": "2026-03-04T05:06:07Z",
+            "closed_at": None,
         },
         {"ghsa_id": OTHER, "state": "triage", "affected": None, "submission": False},
-        {"ghsa_id": "GHSA-1111-2222-3333", "state": "closed", "submission": True},
+        {
+            "ghsa_id": "GHSA-1111-2222-3333",
+            "state": "closed",
+            "submission": True,
+            "created_at": "2026-01-02T00:00:00Z",
+            "closed_at": "2026-02-03T04:05:06Z",
+        },
     ]
     read = MagicMock(return_value=rows)
     monkeypatch.setattr(github, "read_json_paginated", read)
     result = list_advisories(HOME)
     assert result == [
-        Advisory(GHSA, "draft", "tool", (A, C), external=False),
+        Advisory(GHSA, "draft", "tool", (A, C), external=False, created_at="2026-03-04T05:06:07Z"),
         Advisory(OTHER, "triage", None, (), external=True),
-        Advisory("GHSA-1111-2222-3333", "closed", None, (), external=True),
+        Advisory(
+            "GHSA-1111-2222-3333",
+            "closed",
+            None,
+            (),
+            external=True,
+            created_at="2026-01-02T00:00:00Z",
+            closed_at="2026-02-03T04:05:06Z",
+        ),
     ]
     assert read.call_args.args == ("repos/org/.github/security-advisories",)
     jq = read.call_args.kwargs["jq"]
-    # The projection names only IDs, states, the package, submission and
-    # tracking lines; the text fields are never selected.
+    # The projection names only IDs, states, the package, submission, the
+    # timestamps and tracking lines; the text fields are never selected.
     assert "summary" not in jq
     assert "description // " in jq
-    assert "{ghsa_id, state," in jq
+    assert "{ghsa_id, state, created_at, closed_at," in jq
+
+
+def test_list_advisories_rejects_a_non_text_timestamp(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [{"ghsa_id": GHSA, "state": "draft", "created_at": 1234}]
+    monkeypatch.setattr(github, "read_json_paginated", MagicMock(return_value=rows))
+    with pytest.raises(ValueError, match="non-text created_at"):
+        list_advisories(HOME)
 
 
 def test_list_advisories_projection_against_jq() -> None:
@@ -318,6 +341,8 @@ def test_list_advisories_projection_against_jq() -> None:
             f"Moved to: fix/.github {OTHER} {SECRET}\nMoved from: {OTHER}x\n",
             "vulnerabilities": [{"package": {"ecosystem": "other", "name": "tool"}}],
             "submission": None,
+            "created_at": "2026-03-04T05:06:07Z",
+            "closed_at": None,
         },
         {
             "ghsa_id": OTHER,
@@ -326,6 +351,7 @@ def test_list_advisories_projection_against_jq() -> None:
             "description": None,
             "vulnerabilities": None,
             "submission": {"accepted": False},
+            "created_at": "2026-05-06T07:08:09Z",
         },
     ]
     out = subprocess.run(  # noqa: S603
@@ -342,9 +368,13 @@ def test_list_advisories_projection_against_jq() -> None:
     assert len(rows[0]["tracking"]) == 2
     assert rows[0]["moved_from"] == [f"Moved from: {OTHER}"]
     assert rows[0]["moved_to"] == [f"Moved to: fix/.github {OTHER} "]
+    assert rows[0]["created_at"] == "2026-03-04T05:06:07Z"
+    assert rows[0]["closed_at"] is None
     assert rows[1] == {
         "ghsa_id": OTHER,
         "state": "triage",
+        "created_at": "2026-05-06T07:08:09Z",
+        "closed_at": None,
         "affected": None,
         "submission": True,
         "tracking": [],
@@ -932,7 +962,27 @@ def test_retarget_first_run_reads_only_the_issues_it_knows(
     assert issues.bodies[D] == f"Stray.\n\n{advisory_line(HOME, GHSA)}"
     assert issues.comments[D] == []
     assert D not in issues.trust_reads
-    assert issues.body_reads == []
+    assert all(D not in refs for refs in issues.body_reads)
+
+
+def test_retarget_first_run_full_reads_only_the_source_once(issues: Issues) -> None:
+    """Vergil-tooling#5130: only the source's comments are read, once; bodies body-only."""
+    _dropping_a(issues)
+    retarget(HOME, GHSA, (C,), source=A)
+    _assert_moved_a_to_c(issues)
+    # The one full read is the comment dedup's on the source, in the unmark.
+    assert issues.trust_reads == [A]
+    # Every body the retarget judges is read body-only, the targets' and the source's.
+    body_read = {ref for refs in issues.body_reads for ref in refs}
+    assert {A, C} <= body_read
+
+
+def test_mark_issue_triggers_no_full_read(issues: Issues) -> None:
+    """Vergil-tooling#5130: a mark needs the body only, so it reads no comment."""
+    issues.add(C, "Neutral body.")
+    mark_issue(C, HOME, GHSA)
+    assert issues.trust_reads == []
+    assert issues.body_reads == [(C,)]
 
 
 def test_retarget_rerun_after_the_rewrite_unmarks_an_issue_still_naming_it(
@@ -950,8 +1000,9 @@ def test_retarget_rerun_after_the_rewrite_unmarks_an_issue_still_naming_it(
     assert issues.labels[D] == set()
     assert issues.bodies[D] == "Stray."
     assert issues.comments[D] == [MOVED]
-    # One batched body read per repo of the listing, each repo's issues at once.
-    assert issues.body_reads == [(A,), (C, D)]
+    # The listing reads each repo's security issues' bodies in one batch.
+    assert (A,) in issues.body_reads
+    assert (C, D) in issues.body_reads
 
 
 def test_retarget_rerun_listing_failure_names_its_step(issues: Issues) -> None:
@@ -1647,6 +1698,8 @@ class Parents:
         self.reads: list[IssueRef] = []
         monkeypatch.setattr(epics, "native_parent_of", self.native_parent_of)
         monkeypatch.setattr(epics, "_labels_and_title", lambda ref: EPIC_ROWS[ref])
+        # Each epic in EPIC_ROWS is top-level: the chain's parent read finds none.
+        monkeypatch.setattr(epics, "_container_parent", lambda ref: None)
 
     def native_parent_of(self, ref: IssueRef) -> IssueRef | None:
         self.reads.append(ref)
@@ -3049,7 +3102,7 @@ def test_mark_issue_writes_back_the_trusted_body(issues: Issues) -> None:
     # The body appended to is the trust layer's copy; the REST read carries none.
     issues.add(C, "Trusted text.")
     mark_issue(C, HOME, GHSA)
-    assert issues.trust_reads == [C]
+    assert issues.body_reads == [(C,)]
     [(method, endpoint, body)] = [w for w in issues.writes if w[0] == "PATCH"]
     assert (method, endpoint) == ("PATCH", "repos/org/tool/issues/12")
     assert body == {"body": f"Trusted text.\n\n{advisory_line(HOME, GHSA)}"}
@@ -3136,7 +3189,7 @@ def test_retarget_rerun_refuses_an_untrusted_source_tie(issues: Issues) -> None:
 def test_retarget_trust_read_failure_fails_before_any_write(issues: Issues) -> None:
     issues.add(A, advisory_line(HOME, GHSA), {"security"})
     issues.add(C, "New task.")
-    issues.fail_on = "GRAPHQL org/tool#12"
+    issues.fail_on = "BODIES org/tool"
     with pytest.raises(RetargetError, match="reading org/tool#12 failed: cannot read who wrote"):
         retarget(HOME, GHSA, (C,), source=A)
     assert issues.writes == []
@@ -3158,7 +3211,7 @@ def test_move_never_reads_an_untracked_security_issue(move: Move) -> None:
     move.run()
     assert len(move.created) == 1
     assert B not in move.issues.trust_reads
-    assert move.issues.body_reads == []
+    assert all(B not in refs for refs in move.issues.body_reads)
     assert not [w for w in move.issues.writes if "/issues/11" in w[1]]
 
 

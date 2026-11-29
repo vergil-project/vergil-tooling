@@ -311,7 +311,7 @@ prepare worked in. In order, it:
    pushed commit, and the run does not wait. A PR that the path leaves
    open and unarmed because a running release holds the release lock
    (held) is success, with no wait: the run names the PR, and the
-   release's unlock sweep arms it.
+   release's re-arm sweep arms it.
 
 The PR's commit is parented on the recorded commit, so the patch lands
 on exactly the tree the hook ran against. `develop` does not require a
@@ -340,7 +340,7 @@ Every run ends in one of these outcomes:
 |---|---|---|
 | In sync | No change. An earlier run's open refresh PR is still closed and its branch deleted | 0 |
 | Merged | A change: the PR was opened and merged within the run | 0 |
-| Held | A change: the PR was opened and a running release holds the release lock, so the one PR path left it open and unarmed; the PR is named and the release's unlock sweep arms it. It is not closed or replaced, and the run does not wait | 0 |
+| Held | A change: the PR was opened and a running release holds the release lock, so the one PR path left it open and unarmed; the PR is named and the release's re-arm sweep arms it. It is not closed or replaced, and the run does not wait | 0 |
 | Not merged | The PR was opened but did not merge; the PR and the reason are named | 2 |
 | Refused or failed | The hook, the clone, the path fence, the base check, a refused identity, a failed mint or revocation, or a usage error; nothing is pushed unless the failure came after the push | 1 |
 

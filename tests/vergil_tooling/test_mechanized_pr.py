@@ -470,7 +470,7 @@ def test_sync_pr_refused_arm_fails_job(fake: FakeGitHub, clone: Path) -> None:
 def test_mechanized_held_is_success(
     fake: FakeGitHub, clone: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A release holds the lock: the PR is left open for the unlock sweep, and the job succeeds."""
+    """A release holds the lock: the PR is left open for the re-arm sweep, and the job succeeds."""
     fake.arm_outcome = "held"
     fake.arm_detail = "held for release 9.9.9"
     (clone / "vergil.toml").write_text("v2\n")
@@ -483,7 +483,7 @@ def test_mechanized_held_is_success(
     )
     assert fake.waits == []
     assert fake.prs[0].state == "open"
-    assert f"{REPO}: {url} is held for release 9.9.9; the unlock sweep arms it" in (
+    assert f"{REPO}: {url} is held for release 9.9.9; the release's re-arm sweep arms it" in (
         capsys.readouterr().out
     )
 
@@ -504,7 +504,7 @@ def test_sync_pr_disarmed_mid_wait_is_held_success(
     assert fake.waits == [(url, 2400)]
     out = capsys.readouterr().out
     assert f"the wait for {url} ended after" in out
-    assert "held for release 9.9.9; the unlock sweep arms it" in out
+    assert "held for release 9.9.9; the release's re-arm sweep arms it" in out
 
 
 def test_sync_pr_held_lock_with_pr_still_armed_keeps_waiting(

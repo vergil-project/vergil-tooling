@@ -1,7 +1,7 @@
 """Shared helpers for the release-lock ref tests: a local bare origin and a flaky push.
 
 The lock, history and arming refs are written to a throwaway bare repository
-served as the repo's ``origin`` (``refs.origin_url`` is pointed at it), from a
+served as the repo's ``origin`` (``transport.origin_url`` is pointed at it), from a
 working directory that is not a clone, so nothing depends on the CWD.
 :class:`FlakyPush` stands in for a transport whose first push lands (or not)
 and then reports a transient failure, so ``lib.git``'s retry meets a lease
@@ -15,7 +15,7 @@ import subprocess
 from typing import TYPE_CHECKING, Any
 
 from vergil_tooling.lib import retry
-from vergil_tooling.lib.release_lock import refs
+from vergil_tooling.lib.ref_store import transport
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -94,14 +94,17 @@ def make_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
     elsewhere = tmp_path / "not-a-clone"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    monkeypatch.setattr(refs, "origin_url", lambda repo: str(bare))
+    monkeypatch.setattr(transport, "origin_url", lambda repo: str(bare))
     return Origin(bare)
 
 
 class FlakyPush:
-    """Fail the first push with a transient error, after *apply*ing it or not.
+    """Fail the first *failures* pushes with *stderr*, after *apply*ing each or not.
 
-    *meanwhile*, when given, runs before the failure is reported: another
+    The default *stderr* is a transient 502, which ``lib.git`` retries. A git
+    lease rejection (``(stale info)``) is not transient, so it is not retried.
+
+    *meanwhile*, when given, runs before each failure is reported: another
     writer's change landing in the gap. ``lib.git`` retries the push, and the
     retry meets whatever the ref then holds.
     """
@@ -112,9 +115,13 @@ class FlakyPush:
         *,
         apply: bool = True,
         meanwhile: Callable[[], object] | None = None,
+        failures: int = 1,
+        stderr: str = "remote: 502 Bad Gateway\n",
     ) -> None:
         self.apply = apply
         self.meanwhile = meanwhile
+        self.failures = failures
+        self.stderr = stderr
         self.failed = 0
         self.pushes = 0
         monkeypatch.setattr(subprocess, "run", self._run)
@@ -123,13 +130,11 @@ class FlakyPush:
     def _run(self, cmd: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(cmd, (list, tuple)) and "push" in cmd:
             self.pushes += 1
-            if not self.failed:
+            if self.failed < self.failures:
                 self.failed += 1
                 if self.apply:
                     _REAL_RUN(cmd, *args, **kwargs)
                 if self.meanwhile is not None:
                     self.meanwhile()
-                raise subprocess.CalledProcessError(
-                    128, cmd, output="", stderr="remote: 502 Bad Gateway\n"
-                )
+                raise subprocess.CalledProcessError(128, cmd, output="", stderr=self.stderr)
         return _REAL_RUN(cmd, *args, **kwargs)

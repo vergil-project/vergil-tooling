@@ -657,7 +657,7 @@ entry per issue. Finalize watches a batch PR like any other.
 
 A batch PR's checks after submit are `vrg-pr-workflow batch-check --pr`'s
 (see the [CLI Tools Overview](../cli-tools-overview.md#vrg-pr-workflow)),
-which `pr-watch` runs before every push to an open batch PR. Never update
+which `pr-repair` runs before every push to an open batch PR. Never update
 a batch PR by merging `develop` into it (GitHub's update-branch button):
 the merge commit breaks the one-commit-per-issue invariant. Since
 `develop` does not require a branch to be up to date, a batch PR never
@@ -673,7 +673,7 @@ needs that update; a conflict is resolved by rebasing the branch.
 | 4 | Develop did not validate: the validate failed or could not run, or, with `--wait-cd`, CD did not succeed. 4 takes precedence over 1, 3 and 6 |
 | 5 | Full success, but the chained release failed |
 | 6 | Develop is healthy, and every PR that did not merge is *held by release* (`EXIT_HELD_BY_RELEASE`, shared with `vrg-pr-await`). Not a failure: run the same command again. 3 takes precedence when any PR failed, timed out or merged with a provenance violation |
-| 130 | Interrupted (Ctrl-C) |
+| 130 | Interrupted (Ctrl-C); 128 + the signal number when a stop signal ends the run: 143 for SIGTERM, 129 for SIGHUP |
 
 ## Environment
 

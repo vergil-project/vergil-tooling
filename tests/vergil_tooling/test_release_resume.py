@@ -28,6 +28,7 @@ from vergil_tooling.lib.release.resume import (
     check_release_version,
     find_resume_target,
     first_undone,
+    holds_lock_at,
     restore_context,
     verify_facts,
 )
@@ -661,9 +662,11 @@ class _ResumeLock:
     def names(self) -> list[object]:
         return [event[0] for event in self.events]
 
-    def run(self, first: str | None, ctx: ReleaseContext | None = None) -> ReleaseContext:
+    def run(
+        self, first: str | None, ctx: ReleaseContext | None = None, *, done: tuple[str, ...] = ()
+    ) -> ReleaseContext:
         ctx = ctx or _resume_ctx()
-        preflight_module._resume_lock(ctx, first, _PIPELINE)
+        preflight_module._resume_lock(ctx, first, _PIPELINE, done)
         return ctx
 
 
@@ -875,7 +878,7 @@ def test_resume_lock_failure_marking_broken_names_both(resume_lock: _ResumeLock)
     assert "push rejected" in str(info.value)
 
 
-@pytest.mark.parametrize("first", ["unlock", "rearm", "close-tracking", None])
+@pytest.mark.parametrize("first", ["unlock", "close-tracking", None])
 def test_resume_at_unlock_or_later_takes_no_lock(
     resume_lock: _ResumeLock, first: str | None
 ) -> None:
@@ -884,11 +887,40 @@ def test_resume_at_unlock_or_later_takes_no_lock(
     assert ctx.lock is None
 
 
-def test_resume_at_rearm_takes_no_lock(resume_lock: _ResumeLock) -> None:
+def test_resume_at_rearm_with_unlock_undone_holds_the_lock(resume_lock: _ResumeLock) -> None:
+    # rearm runs under the lock, so a resume before unlock re-takes it, as before.
+    resume_lock.found = _FREE
+    ctx = resume_lock.run("rearm", done=("release-records",))
+    assert resume_lock.names() == ["take", "comment", "history", "quiesce"]
+    assert ctx.lock is resume_lock.owner
+
+
+def test_resume_at_rearm_with_unlock_done_takes_no_lock(resume_lock: _ResumeLock) -> None:
+    # An older run's unlock is done and its rearm is not: no lock to take or read.
     with patch(_PREFLIGHT + ".lock_refs.read_lock") as read:
-        ctx = resume_lock.run("rearm")
+        ctx = resume_lock.run("rearm", done=("release-records", "unlock"))
     read.assert_not_called()
+    assert resume_lock.events == []
     assert ctx.lock is None
+
+
+@pytest.mark.parametrize(
+    ("first", "done", "holds"),
+    [
+        (None, (), False),
+        ("prepare", (), True),
+        ("release-records", (), True),
+        ("rearm", (), True),
+        ("unlock", (), False),
+        ("rearm", ("unlock",), False),
+        ("release-records", ("unlock",), False),
+        ("close-tracking", ("unlock", "rearm"), False),
+    ],
+)
+def test_holds_lock_at_is_false_once_unlock_is_done(
+    first: str | None, done: tuple[str, ...], holds: bool
+) -> None:
+    assert holds_lock_at(first, _PIPELINE, done) is holds
 
 
 # --- the unlock stage on a resume -------------------------------------------------
@@ -968,7 +1000,7 @@ def _real_resume(first: str) -> ReleaseContext:
         patch(_PREFLIGHT + ".stray_merges", return_value=[]),
         patch(_PREFLIGHT + ".comment_lock_takeover"),
     ):
-        preflight_module._resume_lock(ctx, first, _PIPELINE)
+        preflight_module._resume_lock(ctx, first, _PIPELINE, ())
     return ctx
 
 

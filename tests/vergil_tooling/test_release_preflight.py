@@ -3245,8 +3245,8 @@ def test_pending_deps_gate_always_rerun_after_disarm(lock_run: _LockRun) -> None
     runs = [i for i, name in enumerate(names) if name == "deps"]
     assert len(runs) == 2
     assert runs[0] < names.index("quiesce") < runs[1]
-    # A refusal after the lock runs the unlock path: release, then re-arm.
-    assert names[-2:] == ["release", "rearm"]
+    # A refusal after the lock runs the unlock path: re-arm under the lock, then release.
+    assert names[-2:] == ["rearm", "release"]
 
 
 def test_merge_between_gates_and_disarm_rejudges_new_head(lock_run: _LockRun) -> None:
@@ -3287,7 +3287,7 @@ def test_moved_head_failing_cd_gate_refuses_and_unlocks(
     with pytest.raises(ReleaseError, match="new head red"):
         lock_run.run()
     assert "worktree" not in lock_run.names()
-    assert lock_run.names()[-2:] == ["release", "rearm"]
+    assert lock_run.names()[-2:] == ["rearm", "release"]
 
 
 def test_moved_head_with_changed_version_refuses(lock_run: _LockRun) -> None:
@@ -3318,9 +3318,10 @@ def test_refusal_after_lock_runs_unlock_path_and_rearms(lock_run: _LockRun) -> N
     ):
         lock_run.run()
     names = lock_run.names()
-    assert names[-2:] == ["release", "rearm"]
-    # The re-arm runs with no holder's pass: the lock is gone.
-    assert lock_run.events[-1] == ("rearm", None)
+    # The re-arm runs under the lock, with its token as the holder's pass; the release is last.
+    assert names[-2:] == ["rearm", "release"]
+    assert lock_run.events[-2] == ("rearm", lock_run.owner.token)
+    assert lock_run.events[-1] == ("release",)
 
 
 def test_failure_before_disarm_releases_without_rearm(lock_run: _LockRun) -> None:
@@ -3353,8 +3354,9 @@ def test_unlock_path_failure_reports_both_errors(lock_run: _LockRun) -> None:
     assert "branch exists" in message
     assert "push rejected" in message
     assert "vrg-release-lock break" in message
-    # The lock may still be held, so nothing is re-armed under it.
-    assert "rearm" not in lock_run.names()
+    # The sweep ran under the lock before the failed release, so the PRs are re-armed,
+    # and the lock is named for the break.
+    assert lock_run.names()[-2:] == ["rearm", "release"]
 
 
 def test_orchestrator_guard_leaves_unlock_to_the_orchestrator(lock_run: _LockRun) -> None:

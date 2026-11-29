@@ -110,7 +110,7 @@ order:
    release holds the release lock, the path leaves the PR open and
    unarmed (held), which counts as success: `update` reports the PR,
    does not wait, and does not close or replace it, and the release's
-   unlock sweep arms it. A PR the path refuses to arm fails the run,
+   re-arm sweep arms it. A PR the path refuses to arm fails the run,
    naming the PR and the path's reason.
    An earlier run's sync PR is closed and its branch deleted first,
    whether or not there is new drift. With no change, no PR is opened.
@@ -180,7 +180,7 @@ Drift that a fixer can correct arrives as one sync PR, which merges
 within the run. When a running release holds the release lock, the PR
 is left open and unarmed (held), which counts as success: `update`
 reports the PR, does not wait, and does not close or replace it, and the
-release's unlock sweep arms it; the same if a release takes the lock
+release's re-arm sweep arms it; the same if a release takes the lock
 during the wait. Anything `update` cannot converge, fix or audit gives a
 non-zero [exit code](#update-exit-codes) and **turns the scheduled run
 red**, so a non-conforming repo cannot silently persist.

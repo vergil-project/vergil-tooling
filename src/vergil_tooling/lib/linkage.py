@@ -8,6 +8,7 @@ stays consistent everywhere it is applied.
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 # ``ALLOWED_LINKAGES`` is the keyword set accepted as a PR *submission-field*
 # value (the ``--linkage`` choices for vrg-submit-pr). ``Ref``
@@ -206,3 +207,21 @@ def extract_tracking_refs(text: str) -> list[tuple[str, str]]:
         number = match["number"]
         refs.append((keyword, f"{repo_part}#{number}" if repo_part else f"#{number}"))
     return refs
+
+
+def closing_lines(body: str) -> Counter[str]:
+    """The multiset of a PR body's Ref lines and closing-keyword references.
+
+    Each line is ``"<Keyword> <ref>"``, with the keyword as the linkage parser
+    names it (``Ref``, or ``Closes`` for the close family) and ``Fixes`` or
+    ``Resolves`` for the autoclose family (:data:`AUTOCLOSE_RE`). Lines
+    count whether plain or in ``- <label>:`` form, and a keyword mid-line is
+    prose, so it does not count.
+    """
+    lines = [f"{keyword} {ref}" for keyword, ref in extract_tracking_refs(body)]
+    for match in AUTOCLOSE_RE.finditer(body):
+        keyword = "Fixes" if match[1].lower().startswith("fix") else "Resolves"
+        number = match[0].rsplit("#", 1)[1]
+        ref = f"{match[2]}#{number}" if match[2] else f"#{number}"
+        lines.append(f"{keyword} {ref}")
+    return Counter(lines)

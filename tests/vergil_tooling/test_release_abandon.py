@@ -59,8 +59,8 @@ class _Recorder:
     def remove(self, repo_root: Path, branch: str, **kwargs: str) -> None:
         self.events.append(("remove", branch, kwargs["reason"]))
 
-    def rearm(self, repo: str) -> sweeps.RearmResult:
-        self.events.append(("rearm", repo))
+    def rearm(self, repo: str, *, holder_pass: str | None = None) -> sweeps.RearmResult:
+        self.events.append(("rearm", repo, holder_pass))
         return sweeps.RearmResult(armed=[_REARMED], merged=[], held=[_HELD], refused=[])
 
     def comment(self, ctx: ReleaseContext, phase: str, details: str) -> None:
@@ -90,21 +90,24 @@ def _names(events: list[tuple[object, ...]]) -> list[object]:
     return [event[0] if event[0] != "gh" else f"gh {event[1]} {event[2]}" for event in events]
 
 
-def test_abandon_undoes_prepare_then_runs_the_full_unlock_path(
+def test_abandon_undoes_prepare_then_sweeps_with_the_token_then_releases(
     tmp_path: Path, owner: FakeLockOwner, recorder: _Recorder
 ) -> None:
     ctx = _ctx(tmp_path, owner)
     abandon.abandon_release(ctx, reason=f"{_STRAY} merged into develop after the cut")
     # The release PR, then the branch and worktree, then the tracking issue,
-    # and only then the lock and the re-arm sweep (spec §5.4).
+    # then the re-arm sweep while the lock is still held, and only then the
+    # lock (spec §5.4).
     assert _names(recorder.events) == [
         "gh pr close",
         "remove",
         "gh issue close",
-        "release",
         "rearm",
+        "release",
         "comment",
     ]
+    # The sweep carries the lock's token as the holder's pass.
+    assert recorder.events[3] == ("rearm", "owner/repo", owner.token)
     pr_close = recorder.events[0]
     assert pr_close[3] == _PR
     issue_close = recorder.events[2]
@@ -158,17 +161,21 @@ def test_abandon_failed_close_raises_and_keeps_the_lock(
     assert ctx.lock is owner
 
 
-def test_abandon_failed_lock_release_names_the_break(
+def test_abandon_failed_lock_release_after_a_good_sweep_names_the_break(
     tmp_path: Path, owner: FakeLockOwner, recorder: _Recorder
 ) -> None:
+    # The sweep ran while the lock was held and re-armed; the release then fails.
     owner.release_error = RefWriteError("push rejected")
+    ctx = _ctx(tmp_path, owner)
     with pytest.raises(ReleaseError, match="push rejected") as info:
-        abandon.abandon_release(_ctx(tmp_path, owner), reason="stray")
+        abandon.abandon_release(ctx, reason="stray")
     assert "vrg-release-lock break" in str(info.value)
-    assert "rearm" not in _names(recorder.events)
+    assert _names(recorder.events)[-2:] == ["rearm", "release"]
+    assert "comment" not in _names(recorder.events)
+    assert ctx.lock is owner
 
 
-def test_abandon_failed_rearm_names_what_is_still_disarmed(
+def test_abandon_failed_rearm_keeps_the_lock_held_and_names_the_break(
     tmp_path: Path, owner: FakeLockOwner, recorder: _Recorder
 ) -> None:
     ctx = _ctx(tmp_path, owner)
@@ -177,9 +184,15 @@ def test_abandon_failed_rearm_names_what_is_still_disarmed(
         pytest.raises(ReleaseError, match="gh pr list failed") as info,
     ):
         abandon.abandon_release(ctx, reason="stray")
-    assert "still disarmed" in str(info.value)
-    # The lock was released before the sweep: it is no longer this run's.
-    assert ctx.lock is None
+    message = str(info.value)
+    assert "still disarmed" in message
+    # The sweep failed before the lock was released: the lock stays held, and
+    # the remedy names the break, which also re-arms.
+    assert "still held" in message
+    assert 'vrg-release-lock break --reason "<why>"' in message
+    assert ("release",) not in owner.events
+    assert ctx.lock is owner
+    assert "comment" not in _names(recorder.events)
 
 
 def test_abandon_removal_logged(

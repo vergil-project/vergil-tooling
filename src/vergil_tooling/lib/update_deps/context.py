@@ -63,7 +63,7 @@ class UpdateDepsContext:
     # the branch (#4952).
     merged: bool = False
     # Set by the merge stage when a release holds the lock and the one PR path
-    # left the PR unarmed ("held for release <v>"): the release's unlock sweep
+    # left the PR unarmed ("held for release <v>"): the release's re-arm sweep
     # arms it, so this is no failure, and its branch stays (release-lock §5.5).
     held: str = ""
 

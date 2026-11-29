@@ -5,6 +5,7 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .coverage
+.coverage.*
 pip-audit.json
 quality-ruff.json
 quality-mypy.xml

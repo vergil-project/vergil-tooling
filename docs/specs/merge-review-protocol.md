@@ -373,7 +373,9 @@ commit made, and `diff-<step>.patch` stays the whole branch.
 ### The result
 
 The reply opens with one fenced block whose info string is
-`merge-review-result`, holding one JSON object, followed by free prose:
+`merge-review-result`, holding one JSON object, followed by free prose. The
+reviewer is told to start with the block. The check tolerates prose before
+the block (rule 1), but it is skipped and never part of the result:
 
 ````markdown
 ```merge-review-result
@@ -461,13 +463,19 @@ on stdout:
 `security` is the number of security findings; `fix_status` maps each
 listed ID to its status (empty in a review). The summary also carries
 `count_normalised`, and only when a coverage line's count was normalised
-(rule 11): `"Diff read"`, `"Fix diff read"`, or `"both"`. On any violation it
-exits 1 with `ERROR: <rule>` on stderr, naming the rule broken. The eleven
-rules:
+(rule 11): `"Diff read"`, `"Fix diff read"`, or `"both"`. The summary carries
+`leading_prose: true`, and only then, when non-blank text came before the
+result block (rule 1). On any violation it exits 1 with `ERROR: <rule>` on
+stderr, naming the rule broken. The eleven rules:
 
-1. **Shape.** The first content of the reply, after optional whitespace, is
-   a fenced block with info string `merge-review-result`, and the reply has
-   no second such block. The block's content is one JSON object.
+1. **Shape.** The reply holds one fenced block with info string
+   `merge-review-result`, and no second such block. The first such fence
+   must be a backtick fence closed by a bare three-backtick line, and the block's
+   content is one JSON object. Prose before that fence is tolerated: it is
+   skipped, never part of the result, and recorded as `leading_prose: true`
+   in the summary. Whitespace-only text before the block does not set the
+   flag. A missing block, a second block, a malformed block, or a first
+   fence that is tilde-fenced or unclosed fails the rule, prose or not.
 2. **Fields.** Every required field is present with its type, and no field
    the schema does not define is present, at the top level or in a finding
    or status entry.

@@ -9,6 +9,7 @@ import logging
 import socket
 import ssl
 import subprocess
+import time
 import urllib.error
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -339,8 +340,8 @@ def test_edit_pr_body_passes_body_via_file() -> None:
         captured["body"] = Path(args[4]).read_text()
 
     with patch("vergil_tooling.lib.github.run", side_effect=fake_run):
-        github.edit_pr_body("https://github.com/pr/1", body="# Pull Request\n\nnew body")
-    assert captured["body"] == "# Pull Request\n\nnew body"
+        github.edit_pr_body("https://github.com/pr/1", body="# Pull Request\n\nnew body\n")
+    assert captured["body"] == "# Pull Request\n\nnew body\n"
 
 
 def test_edit_pr_body_cleans_up_temp_file() -> None:
@@ -350,8 +351,22 @@ def test_edit_pr_body_cleans_up_temp_file() -> None:
         paths.append(Path(args[4]))
 
     with patch("vergil_tooling.lib.github.run", side_effect=fake_run):
-        github.edit_pr_body("123", body="body")
+        github.edit_pr_body("123", body="# Pull Request\n\nno linkage\n")
     assert paths and not paths[0].exists()
+
+
+@pytest.mark.parametrize("line", ["Closes #1", "Ref owner/repo#2", "Fixes #3"])
+def test_edit_pr_body_refuses_a_body_with_closing_lines(line: str) -> None:
+    with (
+        patch("vergil_tooling.lib.github.run") as run,
+        patch("vergil_tooling.lib.github.read_json") as read,
+        pytest.raises(github.ClosingLineError, match="carries closing lines") as excinfo,
+    ):
+        github.edit_pr_body("123", body=f"# Pull Request\n\n{line}\n")
+    assert line in str(excinfo.value)
+    assert "vrg-submit-pr" in str(excinfo.value)
+    run.assert_not_called()
+    read.assert_not_called()
 
 
 def test_run_completed_true_when_status_completed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1120,17 +1135,22 @@ def test_run_tolerating_injects_gh_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert mock_run.call_args.kwargs["env"] == {"GH_TOKEN": "t"}
 
 
+def _http_ok(body: str) -> str:
+    """The stdout of ``gh api graphql -i`` for a 200 answer: status, headers, blank line, *body*."""
+    return f"HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{body}"
+
+
 def test_graphql_returns_the_data_object() -> None:
-    payload = json.dumps({"data": {"node": {"id": "N"}}})
+    payload = _http_ok(json.dumps({"data": {"node": {"id": "N"}}}))
     with patch("vergil_tooling.lib.github.read_output", return_value=payload) as mock_read:
         assert github.graphql("query", id="N", n=3) == {"node": {"id": "N"}}
     args = mock_read.call_args.args
-    assert args[:4] == ("api", "graphql", "-f", "query=query")
-    assert args[4:] == ("-f", "id=N", "-F", "n=3")
+    assert args[:5] == ("api", "graphql", "-i", "-f", "query=query")
+    assert args[5:] == ("-f", "id=N", "-F", "n=3")
 
 
 def test_graphql_raises_on_errors() -> None:
-    payload = json.dumps({"data": None, "errors": [{"message": "boom"}]})
+    payload = _http_ok(json.dumps({"data": None, "errors": [{"message": "boom"}]}))
     with (
         patch("vergil_tooling.lib.github.read_output", return_value=payload),
         pytest.raises(RuntimeError, match="GraphQL errors"),
@@ -1142,10 +1162,349 @@ def test_graphql_raises_on_errors() -> None:
 def test_graphql_rejects_a_response_with_no_data_object(payload: object) -> None:
     # Never {} for a response with no data: that reads as "nothing found" (#4058).
     with (
-        patch("vergil_tooling.lib.github.read_output", return_value=json.dumps(payload)),
+        patch(
+            "vergil_tooling.lib.github.read_output",
+            return_value=_http_ok(json.dumps(payload)),
+        ),
         pytest.raises(RuntimeError, match="no data object"),
     ):
         github.graphql("query")
+
+
+def test_graphql_rejects_a_response_with_no_http_headers() -> None:
+    # A body with no status line and header block cannot be split, so it fails loudly (#5541).
+    with (
+        patch(
+            "vergil_tooling.lib.github.read_output",
+            return_value=json.dumps({"data": {"ok": 1}}),
+        ) as mock_read,
+        pytest.raises(RuntimeError, match="gh api -i"),
+    ):
+        github.graphql("query")
+    assert mock_read.call_count == 1  # not retried, not read as an answer
+
+
+_RATE_LIMITED = (
+    "GraphQL: API rate limit exceeded for installation ID 1. (https://api.github.com/graphql)"
+)
+_RESET_EPOCH = 1060  # 1970-01-01T00:17:40Z, 60s after the clock below
+_NOW = 1000.0
+
+
+def _rate_limit_error() -> github.GitHubAPIError:
+    return github.GitHubAPIError(1, ["gh", "api", "graphql"], stderr=_RATE_LIMITED)
+
+
+def _gql_outcomes(outcomes: list[Any], reset: str = str(_RESET_EPOCH)) -> Callable[..., str]:
+    """A ``read_output`` fake: the reset read gives *reset*; GraphQL calls take *outcomes*."""
+    remaining = iter(outcomes)
+
+    def read(*args: str) -> str:
+        if args[:2] == ("api", "rate_limit"):
+            return reset
+        outcome = next(remaining)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        assert isinstance(outcome, str)
+        return _http_ok(outcome)  # a GraphQL answer's body, as gh api graphql -i prints it
+
+    return read
+
+
+@pytest.fixture
+def rate_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Fake the clock and record every wait the rate-limit path makes, instead of sleeping."""
+    pauses: list[float] = []
+    monkeypatch.setattr(github, "_epoch_now", lambda: _NOW)
+    monkeypatch.setattr(github.retry, "pause", pauses.append)
+    monkeypatch.delenv(github.RATE_LIMIT_ENV, raising=False)
+    return pauses
+
+
+def test_graphql_waits_for_the_reported_reset_then_succeeds(rate_clock: list[float]) -> None:
+    read = _gql_outcomes([_rate_limit_error(), json.dumps({"data": {"ok": 1}})])
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read) as mock_read:
+        assert github.graphql("query") == {"ok": 1}
+    # 60s to the reset plus the margin, then one retry.
+    assert rate_clock == [60 + github._RATE_LIMIT_MARGIN_SECS]
+    assert mock_read.call_args_list[1].args == (
+        "api",
+        "rate_limit",
+        "--jq",
+        ".resources.graphql.reset",
+    )
+
+
+def test_graphql_reset_beyond_the_bound_fails_loudly_with_the_reset_time(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(github.RATE_LIMIT_ENV, "30")
+    with (
+        patch(
+            "vergil_tooling.lib.github.read_output",
+            side_effect=_gql_outcomes([_rate_limit_error()]),
+        ),
+        pytest.raises(github.GraphQLRateLimitError, match=r"1970-01-01T00:17:40Z.*30s bound"),
+    ):
+        github.graphql("query")
+    assert rate_clock == []  # raised at once, without sleeping
+
+
+def test_graphql_total_wait_is_bounded_across_retries(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first wait (65s) fits the 100s bound; the second would total 130s.
+    monkeypatch.setenv(github.RATE_LIMIT_ENV, "100")
+    outcomes = [_rate_limit_error(), _rate_limit_error()]
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=_gql_outcomes(outcomes)),
+        pytest.raises(github.GraphQLRateLimitError, match="100s bound"),
+    ):
+        github.graphql("query")
+    assert rate_clock == [65.0]
+
+
+@pytest.mark.parametrize("reset", ["", "null", "soon"])
+def test_graphql_unreadable_reset_falls_back_to_backoff(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch, reset: str
+) -> None:
+    monkeypatch.setattr(github.retry, "compute_delay", lambda attempt: 2.0 + attempt)
+    read = _gql_outcomes([_rate_limit_error(), json.dumps({"data": {"ok": 1}})], reset=reset)
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read):
+        assert github.graphql("query") == {"ok": 1}
+    assert rate_clock == [2.0]
+
+
+def test_graphql_failed_reset_read_falls_back_to_backoff(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github.retry, "compute_delay", lambda attempt: 3.0)
+    outcomes: list[object] = [_rate_limit_error(), json.dumps({"data": {"ok": 1}})]
+    gql = _gql_outcomes(outcomes)
+
+    def read(*args: str) -> str:
+        if args[:2] == ("api", "rate_limit"):
+            raise github.GitHubAPIError(1, list(args), stderr="HTTP 500: boom")
+        return gql(*args)
+
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read):
+        assert github.graphql("query") == {"ok": 1}
+    assert rate_clock == [3.0]
+
+
+def test_graphql_missing_token_on_the_reset_read_propagates(rate_clock: list[float]) -> None:
+    missing = github.MissingGitHubTokenError(1, ["gh"], stderr="gh_token environment variable")
+    gql = _gql_outcomes([_rate_limit_error()])
+
+    def read(*args: str) -> str:
+        if args[:2] == ("api", "rate_limit"):
+            raise missing
+        return gql(*args)
+
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=read),
+        pytest.raises(github.MissingGitHubTokenError),
+    ):
+        github.graphql("query")
+    assert rate_clock == []
+
+
+_SECONDARY_LIMITED = (
+    "GraphQL: You have exceeded a secondary rate limit. Please wait a few minutes before "
+    "you try again. (https://api.github.com/graphql)"
+)
+
+
+def _secondary_error(retry_after: str = "30") -> github.GitHubAPIError:
+    stderr = f"Retry-After: {retry_after}\n{_SECONDARY_LIMITED}"
+    return github.GitHubAPIError(1, ["gh", "api", "graphql"], stderr=stderr)
+
+
+def _reset_reads(mock_read: Any) -> list[object]:
+    return [c for c in mock_read.call_args_list if c.args[:2] == ("api", "rate_limit")]
+
+
+def test_graphql_secondary_limit_waits_the_retry_after_interval(rate_clock: list[float]) -> None:
+    read = _gql_outcomes([_secondary_error("30"), json.dumps({"data": {"ok": 1}})])
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read) as mock_read:
+        assert github.graphql("query") == {"ok": 1}
+    # The reported interval, exactly, then one retry; the primary reset is not read.
+    assert rate_clock == [30.0]
+    assert _reset_reads(mock_read) == []
+
+
+def _secondary_refusal_on_stdout(headers: str) -> github.GitHubAPIError:
+    """A refusal as ``gh api graphql -i`` leaves it: the headers on stdout, gh's message on stderr.
+
+    gh prints no response headers on stderr, so the ``Retry-After`` is only in *stdout* (#5541).
+    """
+    stdout = f"HTTP/2.0 403 Forbidden\r\n{headers}Content-Type: application/json\r\n\r\n"
+    stdout += json.dumps({"message": _SECONDARY_LIMITED})
+    return github.GitHubAPIError(
+        1, ["gh", "api", "graphql"], output=stdout, stderr=_SECONDARY_LIMITED
+    )
+
+
+def test_graphql_secondary_limit_reads_retry_after_from_the_stdout_headers(
+    rate_clock: list[float],
+) -> None:
+    refusal = _secondary_refusal_on_stdout("Retry-After: 45\r\n")
+    read = _gql_outcomes([refusal, json.dumps({"data": {"ok": 1}})])
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read) as mock_read:
+        assert github.graphql("query") == {"ok": 1}
+    # The header's interval, exactly, then one retry; the primary reset is not read.
+    assert rate_clock == [45.0]
+    assert _reset_reads(mock_read) == []
+    assert "-i" in mock_read.call_args_list[0].args
+
+
+def test_graphql_secondary_limit_with_headers_but_no_retry_after_falls_back_to_backoff(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github.retry, "compute_delay", lambda attempt: 4.0 + attempt)
+    refusal = _secondary_refusal_on_stdout("X-Ratelimit-Remaining: 0\r\n")
+    read = _gql_outcomes([refusal, json.dumps({"data": {"ok": 1}})])
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read) as mock_read:
+        assert github.graphql("query") == {"ok": 1}
+    assert rate_clock == [4.0]
+    assert _reset_reads(mock_read) == []
+
+
+def test_graphql_secondary_interval_beyond_the_bound_fails_loudly(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(github.RATE_LIMIT_ENV, "20")
+    with (
+        patch(
+            "vergil_tooling.lib.github.read_output",
+            side_effect=_gql_outcomes([_secondary_error("30")]),
+        ),
+        pytest.raises(
+            github.GraphQLRateLimitError,
+            match=r"secondary rate limit with Retry-After of 30s.*20s bound",
+        ),
+    ):
+        github.graphql("query")
+    assert rate_clock == []  # raised at once, without sleeping
+
+
+def test_graphql_secondary_total_wait_is_bounded_across_retries(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first wait (60s) fits the 100s bound; the second would total 120s.
+    monkeypatch.setenv(github.RATE_LIMIT_ENV, "100")
+    outcomes = [_secondary_error("60"), _secondary_error("60")]
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=_gql_outcomes(outcomes)),
+        pytest.raises(github.GraphQLRateLimitError, match="Retry-After of 60s.*100s bound"),
+    ):
+        github.graphql("query")
+    assert rate_clock == [60.0]
+
+
+def test_graphql_secondary_limit_without_retry_after_falls_back_to_backoff(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github.retry, "compute_delay", lambda attempt: 2.0 + attempt)
+    no_header = github.GitHubAPIError(1, ["gh", "api", "graphql"], stderr=_SECONDARY_LIMITED)
+    read = _gql_outcomes([no_header, json.dumps({"data": {"ok": 1}})])
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read) as mock_read:
+        assert github.graphql("query") == {"ok": 1}
+    assert rate_clock == [2.0]
+    assert _reset_reads(mock_read) == []
+
+
+def test_graphql_secondary_limit_still_limited_after_the_retries_fails_loudly(
+    rate_clock: list[float],
+) -> None:
+    outcomes: list[object] = [_secondary_error("1") for _ in range(github.retry.MAX_RETRIES + 1)]
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=_gql_outcomes(outcomes)),
+        pytest.raises(github.GraphQLRateLimitError, match="still exceeded after 4 retries"),
+    ):
+        github.graphql("query")
+    assert rate_clock == [1.0] * github.retry.MAX_RETRIES
+
+
+def test_epoch_now_is_the_wall_clock() -> None:
+    assert abs(github._epoch_now() - time.time()) < 60
+
+
+def test_graphql_still_limited_after_the_retries_fails_loudly(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github.retry, "compute_delay", lambda attempt: 1.0)
+    outcomes: list[object] = [_rate_limit_error() for _ in range(github.retry.MAX_RETRIES + 1)]
+    with (
+        patch(
+            "vergil_tooling.lib.github.read_output",
+            side_effect=_gql_outcomes(outcomes, reset="null"),
+        ),
+        pytest.raises(github.GraphQLRateLimitError, match="still exceeded after 4 retries"),
+    ):
+        github.graphql("query")
+    assert rate_clock == [1.0] * github.retry.MAX_RETRIES
+
+
+def test_graphql_rate_limit_error_is_still_a_github_api_error() -> None:
+    # verify_token_is_app and the epic-home probes catch GitHubAPIError; the error keeps that type.
+    assert issubclass(github.GraphQLRateLimitError, github.GitHubAPIError)
+
+
+def test_graphql_bad_wait_bound_fails_loudly(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(github.RATE_LIMIT_ENV, "soon")
+    with (
+        patch(
+            "vergil_tooling.lib.github.read_output",
+            side_effect=_gql_outcomes([_rate_limit_error()]),
+        ),
+        pytest.raises(ValueError, match="VRG_RATE_LIMIT_MAX_WAIT_SECS must be a positive"),
+    ):
+        github.graphql("query")
+    assert rate_clock == []
+
+
+@pytest.mark.parametrize(
+    ("stdout", "body"),
+    [
+        ('HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"data": {}}', '{"data": {}}'),
+        ("HTTP/1.1 200 OK\nX-Ratelimit-Remaining: 9\n\n[1, 2]", "[1, 2]"),
+        ("HTTP/2.0 200 OK\r\n\r\n", ""),
+        ("HTTP/2.0 200 OK\n\r\nbody", "body"),
+    ],
+)
+def test_graphql_body_is_what_follows_the_headers(stdout: str, body: str) -> None:
+    assert github._graphql_body(stdout) == body
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        '{"data": {"ok": 1}}',  # no -i: the body alone, no status line
+        "",
+        "HTTP/2.0 200 OK\r\nContent-Type: application/json",  # headers, no blank line
+        'HTTP/2.0 200 OK\nContent-Type: application/json\n{"data": {}}',  # no blank line
+        'Content-Type: application/json\r\n\r\n{"data": {}}',  # no status line first
+        'garbage\r\n\r\n{"data": {}}',
+    ],
+)
+def test_graphql_body_rejects_a_response_it_cannot_split(stdout: str) -> None:
+    with pytest.raises(RuntimeError, match="gh api -i"):
+        github._graphql_body(stdout)
+
+
+def test_graphql_other_errors_are_unchanged(rate_clock: list[float]) -> None:
+    original = github.GitHubAPIError(1, ["gh"], stderr="HTTP 404: Not Found")
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=original) as mock_read,
+        pytest.raises(github.GitHubAPIError) as caught,
+    ):
+        github.graphql("query")
+    assert caught.value is original
+    assert mock_read.call_count == 1  # no reset read, no retry
+    assert rate_clock == []
 
 
 def test_post_check_run_posts_completed_check() -> None:
@@ -1264,7 +1623,7 @@ def _gh_update_rebase(
         calls.append(args)
         if args[:2] == ("pr", "view"):
             return node_id
-        return json.dumps(response)
+        return _http_ok(json.dumps(response))
 
     return calls, fake
 
@@ -1278,9 +1637,9 @@ def test_update_branch_rebase_calls_the_rebase_mutation_with_the_expected_head()
     assert calls[0] == ("pr", "view", pr, "--json", "id", "--jq", ".id")
     mutation = calls[1]
     assert mutation[:2] == ("api", "graphql")
-    assert "updateMethod: REBASE" in mutation[3]
-    assert "expectedHeadOid: $head" in mutation[3]
-    assert mutation[4:] == ("-f", "id=PR_node1", "-f", "head=abc123")
+    assert "updateMethod: REBASE" in mutation[4]
+    assert "expectedHeadOid: $head" in mutation[4]
+    assert mutation[5:] == ("-f", "id=PR_node1", "-f", "head=abc123")
 
 
 def test_update_branch_rebase_refuses_without_a_node_id() -> None:
@@ -3643,6 +4002,27 @@ def test_close_issue_closes_as_completed_with_comment() -> None:
         "completed",
         "--comment",
         "Completed by PR o/r#123.",
+    )
+
+
+def test_close_issue_closes_as_not_planned_when_asked() -> None:
+    with patch(f"{_GH}.run") as run:
+        github.close_issue(
+            "o/r",
+            7,
+            comment="Duplicate of #3: a concurrent run opened it first.",
+            reason="not planned",
+        )
+    run.assert_called_once_with(
+        "issue",
+        "close",
+        "7",
+        "--repo",
+        "o/r",
+        "--reason",
+        "not planned",
+        "--comment",
+        "Duplicate of #3: a concurrent run opened it first.",
     )
 
 

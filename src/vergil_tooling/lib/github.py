@@ -28,9 +28,9 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from vergil_tooling.lib import gh_version, retry
+from vergil_tooling.lib import gh_version, linkage, retry
 from vergil_tooling.lib.process_errors import error_text, failure_detail, failure_message
 from vergil_tooling.lib.ref_refusal import ruleset_hint
 
@@ -1199,6 +1199,154 @@ def read_json_paginated(
     return items
 
 
+RATE_LIMIT_MAX_WAIT_SECS = 900
+RATE_LIMIT_ENV = "VRG_RATE_LIMIT_MAX_WAIT_SECS"
+# Slack past GitHub's reported reset, so the retry does not land a little early
+# on a clock that disagrees with GitHub's.
+_RATE_LIMIT_MARGIN_SECS = 5.0
+
+
+class GraphQLRateLimitError(GitHubAPIError):
+    """The GraphQL rate limit was still exceeded, and waiting for it would pass the bound (#5449).
+
+    A :class:`GitHubAPIError`, so every caller that catches one still does. Its
+    message names the reset time GitHub reported, or that it could not be read,
+    and the bound that stopped the wait.
+    """
+
+    def __init__(self, message: str, last: subprocess.CalledProcessError) -> None:
+        super().__init__(last.returncode, last.cmd, last.stdout, last.stderr)
+        self.message = message
+
+    def __str__(self) -> str:
+        return self.message
+
+
+def _rate_limit_max_wait_secs() -> int:
+    """The rate-limit wait bound in seconds: ``$VRG_RATE_LIMIT_MAX_WAIT_SECS``, else the default."""
+    return _positive_secs_env(RATE_LIMIT_ENV, RATE_LIMIT_MAX_WAIT_SECS)
+
+
+def _epoch_now() -> float:
+    return time.time()
+
+
+def _iso_utc(epoch: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def _graphql_reset_epoch() -> float | None:
+    """GitHub's reset time for the GraphQL limit as epoch seconds, or None if it cannot be read.
+
+    Read from REST ``/rate_limit``, which is not counted against the GraphQL
+    limit. None means the caller backs off instead; why is logged, not hidden.
+    """
+    try:
+        raw = read_output("api", "rate_limit", "--jq", ".resources.graphql.reset")
+    except MissingGitHubTokenError:
+        raise
+    except subprocess.CalledProcessError as exc:
+        log.warning(
+            "cannot read the GraphQL rate-limit reset time (%s), backing off", error_text(exc)
+        )
+        return None
+    try:
+        return float(int(raw))
+    except ValueError:
+        log.warning("GraphQL rate-limit reset time %r is not an epoch, backing off", raw)
+        return None
+
+
+def _refusal_wait(exc: subprocess.CalledProcessError, attempt: int) -> tuple[float, str]:
+    """The seconds to wait before retrying a refused call, and what GitHub reported (#5449, #5530).
+
+    A secondary limit waits GitHub's ``Retry-After`` interval, exactly as reported.
+    A primary limit waits until GitHub's reset time plus a margin. Either falls
+    back to :func:`retry.compute_delay` backoff when its interval or reset time
+    cannot be read; the reason is logged by the caller's wait, not hidden.
+    """
+    if retry.is_secondary_rate_limited(exc):
+        interval = retry.retry_after_secs(exc)
+        if interval is None:
+            log.warning("GraphQL secondary rate limit has no readable Retry-After, backing off")
+            return retry.compute_delay(attempt), "its Retry-After interval could not be read"
+        return interval, f"GitHub reports a secondary rate limit with Retry-After of {interval:g}s"
+    reset = _graphql_reset_epoch()
+    if reset is None:
+        return retry.compute_delay(attempt), "its reset time could not be read"
+    delay = max(reset - _epoch_now(), 0.0) + _RATE_LIMIT_MARGIN_SECS
+    return delay, f"GitHub reports that it resets at {_iso_utc(reset)}"
+
+
+def _wait_out_rate_limit(call: Callable[[], str]) -> str:
+    """The stdout of *call*, a ``gh api graphql`` run, waiting out the rate limit (#5449).
+
+    A call refused for the primary rate limit is retried after GitHub's reset time
+    plus a small margin; one refused for a secondary limit (#5530) after the
+    ``Retry-After`` interval GitHub reports. Either falls back to
+    :func:`retry.compute_delay` backoff when its time cannot be read. Retries are
+    at most :data:`retry.MAX_RETRIES`. Each wait goes through :func:`retry.pause`,
+    so an enclosing :func:`retry.bounded` block still holds. The waits together may
+    not exceed ``$VRG_RATE_LIMIT_MAX_WAIT_SECS`` (default 900): a wait further away
+    than what is left raises :class:`GraphQLRateLimitError` at once, naming the
+    reset time or ``Retry-After`` interval. Any other failure propagates unchanged.
+    """
+    waited = 0.0
+    for attempt in range(retry.MAX_RETRIES + 1):
+        try:
+            return call()
+        except subprocess.CalledProcessError as exc:
+            if not retry.is_rate_limited(exc):
+                raise
+            max_wait = float(_rate_limit_max_wait_secs())
+            delay, when = _refusal_wait(exc, attempt)
+            if attempt == retry.MAX_RETRIES:
+                msg = (
+                    f"the GraphQL rate limit was still exceeded after {retry.MAX_RETRIES} "
+                    f"retries ({when}): {error_text(exc)}"
+                )
+                raise GraphQLRateLimitError(msg, exc) from exc
+            if waited + delay > max_wait:
+                msg = (
+                    f"the GraphQL rate limit is exceeded and {when}, but waiting for it would "
+                    f"pass the {max_wait:g}s bound (${RATE_LIMIT_ENV}): {error_text(exc)}"
+                )
+                raise GraphQLRateLimitError(msg, exc) from exc
+            log.warning(
+                "GraphQL rate limit exceeded (%s), waiting %.0fs before retrying",
+                when,
+                delay,
+            )
+            retry.pause(delay)
+            waited += delay
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+_HTTP_STATUS_LINE = re.compile(r"HTTP/\d+(?:\.\d+)? \d{3}")
+
+
+def _graphql_body(stdout: str) -> str:
+    """The JSON body of a ``gh api graphql -i`` stdout, its status line and headers removed (#5541).
+
+    ``-i`` puts the HTTP status line, the response headers, a blank line and then
+    the body on stdout. The headers stay on stdout so :func:`retry.retry_after_secs`
+    can read a refusal's ``Retry-After``; a successful answer's body is what the
+    caller parses. Only one header block is read: a stdout with no status line, or
+    with no blank line after its headers, raises :class:`RuntimeError` rather than
+    being guessed at. The body is never echoed into the error.
+    """
+    parts = re.split(r"\r?\n\r?\n", stdout, maxsplit=1)
+    if len(parts) != 2:
+        msg = "GraphQL response has no blank line between its HTTP headers and body (gh api -i)"
+        raise RuntimeError(msg)
+    head, body = parts
+    first_line = head.splitlines()[0] if head else ""
+    if _HTTP_STATUS_LINE.match(first_line) is None:
+        msg = "GraphQL response has no HTTP status line first (gh api -i)"
+        raise RuntimeError(msg)
+    return body
+
+
 def graphql(query: str, **variables: object) -> dict[str, object]:
     """Run a GraphQL query/mutation via ``gh api graphql`` and return ``data``.
 
@@ -1208,12 +1356,15 @@ def graphql(query: str, **variables: object) -> dict[str, object]:
     :class:`GitHubAPIError` from :func:`read_output`; the explicit ``errors``
     check guards the rarer 200-with-errors case. A response with no ``data``
     object raises :class:`RuntimeError` too, rather than read as an empty
-    answer (#4058).
+    answer (#4058). A call refused for the GraphQL rate limit waits for its
+    reset and is retried (see :func:`_wait_out_rate_limit`, #5449); a mutation is
+    safe to retry there because the request is refused before it runs.
     """
-    args = ["api", "graphql", "-f", f"query={query}"]
+    # -i puts the response headers on stdout, so a refusal's Retry-After is readable (#5541).
+    args = ["api", "graphql", "-i", "-f", f"query={query}"]
     for name, value in variables.items():
         args += ["-f" if isinstance(value, str) else "-F", f"{name}={value}"]
-    payload = json.loads(read_output(*args))
+    payload = json.loads(_graphql_body(_wait_out_rate_limit(lambda: read_output(*args))))
     if isinstance(payload, dict) and payload.get("errors"):
         raise RuntimeError(f"GraphQL errors: {payload['errors']}")
     data = payload.get("data") if isinstance(payload, dict) else None
@@ -1409,8 +1560,30 @@ def create_issue(
     return read_output(*args)
 
 
+class ClosingLineError(RuntimeError):
+    """A body handed to :func:`edit_pr_body` carries closing lines.
+
+    The rule is epic vergil-project/.github#1672.
+    """
+
+
 def edit_pr_body(pr: str, *, body: str) -> None:
-    """Replace a PR's body, passing the text via a temp file."""
+    """Replace a dependency-update PR's body, passing the text via a temp file.
+
+    The only caller is the dependency-update tooling, whose PR bodies carry no
+    closing lines: linkage is set by ``vrg-submit-pr`` (epic
+    vergil-project/.github#1672). That is enforced at this boundary, so
+    :class:`ClosingLineError` is raised before ``gh`` runs when *body* carries a
+    ``Ref``, ``Closes``, ``Fixes`` or ``Resolves`` line. The PR itself is not read.
+    """
+    lines = linkage.closing_lines(body)
+    if lines:
+        named = ", ".join(sorted(lines.elements()))
+        raise ClosingLineError(
+            f"The body for PR {pr} carries closing lines ({named}), but the PR bodies of "
+            "dependency updates never do: linkage comes from 'vrg-submit-pr' "
+            "(epic vergil-project/.github#1672)."
+        )
     with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
         f.write(body)
         tmp_path = f.name
@@ -2826,8 +2999,18 @@ def pr_closing_references(pr: str) -> PRClosingReferences:
     )
 
 
-def close_issue(repo: str, number: int, *, comment: str) -> None:
-    """Close *repo*#*number* as completed, posting *comment*; raise on failure."""
+def close_issue(
+    repo: str,
+    number: int,
+    *,
+    comment: str,
+    reason: Literal["completed", "not planned"] = "completed",
+) -> None:
+    """Close *repo*#*number* with *reason*, posting *comment*; raise on failure.
+
+    *reason* is ``"completed"`` unless the caller says otherwise, so the existing
+    callers close as completed as before.
+    """
     run(
         "issue",
         "close",
@@ -2835,7 +3018,7 @@ def close_issue(repo: str, number: int, *, comment: str) -> None:
         "--repo",
         repo,
         "--reason",
-        "completed",
+        reason,
         "--comment",
         comment,
     )

@@ -1,8 +1,11 @@
 """The merge-review result check: parse a reviewer's reply against its request.
 
-A reply opens, after optional whitespace, with one fenced block whose info
-string is ``merge-review-result`` and which holds one JSON object; free prose
-for the human follows. :func:`parse_result` runs every rule of the protocol's
+A reply holds one fenced block whose info string is ``merge-review-result``
+and which holds one JSON object; free prose for the human follows it. Prose
+the reviewer puts before that block is tolerated: it is skipped, never part
+of the result, and recorded as :attr:`Result.leading_prose`. Any other text
+before the block, a missing block, a second block, or a malformed one is
+refused. :func:`parse_result` runs every rule of the protocol's
 result check (``docs/specs/merge-review-protocol.md``, "The result check") and
 returns the checked :class:`Result`, or raises :class:`ResultError` naming the
 rule broken.
@@ -75,8 +78,9 @@ _OPENING_BLOCK = re.compile(
 )
 
 #: Any fence line, backtick or tilde, whose info string is the result block's.
+#: ``indent`` is the line's leading spaces and tabs.
 _ANY_RESULT_FENCE = re.compile(
-    rf"^[ \t]*(?:`{{3,}}|~{{3,}})[ \t]*{re.escape(RESULT_BLOCK)}(?![A-Za-z0-9_-])",
+    rf"^(?P<indent>[ \t]*)(?:`{{3,}}|~{{3,}})[ \t]*{re.escape(RESULT_BLOCK)}(?![A-Za-z0-9_-])",
     re.MULTILINE,
 )
 
@@ -106,6 +110,8 @@ class Result:
     is ``"Diff read"`` or ``"Fix diff read"``, and it is empty when no count
     was normalised. A line is normalised when it reads ``N+1`` on a patch
     ending in a newline (see :func:`parse_result`).
+    ``leading_prose`` is true when non-blank text came before the result
+    block. That text was skipped and is not part of the result.
     """
 
     step: str
@@ -113,6 +119,7 @@ class Result:
     findings: tuple[Finding, ...]
     fix_status: dict[str, str]
     normalised: tuple[str, ...] = ()
+    leading_prose: bool = False
 
 
 @dataclass(frozen=True)
@@ -148,7 +155,7 @@ def parse_result(
     for a result that fails any rule.
     """
     req = check_request(request)
-    block = _extract_block(text)
+    block, leading_prose = _extract_block(text)
     step = req.step
     if not is_check(step) and "fix_status" in block:
         msg = f"{_RULE_CHECK}: a review result has no fix_status"
@@ -159,7 +166,7 @@ def parse_result(
     findings = _check_findings(block["findings"], req)
     fix_status = _check_fix_status(block["fix_status"], req) if is_check(step) else {}
     normalised = _check_coverage(text, req, patch_ends_with_newline)
-    return Result(step, req.request_id, findings, fix_status, normalised)
+    return Result(step, req.request_id, findings, fix_status, normalised, leading_prose)
 
 
 def check_request(request: dict[str, object]) -> Request:
@@ -361,16 +368,30 @@ def _check_earlier_ids(raw: object, step: str) -> tuple[str, ...]:
     return tuple(seen)
 
 
-def _extract_block(text: str) -> dict[str, Any]:
-    """The opening block's JSON object (rule 1)."""
-    start = len(text) - len(text.lstrip())
-    match = _OPENING_BLOCK.match(text, start)
-    if match is None:
+def _extract_block(text: str) -> tuple[dict[str, Any], bool]:
+    """The first result block's JSON object, and whether prose came before it (rule 1).
+
+    The block is the first result fence in the reply. It must be a backtick
+    fence closed by a ``` line, with no second result block after it. Text
+    before its fence line is skipped; only non-whitespace text there sets the
+    flag, and it is never read as part of the result.
+    """
+    fence = _ANY_RESULT_FENCE.search(text)
+    if fence is None:
         msg = (
-            f"{_RULE_SHAPE}: the reply must open, after optional whitespace, with a"
-            f" ```{RESULT_BLOCK} fenced block closed by a ``` line"
+            f"{_RULE_SHAPE}: the reply must hold one ```{RESULT_BLOCK} fenced block"
+            " closed by a ``` line"
         )
         raise ResultError(msg)
+    fence_line = fence.start()
+    match = _OPENING_BLOCK.match(text, fence_line + len(fence.group("indent")))
+    if match is None:
+        msg = (
+            f"{_RULE_SHAPE}: the first {RESULT_BLOCK} fenced block must be a ``` fence"
+            " closed by a ``` line"
+        )
+        raise ResultError(msg)
+    leading_prose = bool(text[:fence_line].strip())
     if _ANY_RESULT_FENCE.search(text, match.end()):
         msg = f"{_RULE_SHAPE}: the reply has a second {RESULT_BLOCK} block"
         raise ResultError(msg)
@@ -389,7 +410,7 @@ def _extract_block(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         msg = f"{_RULE_SHAPE}: the block must hold one JSON object"
         raise ResultError(msg)
-    return data
+    return data, leading_prose
 
 
 def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

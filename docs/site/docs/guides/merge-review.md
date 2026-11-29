@@ -111,7 +111,13 @@ still open.
 
 `vrg-merge-review-close` posts the closing comment and adds its **record
 line**, right below the eligibility line (below the `Branch as reviewed:`
-line on a fix to an open PR):
+line on a fix to an open PR). On a fix to an open PR it also sets that
+`Branch as reviewed:` line itself, from the run's own state files, so the
+closing comment's value does not depend on what the agent wrote: `yes` only
+when the run stopped for a human ruling and reached no other stop, ran no
+fix step, left its branch at the reviewed head and raised no security item;
+otherwise `no`. A body line that disagrees with the run's files is refused.
+A state file that cannot be read counts as not met.
 
 ```text
 Merge review record: head=<sha> fingerprint=<hex> outcome=<eligible | not-eligible (<reason>)>
@@ -160,7 +166,9 @@ schemas and the result check. In short:
   reviewer, stores the reply and checks it.
 - **The reviewer reads and reports.** Its reply opens with one
   `merge-review-result` fenced block holding a JSON object, followed by prose
-  for the human. The block copies the request's `request_id`, a fresh random
+  for the human. The check tolerates prose the reviewer puts before that
+  block: it skips the prose, never reads it as part of the result, and
+  records `leading_prose: true` in the summary. The block copies the request's `request_id`, a fresh random
   value per request, which ties the result to the request it answers. It
   closes with a `Diff read: through line <n>` line (and, in a check, a
   `Fix diff read: through line <n>` line before it), where `<n>` is the last
@@ -172,7 +180,9 @@ schemas and the result check. In short:
   dropped `Diff read: <read> of <total> lines` form is no longer accepted: it
   fails rule 11, whatever its numbers. When a count
   was accepted as one more, the check's summary names it in
-  `count_normalised` (`"Diff read"`, `"Fix diff read"` or `"both"`).
+  `count_normalised` (`"Diff read"`, `"Fix diff read"` or `"both"`). It also
+  carries `leading_prose: true`, and only then, when prose came before the
+  block.
 - **The caller acts only on a checked result.** The result check refuses a
   reply whose coverage line reads less than the whole diff (rule 11), so a
   partial read cannot pass. A result that fails the

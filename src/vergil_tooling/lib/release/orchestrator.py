@@ -347,8 +347,9 @@ def _guarded(fn: Callable[[ReleaseState], None]) -> Callable[[ReleaseState], Non
     The guard is armed from preflight's lock take until prepare records the
     tracking issue in the lock (:class:`UnlockGuard`). A stage that raises
     while it is armed, a refusal, a failure or an interrupt, first runs the
-    unlock path: the lock is released, then the PRs re-armed if the disarm
-    had started. The stage's own error is then raised again; a failure of
+    unlock path: the PRs are re-armed while the lock is still held, if the
+    disarm had started, and then the lock is released. The stage's own error
+    is then raised again; a failure of
     the path is raised instead, as a :class:`ReleaseError` naming both. An
     interrupt stays an interrupt: a failed unlock path is printed first.
     """
@@ -434,14 +435,20 @@ def _stages() -> list[Stage]:
         # stage before it failed; a resume posts only the missing ones (spec
         # §4.9 of epic vergil-project/.github#1440).
         Stage("release-records", _tracked("release-records", post_records), mode="fail_defer"),
-        # The unlock (spec §5.3 step 2 of epic vergil-project/.github#1664):
-        # the stray-merge check, then the lock is deleted. Any failure before
-        # it holds it back, so a broken release leaves develop locked until
-        # --resume finishes it.
-        Stage("unlock", _tracked("unlock", _unlock_phase), mode="fail_defer"),
-        # The re-arm sweep: every open, non-draft PR into develop with
-        # auto-merge off is offered to the one PR path. Idempotent.
+        # The re-arm sweep (spec §5.3 step 2 of epic
+        # vergil-project/.github#1664), run while the release lock is still
+        # held: the stray-merge check, then every open, non-draft PR into
+        # develop with auto-merge off is offered to the one PR path, with the
+        # lock's token as the holder's pass. It runs before unlock so that a
+        # submit waiting on the release cannot arm a PR until the lock is gone,
+        # and the sweep and that submit never race for the PR's arming ref.
+        # Idempotent. A failure holds unlock back, so the lock stays held.
         Stage("rearm", _tracked("rearm", _rearm_phase), mode="fail_defer"),
+        # The unlock (spec §5.3 step 2 of epic vergil-project/.github#1664):
+        # the lock is deleted, once every stage before it, the re-arm sweep
+        # included, has succeeded. Any failure before it holds it back, so a
+        # broken release leaves develop locked until --resume finishes it.
+        Stage("unlock", _tracked("unlock", _unlock_phase), mode="fail_defer"),
         # Closes the tracking issue only once no stage before it failed and
         # every record is posted, so a failed or deferred stage leaves it open
         # for --resume.
@@ -551,25 +558,13 @@ def _sync_release_branch(ctx: ReleaseContext, pr_url: str) -> None:
 
 
 def _unlock_phase(ctx: ReleaseContext) -> None:
-    """The ``unlock`` stage: the stray-merge check, then delete the release lock.
+    """The ``unlock`` stage: delete the release lock, once the re-arm sweep is done.
 
-    A PR merged into ``develop`` after the cut, other than the holder's own,
-    is reported and recorded on the tracking issue (the stage's completion
-    comment), and the release goes on: the published release is right for
-    what it cut, and the PR goes into the next release (spec §5.4 of epic
-    vergil-project/.github#1664). The lock is then deleted by
-    compare-and-swap on this run's last write; from here on nothing reads
-    or writes it (:func:`release_lock`).
+    The lock is deleted by compare-and-swap on this run's last write; from
+    here on nothing reads or writes it (:func:`release_lock`). It runs after
+    ``rearm``, so the stray-merge check and the sweep have already run while
+    the lock was held.
     """
-    strays = stray_merges(ctx)
-    ctx.stray_merges = tuple(strays)
-    if strays:
-        message = (
-            f"Merged into develop after the cut, not in release {ctx.version}: "
-            f"{', '.join(strays)}. It goes into the next release."
-        )
-        print(message)
-        mark_warn(message)
     release_lock(
         ctx,
         phase="unlock",
@@ -581,12 +576,31 @@ def _unlock_phase(ctx: ReleaseContext) -> None:
 
 
 def _rearm_phase(ctx: ReleaseContext) -> None:
-    """The ``rearm`` stage: offer every PR the quiesce disarmed back to the one PR path.
+    """The ``rearm`` stage: the stray-merge check, then the re-arm sweep, with the lock held.
 
-    A PR the path refuses or holds is listed on the tracking issue, never a
-    failure; a sweep that cannot be made is (spec §5.3 step 2 of epic
-    vergil-project/.github#1664).
+    A PR merged into ``develop`` after the cut, other than the holder's own,
+    is reported and recorded on the tracking issue (the stage's completion
+    comment), and the release goes on: the published release is right for
+    what it cut, and the PR goes into the next release (spec §5.4 of epic
+    vergil-project/.github#1664). The check runs first, so the PRs the sweep
+    itself merges are not reported as strays.
+
+    The sweep then offers every PR the quiesce disarmed back to the one PR
+    path, with the lock's token as the holder's pass: while the lock is held
+    the path refuses to arm for any other caller, so the pass is what lets
+    this sweep arm. A PR the path refuses or holds is listed on the tracking
+    issue, never a failure; a sweep that cannot be made is. A run with no lock
+    (a resume of a release whose ``unlock`` is done) offers with no pass.
     """
+    strays = stray_merges(ctx)
+    ctx.stray_merges = tuple(strays)
+    if strays:
+        message = (
+            f"Merged into develop after the cut, not in release {ctx.version}: "
+            f"{', '.join(strays)}. It goes into the next release."
+        )
+        print(message)
+        mark_warn(message)
     ctx.rearm_result = rearm(
         ctx,
         phase="rearm",
@@ -594,6 +608,7 @@ def _rearm_phase(ctx: ReleaseContext) -> None:
             f"`vrg-release --resume {ctx.version}` runs the sweep again; it offers only the"
             " PRs still unarmed."
         ),
+        holder_pass=ctx.lock.token if ctx.lock is not None else None,
     )
 
 
@@ -719,12 +734,12 @@ def _phase_details(ctx: ReleaseContext, phase: str) -> str:
         lines.append(_records_details(ctx))
     elif phase == "unlock":
         lines.append("The release lock is released.")
+    elif phase == "rearm":
         if ctx.stray_merges:
             lines.append(
                 "**Merged into develop after the cut**, so not in this release; it goes "
                 f"into the next release: {', '.join(ctx.stray_merges)}"
             )
-    elif phase == "rearm":
         if ctx.rearm_result is not None:
             lines.extend(f"- {line}" for line in rearm_lines(ctx.rearm_result))
     elif phase == "close-tracking":

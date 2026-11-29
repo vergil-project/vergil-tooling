@@ -51,9 +51,10 @@ ALLOWED_SITES: dict[str, str] = {
     "lib/pr_workflow/github_transport.py": (
         "relay refs and the one-file-commit builder, never refs/heads/*"
     ),
-    "lib/release_lock/": (
-        "the release-lock, history and arming refs under refs/vergil/release-lock*,"
-        " never refs/heads/*"
+    "lib/ref_store/": (
+        "the one module that pushes once write_ref moves: it pushes only refs under"
+        " refs/vergil/release-lock* and refs/vergil/repo-owner*, never refs/heads/*;"
+        " lib/repo_owner/ pushes only through ref_store, so it gets no entry"
     ),
 }
 

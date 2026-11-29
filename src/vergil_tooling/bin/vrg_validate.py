@@ -303,8 +303,9 @@ def main(argv: list[str] | None = None) -> int:
             repo_root=repo_root,
             results_sink=results,
         )
-    except KeyboardInterrupt:
-        exit_code = 130
+    except KeyboardInterrupt as exc:
+        # A stop signal's status is 128 + its number (143 for SIGTERM), not 130.
+        exit_code = progress.interrupt_exit_code(exc)
         raise
     finally:
         write_record(

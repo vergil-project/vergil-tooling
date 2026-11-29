@@ -1026,7 +1026,7 @@ planning and deferred reviews' decisions. From intake:
 | Defer | `vrg-intake-route <ref> defer --reason TEXT --revisit-when TEXT [--date YYYY-MM-DD]` | Move the item into the deferred queue with a dated record of why it waits, when to look again, and where it came from. |
 | One-off | `vrg-intake-route <ref> one-off --repo OWNER/REPO [--epic REF]` | Move the item into its target repo and link it under that repo's ad-hoc epic (default) or a named epic. |
 | Split | `vrg-intake-route <ref> split --into REF [--into REF …] --reason TEXT` | Comment links to the replacement tasks (already created with `vrg-issue-create`), then close. |
-| To planning | `vrg-intake-route <ref> planning [--tasks N [--confidence high\|med\|low] --reason TEXT]` | Reparent from the intake epic to the planning epic of the same queue home, and with `--tasks` and `--reason` record its [epic size](#epic-size) in the same step. |
+| To planning | `vrg-intake-route <ref> planning [--tasks N [--confidence high\|med\|low] --reason TEXT]` | Reparent from the intake epic to the planning epic of the same queue home, and with `--tasks` and `--reason` record its [epic size](#epic-size) in the same step. An item in a member repo is first moved into the org's `.github` repo, where the planning epic lives, so the docs PR can close it (the move is a transfer, or a recreate when GitHub refuses it; an item carrying an `epic-size:*` label is refused instead, since a recreate copies no comments and would lose its sizing record). |
 
 A move **transfers** the issue, keeping its history; if GitHub refuses the
 transfer, the item is recreated in the target repo with a link back and the
@@ -1165,7 +1165,10 @@ for the planning item to the PR body, so merging the spec and plan also closes
 the planning item. Nothing has to come back to close it later. The tool finds
 the item from the epic body's `Planning:` line, and treats the PR's issue as
 the docs task only when the item's latest trusted `Docs task:` marker names
-it. It adds the line only when the item is in the PR's own repo, is open, is
+it. Routing an item to planning moves a member-repo item into `.github` first,
+so the item is in the docs PR's repo. An item routed before that change still
+sits in its member repo, and the PR cannot close it; it is closed by hand. The
+tool adds the line only when the item is in the PR's own repo, is open, is
 under the planning epic, and is not held under the planning view's hold rule
 above (an advisory that tracks it, or one it names that cannot be read).
 Otherwise it prints

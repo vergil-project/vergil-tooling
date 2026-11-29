@@ -352,7 +352,10 @@ def _print_sync_result(repo: str, result: SyncResult) -> None:
     if result.status == "merged":
         print(f"  {repo}: sync PR {result.pr_url} merged")
     elif result.status == "held":
-        print(f"  {repo}: sync PR {result.pr_url} is {result.detail}; the unlock sweep arms it")
+        print(
+            f"  {repo}: sync PR {result.pr_url} is {result.detail}; "
+            "the release's re-arm sweep arms it"
+        )
     else:
         print(f"  {repo}: managed files need no sync PR")
 

@@ -316,9 +316,10 @@ def _uncovered_reason(
 ) -> str:
     """Why batch commit *sha* on *ref* is uncovered, given its bounding commit *anchor*.
 
-    *anchor* is ``None`` only for the batch's first commit, which has no earlier
-    review to be after. Past a chain break, *anchor* is the commit where the
-    chain broke.
+    *anchor* is the last reviewed commit before the chain broke, the same for
+    every uncovered commit past the break. It is ``None`` when the chain broke at
+    the batch's first commit, so no commit before it was reviewed; the reason then
+    names no break and needs no anchor.
     """
     if anchor is None:
         return (
@@ -329,13 +330,14 @@ def _uncovered_reason(
     if lookups.covers(ref, fingerprint):
         return (
             f"merge review: commit {sha[:12]} ({subject}) is uncovered: its record on {ref}"
-            f" (fingerprint {fingerprint}) predates the review of commit {anchor[:12]};"
-            " it must be reviewed again"
+            f" (fingerprint {fingerprint}) no longer counts, as the review chain is broken"
+            f" after commit {anchor[:12]}, the last reviewed commit; it must be reviewed again"
         )
     return (
         f"merge review: no merge-review record or approved exemption on {ref} covers its"
-        f" commit {sha[:12]} (fingerprint {fingerprint}) after the review of commit"
-        f" {anchor[:12]}, and none on the batch covers the whole change ({whole})"
+        f" commit {sha[:12]} (fingerprint {fingerprint}), as the review chain is broken"
+        f" after commit {anchor[:12]}, the last reviewed commit, and none on the batch"
+        f" covers the whole change ({whole})"
     )
 
 
@@ -401,11 +403,13 @@ def _walk(
     claimed: set[str] = set()
     # The chain (spec 5.4), walked in the batch's order. ``bound`` is c(k-1), the
     # earliest review of the previous commit, and ``anchor`` the commit it is of.
-    # Once one commit is uncovered, ``broke`` names it and every later commit is
-    # uncovered too.
+    # Once one commit is uncovered, ``broke`` names it, ``broke_anchor`` is the
+    # last reviewed commit before it (``None`` when there is none), and every later
+    # commit is uncovered too, bounded by that same ``broke_anchor``.
     bound: datetime | None = None
     anchor: str | None = None
     broke: str | None = None
+    broke_anchor: str | None = None
     for ref in refs:
         sha, problem = _issue_commit(commits, ref)
         if sha is None:
@@ -427,11 +431,9 @@ def _walk(
                 verdicts.append(CommitVerdict(ref, sha, True, None))
                 continue
             broke = sha
-            reason_anchor = anchor
-        else:
-            reason_anchor = broke
+            broke_anchor = anchor
         reason = _uncovered_reason(
-            lookups, ref, sha, subjects[sha], fingerprint, whole, reason_anchor
+            lookups, ref, sha, subjects[sha], fingerprint, whole, broke_anchor
         )
         verdicts.append(CommitVerdict(ref, sha, False, reason))
     extras = [

@@ -226,6 +226,11 @@ A push-mode wait rebases onto a moved `origin/develop` and pushes once. This
 reverses the epic's stance that CI keeps running on PRs throughout a release,
 for submit. See [The release lock](dev/submit-pr.md#the-release-lock).
 
+When it is launched from a linked worktree and the run removes that worktree,
+its last stderr line is `vrg-submit-pr: removed <dir>, the directory you
+launched from; run: cd <main clone>`, telling you to move the shell back to
+the main clone.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_submit_pr` |
@@ -258,7 +263,7 @@ commits, commit rewrites and pushes, and `vrg-git` refuses its local rewrites
 (`reset`, `clean`, a pathspec `checkout`, `rebase -i --autosquash`), because a task is exactly one PR and more work is a new
 follow-up issue (epic #146). The freeze lasts until `vrg-submit-pr` marks the
 state submitted; from then on the open PR's branch takes fixes, rebases and
-lease pushes again (the `pr-watch` skill). `report-ready` pushes the branch itself, to
+lease pushes again (the `pr-repair` skill). `report-ready` pushes the branch itself, to
 `origin/<branch>` with upstream set, **before** recording anything (#3602),
 so no separate push is needed; a branch already on origin at that commit is a
 no-op push. Any push failure fails `report-ready` with no local state and no
@@ -369,7 +374,7 @@ on a read failure (the failure is on stderr). Report-ready removes the markers,
 so after it the probe refuses with exit 1.
 
 `batch-check --pr <url> [--head <sha>]` checks a submitted batch PR before a
-push to it, from a clone of the PR's repo (pr-watch runs it on the head it is
+push to it, from a clone of the PR's repo (pr-repair runs it on the head it is
 about to push). It reads the PR's base and head, and its body only through the
 trust layer: a body whose author or any editor is not a trusted author fails
 the check, batch PR or not, with a one-line error naming that identity by
@@ -397,7 +402,7 @@ otherwise.
 
 Block until a pull request submitted with auto-merge on merges, or can no
 longer merge as it stands, then print the outcome as JSON. Used by the
-`pr-watch` skill. A PR that merged before the wait started counts as merged.
+`pr-repair` skill. A PR that merged before the wait started counts as merged.
 A new review or a new commit does not end the wait: a review after submit
 never holds the merge, and auto-merge stays pinned to the head submit pushed.
 
@@ -564,7 +569,7 @@ and the [Releasing guide](../guides/releasing.md).
 | Args | `minor`/`major` (optional positional), `--without-deps`, `--allow-pending-deps`, `--resume [X.Y.Z]`, `--supersede X.Y.Z` (not with `--resume`), `--skip-audit`, `--output-window`, `--output-format`. `--no-promote`, `--no-install` and `--install` are removed and are an error |
 | Preconditions | Human identity; `gh` authenticated and a reachable container runtime (docker or nerdctl) for `vrg-container-run`, which runs `git-cliff`. A fresh start also needs the root checkout on a clean `develop` that has not diverged from `origin/develop` (one that is only behind is fast-forwarded); a `--resume` runs only the host, auth and config checks |
 | Failure mode | Fail-fast stages stop the run; deferred stages (including `update-deps`) record the failure, let later stages run except those the hold rule holds back, and are summarized at the end, with the tracking issue left open for `--resume` |
-| Exit codes | 0 success, 1 any failure or refusal, 2 usage error (such as `--supersede` with `--resume`), 130 interrupted |
+| Exit codes | 0 success, 1 any failure or refusal, 2 usage error (such as `--supersede` with `--resume`), 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP) |
 | Status | Active |
 
 ### vrg-release-group
@@ -672,6 +677,37 @@ as one object: `repo`, `action` (`break`), `old_sha`, `tracking_issue`,
 | Exit codes | 0 the lock was read (held or not, stale or not) or broken and re-armed, 1 a failed read, a refusal or a failed break, 2 usage error |
 | Status | Active |
 
+### vrg-repo-owner
+
+Take, give up, hand off and read the ownership of repos for a coordinated
+release (epic vergil-project/.github#1818). The ownership of each repo is the
+ref `refs/vergil/repo-owner` on its origin, with its history in
+`refs/vergil/repo-owner-history`; nothing else records it. `take` takes every
+repo of a coordinated group for one release task, all or nothing, in sorted
+order: a repo held by anything else gives back the repos this run took, and
+every hold is reported at once, each with its epic, task and run. A take
+resolves each repo's main clone under the roots first, so a missing clone
+takes nothing. `--wait` retries every five minutes while the only holds are by
+other tasks. `give-up` gives up what the run holds for the task, refusing any
+record bound to another run or task. `handoff` records the run's hand-off of
+the repos in `handoff.json`, bound to the run identity in `run.json`, and
+`--check` verifies it. `take` creates `run.json` in its `--run-dir` with a fresh
+token when it is absent, and reads it when present; a run directory whose levels
+fail the state checks is refused, never repaired. `give-up` and `handoff`
+read the identity and fail when `run.json` is absent. `status` is a read-only listing that needs no run identity and takes no `--run-dir`. `status` prints each repo's owner, age and staleness:
+with no `--repo` it covers the fleet's repos under the roots, and with
+`--repo` it reads those alone, needing no clone. Every take and give-up is
+recorded in the history with its actor.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_repo_owner` (`lib/repo_owner/`: `run.py`, `clones.py`, `take.py`, `stale.py`, `status.py`) |
+| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo` |
+| Preconditions | `gh` authenticated and `git` able to read the origins over HTTPS; `take` and status without `--repo` also need the repos' main clones under the roots (default: the platform's repo roots) |
+| Failure mode | A ref that cannot be read or parsed is held and reported, never read as free: `take` reports it as `unreadable` and `status` as an error for that repo. A failed give-back names each repo still held. A failed read prints `vrg-repo-owner:` on stderr |
+| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). 2 usage error |
+| Status | Active |
+
 ### vrg-release-record
 
 Read a task's `Released:` record, which `vrg-release` posts, as release
@@ -695,6 +731,28 @@ confirms a blocked-by task's release with it. See the
 | Preconditions | `gh` authenticated; the trusted-authors configuration; read access to the task's repo for `git ls-remote` and `git fetch` |
 | Failure mode | A failed or incomplete GitHub or git read is an error on stderr, never "no record" |
 | Exit codes | 0 `pass`, 3 `fail`, 4 `none` (no counting record), 1 an error, 2 a usage error |
+| Status | Active |
+
+### vrg-plugin-loaded
+
+Check that the plugin release carrying the given tasks is loaded in every
+running Claude Code session, read-only and deterministically. It runs the
+[`vrg-release-record`](#vrg-release-record) check on each task (every task must
+pass), then requires an install of the plugin (`--plugin`, default `vergil`) in
+`~/.claude/plugins/installed_plugins.json` at that release version or later
+whose `gitCommitSha` carries the release tag's commit, then reads each session
+transcript under `~/.claude/projects/*/*.jsonl` active since that install that
+uses the plugin and requires each to have started or reloaded
+(`/reload-plugins`) after it. It prints JSON with `--json` and names every
+failed check. See the [vrg-plugin-loaded reference](dev/plugin-loaded.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_plugin_loaded` |
+| Args | `--task OWNER/REPO#N` (repeatable, one repo), `--plugin NAME`, `--claude-dir DIR`, `--json` |
+| Preconditions | `gh` authenticated and the trusted-authors configuration (for the release check); read access to the task's repo for `git ls-remote` and `git fetch`; a Claude Code directory with `plugins/installed_plugins.json` |
+| Failure mode | A failed read, or a missing or malformed `installed_plugins.json`, `projects` directory or transcript, is an error on stderr, never a pass |
+| Exit codes | 0 all checks pass, 3 a check failed, 1 an error, 2 a usage error |
 | Status | Active |
 
 ### vrg-promote
@@ -863,7 +921,7 @@ the [dependency-update reference](dependency-update-config.md).
 | Args | `--only NAME[,NAME]`, `--skip NAME[,NAME]`, `--vergil X.Y` (mutually exclusive), `--output-window`, `--output-format` |
 | Preconditions | Human identity; on `develop`, clean working tree, local develop matches `origin/develop`; `gh` authenticated; no existing `deps/update-<version>` branch |
 | Failure mode | Updater, validation and merge failures are recorded, the worktree is cleaned up, then the run exits non-zero |
-| Exit codes | 0 success or no-op, 1 failure or refusal, 130 interrupted |
+| Exit codes | 0 success or no-op, 1 failure or refusal, 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP) |
 | Status | Active |
 
 ### vrg-upstream-refresh
@@ -994,7 +1052,13 @@ before an issue is created, so a refusal (a closed epic, the nesting limit)
 creates nothing. An issue found or
 created that is not linked in the operations epic's chain is linked. After a
 create it waits until the lookup lists the new issue, so the next run finds
-it. It **never closes an issue**. Every read goes through the trust layer:
+it. It then looks again: when a concurrent run opened an older open ops issue
+for the same key first, the report is posted as a comment on that older issue
+and the run's own new issue is closed as not planned, naming the older one
+(`Duplicate of #N`). This is the one case in which it closes an issue, and it
+never closes one it did not create. The check narrows a race between runs
+without closing it: a re-check that does not yet list the older issue leaves
+both open for a human to close. Every read goes through the trust layer:
 only issues, and report comments, written by the automation App count, so
 an outsider's issue with the same title or an outsider's
 `ops-report: recovered` comment is ignored. An open ops issue the App
@@ -1404,8 +1468,8 @@ entered and left only through `vrg-intake-route`, so this refuses it.
 | Source | `vergil_tooling.bin.vrg_epic_move` |
 | Args | `--task` (required), `--epic` (required) |
 | Preconditions | GitHub App credentials for the target org |
-| Failure mode | Every refusal (a closed target epic among them) runs before any write and is reported on stderr; a failed move is reported in one line and leaves the task where it was |
-| Exit codes | 0 moved or already there, 1 error |
+| Failure mode | Every refusal (a closed target epic among them) runs before any write and is reported on stderr; a failed move is reported in one line and leaves the task where it was; a failed `gh` call made before the write (resolving the repo or the epic, reading the task's parent) is reported on stderr as `vrg-epic-move: a gh call failed:` with the failed command and its stderr, not a traceback |
+| Exit codes | 0 moved or already there, 1 error (a refusal, a failed move, or a failed `gh` call) |
 | Status | Active |
 
 ### vrg-epic-rollup
@@ -1420,9 +1484,12 @@ epic's close relies on, is a stop before any write. It reads through the
 epic's [chain](../standards/github-issues.md#chained-epics): the epic is the
 head of the chain the task is linked in, it closes only when every item
 across the chain is closed, and it then closes the head first, then each
-continuation. Before judging it adopts each orphaned continuation of the
-head, and it refuses to close the epic while one it cannot adopt exists. A
-continuation closing rolls nothing up. A closed child of a standing epic
+continuation, printing one line per container it closes as it closes it:
+`closed epic <slug>` for the head, then one
+`closed continuation <slug> of epic <head slug>` for each continuation.
+Before judging it adopts each orphaned continuation of the head, and it
+refuses to close the epic while one it cannot adopt exists. A continuation
+closing rolls nothing up. A closed child of a standing epic
 moves into its close-quarter archive, unless its repo is archived: a
 read-only child is left where it is and reported, and the run succeeds. Any
 other failure to move it is an error. Run by the `epic-rollup` workflow on
@@ -2046,10 +2113,17 @@ Posts merge review's closing comment on the task issue, as the agent, with
 its machine-readable record line (epic vergil-project/.github#1384):
 `Merge review record: head=<sha> fingerprint=<hex> outcome=<outcome>`.
 `--body-file` holds the closing comment as the merge-review skill writes
-it: the eligibility line for `--outcome` first, then, on a fix to an open
-PR, the `Branch as reviewed:` line, then the closing state of every item.
-Every line is kept, and the record line goes right below the eligibility
-line (or the branch line). The command computes the head and the
+it: the eligibility line for `--outcome` first, then the closing state of
+every item. Every line is kept, and the record line goes right below the
+eligibility line. On a fix to an open PR (the run's merge-review directory
+holds `open-pr.json`) the command also sets the `Branch as reviewed:` line
+right below the eligibility line, its value computed from the run's own
+state files: `yes` only when the run stopped for a human ruling, reached no
+other stop, ran no fix step, kept its branch at the reviewed head and raised
+no security item; otherwise `no`. A body line that disagrees is refused, and
+a body with no line gets the computed one. A state file that cannot be read
+counts as not met, and is named on stderr. A run before report-ready has no
+such line, and a body line there is refused. The command computes the head and the
 [change fingerprint](https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/lib/change_fingerprint.py)
 itself; it takes neither as an argument. For an issue of a batch before
 handoff (it has a batch marker), the change is that issue's own, from the
@@ -2229,7 +2303,8 @@ requires, and print its absolute path. `--kind` is one of:
   optional `--round ID`, a `S`, `P` or `A` then digits (`S1`, `P12`, `A3`).
   Without `--round` it checks and prints the planning issue's directory alone,
   `build/.vergil-state/design-review/<M>/`, before any round exists (the
-  design-review seal step can use it there). With `--round ID` it checks
+  design-review seal step uses it there, as `vrg-state-dir --kind
+  design-review --issue <owner/name#M> --ensure`). With `--round ID` it checks
   `build/.vergil-state/design-review/<M>/<ID>/`. The tool is idempotent: an
   existing directory is accepted and its contents are left untouched. Whether
   a round may pre-exist is the caller's decision under doctrine §1.5, not the
@@ -2252,14 +2327,17 @@ are the checks
 [`vrg-merge-review-request --ensure-dir`](#vrg-merge-review-request) makes,
 through the same code. Before it creates or checks anything, it refuses
 unless the current clone's `origin` is the `--issue` repository, or the
-`--repo` repository for `hoshin`, naming both repositories. The caller runs it
+`--repo` repository for `hoshin`, naming both repositories. For
+`design-review` the repository is the docs repo, `<owner>/.github`, not the
+planning issue's own repository (which may be a member repo), and the refusal
+names the docs repo. The caller runs it
 before every write it makes there, and writes only to the path it prints.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_state_dir` (library: `lib/merge_review/state.py`, `lib/build_dir.py`) |
 | Args | `--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure`, with `--issue OWNER/NAME#N` (every kind but `hoshin`), `--round ID` (`design-review`, optional: without it the check is `design-review/<M>/` alone), or `--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}` (`hoshin`) |
-| Preconditions | Run in a clone (or worktree) of the `--issue` repository, or of the `--repo` repository for `hoshin` |
+| Preconditions | Run in a clone (or worktree) of the `--issue` repository, or of the `--repo` repository for `hoshin`; for `design-review`, of the `--issue` owner's `.github` docs repo |
 | Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
 | Exit codes | 0 the path was printed, 1 a refusal or error, 2 bad arguments |
 | Status | Active |
@@ -2315,15 +2393,19 @@ only ever appended. Two subcommands:
   the caller. Every commit is checked before any line is written, so a bad one
   writes nothing. A line already on the ledger is skipped with a note on
   stderr, so a re-run is safe. Each line written is printed on stdout.
-- `check --issue OWNER/NAME#N --base REF [--after-rebase]` is the run's gate.
-  The ledger must exist: a missing ledger is refused, and the message says the
-  run must not continue. Every commit of `REF..HEAD` must have its subject on
-  the ledger. Commits match by subject, never by SHA, because a rebase keeps
-  subjects and changes SHAs. A commit with no matching line is listed, with
-  its SHA and subject, as not in the ledger. With `--after-rebase`, every ledger
-  subject that is not a `fixup!` subject must also appear exactly once in the
-  range, and a missing or duplicated subject is refused. `check` creates
-  nothing, and on success it prints one line: how many commits it checked.
+- `check --issue OWNER/NAME#N [--issue OWNER/NAME#N ...] --base REF [--after-rebase]`
+  is the run's gate. Each named issue's ledger must exist: a missing ledger is
+  refused, and the message names that ledger and says the run must not continue.
+  Every commit of `REF..HEAD` must have its subject on the union of the named
+  ledgers, which is how a batch PR is checked in one call. Commits match by
+  subject, never by SHA, because a rebase keeps subjects and changes SHAs. A
+  commit with no matching line is listed, with its SHA and subject, as not in
+  the ledger. With `--after-rebase`, every subject of the union that is not a
+  `fixup!` subject must also appear exactly once in the range, and a missing or
+  duplicated subject is refused; a subject on two ledgers counts once. A repeated
+  `--issue` for the same issue is ignored. `check` creates nothing, and on
+  success it prints one line: how many commits it checked, and whether they were
+  checked against one ledger or the ledgers of several issues.
 
 A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
 because a ledger line has exactly three fields. Both subcommands run in a clone
@@ -2335,7 +2417,7 @@ file. The ledger is created mode 600.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_writer_ledger` (library: `lib/writer_ledger.py`, `lib/merge_review/state.py`) |
-| Args | `add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]`, or `check --issue OWNER/NAME#N --base REF [--after-rebase]` |
+| Args | `add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]`, or `check --issue OWNER/NAME#N [--issue OWNER/NAME#N ...] --base REF [--after-rebase]` |
 | Preconditions | Run in a clone (or worktree) of the issue's repository; every `--commit` is an ancestor of `HEAD` |
 | Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
 | Exit codes | 0 success, 1 a refusal or error, 2 bad arguments |

@@ -10,7 +10,16 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from vergil_tooling.lib import finalize_watch, git, github, pr_create, pr_merge, pr_path, trust
+from vergil_tooling.lib import (
+    finalize_watch,
+    git,
+    github,
+    linkage,
+    pr_create,
+    pr_merge,
+    pr_path,
+    trust,
+)
 from vergil_tooling.lib.labels import ensure_labels
 from vergil_tooling.lib.managed_worktree import remove_worktree
 from vergil_tooling.lib.process_errors import error_text
@@ -44,8 +53,26 @@ def _pr_title(ctx: UpdateDepsContext) -> str:
     return f"chore(deps): dependency update for {ctx.version}"
 
 
+def _escape_closing_lines(body: str) -> str:
+    """Escape the ``#`` of any line that reads as a closing or Ref linkage.
+
+    Failure output and change summaries are quoted into the body, and a quoted
+    line such as ``Closes #5`` would count as a closing line, which the guard in
+    :func:`github.edit_pr_body` refuses. The ``#`` is written as
+    ``\\#``, which no linkage pattern matches, so the body carries no closing line
+    of its own.
+    """
+    escaped = linkage.LINKAGE_RE.sub(lambda m: m.group(0).replace("#", "\\#"), body)
+    return linkage.AUTOCLOSE_RE.sub(lambda m: m.group(0).replace("#", "\\#"), escaped)
+
+
 def build_pr_body(ctx: UpdateDepsContext) -> str:
-    """Build the PR body: updates, package changes, warnings, held-back report, any failure."""
+    """Build the PR body: updates, package changes, warnings, held-back report, any failure.
+
+    The body carries no closing line: any linkage-looking text quoted into it is
+    escaped (:func:`_escape_closing_lines`), so the closing lines never change
+    between edits of the body (epic vergil-project/.github#1672).
+    """
     lines = ["Mechanized dependency update (`vrg-update-deps`).", "", "## Updated", ""]
     lines.extend(f"- **{r.updater}** — {r.summary}" for r in ctx.results if r.changed)
     lines.extend(["", changes.render_markdown(ctx.results)])
@@ -65,7 +92,7 @@ def build_pr_body(ctx: UpdateDepsContext) -> str:
         lines.extend(["", failure_markdown(ctx.failure)])
     if ctx.fix_issue_url is not None:
         lines.extend(["", f"{FIX_TASK_PREFIX}{ctx.fix_issue_url}"])
-    return "\n".join(lines) + "\n"
+    return _escape_closing_lines("\n".join(lines) + "\n")
 
 
 def prepare_pr(ctx: UpdateDepsContext) -> None:
@@ -139,9 +166,9 @@ def arm_and_wait(ctx: UpdateDepsContext, *, holder_pass: str | None = None) -> N
     - ``refused``: nothing was turned on. The path's reason is recorded as a
       merge failure (:func:`record_merge_failure`), with no wait.
     - ``held``: a release holds the lock, and the path left the PR unarmed.
-      It is reported (``held for release <v>; the unlock sweep arms it``) and
+      It is reported (``held for release <v>; the release's re-arm sweep arms it``) and
       marked on *ctx* (``ctx.held``), with no wait and no failure recorded:
-      the release's unlock sweep arms it (spec §5.4, §5.5).
+      the release's re-arm sweep arms it (spec §5.4, §5.5).
 
     A wait that ends without a merge (a closed PR, a failed check, a conflict,
     the deadline) is recorded the same way, not raised (spec §5.2). A step of
@@ -177,7 +204,7 @@ def arm_and_wait(ctx: UpdateDepsContext, *, holder_pass: str | None = None) -> N
         record_merge_failure(ctx, f"The one PR path refused {result.pr_url}: {result.detail}")
         return
     if result.outcome == "held":
-        print(f"{pr_url}: {result.detail}; the unlock sweep arms it")
+        print(f"{pr_url}: {result.detail}; the release's re-arm sweep arms it")
         ctx.held = result.detail
         return
     if result.outcome == "armed":

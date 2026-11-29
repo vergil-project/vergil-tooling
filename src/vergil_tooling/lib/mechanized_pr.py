@@ -32,7 +32,7 @@ the way a person would, with plain git in that checkout:
    already merge, the path merges it directly, and the result is ``merged``
    with no wait. When a release holds the lock, the path leaves the PR
    unarmed (``held``): that is success, the result ``held`` with no wait,
-   and the PR is left open for the release's unlock sweep to arm, never
+   and the PR is left open for the release's re-arm sweep to arm, never
    closed or replaced by this run (release-lock spec §5.5). An arm the path
    ``refused`` fails the job with :class:`PRNotMergedError` giving the
    path's reason; an arm that cannot be completed raises
@@ -127,7 +127,7 @@ class SyncResult:
     *status* is ``in_sync`` (the clone had no changes, no PR opened),
     ``merged`` (*pr_url* is the new PR, opened and merged this run) or
     ``held`` (*pr_url* is the new PR, left open and unarmed because a
-    release holds the lock; the release's unlock sweep arms it, and *detail*
+    release holds the lock; the release's re-arm sweep arms it, and *detail*
     says which release). *closed* lists the URLs of the earlier runs' PRs
     that were closed.
     """
@@ -345,7 +345,7 @@ def _held_by_release(repo: str, pr_url: str) -> str:
     """The wait's check on each poll: the held detail while a release holds *pr_url* unarmed.
 
     Spec §5.5: a release that took the lock and disarmed the PR has left it
-    to the unlock sweep (:func:`pr_path.held_unarmed`). A failed read raises
+    to the re-arm sweep (:func:`pr_path.held_unarmed`). A failed read raises
     :class:`MechanizedPRError`.
     """
     try:
@@ -373,7 +373,7 @@ def _wait_until_merged(repo: str, pr_url: str, deadline: int) -> str:
             pr_url, deadline_secs=deadline, held=lambda: _held_by_release(repo, pr_url)
         )
     except pr_merge.MergeHeldError as exc:
-        ended(f"{exc}; the unlock sweep arms it")
+        ended(f"{exc}; the release's re-arm sweep arms it")
         return str(exc)
     except pr_merge.MergeAbortError as exc:
         ended(f"not merged ({exc})")
@@ -431,7 +431,7 @@ def open_sync_pr(  # noqa: PLR0913 - the PR's parts and its deadline, all keywor
         return SyncResult(status="merged", pr_url=pr_url, closed=closed)
     held = armed.detail if armed.outcome == "held" else ""
     if held:
-        print(f"{repo}: {pr_url} is {held}; the unlock sweep arms it")
+        print(f"{repo}: {pr_url} is {held}; the release's re-arm sweep arms it")
     else:
         held = _wait_until_merged(repo, pr_url, deadline)
     if held:

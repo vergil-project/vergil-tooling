@@ -729,7 +729,7 @@ def test_main_submits_pr_with_notes(tmp_path: Path) -> None:
     assert result == 0
 
 
-def test_main_dry_run_omits_pr_watch_oneliner(
+def test_main_dry_run_omits_pr_repair_oneliner(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with (
@@ -738,7 +738,7 @@ def test_main_dry_run_omits_pr_watch_oneliner(
     ):
         result = main(["--issue", "42", "--summary", "Fix bug", "--title", "fix: bug", "--dry-run"])
     assert result == 0
-    assert "pr-watch" not in capsys.readouterr().out
+    assert "pr-repair" not in capsys.readouterr().out
 
 
 class TestIdentityGate:
@@ -1640,7 +1640,7 @@ class TestFinalizeByDefault:
         assert calls == [("vrg-finalize-pr", f"{_URL1},{_URL2}", "--release")]
         out = capsys.readouterr().out
         assert "Done: 2 PR(s) submitted, finalized and released." in out
-        assert "pr-watch" not in out
+        assert "pr-repair" not in out
 
     def test_finalize_runs_from_the_main_worktree(self) -> None:
         rc, run = _cli_main([])
@@ -3823,7 +3823,7 @@ class TestRelayBranchPath:
     def test_relay_open_with_local_worktree_lifts_the_freeze(self, tmp_path: Path) -> None:
         """Regression (issue #3525): a branch on origin that also has a local
         ready worktree is marked submitted after the relay open, so the freeze
-        that refuses pr-watch fix commits and pushes lifts."""
+        that refuses pr-repair fix commits and pushes lifts."""
         wt = Worktree(path=tmp_path, branch="feature/x")
         LocalFileTransport(tmp_path).write(_ready_state(branch="feature/x", head_sha="abc123"))
         assert freeze.check_worktree(tmp_path, action="commit").frozen

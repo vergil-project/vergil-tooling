@@ -89,6 +89,7 @@ nav:
           - vrg-submit-pr: reference/dev/submit-pr.md
           - vrg-release: reference/dev/release.md
           - vrg-release-record: reference/dev/release-record.md
+          - vrg-plugin-loaded: reference/dev/plugin-loaded.md
           - vrg-update-deps: reference/dev/update-deps.md
           - vrg-finalize-pr: reference/dev/finalize-pr.md
           - vrg-branch-sweep: reference/dev/branch-sweep.md

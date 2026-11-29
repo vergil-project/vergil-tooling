@@ -2305,7 +2305,7 @@ def _relay_prepare(root: Path, branch: str, args: argparse.Namespace) -> _Submis
     relay path as well as the push fallback (issue #3525). Without it a branch
     that was pushed before ``report-ready`` and submitted by name would keep
     ``status == "ready"`` with no submission, so the freeze would refuse every
-    pr-watch fix. A branch with no local worktree has nothing to mark.
+    pr-repair fix. A branch with no local worktree has nothing to mark.
 
     The PR opens only at the ``head_sha`` the latest ``report-ready``
     recorded (issue #3815). A state that is not ``ready`` (reopened by

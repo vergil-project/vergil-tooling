@@ -1994,11 +1994,15 @@ def queue_or_archive_kind(epic: IssueRef) -> str | None:
     its stamped title alone, and its kind comes from its kind label or its
     title prefix. None for a development epic, an ad-hoc epic or archive, or a
     non-epic. One read of the labels and title; a failed read raises. A
-    continuation is its head's kind, read from the head.
+    continuation is its head's kind, read from the head. A continuation is
+    recognised as the chain layer recognises it (:func:`_chain_head`): by its
+    ``continuation`` label, or by an ``epic`` label with a trusted ``Continues:``
+    line, so a broken one raises chain drift rather than reading as its own kind.
     """
     labels, title = _labels_and_title(epic)
-    if is_continuation(labels):
-        labels, title = _labels_and_title(epic_chain.head_of(epic))
+    head = _chain_head(epic, labels)
+    if head != epic:
+        labels, title = _labels_and_title(head)
     live = _queue_key(labels)
     if live is not None or not is_archive(labels, title):
         return live
@@ -2446,6 +2450,12 @@ def apply_standing_drain(kind: StandingKind, home: str, name: str, plan: DrainPl
     index lags issue creation, so ensuring per child let same-quarter children each
     create their own archive before the first became visible (duplicate archives,
     #2698). Caching per (quarter, segment) closes that race.
+
+    A child whose repo is archived is read-only, so it is left where it is and
+    reported, and the drain goes on (#5309, as :func:`drain_standing_child`, #5212).
+    It is checked before any archive is created for it, and a read-only refusal at
+    the move itself (a repo archived since the check) is reported the same way.
+    Any other failure to move a child fails the drain.
     """
     # SIBLING RE-PARENT SITE: drain_standing_child() (called from rollup()) moves
     # single closed children into these same archives — ad-hoc, intake, and
@@ -2457,6 +2467,9 @@ def apply_standing_drain(kind: StandingKind, home: str, name: str, plan: DrainPl
     # other. See drain_standing_child().
     by_quarter: dict[str, list[IssueRef]] = {}
     for child, quarter in plan.moves:
+        if github.repo_is_archived(child.owner, child.repo):
+            _report_left_in_archived_repo(child)
+            continue
         by_quarter.setdefault(quarter, []).append(child)
     for quarter, children in by_quarter.items():
         head_segment, head_ref = _standing_archive_head(kind, home, name, quarter)
@@ -2472,7 +2485,14 @@ def apply_standing_drain(kind: StandingKind, home: str, name: str, plan: DrainPl
                 cache[segment] = archive
             if archive == plan.live:
                 continue  # defensive: never re-parent into the live epic
-            _reparent_child(archive, child)
+            try:
+                _reparent_child(archive, child)
+            except github.GitHubAPIError as exc:
+                # The repo was archived after the check above. Only that refusal
+                # is reported: every other failure to move the child fails the drain.
+                if not github.is_archived_repo_refusal(exc):
+                    raise
+                _report_left_in_archived_repo(child)
     for archive in plan.close:
         github.run(
             "issue", "close", str(archive.number), "--repo", f"{archive.owner}/{archive.repo}"

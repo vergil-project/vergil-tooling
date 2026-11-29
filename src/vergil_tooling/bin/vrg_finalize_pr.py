@@ -520,6 +520,11 @@ def _run_watched(args: argparse.Namespace, root: Path, prs: list[str]) -> int:
             # the watch like any other failed read: one line, never a traceback.
             print(f"vrg-finalize-pr: the watch stopped: {exc}", file=sys.stderr)
             return EXIT_ERROR
+        except progress.TerminatedBySignal as exc:
+            # A SIGTERM or SIGHUP from the caller ends the watch with its stage
+            # line and log written, and 128 + the signal, as run_pipeline does.
+            print(f"   full log → {log.path}")
+            return progress.interrupt_exit_code(exc)
         merged = [r.pr for r in results if r.outcome == "merged"]
         if not merged:
             _print_pr_report(results)

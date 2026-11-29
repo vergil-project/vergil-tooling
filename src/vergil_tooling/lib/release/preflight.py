@@ -87,7 +87,7 @@ from vergil_tooling.lib.update_deps.context import DEPS_LABEL
 from vergil_tooling.lib.update_deps.pr import FIX_TASK_PREFIX
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from vergil_tooling.lib.release.state import IssueEntry
     from vergil_tooling.lib.release.supersede import Superseded
@@ -696,19 +696,23 @@ def _resume_context(
         where = f"root checkout {repo_root}"
     if on_branch:
         check_release_version(ctx, current)
-    _resume_lock(ctx, first, stages)
+    _resume_lock(ctx, first, stages, current.done)
     resume_at = first or "nothing left undone"
     print(f"Preflight passed: {repo} v{resume_version} — resuming at {resume_at} in {where}")
     return ctx
 
 
-def _resume_lock(ctx: ReleaseContext, first: str | None, stages: Sequence[str]) -> None:
+def _resume_lock(
+    ctx: ReleaseContext, first: str | None, stages: Sequence[str], done: Collection[str]
+) -> None:
     """Hold the release lock for a resume whose first undone stage is *first*.
 
     Spec §5.3 and §5.6 of epic vergil-project/.github#1664. Only a resume
-    before ``unlock`` holds it (:func:`resume.holds_lock_at`); one at
-    ``unlock`` deletes what is left of its own in that stage, and one past it
-    reads no lock. The lock is read and judged
+    whose ``unlock`` is not done, and that starts before it, holds it
+    (:func:`resume.holds_lock_at`, with *done* the stages recorded done); one
+    at ``unlock`` deletes what is left of its own in that stage, and one with
+    ``unlock`` done reads no lock (an older run's ``rearm`` is then offered
+    with no pass). The lock is read and judged
     (:func:`resume.judge_resume_lock`): this release's own lock, ``broken`` or
     with a stale heartbeat, is adopted (:func:`_adopt`); no lock is re-taken
     (:func:`_retake`); anything else is refused, writing nothing.
@@ -717,7 +721,7 @@ def _resume_lock(ctx: ReleaseContext, first: str | None, stages: Sequence[str]) 
     ``preflight``, so the next resume adopts it rather than waiting for its
     heartbeat to go stale; a failure to mark it is reported with the first.
     """
-    if not holds_lock_at(first, stages):
+    if not holds_lock_at(first, stages, done):
         return
     repo = ctx.repo
     identity = _holder_identity()

@@ -207,6 +207,18 @@ def test_release_write_actions_rejected(sub: str, capsys: pytest.CaptureFixture[
     assert sub in err
 
 
+# -- run (list/view/watch, plus rerun for the user identity) -----------------
+
+
+def test_run_allowlist_is_fixed() -> None:
+    # Guard against widening `run` beyond list/view/watch and rerun (issue
+    # #5208). rerun is audit-barred because it starts CI work (issue #3420).
+    from vergil_tooling.bin.vrg_gh import _ALLOWED, _ALLOWED_AUDIT
+
+    assert _ALLOWED["run"] == {"list", "view", "watch", "rerun"}
+    assert "run" not in _ALLOWED_AUDIT
+
+
 # -- variable (read-only) ----------------------------------------------------
 
 
@@ -1096,11 +1108,28 @@ class TestAgentDenials:
         args = mock_run.call_args[0][0]
         assert args == ["gh", "pr", "update-branch", "42", *extra]
 
-    @pytest.mark.parametrize("extra", [[], ["--failed"]])
-    def test_run_rerun_allowed_for_user_agent(self, extra: list[str]) -> None:
+    @pytest.mark.parametrize(
+        "tail",
+        [
+            ["123"],
+            ["123", "--failed"],
+            ["--repo", "o/r", "123", "--failed"],
+            ["123", "-R", "o/r", "--failed"],
+            ["--repo=o/r", "123", "--failed"],
+            ["123", "--job", "456"],
+            ["--job", "456"],
+            ["-j", "456"],
+            ["--job=456"],
+            ["--job=456", "--repo", "o/r"],
+            ["-j", "456", "-R", "o/r"],
+        ],
+    )
+    def test_run_rerun_allowed_for_user_agent(self, tail: list[str]) -> None:
         # Allowed for USER: retrying a failed CI job repeats an existing run
-        # and crosses no human gate (issue #3420). AUDIT stays barred (see
-        # TestAuditAllowlist).
+        # and crosses no human gate (issue #3420). The user App's Actions:
+        # write grant lets gh perform it (issue #5208). Only the narrowed
+        # forms pass (see test_run_rerun_refused_for_user_agent). AUDIT stays
+        # barred (see TestAuditAllowlist).
         with (
             patch(
                 "vergil_tooling.bin.vrg_gh.github.get_installation_token",
@@ -1109,10 +1138,35 @@ class TestAgentDenials:
             patch("vergil_tooling.lib.retry.subprocess.run") as mock_run,
         ):
             mock_run.return_value = _completed()
-            rc = main(["run", "rerun", "123", *extra])
+            rc = main(["run", "rerun", *tail])
         assert rc == 0
         args = mock_run.call_args[0][0]
-        assert args == ["gh", "run", "rerun", "123", *extra]
+        assert args == ["gh", "run", "rerun", *tail]
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["run", "cancel", "123"],
+            ["run", "delete", "123"],
+            ["run", "download", "123"],
+        ],
+    )
+    def test_run_actions_beyond_rerun_refused_for_user_agent(
+        self, argv: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Only rerun is added for the user identity (issue #5208): cancel,
+        # delete and download stay off the allowlist, so gh is never invoked.
+        with (
+            patch(
+                "vergil_tooling.bin.vrg_gh.github.get_installation_token",
+                return_value=None,
+            ),
+            patch("vergil_tooling.lib.retry.subprocess.run") as mock_run,
+        ):
+            rc = main(argv)
+        assert rc != 0
+        mock_run.assert_not_called()
+        assert f"{argv[0]} {argv[1]} is not recognized" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         ("rerun_args", "expected"),
@@ -1121,12 +1175,9 @@ class TestAgentDenials:
             (["123", "--failed"], "Requested rerun (failed jobs) of run 123"),
             (["--repo", "o/r", "123", "--failed"], "Requested rerun (failed jobs) of run 123"),
             (["-R", "o/r", "123"], "Requested rerun of run 123"),
-            (["--debug", "123", "--failed"], "Requested rerun (failed jobs) of run 123"),
             (["--job", "456"], "Requested rerun of job 456"),
             (["--job=456", "--repo", "o/r"], "Requested rerun of job 456"),
             (["-j", "456"], "Requested rerun of job 456"),
-            (["--job", "x\x1b[2J"], "Requested rerun"),
-            (["12\x1b]0;x"], "Requested rerun"),
         ],
     )
     def test_run_rerun_confirms_success(
@@ -1149,6 +1200,53 @@ class TestAgentDenials:
             rc = main(["run", "rerun", *rerun_args])
         assert rc == 0
         assert capsys.readouterr().out == f"{expected}\n"
+
+    @pytest.mark.parametrize(
+        ("rerun_args", "reason"),
+        [
+            (["123", "--debug"], "'--debug' is not allowed"),
+            (["123", "--web"], "'--web' is not allowed"),
+            (["123", "-x"], "'-x' is not allowed"),
+            (["123", "--failed=yes"], "'--failed=yes' is not allowed"),
+            (["123", "--job"], "--job needs a value"),
+            (["123", "-j"], "-j needs a value"),
+            (["123", "--job=abc"], "--job takes a numeric id, not 'abc'"),
+            (["123", "--job", "x\x1b[2J"], "--job takes a numeric id, not 'x\\x1b[2J'"),
+            (["--job", "12", "--job", "13"], "--job is given more than once"),
+            (["123", "--repo"], "--repo needs a value"),
+            (["123", "--repo", "--failed"], "--repo needs an <owner/repo> value"),
+            (["123", "-R=o/r"], "'-R=o/r' is not allowed"),
+            (["123", "--repo=", "--failed"], "--repo needs an <owner/repo> value"),
+            (["abc"], "<run-id> takes a numeric id, not 'abc'"),
+            (["12\x1b]0;x"], "<run-id> takes a numeric id"),
+            (["1", "2"], "<run-id> is given more than once"),
+            ([], "A <run-id> or --job <id> is required"),
+            (["--failed"], "A <run-id> or --job <id> is required"),
+            (["--repo", "o/r"], "A <run-id> or --job <id> is required"),
+        ],
+    )
+    def test_run_rerun_refused_for_user_agent(
+        self, rerun_args: list[str], reason: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # The user agent's rerun is narrowed to a run id with --failed, --job
+        # and --repo (issue #5208). Any other flag, a missing value, a
+        # non-numeric id or a bare rerun is refused before gh runs, and the
+        # refusal names what is allowed.
+        with (
+            patch(
+                "vergil_tooling.bin.vrg_gh.github.get_installation_token",
+                return_value=None,
+            ),
+            patch("vergil_tooling.lib.retry.subprocess.run") as mock_run,
+        ):
+            rc = main(["run", "rerun", *rerun_args])
+        assert rc == 1
+        mock_run.assert_not_called()
+        err = capsys.readouterr().err
+        assert err.startswith("vrg-gh: run rerun is refused. ")
+        assert reason in err
+        assert "Allowed: <run-id> with --failed, --job <id> and --repo <owner/repo>" in err
+        assert "\x1b" not in err
 
     @pytest.mark.parametrize("help_args", [["--help"], ["-h"], ["123", "--help"]])
     def test_run_rerun_help_prints_no_confirmation(

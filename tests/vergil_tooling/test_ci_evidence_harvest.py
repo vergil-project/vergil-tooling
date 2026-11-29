@@ -538,6 +538,7 @@ def _job(
         "head_sha": _HEAD,
         "started_at": started,
         "completed_at": completed,
+        "run_attempt": 1,
         **extra,
     }
 
@@ -852,20 +853,79 @@ def test_run_harvest_of_a_latest_attempt_reads_as_before(
 
     monkeypatch.setattr(ci_evidence, "read_gate_conclusions", _conclusions)
     monkeypatch.setattr(ci_evidence, "attempt_scope", _scoped)
-    _serve_pages(
+    seen = _serve_pages(
         monkeypatch,
         {
+            "repos/o/r/actions/runs/45505436055/attempts/1/jobs": [
+                _job(
+                    "version / evidence",
+                    "2026-11-24T23:10:00Z",
+                    "2026-11-24T23:11:00Z",
+                    run_attempt=1,
+                ),
+            ],
             "repos/o/r/actions/runs/45505436055/artifacts": [
                 {"name": "ci-evidence-version", "id": 66, "created_at": "2026-11-24T23:10:40Z"},
+                {
+                    "name": "ci-evidence-version-attempt-1",
+                    "id": 77,
+                    "created_at": "2026-11-24T23:10:30Z",
+                },
             ],
         },
     )
     archive = _zip_bytes({"evidence.json": b'{"gate": "version"}', "version.txt": b"0.1.10"})
-    calls = _fake_downloads(monkeypatch, {"repos/o/r/actions/artifacts/66/zip": archive})
+    calls = _fake_downloads(monkeypatch, {"repos/o/r/actions/artifacts/77/zip": archive})
     state = ci_evidence.run_harvest("o/r", "10586fe76d3f", tmp_path / "staging")
     assert suites == [501]
-    assert calls == ["repos/o/r/actions/artifacts/66/zip"]
+    assert "repos/o/r/actions/runs/45505436055/attempts/1/jobs" in seen
+    # The per-attempt copy wins over the newer plain-name copy (#5307).
+    assert calls == ["repos/o/r/actions/artifacts/77/zip"]
     assert state.ci_run_urls == (_RUN_URL,)
+
+
+def test_run_harvest_of_an_earlier_attempt_takes_its_per_attempt_copy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The earlier-attempt branch reads its jobs and takes that attempt's copy (#5307).
+
+    A later re-run's plain-name copy is listed inside no window, so only the
+    per-attempt copy of attempt 1 can be the one harvested.
+    """
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    required = (EvidenceGate(name="version", checks=("version / version-bump",)),)
+    monkeypatch.setattr(ci_evidence, "resolve_release_pr", lambda _repo, _sha: 98)
+    monkeypatch.setattr(github, "head_sha", lambda _pr: _HEAD)
+    monkeypatch.setattr(ci_evidence, "wait_for_passed_attempt", lambda *_a, **_k: _EARLIER)
+    monkeypatch.setattr(ci_evidence, "resolve_required_gates", lambda _repo, _ref: required)
+    jobs = [
+        *_ATTEMPT_1_JOBS,
+        _job("version / evidence", "2026-11-24T22:59:30Z", "2026-11-24T22:59:50Z", run_attempt=1),
+    ]
+    seen = _serve_pages(
+        monkeypatch,
+        {
+            _JOBS_ENDPOINT: jobs,
+            "repos/o/r/commits/": [],
+            "repos/o/r/actions/runs/45505436055/artifacts": [
+                {"name": "ci-evidence-version", "id": 66, "created_at": "2026-11-24T23:10:40Z"},
+                {
+                    "name": "ci-evidence-version-attempt-1",
+                    "id": 33,
+                    "created_at": "2026-11-24T22:59:01Z",
+                },
+            ],
+        },
+    )
+    archive = _zip_bytes({"evidence.json": b'{"gate": "version"}', "version.txt": b"0.1.10"})
+    calls = _fake_downloads(monkeypatch, {"repos/o/r/actions/artifacts/33/zip": archive})
+
+    state = ci_evidence.run_harvest("o/r", "10586fe76d3f", tmp_path / "staging")
+
+    assert _JOBS_ENDPOINT in seen
+    assert calls == ["repos/o/r/actions/artifacts/33/zip"]
+    assert state.gate_conclusions == {"version": "success"}
 
 
 # --- wait_for_passed_attempt (issue #3434) ------------------------------
@@ -1335,6 +1395,352 @@ def test_download_evidence_artifacts_none_matching(
     assert _fake_downloads(monkeypatch) == []
     required = (EvidenceGate(name="test", checks=("test / unit",)),)
     assert download_evidence_artifacts("o/r", 1, tmp_path, required) == []
+
+
+# --- per-attempt evidence artifacts (issue #5307) -----------------------
+
+_JOBS_ATTEMPT_2 = "repos/o/r/actions/runs/45505436055/attempts/2/jobs"
+
+
+def test_read_evidence_job_attempts_maps_each_gate_to_the_attempt_that_ran_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A carried-over evidence job maps to the earlier attempt that ran it."""
+    jobs = [
+        _job(
+            "version / version-bump", "2026-11-24T23:10:00Z", "2026-11-24T23:11:00Z", run_attempt=2
+        ),
+        # Carried over from attempt 1: its own run_attempt is 1.
+        _job("security / evidence", "2026-11-24T22:59:40Z", "2026-11-24T22:59:56Z", run_attempt=1),
+        _job("version / evidence", "2026-11-24T23:10:30Z", "2026-11-24T23:11:30Z", run_attempt=2),
+    ]
+    seen = _serve_pages(monkeypatch, {_JOBS_ATTEMPT_2: jobs})
+
+    result = ci_evidence.read_evidence_job_attempts("o/r", 45505436055, 2)
+
+    assert result == {"security": 1, "version": 2}
+    assert seen == [_JOBS_ATTEMPT_2]
+
+
+def test_read_evidence_job_attempts_ignores_jobs_that_are_not_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only ``<gate> / evidence`` jobs count; a bare suffix or a non-string name never does."""
+    jobs = [
+        _job("audit / matrix", "2026-11-24T22:55:52Z", "2026-11-24T22:56:09Z", run_attempt=1),
+        {"name": None, "run_attempt": "not a number"},
+        {"name": " / evidence", "run_attempt": "not a number"},
+        {"name": "evidence", "run_attempt": "not a number"},
+    ]
+    _serve_pages(monkeypatch, {_JOBS_ATTEMPT_2: jobs})
+
+    assert ci_evidence.read_evidence_job_attempts("o/r", 45505436055, 2) == {}
+
+
+def test_read_evidence_job_attempts_no_evidence_job_has_no_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve_pages(monkeypatch, {_JOBS_ATTEMPT_2: []})
+
+    assert ci_evidence.read_evidence_job_attempts("o/r", 45505436055, 2) == {}
+
+
+@pytest.mark.parametrize("bad", [None, True, False, 0, -1, "1", 1.0])
+def test_read_evidence_job_attempts_refuses_a_malformed_run_attempt(
+    monkeypatch: pytest.MonkeyPatch, bad: object
+) -> None:
+    jobs = [
+        _job("security / evidence", "2026-11-24T22:59:40Z", "2026-11-24T22:59:56Z", run_attempt=bad)
+    ]
+    _serve_pages(monkeypatch, {_JOBS_ATTEMPT_2: jobs})
+
+    with pytest.raises(
+        ci_evidence.EvidenceArtifactError,
+        match=r"evidence job 'security / evidence' of attempt 2 of CI run 45505436055 "
+        r"has no usable run_attempt",
+    ):
+        ci_evidence.read_evidence_job_attempts("o/r", 45505436055, 2)
+
+
+def test_read_evidence_job_attempts_refuses_a_job_that_is_not_an_object(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve_pages(monkeypatch, {_JOBS_ATTEMPT_2: ["not-a-job"]})
+
+    with pytest.raises(
+        ci_evidence.EvidenceArtifactError,
+        match=r"attempt 2 of CI run 45505436055 lists a job that is not an object: 'not-a-job'",
+    ):
+        ci_evidence.read_evidence_job_attempts("o/r", 45505436055, 2)
+
+
+def test_read_evidence_job_attempts_refuses_a_gate_with_two_evidence_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jobs = [
+        _job("security / evidence", "2026-11-24T22:59:40Z", "2026-11-24T22:59:56Z"),
+        _job("security / evidence", "2026-11-24T22:59:41Z", "2026-11-24T22:59:57Z"),
+    ]
+    _serve_pages(monkeypatch, {_JOBS_ATTEMPT_2: jobs})
+
+    with pytest.raises(
+        ci_evidence.EvidenceArtifactError,
+        match=r"lists evidence job 'security / evidence' more than once",
+    ):
+        ci_evidence.read_evidence_job_attempts("o/r", 45505436055, 2)
+
+
+def test_download_per_attempt_copy_is_preferred_over_the_plain_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    monkeypatch.setattr(
+        github,
+        "read_json_paginated",
+        lambda *a, **k: [
+            {"name": "ci-evidence-security", "id": 1, "created_at": "2026-11-24T23:20:00Z"},
+            {
+                "name": "ci-evidence-security-attempt-1",
+                "id": 2,
+                "created_at": "2026-11-24T22:59:50Z",
+            },
+        ],
+    )
+    calls = _fake_downloads(monkeypatch)
+    required = (EvidenceGate(name="security", checks=()),)
+
+    result = download_evidence_artifacts(
+        "o/r", 45505436055, tmp_path, required, job_attempts={"security": 1}
+    )
+
+    assert result == [tmp_path / "security"]
+    assert calls == ["repos/o/r/actions/artifacts/2/zip"]
+
+
+def test_download_per_attempt_copies_choose_the_newest_unexpired(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    monkeypatch.setattr(
+        github,
+        "read_json_paginated",
+        lambda *a, **k: [
+            {
+                "name": "ci-evidence-security-attempt-1",
+                "id": 2,
+                "created_at": "2026-11-24T22:59:50Z",
+            },
+            {
+                "name": "ci-evidence-security-attempt-1",
+                "id": 3,
+                "created_at": "2026-11-24T23:00:10Z",
+                "expired": True,
+            },
+            {
+                "name": "ci-evidence-security-attempt-1",
+                "id": 4,
+                "created_at": "2026-11-24T22:59:55Z",
+            },
+        ],
+    )
+    calls = _fake_downloads(monkeypatch)
+    required = (EvidenceGate(name="security", checks=()),)
+
+    with caplog.at_level("WARNING", logger="vergil_tooling.lib.ci_evidence"):
+        download_evidence_artifacts(
+            "o/r", 45505436055, tmp_path, required, job_attempts={"security": 1}
+        )
+
+    assert calls == ["repos/o/r/actions/artifacts/4/zip"]
+    assert "ci-evidence-security-attempt-1" in caplog.text
+    assert "[2, 3, 4]" in caplog.text
+    assert "id 4" in caplog.text
+
+
+def test_download_per_attempt_copies_all_expired_fail_loudly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    monkeypatch.setattr(
+        github,
+        "read_json_paginated",
+        lambda *a, **k: [
+            {"name": "ci-evidence-security-attempt-1", "id": 2, "expired": True},
+            {"name": "ci-evidence-security", "id": 5, "created_at": "2026-11-24T22:59:50Z"},
+        ],
+    )
+    calls = _fake_downloads(monkeypatch)
+    required = (EvidenceGate(name="security", checks=()),)
+
+    with pytest.raises(
+        ci_evidence.EvidenceArtifactError,
+        match=r"every evidence artifact for gate 'security' has expired \(artifact ids \[2\]\)",
+    ):
+        download_evidence_artifacts(
+            "o/r", 45505436055, tmp_path, required, job_attempts={"security": 1}
+        )
+    assert calls == []
+
+
+def test_download_copy_of_another_attempt_is_not_taken(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Attempt 1's copy is never taken for a gate whose job ran in attempt 2."""
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    monkeypatch.setattr(
+        github,
+        "read_json_paginated",
+        lambda *a, **k: [
+            {
+                "name": "ci-evidence-security-attempt-1",
+                "id": 2,
+                "created_at": "2026-11-24T22:59:50Z",
+            },
+            {"name": "ci-evidence-security", "id": 5, "created_at": "2026-11-24T23:10:40Z"},
+        ],
+    )
+    calls = _fake_downloads(monkeypatch)
+    required = (EvidenceGate(name="security", checks=()),)
+
+    with caplog.at_level("INFO", logger="vergil_tooling.lib.ci_evidence"):
+        result = download_evidence_artifacts(
+            "o/r", 45505436055, tmp_path, required, job_attempts={"security": 2}
+        )
+
+    assert result == [tmp_path / "security"]
+    assert calls == ["repos/o/r/actions/artifacts/5/zip"]
+    assert (
+        "gate 'security' has no per-attempt evidence artifact ci-evidence-security-attempt-2 "
+        "(attempt 2); using the plain ci-evidence-security artifact"
+    ) in caplog.text
+
+
+def test_download_fallback_plain_name_is_scoped_when_no_per_attempt_copy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With no per-attempt copy, the plain name is read inside the attempt's window."""
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    scope = _scope(monkeypatch)
+    monkeypatch.setattr(
+        github,
+        "read_json_paginated",
+        lambda *a, **k: [
+            {"name": "ci-evidence-security", "id": 11, "created_at": "2026-11-24T22:59:50Z"},
+            {"name": "ci-evidence-security", "id": 22, "created_at": "2026-11-24T23:10:40Z"},
+        ],
+    )
+    calls = _fake_downloads(monkeypatch)
+    required = (EvidenceGate(name="security", checks=()),)
+
+    result = download_evidence_artifacts(
+        "o/r", 45505436055, tmp_path, required, scope=scope, job_attempts={"security": 1}
+    )
+
+    assert result == [tmp_path / "security"]
+    assert calls == ["repos/o/r/actions/artifacts/11/zip"]
+
+
+def test_download_fallback_plain_name_unscoped_without_scope(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    monkeypatch.setattr(
+        github,
+        "read_json_paginated",
+        lambda *a, **k: [{"name": "ci-evidence-security", "id": 7}],
+    )
+    calls = _fake_downloads(monkeypatch)
+    required = (EvidenceGate(name="security", checks=()),)
+
+    result = download_evidence_artifacts(
+        "o/r", 45505436055, tmp_path, required, job_attempts={"security": 1}
+    )
+
+    assert result == [tmp_path / "security"]
+    assert calls == ["repos/o/r/actions/artifacts/7/zip"]
+
+
+def test_download_per_attempt_copy_is_not_filtered_by_the_attempt_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The per-attempt name is unambiguous, so its copies skip the creation-time scope."""
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    scope = _scope(monkeypatch)
+    monkeypatch.setattr(
+        github,
+        "read_json_paginated",
+        lambda *a, **k: [
+            {
+                "name": "ci-evidence-security-attempt-1",
+                "id": 2,
+                "created_at": "2026-11-24T23:10:40Z",
+            },
+            {"name": "ci-evidence-security", "id": 5, "created_at": "2026-11-24T22:59:50Z"},
+        ],
+    )
+    calls = _fake_downloads(monkeypatch)
+    required = (EvidenceGate(name="security", checks=()),)
+
+    download_evidence_artifacts(
+        "o/r", 45505436055, tmp_path, required, scope=scope, job_attempts={"security": 1}
+    )
+
+    assert calls == ["repos/o/r/actions/artifacts/2/zip"]
+
+
+def test_download_gate_with_no_copy_under_either_name_is_omitted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    monkeypatch.setattr(github, "read_json_paginated", lambda *a, **k: [])
+    calls = _fake_downloads(monkeypatch)
+    required = (EvidenceGate(name="security", checks=()),)
+
+    result = download_evidence_artifacts(
+        "o/r", 45505436055, tmp_path, required, job_attempts={"security": 1}
+    )
+
+    assert result == []
+    assert calls == []
+
+
+def test_download_mixed_gates_per_attempt_for_one_and_plain_for_the_other(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A gate missing from the job map keeps the plain-name path (a pre-upload gate)."""
+    from vergil_tooling.lib.github_config import EvidenceGate
+
+    monkeypatch.setattr(
+        github,
+        "read_json_paginated",
+        lambda *a, **k: [
+            {"name": "ci-evidence-security", "id": 1},
+            {"name": "ci-evidence-version-attempt-3", "id": 2},
+        ],
+    )
+    calls = _fake_downloads(monkeypatch)
+    required = (
+        EvidenceGate(name="security", checks=()),
+        EvidenceGate(name="version", checks=()),
+    )
+
+    result = download_evidence_artifacts(
+        "o/r", 45505436055, tmp_path, required, job_attempts={"version": 3}
+    )
+
+    assert result == [tmp_path / "security", tmp_path / "version"]
+    assert sorted(calls) == [
+        "repos/o/r/actions/artifacts/1/zip",
+        "repos/o/r/actions/artifacts/2/zip",
+    ]
 
 
 def _paged_gh_output(key: str, items: list[dict[str, Any]], page_size: int = 30) -> str:

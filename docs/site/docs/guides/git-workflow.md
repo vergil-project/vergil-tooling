@@ -239,7 +239,7 @@ A PR already open when a release takes the lock is left unarmed, and the merge w
     `vrg-pr-workflow unfreeze`. `vrg-git`'s local rewrites (`reset`,
     `clean`, a pathspec `checkout`, `rebase -i --autosquash`) are refused
     on a frozen branch too. The freeze lifts when the agent's own
-    `vrg-submit-pr` opens the PR, so its `pr-watch` can then push
+    `vrg-submit-pr` opens the PR, so its `pr-repair` can then push
     fixes and rebase the open PR, each new head through
     `vrg-submit-pr --push` (`vrg-git` refuses a plain push to an open
     PR's branch). See the tool's entry in the
@@ -327,10 +327,12 @@ A PR already open when a release takes the lock is left unarmed, and the merge w
 !!! note "Review after a rewrite"
     Any change to a batch commit makes that commit, and every later commit,
     due for a fresh [merge review](merge-review.md) before handoff, and
-    before `pr-watch` pushes a fix after submit. That covers a fold into the
+    before `pr-repair` pushes a fix after submit. That covers a fold into the
     commit and a rebase that changes its patch. A batch commit's
-    merge-review record covers its own change together with every commit
-    before it. A clean rebase changes no commit's own diff and voids
+    merge-review record covers that commit alone, with its `fixup!` commits
+    folded in, from the commit's parent; no other issue's commit is in it.
+    The gate still walks the batch's commits as a chain, so a change to one
+    commit leaves every later one due for review. A clean rebase changes no commit's own diff and voids
     nothing. Before `report-ready`, run `vrg-pr-workflow batch-gates
     [--json]` in the batch worktree. It reports each commit as covered or
     UNCOVERED, writes nothing, and exits 0 only when every commit is covered.
@@ -353,7 +355,7 @@ Review happens before submit, in the agent's [merge review](merge-review.md),
 and `vrg-submit-pr`'s gate refuses a change no merge-review record (or
 merge-review exemption the human approved) covers. Once the PR's required
 checks pass, GitHub merges it, with no human step. A review comment
-after submit does not hold the merge; the agent's `pr-watch` handles it,
+after submit does not hold the merge; the agent's `pr-repair` handles it,
 and fixes a failing check or a conflict while the PR is open. To stop a
 merge, turn the PR's auto-merge off.
 
@@ -470,20 +472,24 @@ Your branch is:   feature/42-add-caching
 Your scratch is:  <project-root>/build/tmp/agents/42/
 
 Rules for this session:
-- Do all git operations from inside your worktree:
-    cd <absolute-worktree-path> && vrg-git <command>
+- Keep your shell's working directory in the main clone,
+  <project-root>. Reach the worktree only through
+  `vrg-git -C <worktree> <command>`, subshells `(cd <worktree> && ...)`,
+  or absolute paths.
 - For Read / Edit / Write tools, use the absolute worktree path.
-- For Bash commands that touch files, cd into the worktree first
-  or use absolute paths.
 - Do not edit files at the project root. The main worktree is
   read-only for source — all changes flow through your worktree on
   your feature branch. Ignored scratch in the main clone's build/
   is allowed (rule 3 of the worktree convention).
-- When you need to run validation, run it from inside your worktree
-  (vrg-container-run mounts the current directory).
+- Run validation in a subshell:
+  `(cd <worktree> && vrg-container-run -- vrg-validate)`.
 - Use only your scratch directory for temporary files; other agents
   run in parallel.
 ```
+
+The shell stays in the main clone so that finalize removing the
+worktree never leaves the shell in a deleted directory; see
+[Keep the shell in the main clone](https://github.com/vergil-project/vergil-claude-plugin/blob/develop/skills/issue-implement/SKILL.md#keep-the-shell-in-the-main-clone).
 
 ### Cleanup after merge
 

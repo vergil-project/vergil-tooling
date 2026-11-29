@@ -1066,7 +1066,9 @@ def close_chain(head: IssueRef) -> list[IssueRef]:
     leaves a closed head with an open continuation, which the audit reports
     and the epic sweep heals by calling this again. A container already
     closed is skipped: closing is never a reopen, so closed is closed holds.
-    Prints one line naming the continuations it closed, when there are any.
+    Prints one line per container it closes, as it closes it: the head as
+    ``closed epic <slug>``, then each continuation as
+    ``closed continuation <slug> of epic <head slug>``.
     """
     chain = containers(head)
     closed: list[IssueRef] = []
@@ -1077,10 +1079,8 @@ def close_chain(head: IssueRef) -> list[IssueRef]:
             "issue", "close", str(container.ref.number), "--repo", epics._repo_slug(container.ref)
         )
         closed.append(container.ref)
-    continuations = [ref for ref in closed if ref != head]
-    if continuations:
-        print(
-            f"closed {_count(len(continuations), 'continuation')} of epic {head.slug}: "
-            + ", ".join(ref.slug for ref in continuations)
-        )
+        if container.ref == head:
+            print(f"closed epic {head.slug}")
+        else:
+            print(f"closed continuation {container.ref.slug} of epic {head.slug}")
     return closed

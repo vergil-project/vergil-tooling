@@ -25,6 +25,7 @@ from vergil_tooling.lib.release.orchestrator import (
     _phase_details,
     _preflight_stage,
     _publish_status_stage,
+    _rearm_phase,
     _tracked,
     _unlock_phase,
     build_stages,
@@ -100,8 +101,8 @@ def test_stage_order_matches_spec() -> None:
         "update-deps",
         "install",
         "release-records",
-        "unlock",
         "rearm",
+        "unlock",
         "close-tracking",
         "publish-status",
     ]
@@ -700,6 +701,7 @@ def _run_tail(  # noqa: PLR0913
     no_lock: bool = False,
     strays: list[str] | None = None,
     rearm_error: Exception | None = None,
+    done: tuple[str, ...] = (),
 ) -> tuple[int, ReleaseContext, dict[str, MagicMock]]:
     """Run the real stages in *names* through the pipeline, with GitHub stubbed.
 
@@ -707,13 +709,16 @@ def _run_tail(  # noqa: PLR0913
     fails on it, as on a fresh run; *index_times_out* fails package-index;
     *promote_error* fails the tag move; *deps_fail* fails update-deps. The
     run holds *owner*'s lock (a new :class:`FakeLockOwner` by default); the
-    stray-merge check before ``unlock`` finds *strays*, and *rearm_error*
-    fails the re-arm sweep. The returned mocks are the ones each stage acts
-    through, by name.
+    stray-merge check in the ``rearm`` stage finds *strays*, and
+    *rearm_error* fails the re-arm sweep. *done* are the stages the state
+    block already records done, as an earlier run left them. The returned
+    mocks are the ones each stage acts through, by name.
     """
     state = _state()
     ctx = state.ctx
     assert ctx is not None
+    assert ctx.state is not None
+    ctx.state = replace(ctx.state, done=done)
     ctx.issue_number = 42
     ctx.tag = "v2.1.2"
     ctx.tag_commit = "t" * 40
@@ -772,35 +777,82 @@ _FULL_TAIL = (
     "update-deps",
     "install",
     "release-records",
-    "unlock",
     "rearm",
+    "unlock",
     "close-tracking",
     "publish-status",
 )
 
 
-# --- unlock and rearm (spec §5.3 step 2 of epic vergil-project/.github#1664) -------
+# --- rearm and unlock (spec §5.3 step 2 of epic vergil-project/.github#1664) -------
+#
+# The re-arm sweep runs first, while the release lock is still held, so a
+# submit waiting on the release cannot arm a PR until the lock is gone: the
+# sweep and that submit never race for the arming ref.
 
 
-def test_unlock_and_rearm_run_after_records_before_close(tmp_path: Path) -> None:
+def test_rearm_then_unlock_run_after_records_before_close(tmp_path: Path) -> None:
     owner = FakeLockOwner()
     rc, ctx, mocks = _run_tail(tmp_path, names=_FULL_TAIL, owner=owner)
     assert rc == 0
-    mocks["rearm"].assert_called_once_with("o/r")
-    # The stray check runs before the unlock; the lock is released, then the
-    # PRs re-armed, and only then is the tracking issue closed.
+    # The sweep runs while the lock is held, with the lock's token as the pass.
+    mocks["rearm"].assert_called_once_with("o/r", holder_pass=owner.token)
     mocks["stray"].assert_called_once()
     names = _stage_list()
-    assert names.index("release-records") < names.index("unlock") < names.index("rearm")
-    assert names.index("rearm") < names.index("close-tracking")
+    assert names.index("release-records") < names.index("rearm") < names.index("unlock")
+    assert names.index("unlock") < names.index("close-tracking")
+    # The lock is released only after the sweep, then the tracking issue is closed.
     mocks["close"].assert_called_once()
     assert ctx.lock is None
     assert ctx.state is not None
-    for name in ("unlock", "rearm", "close-tracking"):
+    for name in ("rearm", "unlock", "close-tracking"):
         assert name in ctx.state.done
-    # Neither stage writes the lock after the unlock: the last write is the release.
+    # The rearm stage records its stage on the lock; the release is the last write.
+    assert ("update", {"stage": "rearm"}) in owner.events
+    assert ("update", {"stage": "unlock"}) in owner.events
     assert owner.events[-1] == ("release",)
-    assert ("update", {"stage": "rearm"}) not in owner.events
+    assert owner.events.index(("update", {"stage": "rearm"})) < owner.events.index(("release",))
+
+
+def test_stray_check_runs_before_the_sweep_in_the_rearm_stage() -> None:
+    """The check comes first, so the PRs the sweep itself merges are not reported as strays."""
+    stray = "https://github.com/owner/repo/pull/77"
+    ctx = _ctx()
+    ctx.lock = FakeLockOwner()  # ty: ignore[invalid-assignment]
+    order = MagicMock()
+    with (
+        patch(_MOD + ".stray_merges", return_value=[stray]) as m_stray,
+        patch(_REARM, return_value=sweeps.RearmResult([], [], [], [])) as m_rearm,
+    ):
+        order.attach_mock(m_stray, "stray")
+        order.attach_mock(m_rearm, "rearm")
+        _rearm_phase(ctx)
+    assert [name for name, _args, _kwargs in order.mock_calls] == ["stray", "rearm"]
+    assert ctx.stray_merges == (stray,)
+
+
+def test_rearm_without_a_lock_offers_with_no_pass() -> None:
+    """A run with no lock owner, as a resume with ``unlock`` done, offers with no pass."""
+    ctx = _ctx()
+    ctx.lock = None
+    with (
+        patch(_MOD + ".stray_merges", return_value=[]),
+        patch(_REARM, return_value=sweeps.RearmResult([], [], [], [])) as m_rearm,
+    ):
+        _rearm_phase(ctx)
+    m_rearm.assert_called_once_with("owner/repo")
+
+
+def test_resume_with_unlock_done_and_rearm_undone_runs_the_sweep_with_no_pass(
+    tmp_path: Path,
+) -> None:
+    """An older run stopped at rearm after its unlock: no lock is held, no pass is used."""
+    rc, ctx, mocks = _run_tail(tmp_path, names=("rearm",), no_lock=True, done=("unlock",))
+    assert rc == 0
+    assert ctx.lock is None
+    mocks["rearm"].assert_called_once_with("o/r")
+    assert ctx.state is not None
+    assert "rearm" in ctx.state.done
 
 
 def _stage_list() -> list[str]:
@@ -850,10 +902,13 @@ def test_rearm_failure_keeps_tracking_issue_open(
     assert ctx.deferred_failures == ["rearm"]
     mocks["close"].assert_not_called()
     assert ctx.state is not None
-    assert "unlock" in ctx.state.done
     assert "rearm" not in ctx.state.done
-    # The lock is gone: the failure is never written into it.
-    assert owner.events[-1] == ("release",)
+    # A failed sweep holds unlock back: the lock stays held, and is marked broken at rearm.
+    assert "unlock" not in ctx.state.done
+    assert ("release",) not in owner.events
+    assert ctx.lock is owner
+    assert owner.record.health == "broken"
+    assert owner.record.broken_stage == "rearm"
     assert "listing the PRs into develop failed" in capsys.readouterr().out
     assert "vrg-release --resume 2.1.2" in str(mocks["failed"].call_args)
 
@@ -880,6 +935,15 @@ def test_rearm_details_without_a_result_are_empty() -> None:
     assert _phase_details(_ctx(), "rearm") == ""
 
 
+def test_stray_merges_are_listed_under_rearm_not_unlock() -> None:
+    ctx = _ctx()
+    ctx.stray_merges = ("https://github.com/owner/repo/pull/77",)
+    details = _phase_details(ctx, "rearm")
+    assert "**Merged into develop after the cut**" in details
+    assert "https://github.com/owner/repo/pull/77" in details
+    assert _phase_details(ctx, "unlock") == "The release lock is released."
+
+
 def test_an_abandoned_release_is_not_commented_or_marked_broken() -> None:
     """The abandon step closed the issue and released the lock: nothing is left to record."""
     state = ReleaseState(version_override=None, repo_root=Path("/tmp/repo"))  # noqa: S108
@@ -901,7 +965,7 @@ def test_an_abandoned_release_is_not_commented_or_marked_broken() -> None:
     assert "merge-release" not in state.ctx.state.done
 
 
-def test_stray_merge_before_unlock_reported_and_continues(
+def test_stray_merge_before_rearm_reported_and_continues(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stray = "https://github.com/owner/repo/pull/77"
@@ -913,12 +977,17 @@ def test_stray_merge_before_unlock_reported_and_continues(
     mocks["rearm"].assert_called_once()
     mocks["close"].assert_called_once()
     assert stray in capsys.readouterr().out
+    # The rearm stage's completion comment records the stray; unlock's does not.
+    rearm_comments = [
+        call.args[2] for call in mocks["complete"].call_args_list if call.args[1] == "rearm"
+    ]
+    assert len(rearm_comments) == 1
+    assert stray in rearm_comments[0]
+    assert "next release" in rearm_comments[0]
     unlock_comments = [
         call.args[2] for call in mocks["complete"].call_args_list if call.args[1] == "unlock"
     ]
-    assert len(unlock_comments) == 1
-    assert stray in unlock_comments[0]
-    assert "next release" in unlock_comments[0]
+    assert unlock_comments == ["The release lock is released."]
 
 
 def test_unlock_on_a_resume_with_no_lock_held_is_done(tmp_path: Path) -> None:
@@ -941,7 +1010,6 @@ def test_unlock_on_a_resume_with_a_lock_held_refuses() -> None:
     with (
         patch("vergil_tooling.lib.release.lock_guard.lock_refs.read_lock", return_value=held),
         patch("vergil_tooling.lib.release.lock_guard.holder_identity", return_value="maintainer"),
-        patch(_MOD + ".stray_merges", return_value=[]),
         patch(_MOD + ".comment_phase_failed") as m_failed,
         pytest.raises(ReleaseError) as info,
     ):
@@ -959,7 +1027,8 @@ def test_failed_lock_release_fails_unlock_and_keeps_the_owner(tmp_path: Path) ->
     rc, ctx, mocks = _run_tail(tmp_path, names=_FULL_TAIL, owner=owner)
     assert rc == 1
     assert ctx.deferred_failures == ["unlock"]
-    mocks["rearm"].assert_not_called()
+    # The sweep ran first, under the lock; the failed release leaves the tracking issue open.
+    mocks["rearm"].assert_called_once_with("o/r", holder_pass=owner.token)
     mocks["close"].assert_not_called()
     assert ctx.lock is owner
 
@@ -1506,8 +1575,8 @@ def test_update_deps_stage_between_finalize_and_install() -> None:
         "update-deps",
         "install",
         "release-records",
-        "unlock",
         "rearm",
+        "unlock",
         "close-tracking",
         "publish-status",
     ]
@@ -1975,7 +2044,8 @@ def test_exception_before_tracking_issue_runs_unlock_path(disarm: bool) -> None:
         _stage("preflight").fn(state)
     assert owner.events == [("release",)]
     if disarm:
-        m_rearm.assert_called_once_with("owner/repo")
+        # The sweep runs while the lock is held, so it carries the lock's token.
+        m_rearm.assert_called_once_with("owner/repo", holder_pass=owner.token)
     else:
         m_rearm.assert_not_called()
     assert not state.unlock_guard.armed
@@ -2012,8 +2082,9 @@ def test_interrupt_before_tracking_issue_runs_unlock_path_and_stays_an_interrupt
         pytest.raises(KeyboardInterrupt),
     ):
         _stage("preflight").fn(state)
+    # The sweep runs first, under the lock, even though the release then fails.
+    m_rearm.assert_called_once_with("owner/repo", holder_pass=owner.token)
     assert owner.events == [("release",)]
-    m_rearm.assert_not_called()
 
 
 def test_unlock_path_failure_is_raised_with_the_stage_error() -> None:
@@ -2059,7 +2130,7 @@ def test_create_tracking_issue_failure_runs_unlock_path() -> None:
         _stage("prepare").fn(state)
     names = [event[0] for event in owner.events]
     assert names[-1] == "release"
-    m_rearm.assert_called_once_with("owner/repo")
+    m_rearm.assert_called_once_with("owner/repo", holder_pass=owner.token)
 
 
 def test_unlock_guard_disarmed_once_tracking_issue_recorded() -> None:
@@ -2199,7 +2270,7 @@ def test_pipeline_failure_before_tracking_issue_unlocks(tmp_path: Path) -> None:
         )
     assert rc == 1
     assert owner.events[-1] == ("release",)
-    m_rearm.assert_called_once_with("owner/repo")
+    m_rearm.assert_called_once_with("owner/repo", holder_pass=owner.token)
     m_merge.assert_not_called()
 
 

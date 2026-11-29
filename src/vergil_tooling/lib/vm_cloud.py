@@ -456,6 +456,7 @@ class _CloudInitTail:
         self._thread.start()
 
     def _drain(self) -> None:
+        progress._block_stage_signals_here()  # noqa: SLF001 - the shared helper, as the pump threads use
         assert self._proc is not None  # noqa: S101 — start() set it before spawning the thread
         assert self._proc.stdout is not None  # noqa: S101 — Popen(stdout=PIPE) guarantees it
         for raw in self._proc.stdout:

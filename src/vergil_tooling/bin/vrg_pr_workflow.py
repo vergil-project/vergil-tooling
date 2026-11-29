@@ -296,7 +296,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--head",
         help=(
             "The commit to check, present in this clone (default: the PR's head on "
-            "GitHub). pr-watch passes the head it is about to push."
+            "GitHub). pr-repair passes the head it is about to push."
         ),
     )
     p_bcheck.set_defaults(func=cmd_batch_check)

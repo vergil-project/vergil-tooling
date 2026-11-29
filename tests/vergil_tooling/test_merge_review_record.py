@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -14,12 +15,15 @@ from vergil_tooling.lib import github, identity_mode, trust
 from vergil_tooling.lib.change_fingerprint import change_fingerprint, commit_fingerprint
 from vergil_tooling.lib.identity_mode import IdentityMode
 from vergil_tooling.lib.merge_review import record as record_module
+from vergil_tooling.lib.merge_review import state
 from vergil_tooling.lib.merge_review.record import (
     NOT_ELIGIBLE_REASONS,
     RECORD_PREFIX,
     Record,
     RecordError,
+    accepted_risk,
     batch_member_change,
+    branch_as_reviewed,
     check_outcome,
     closing_body,
     covered_change,
@@ -130,14 +134,45 @@ def test_parse_record_refuses_a_record_out_of_place(body: str) -> None:
 
 def test_closing_body_keeps_every_line_and_places_the_record() -> None:
     line = render_record(HEAD, FP, "eligible")
-    assert closing_body(f"{ELIGIBLE}\n{ITEMS}", "eligible", line) == f"{ELIGIBLE}\n{line}\n{ITEMS}"
-    branch = (
-        "Merge review: done: not-eligible (human-ruling); accepted-risk 1\nBranch as reviewed: yes"
+    assert closing_body(f"{ELIGIBLE}\n{ITEMS}", "eligible", line, None) == (
+        f"{ELIGIBLE}\n{line}\n{ITEMS}"
     )
-    line = render_record(HEAD, FP, "not-eligible (human-ruling)")
-    assert closing_body(f"{branch}\n{ITEMS}", "not-eligible (human-ruling)", line) == (
-        f"{branch}\n{line}\n{ITEMS}"
+
+
+def test_closing_body_writes_the_branch_line_from_the_run_below_the_eligibility_line() -> None:
+    outcome = "not-eligible (human-ruling)"
+    top = f"Merge review: done: {outcome}; accepted-risk 0"
+    line = render_record(HEAD, FP, outcome)
+    assert closing_body(f"{top}\n{ITEMS}", outcome, line, "yes") == (
+        f"{top}\nBranch as reviewed: yes\n{line}\n{ITEMS}"
     )
+    assert closing_body(f"{top}\n{ITEMS}", outcome, line, "no") == (
+        f"{top}\nBranch as reviewed: no\n{line}\n{ITEMS}"
+    )
+
+
+def test_closing_body_keeps_a_body_branch_line_that_matches_the_run() -> None:
+    outcome = "not-eligible (human-ruling)"
+    top = f"Merge review: done: {outcome}; accepted-risk 0\nBranch as reviewed: yes"
+    line = render_record(HEAD, FP, outcome)
+    assert closing_body(f"{top}\n{ITEMS}", outcome, line, "yes") == f"{top}\n{line}\n{ITEMS}"
+
+
+@pytest.mark.parametrize(
+    ("body", "branch", "match"),
+    [
+        # The body says yes where the run's files say no: the computed value decides.
+        (f"{ELIGIBLE}\nBranch as reviewed: yes\n{ITEMS}", "no", "disagrees"),
+        (f"{ELIGIBLE}\nBranch as reviewed: no\n{ITEMS}", "yes", "disagrees"),
+        # A branch line on a run that is not a fix to an open PR.
+        (f"{ELIGIBLE}\nBranch as reviewed: no\n{ITEMS}", None, "drop the line"),
+    ],
+)
+def test_closing_body_refuses_a_branch_line_the_run_does_not_give(
+    body: str, branch: str | None, match: str
+) -> None:
+    with pytest.raises(RecordError, match=match):
+        closing_body(body, "eligible", render_record(HEAD, FP, "eligible"), branch)
 
 
 @pytest.mark.parametrize(
@@ -155,7 +190,20 @@ def test_closing_body_keeps_every_line_and_places_the_record() -> None:
 )
 def test_closing_body_refuses(body: str, match: str) -> None:
     with pytest.raises(RecordError, match=match):
-        closing_body(body, "eligible", render_record(HEAD, FP, "eligible"))
+        closing_body(body, "eligible", render_record(HEAD, FP, "eligible"), None)
+
+
+@pytest.mark.parametrize(
+    ("body", "risk"),
+    [(ELIGIBLE, 0), ("Merge review: done: not-eligible (human-ruling); accepted-risk 12\n", 12)],
+)
+def test_accepted_risk_reads_the_eligibility_line(body: str, risk: int) -> None:
+    assert accepted_risk(body) == risk
+
+
+def test_accepted_risk_refuses_a_body_without_an_eligibility_line() -> None:
+    with pytest.raises(RecordError, match="first line must be the eligibility line"):
+        accepted_risk("Merge review: done: eligible\n")
 
 
 # --- records -------------------------------------------------------------------
@@ -401,14 +449,162 @@ def test_close_record_survives_a_clean_rebase(repo: Path, poster: Poster) -> Non
     assert change_fingerprint(repo, "origin/develop", "HEAD") == recorded
 
 
-def test_close_keeps_the_branch_line_above_the_record(repo: Path, poster: Poster) -> None:
+RULED = "not-eligible (human-ruling)"
+RULED_TOP = f"Merge review: done: {RULED}; accepted-risk 0"
+
+
+def _run(repo: Path, head: str, *, open_pr: bool = True) -> Path:
+    """Task #7's merge-review dir in *repo*: a run that stopped for a human ruling at *head*.
+
+    Its ruling items are all Decide items, its screen names no security item,
+    and it ran no fix step. With *open_pr* it is a fix to an open PR.
+    """
+    run = state.ensure_private_dir(repo, 7)
+    (run / "stop-reason.txt").write_text("human-ruling\n")
+    (run / "request-review.json").write_text(json.dumps({"head_sha": head}))
+    (run / "screen-review.json").write_text(
+        json.dumps({"request_id": "1", "security_ids": [], "withhold": False})
+    )
+    (run / "ruling-review.json").write_text(
+        json.dumps([{"id": "R1", "security": False}, {"id": "R2", "security": False}])
+    )
+    if open_pr:
+        (run / "open-pr.json").write_text(json.dumps({"pr": "https://github.com/o/r/pull/9"}))
+    return run
+
+
+def test_close_writes_the_branch_line_the_run_gives(repo: Path, poster: Poster) -> None:
     head = _commit(repo, "a.txt", "one\nTWO\nthree\n", "the change")
-    outcome = "not-eligible (human-ruling)"
-    top = f"Merge review: done: {outcome}; accepted-risk 0\nBranch as reviewed: yes"
-    assert _close(repo, f"{top}\n{ITEMS}", outcome) == 0
+    _run(repo, head)
+    assert _close(repo, f"{RULED_TOP}\n{ITEMS}", RULED) == 0
     body = poster.posted[0][1]
-    assert body.split("\n")[:3] == [*top.split("\n"), body.split("\n")[2]]
+    lines = body.split("\n")
+    assert lines[:2] == [RULED_TOP, "Branch as reviewed: yes"]
+    assert lines[2].startswith(RECORD_PREFIX)
     assert _posted_record(poster).head == head
+
+
+def test_close_writes_no_for_a_run_that_ran_a_fix_step(repo: Path, poster: Poster) -> None:
+    head = _commit(repo, "a.txt", "one\nTWO\nthree\n", "the change")
+    (_run(repo, head) / "request-check.json").write_text("{}")
+    assert _close(repo, f"{RULED_TOP}\n{ITEMS}", RULED) == 0
+    assert poster.posted[0][1].split("\n")[1] == "Branch as reviewed: no"
+
+
+def test_close_refuses_a_body_line_the_run_contradicts(
+    repo: Path, poster: Poster, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _commit(repo, "a.txt", "one\nTWO\nthree\n", "the change")
+    (_run(repo, head) / "request-check.json").write_text("{}")
+    assert _close(repo, f"{RULED_TOP}\nBranch as reviewed: yes\n{ITEMS}", RULED) == 1
+    assert "disagrees with the run's files" in capsys.readouterr().err
+    assert poster.posted == []
+
+
+def test_close_writes_no_branch_line_outside_an_open_pr(repo: Path, poster: Poster) -> None:
+    head = _commit(repo, "a.txt", "one\nTWO\nthree\n", "the change")
+    _run(repo, head, open_pr=False)
+    assert _close(repo, f"{RULED_TOP}\n{ITEMS}", RULED) == 0
+    lines = poster.posted[0][1].split("\n")
+    assert lines[0] == RULED_TOP
+    assert lines[1].startswith(RECORD_PREFIX)
+
+
+def test_close_refuses_a_branch_line_outside_an_open_pr(
+    repo: Path, poster: Poster, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _commit(repo, "a.txt", "one\nTWO\nthree\n", "the change")
+    _run(repo, head, open_pr=False)
+    assert _close(repo, f"{RULED_TOP}\nBranch as reviewed: yes\n{ITEMS}", RULED) == 1
+    assert "drop the line" in capsys.readouterr().err
+    assert poster.posted == []
+
+
+def test_close_names_an_unreadable_state_file_and_writes_no(
+    repo: Path, poster: Poster, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _commit(repo, "a.txt", "one\nTWO\nthree\n", "the change")
+    (_run(repo, head) / "request-review.json").write_text("[")
+    assert _close(repo, f"{RULED_TOP}\n{ITEMS}", RULED) == 0
+    assert "request-review.json cannot be read" in capsys.readouterr().err
+    assert poster.posted[0][1].split("\n")[1] == "Branch as reviewed: no"
+
+
+def test_branch_as_reviewed_is_yes_when_every_fact_holds(repo: Path) -> None:
+    _run(repo, HEAD)
+    assert branch_as_reviewed(repo, 7, HEAD, 0).value == "yes"
+
+
+def test_branch_as_reviewed_has_no_line_without_an_open_pr(repo: Path) -> None:
+    _run(repo, HEAD, open_pr=False)
+    assert branch_as_reviewed(repo, 7, HEAD, 0).value is None
+
+
+def test_branch_as_reviewed_has_no_line_without_a_run(repo: Path) -> None:
+    assert branch_as_reviewed(repo, 7, HEAD, 0).value is None
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        pytest.param("stop-reason.txt", "too-many-blockers\n", id="other-stop"),
+        pytest.param("stop-reason.txt", None, id="no-stop-reason"),
+        pytest.param("ruling-review.json", json.dumps([{"id": "D1"}]), id="d1-stop"),
+        pytest.param("ruling-review.json", json.dumps([{"id": "M1"}]), id="m1-stop"),
+        pytest.param("ruling-review.json", "{}", id="ruling-not-a-list"),
+        pytest.param("ruling-review.json", "[1]", id="ruling-item-not-an-object"),
+        pytest.param("request-check.json", "{}", id="fix-step"),
+        pytest.param("request-check-2.json", "{}", id="later-fix-step"),
+        pytest.param("request-review.json", json.dumps({"head_sha": "c" * 40}), id="head-moved"),
+        pytest.param("request-review.json", None, id="no-review-request"),
+        pytest.param("screen-review.json", json.dumps({"security_ids": ["R3"]}), id="security"),
+        pytest.param("screen-review.json", None, id="no-screen"),
+        pytest.param("screen-review.json", "[]", id="screen-not-an-object"),
+    ],
+)
+def test_branch_as_reviewed_is_no_when_a_fact_is_not_met(
+    repo: Path, name: str, text: str | None
+) -> None:
+    run = _run(repo, HEAD)
+    if text is None:
+        (run / name).unlink()
+    else:
+        (run / name).write_text(text)
+    assert branch_as_reviewed(repo, 7, HEAD, 0).value == "no"
+
+
+def test_branch_as_reviewed_is_no_with_an_accepted_risk(repo: Path) -> None:
+    _run(repo, HEAD)
+    assert branch_as_reviewed(repo, 7, HEAD, 1).value == "no"
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        pytest.param("stop-reason.txt", b"\xff", id="stop-reason-not-utf8"),
+        pytest.param("request-review.json", b"[", id="review-not-json"),
+        pytest.param("screen-review.json", None, id="screen-is-a-directory"),
+    ],
+)
+def test_branch_as_reviewed_names_an_unreadable_file(
+    repo: Path, name: str, data: bytes | None
+) -> None:
+    run = _run(repo, HEAD)
+    (run / name).unlink()
+    if data is None:
+        (run / name).mkdir()
+    else:
+        (run / name).write_bytes(data)
+    found = branch_as_reviewed(repo, 7, HEAD, 0)
+    assert (found.value, found.unreadable) == ("no", (name,))
+
+
+def test_branch_as_reviewed_refuses_a_run_dir_that_fails_its_checks(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / "build").symlink_to(tmp_path)
+    with pytest.raises(RecordError, match="not a real directory"):
+        branch_as_reviewed(repo, 7, HEAD, 0)
 
 
 @pytest.mark.parametrize("outcome", ["stopped", "waiting", "fatal", "error"])

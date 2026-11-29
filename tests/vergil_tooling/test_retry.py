@@ -339,6 +339,77 @@ class TestIsRetryableRead:
         assert retry.is_retryable_read(_api_error(stderr=stderr)) is False
 
 
+class TestIsRateLimited:
+    """The GraphQL rate-limit matcher behind the wait in ``github.graphql`` (#5449)."""
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "GraphQL: API rate limit already exceeded for user ID 42.",
+            "GraphQL: API rate limit exceeded for installation ID 7. (https://api.github.com/graphql)",
+        ],
+    )
+    def test_graphql_rate_limit_is_matched(self, stderr: str) -> None:
+        assert retry.is_rate_limited(_api_error(stderr=stderr)) is True
+
+    def test_rate_limit_in_stdout_is_matched(self) -> None:
+        assert retry.is_rate_limited(_api_error(stdout="API rate limit exceeded")) is True
+
+    @pytest.mark.parametrize(
+        "stderr", ["HTTP 502 Bad Gateway", "HTTP 404: Not Found", "HTTP 401: Bad credentials", ""]
+    )
+    def test_other_errors_are_not_rate_limits(self, stderr: str) -> None:
+        assert retry.is_rate_limited(_api_error(stderr=stderr)) is False
+
+    def test_rate_limit_is_not_a_shared_transient(self) -> None:
+        # Backoff of a few seconds cannot outlast an hourly reset, so it must not
+        # reach the generic retry, which would fail on its own after four tries.
+        assert retry.is_retryable(_api_error(stderr="API rate limit exceeded")) is False
+
+
+class TestSecondaryRateLimit:
+    """Telling a GitHub secondary rate limit apart from the primary one (#5530)."""
+
+    _SECONDARY = (
+        "GraphQL: You have exceeded a secondary rate limit. Please wait a few minutes "
+        "before you try again. (https://api.github.com/graphql)"
+    )
+
+    def test_secondary_limit_is_matched(self) -> None:
+        err = _api_error(stderr=self._SECONDARY)
+        assert retry.is_secondary_rate_limited(err) is True
+        # It is still a rate limit, so the graphql wait sees it.
+        assert retry.is_rate_limited(err) is True
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "GraphQL: API rate limit already exceeded for user ID 42.",
+            "GraphQL: API rate limit exceeded for installation ID 7.",
+            "HTTP 502 Bad Gateway",
+        ],
+    )
+    def test_primary_limit_is_not_secondary(self, stderr: str) -> None:
+        assert retry.is_secondary_rate_limited(_api_error(stderr=stderr)) is False
+
+    def test_retry_after_is_read_from_the_error_text(self) -> None:
+        err = _api_error(stderr="HTTP 403\nRetry-After: 120\n" + self._SECONDARY)
+        assert retry.retry_after_secs(err) == 120.0
+
+    def test_retry_after_is_read_case_insensitively_from_stdout(self) -> None:
+        assert retry.retry_after_secs(_api_error(stdout="retry-after: 7")) == 7.0
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "You have exceeded a secondary rate limit.",
+            "Retry-After: Wed, 21 Oct 2026 07:28:00 GMT",  # HTTP-date form is not read
+        ],
+    )
+    def test_missing_or_unreadable_retry_after_is_none(self, text: str) -> None:
+        assert retry.retry_after_secs(_api_error(stderr=text)) is None
+
+
 class _FakeClock:
     """Deterministic monotonic clock whose ``sleep`` advances time instantly."""
 
