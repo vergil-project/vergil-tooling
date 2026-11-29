@@ -8,11 +8,14 @@ import pytest
 
 from vergil_tooling.lib import github
 
+# The stdout of ``gh api graphql -i`` for a 200 answer: the status line and headers, then the body.
+_OK = "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n"
+
 
 def test_graphql_returns_data() -> None:
     with patch(
         "vergil_tooling.lib.github.read_output",
-        return_value='{"data": {"node": {"number": 41}}}',
+        return_value=_OK + '{"data": {"node": {"number": 41}}}',
     ) as mock_read:
         result = github.graphql("query($id:ID!){node(id:$id){number}}", id="ABC")
     assert result == {"node": {"number": 41}}
@@ -24,14 +27,18 @@ def test_graphql_returns_data() -> None:
 
 
 def test_graphql_string_var_uses_lowercase_f() -> None:
-    with patch("vergil_tooling.lib.github.read_output", return_value='{"data": {}}') as mock_read:
+    with patch(
+        "vergil_tooling.lib.github.read_output", return_value=_OK + '{"data": {}}'
+    ) as mock_read:
         github.graphql("q", node_id="ABC")
     args = list(mock_read.call_args.args)
     assert args[args.index("node_id=ABC") - 1] == "-f"
 
 
 def test_graphql_int_var_uses_uppercase_f() -> None:
-    with patch("vergil_tooling.lib.github.read_output", return_value='{"data": {}}') as mock_read:
+    with patch(
+        "vergil_tooling.lib.github.read_output", return_value=_OK + '{"data": {}}'
+    ) as mock_read:
         github.graphql("q", number=41)
     args = list(mock_read.call_args.args)
     assert args[args.index("number=41") - 1] == "-F"
@@ -41,7 +48,7 @@ def test_graphql_raises_on_payload_errors() -> None:
     with (
         patch(
             "vergil_tooling.lib.github.read_output",
-            return_value='{"errors": [{"message": "boom"}]}',
+            return_value=_OK + '{"errors": [{"message": "boom"}]}',
         ),
         pytest.raises(RuntimeError, match="boom"),
     ):
