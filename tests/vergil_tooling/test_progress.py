@@ -836,6 +836,9 @@ def test_pipeline_signal_between_stages_still_summarizes(
     assert calls == ["one"]
     out = capsys.readouterr().out
     assert "✓ one" in out
+    # The summary names the stop and that the run did not finish, never "complete".
+    assert f"interrupted (terminated by {signame}): the run did not complete" in out
+    assert "test complete" not in out
     assert "full log →" in out
     # The stage handlers are gone once the run has finished.
     assert {sig: signal.getsignal(sig) for sig in before} == before
@@ -860,7 +863,7 @@ def test_pipeline_interrupt_between_stages_names_the_stop(
     assert calls == []
     out = capsys.readouterr().out
     assert "✗  test interrupted: the run did not complete" in out
-    assert "complete  (total" not in out
+    assert "test complete" not in out
 
 
 @pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
@@ -882,6 +885,13 @@ def test_defer_stop_signals_holds_a_signal_until_the_block_ends(signum: int) -> 
     assert mask_after == mask_before
 
 
+def test_block_stage_signals_here_is_a_no_op_without_pthread_sigmask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delattr(signal, "pthread_sigmask")
+    progress._block_stage_signals_here()
+
+
 def test_defer_stop_signals_is_a_plain_yield_without_pthread_sigmask(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -896,7 +906,7 @@ def test_defer_stop_signals_is_a_plain_yield_without_pthread_sigmask(
 def test_pump_thread_blocks_the_stage_signals(monkeypatch: pytest.MonkeyPatch) -> None:
     # emit runs on the pump thread that reads the child's output, so the mask
     # read there is the one a pump thread has for its whole life.
-    masks: list[frozenset[signal.Signals]] = []
+    masks: list[frozenset[int]] = []
 
     def record_mask(_line: str) -> None:
         masks.append(frozenset(signal.pthread_sigmask(signal.SIG_BLOCK, set())))
@@ -906,7 +916,7 @@ def test_pump_thread_blocks_the_stage_signals(monkeypatch: pytest.MonkeyPatch) -
     assert progress.run((sys.executable, "-c", "print('out1')")) == 0
     assert masks
     for mask in masks:
-        assert set(progress._STAGE_SIGNALS) <= mask
+        assert {int(signum) for signum in progress._STAGE_SIGNALS} <= mask
     # The calling thread's own mask is not changed by the pump threads.
     assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == mask_before
 
