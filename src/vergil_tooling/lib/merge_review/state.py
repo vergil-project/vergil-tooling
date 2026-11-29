@@ -25,9 +25,9 @@ Two kinds are shaped otherwise, and each has its own function that makes the
 same level checks (through :func:`_ensure_levels`): :func:`ensure_design_review_dir`
 checks ``design-review/<M>/``, or ``design-review/<M>/<round>/`` when given a
 round, where ``<M>`` is the planning issue and ``<round>`` a review round, and
-:func:`ensure_hoshin_dir` checks ``hoshin/<date>-<mode>/``. Their inputs are validated here too, before anything
-is created, by :func:`check_round_id`, :func:`check_hoshin_date` and
-:func:`check_hoshin_mode`.
+:func:`ensure_hoshin_dir` checks ``hoshin/<date>-<mode>/``. Their inputs are
+validated here too, before anything is created, by :func:`check_round_id`,
+:func:`check_hoshin_date` and :func:`check_hoshin_mode`.
 """
 
 from __future__ import annotations

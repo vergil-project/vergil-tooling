@@ -303,9 +303,7 @@ def test_design_review_roundless_refuses_a_symlinked_issue_level(
     assert list(elsewhere.iterdir()) == []
 
 
-def test_design_review_roundless_refuses_a_wrong_mode_issue_dir(
-    repo: Path, capsys: Cap
-) -> None:
+def test_design_review_roundless_refuses_a_wrong_mode_issue_dir(repo: Path, capsys: Cap) -> None:
     _run(ROUNDLESS_DESIGN_ARGS, capsys)
     issue_dir = repo / "build" / ".vergil-state" / "design-review" / "42"
     issue_dir.chmod(0o755)
