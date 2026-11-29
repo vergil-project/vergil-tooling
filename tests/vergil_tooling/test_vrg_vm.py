@@ -2093,7 +2093,9 @@ class TestUpdate:
         ):
             assert main(["update", "--config", str(config_file)]) == 0
         assert len(order) == 1
-        assert order[0].endswith("  Copying host Claude config (CLAUDE.md, settings.json)...\n")
+        assert order[0].endswith(
+            "  Copying host Claude config (CLAUDE.md, statusline.sh, settings.json)...\n"
+        )
 
     @pytest.mark.parametrize("flags", [[], ["--all"]])
     @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
