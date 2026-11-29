@@ -113,7 +113,7 @@ from vergil_tooling.lib.linkage import extract_tracking_refs
 from vergil_tooling.lib.release_lock import refs as lock_refs
 from vergil_tooling.lib.release_lock import stale as lock_stale
 from vergil_tooling.lib.release_lock import status as lock_status
-from vergil_tooling.lib.release_lock.model import ReleaseLockError
+from vergil_tooling.lib.release_lock.model import ReleaseLockError, rearm_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -1093,7 +1093,8 @@ def backstop(repo: str, *, now: datetime | None = None) -> Backstop:
                     _LOCKED_BRANCH,
                     subject,
                     f"{url} is accepted by the one PR path but has auto-merge off while no"
-                    " release lock is held; left for the human, the audit never arms it",
+                    " release lock is held; the audit never arms it, so re-arm it by hand"
+                    f" with: {rearm_command(url)}",
                 )
             )
     return result

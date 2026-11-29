@@ -31,6 +31,13 @@ ARM_CALL_BOUND_SECS = 60
 BASE_MOVED_ATTEMPTS = 5
 #: The pause before the arm call tries again after such a refusal.
 BASE_MOVED_RETRY_SECS = 3.0
+#: How many further rounds the re-arm sweep offers a PR whose base moved through every
+#: retry of the path (vergil-tooling#5479), after its first pass. Each round is preceded by
+#: :data:`REARM_SECOND_PASS_DELAY_SECS`. A PR still moved after the last round is reported
+#: refused with :func:`rearm_command`; no unattended job arms it.
+REARM_SECOND_PASS_ATTEMPTS = 3
+#: The pause before each second-pass round of the re-arm sweep.
+REARM_SECOND_PASS_DELAY_SECS = 10.0
 #: How many re-arms the merge watch refuses in a row, each because the base branch moved,
 #: before it gives up on the PR and raises (vergil-tooling#5390). Each such re-arm is one
 #: whole :data:`BASE_MOVED_ATTEMPTS` run, so a PR that stays unarmed through this many
@@ -58,6 +65,15 @@ _HEALTH: tuple[str, ...] = get_args(Health)
 
 #: ``<owner>/<repo>#<n>``, the form of a tracking issue ref.
 _ISSUE_REF = re.compile(r"[\w.-]+/[\w.-]+#[1-9][0-9]*")
+
+
+def rearm_command(pr_url: str) -> str:
+    """The command a human runs to re-arm *pr_url* by hand, from the main clone.
+
+    The one shared wording for a PR the release sweep or the audit leaves unarmed:
+    ``vrg-finalize-pr`` arms it through the one PR path, and nothing unattended does.
+    """
+    return f"cd <main clone> && vrg-finalize-pr {pr_url}"
 
 
 class ReleaseLockError(Exception):

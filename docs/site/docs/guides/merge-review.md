@@ -47,7 +47,7 @@ most one fix and check.
 
 ### In a batch
 
-When a task is one issue of a batch (several small issues on one branch,
+When a task is one issue of a batch (several issues on one branch,
 handed off as one PR, epic
 [vergil-project/.github#1019](https://github.com/vergil-project/.github/issues/1019)),
 each issue still gets its own merge review, with `--issue` that issue: its
@@ -168,9 +168,9 @@ schemas and the result check. In short:
   A diff over 2000 lines comes in numbered parts, `diff_parts`, that it reads
   in full. The check counts the diff's lines itself and accepts `<n>` equal
   to that count, or one more when the patch ends in a newline, since `Read`
-  shows one phantom line past such a patch. Older replies that close with
-  `Diff read: <read> of <total> lines` are still accepted for one release:
-  the check judges `<read>` the same way and ignores `<total>`. When a count
+  shows one phantom line past such a patch. A reply that closes with the
+  dropped `Diff read: <read> of <total> lines` form is no longer accepted: it
+  fails rule 11, whatever its numbers. When a count
   was accepted as one more, the check's summary names it in
   `count_normalised` (`"Diff read"`, `"Fix diff read"` or `"both"`).
 - **The caller acts only on a checked result.** The result check refuses a

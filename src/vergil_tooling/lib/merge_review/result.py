@@ -36,6 +36,8 @@ from vergil_tooling.lib.merge_review.schema import (
     FIX_STATUSES,
     KINDS,
     MAX_READ_LINES,
+    OLD_DIFF_READ_RE,
+    OLD_FIX_READ_RE,
     QUESTIONS,
     REQUEST_ID_RE,
     REQUEST_SCHEMA,
@@ -247,15 +249,22 @@ def _check_coverage(
     line before it must read ``Fix diff read: through line <n>`` the same way,
     for the fix diff. Each ``<n>`` is judged against the request's count for
     its diff by :func:`_judge_read`. The old ``<read> of <total> lines`` form is
-    accepted for one release, with ``<read>`` judged as ``<n>`` and ``<total>``
-    never consulted. Trailing whitespace and a CR are stripped before the
-    match.
+    no longer accepted: a line in it is refused by name. Trailing whitespace
+    and a CR are stripped before the match.
 
     Returns the labels of the lines whose count was normalised (see
     :class:`Result`).
     """
     lines = [stripped for stripped in (line.rstrip() for line in text.split("\n")) if stripped]
-    diff_match = DIFF_READ_RE.fullmatch(lines[-1]) if lines else None
+    last = lines[-1] if lines else ""
+    if OLD_DIFF_READ_RE.fullmatch(last):
+        msg = (
+            f"{_RULE_COVERAGE}: the last non-empty line is in the old"
+            " '<read> of <total> lines' form, which is no longer accepted: it must read"
+            " 'Diff read: through line <n>'"
+        )
+        raise ResultError(msg)
+    diff_match = DIFF_READ_RE.fullmatch(last)
     if diff_match is None:
         msg = f"{_RULE_COVERAGE}: the last non-empty line must read 'Diff read: through line <n>'"
         raise ResultError(msg)
@@ -263,7 +272,15 @@ def _check_coverage(
     if _judge_read(diff_match, "Diff read", req.diff_lines, "diff", patch_ends_with_newline):
         normalised.append("Diff read")
     if is_check(req.step):
-        fix_match = FIX_READ_RE.fullmatch(lines[-2]) if len(lines) >= 2 else None
+        fix_line = lines[-2] if len(lines) >= 2 else ""
+        if OLD_FIX_READ_RE.fullmatch(fix_line):
+            msg = (
+                f"{_RULE_COVERAGE}: the non-empty line before the last is in the old"
+                " '<read> of <total> lines' form, which is no longer accepted: it must read"
+                " 'Fix diff read: through line <n>'"
+            )
+            raise ResultError(msg)
+        fix_match = FIX_READ_RE.fullmatch(fix_line)
         if fix_match is None:
             msg = (
                 f"{_RULE_COVERAGE}: the non-empty line before the last must read"
@@ -291,14 +308,12 @@ def _judge_read(
 ) -> bool:
     """Judge a coverage line's ``<n>`` against *count*, the driver's N for the diff.
 
-    ``<n>`` is group 1 of the current form and group 2 (``<read>``) of the old
-    one. It must be N, or N+1 when the patch ends with a newline, which
-    ``Read`` shows as a phantom line: *patch_ends_with_newline* is called with
-    *which* (``"diff"`` or ``"fix"``) only then. Returns whether the line was
-    normalised (N+1 accepted). Anything else is refused.
+    ``<n>`` is group 1 of the match. It must be N, or N+1 when the patch ends
+    with a newline, which ``Read`` shows as a phantom line: *patch_ends_with_newline*
+    is called with *which* (``"diff"`` or ``"fix"``) only then. Returns whether
+    the line was normalised (N+1 accepted). Anything else is refused.
     """
-    through = match.group(1) if match.group(1) is not None else match.group(2)
-    reads = int(through)
+    reads = int(match.group(1))
     if reads == count:
         return False
     if reads == count + 1:

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.359] - 2026-11-29
+
+### Bug fixes
+
+- re-arm a PR the sweep refused for a moved base (#5486)
+- print the cd out of a removed launch worktree (#5488)
+- refuse the old diff read form in rule 11 (#5489)
+
+### Documentation
+
+- document the moved-base submit and wait behaviour and drop stale batch wording (#5491)
+
+### Features
+
+- let vrg-state-dir create the design-review planning issue directory without a round (#5492)
+
 ## [2.1.358] - 2026-11-28
 
 ### Bug fixes

@@ -15,9 +15,8 @@ check reads ``diff-<step>.patch`` in the result's directory for that. Anything
 else is refused, so a partial read is refused. In a check, the line before it
 must read ``Fix diff read: through line <n>`` the same way, judged against
 ``fix_diff_lines`` and ``fix-<step>.patch``. The old form,
-``Diff read: <read> of <total> lines`` (and its fix form), is still accepted
-for one release: ``<read>`` is judged as ``<n>`` and ``<total>`` is never
-consulted. A diff over 2000 lines is also listed in parts in the request
+``Diff read: <read> of <total> lines`` (and its fix form), is no longer
+accepted: a reply in it fails rule 11. A diff over 2000 lines is also listed in parts in the request
 (``diff_parts``, ``fix_diff_parts``), which the check verifies sum to the
 total. On success it exits 0 and prints a JSON summary on stdout::
 

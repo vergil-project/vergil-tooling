@@ -416,6 +416,58 @@ def test_design_review_refuses_non_positive_issue(tmp_path: Path) -> None:
     assert not (tmp_path / "build").exists()
 
 
+def test_design_review_roundless_created_mode_700(tmp_path: Path) -> None:
+    path = ensure_design_review_dir(tmp_path, 7, None)
+    levels = _design_levels(tmp_path)[:3]
+    assert path == levels[-1]
+    assert [_mode(level) for level in levels] == [0o700] * 3
+    assert list(path.iterdir()) == []
+
+
+def test_design_review_roundless_is_idempotent_and_keeps_contents(tmp_path: Path) -> None:
+    first = ensure_design_review_dir(tmp_path, 7, None)
+    (first / "plan.md").write_text("kept")
+    (first / "S1").mkdir(mode=0o700)
+    (first / "S1" / "review.md").write_text("kept too")
+    assert ensure_design_review_dir(tmp_path, 7) == first
+    assert (first / "plan.md").read_text() == "kept"
+    assert (first / "S1" / "review.md").read_text() == "kept too"
+    assert sorted(p.name for p in first.iterdir()) == ["S1", "plan.md"]
+
+
+def test_design_review_roundless_refuses_a_symlinked_issue_level(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    state = _design_levels(tmp_path)[0]
+    state.mkdir(parents=True, mode=0o700)
+    design = _design_levels(tmp_path)[1]
+    design.mkdir(mode=0o700)
+    (design / "7").symlink_to(elsewhere)
+    with pytest.raises(StateDirError, match="7 is a symlink, not a directory"):
+        ensure_design_review_dir(tmp_path, 7, None)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_design_review_roundless_refuses_a_wrong_mode_issue_dir(tmp_path: Path) -> None:
+    ensure_design_review_dir(tmp_path, 7, None)
+    _design_levels(tmp_path)[2].chmod(0o750)
+    with pytest.raises(StateDirError, match="has mode 750, not 700"):
+        ensure_design_review_dir(tmp_path, 7, None)
+
+
+def test_design_review_roundless_then_round_shares_the_issue_dir(tmp_path: Path) -> None:
+    issue_dir = ensure_design_review_dir(tmp_path, 7, None)
+    round_dir = ensure_design_review_dir(tmp_path, 7, "S1")
+    assert round_dir == issue_dir / "S1"
+    assert [_mode(level) for level in _design_levels(tmp_path)] == [0o700] * 4
+
+
+def test_design_review_roundless_refuses_non_positive_issue(tmp_path: Path) -> None:
+    with pytest.raises(StateDirError, match="issue number must be positive"):
+        ensure_design_review_dir(tmp_path, 0, None)
+    assert not (tmp_path / "build").exists()
+
+
 @pytest.mark.parametrize(("date", "mode"), [("2026-11-28", "start"), ("2028-02-29", "end")])
 def test_hoshin_created_mode_700(tmp_path: Path, date: str, mode: str) -> None:
     path = ensure_hoshin_dir(tmp_path, date, mode)

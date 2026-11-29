@@ -201,18 +201,22 @@ outright (epic vergil-project/.github#1384).
 
 Every mode takes one path (epic vergil-project/.github#1218): one
 table of the selection (no confirmation prompt and no PR-body preview),
-then for each PR the push, `gh pr create`,
-the provenance check (a violation always fails that PR's submit), and GitHub
-auto-merge turned on, pinned to the pushed head (the one PR path works the method out from the PR: squash for a single-issue PR, rebase for a batch PR, a merge commit for a back-merge or a dependency-update PR; a PR that can
-already merge is merged directly). PRs open against `develop` only, and
-submit never rebases a branch. After the table the PRs open as a
-progress rollup, one stage per PR named after its branch, like
-`vrg-release`'s: each ends on one ✓/✗ line with its outcome, and the detail
-goes to `.vergil/vrg-submit-pr-<stamp>.log`. A PR whose submit fails is
-named in the summary and the others go on. Then one `vrg-finalize-pr <pr>,<pr>,…`
-always watches every opened PR merge and settles `develop` once.
-`--finalize`, `--no-finalize`, `--install`, `--no-install` and `--yes` are
-removed and refused by name. See [vrg-submit-pr](dev/submit-pr.md).
+then for each PR the push, `gh pr create`, the provenance check (a violation
+always fails that PR's submit), and GitHub auto-merge turned on, pinned to
+the pushed head (the one PR path works the method out from the PR: squash
+for a single-issue PR, rebase for a batch PR, a merge commit for a back-merge
+or a dependency-update PR; a PR that can already merge is merged directly).
+PRs open against `develop` only, and submit never rebases a branch. After the
+table the PRs open as a progress rollup, one stage per PR named after its
+branch, like `vrg-release`'s: each ends on one ✓/✗ line with its outcome, and
+the detail goes to `.vergil/vrg-submit-pr-<stamp>.log`. A PR whose arm GitHub
+refuses because the base branch moved through every retry is not a failed
+submit: it stays open with auto-merge off and the finalize watch re-arms it. A
+PR whose submit fails is named in the summary and the others go on. Then one
+`vrg-finalize-pr <pr>,<pr>,…` always watches every opened PR merge and settles
+`develop` once. `--finalize`, `--no-finalize`, `--install`, `--no-install` and
+`--yes` are removed and refused by name. See
+[vrg-submit-pr](dev/submit-pr.md).
 
 **While a release holds the repository's lock**, no mode pushes or opens a PR:
 `vrg-submit-pr` exits 7, naming the lock's holder, version, stage and health,
@@ -403,7 +407,12 @@ a PR a release holds is reported as held on stderr, naming the release,
 its version, its stage and its health, and the wait goes on, every five
 minutes while the release is broken or the lock unreadable, reclaiming a
 stale lock. With no lock held, an unarmed PR is re-armed through the one
-PR path. A PR behind `develop` with no lock held is brought up to date
+PR path. A re-arm refused only because the base branch moved (another PR
+merged into `develop` while the path tried) does not end the wait: it is
+reported on stderr as `re-arm refused because the base branch moved; ...
+(attempt k/5)` and the PR is re-armed on the next poll, as `vrg-finalize-pr`'s
+watch does; five such refusals in a row stop the wait with an error. A PR
+behind `develop` with no lock held is brought up to date
 first when a release made it stale (its head does not contain the tag of
 the latest completed release, the highest `v*` tag in `develop`), whether or not this run saw it held,
 once per PR head (a PR already judged at its head is not judged again until
@@ -2014,8 +2023,8 @@ must equal `N`, or equal `N+1` only when the patch file (`diff-<step>.patch`,
 or `fix-<step>.patch`, beside the result) ends in a newline, since `Read`
 shows one phantom line past such a patch. A short read, `N+1` on a patch
 without a final newline, `N+2` or more, or a missing or malformed line is
-refused. The old form, `Diff read: <read> of <total> lines`, is accepted for
-one release: `<read>` is judged as `<n>` and `<total>` is never consulted.
+refused. The old form, `Diff read: <read> of <total> lines`, is no longer
+accepted: a reply in it (or its `Fix diff read:` form) fails rule 11.
 A count accepted as `N+1` is listed in the summary's `count_normalised` key
 (`"Diff read"`, `"Fix diff read"` or `"both"`), which is absent otherwise.
 The request's line counts and any `diff_parts` or `fix_diff_parts` manifest
@@ -2216,19 +2225,24 @@ requires, and print its absolute path. `--kind` is one of:
 - `operational` (the security items of `issue-validate` and `issue-deploy`),
   `issue-implement` or `upstream-report`, each with `--issue OWNER/NAME#N`,
   checking `build/.vergil-state/<kind>/<N>/`.
-- `design-review`, with `--issue OWNER/NAME#M` (the planning issue) and
-  `--round ID`, a `S`, `P` or `A` then digits (`S1`, `P12`, `A3`), checking
+- `design-review`, with `--issue OWNER/NAME#M` (the planning issue) and an
+  optional `--round ID`, a `S`, `P` or `A` then digits (`S1`, `P12`, `A3`).
+  Without `--round` it checks and prints the planning issue's directory alone,
+  `build/.vergil-state/design-review/<M>/`, before any round exists (the
+  design-review seal step can use it there). With `--round ID` it checks
   `build/.vergil-state/design-review/<M>/<ID>/`. The tool is idempotent: an
-  existing private round directory is accepted. Whether a round may pre-exist
-  is the caller's decision under doctrine §1.5, not the tool's.
+  existing directory is accepted and its contents are left untouched. Whether
+  a round may pre-exist is the caller's decision under doctrine §1.5, not the
+  tool's.
 - `hoshin`, with `--repo OWNER/NAME`, `--date YYYY-MM-DD` (a real calendar
   date) and `--mode start` or `--mode end`, checking
   `build/.vergil-state/hoshin/<date>-<mode>/`. There is no issue, so `--issue`
   does not apply to it.
 
-An option the kind does not take, a required one left out, or a malformed
-`--round`, `--date`, `--repo` or `--mode` is a usage error (exit 2, nothing on
-stdout, nothing created).
+An option the kind does not take, a required one left out (`--round` is
+optional for `design-review` only), or a malformed `--round`, `--date`,
+`--repo` or `--mode` is a usage error (exit 2, nothing on stdout, nothing
+created).
 
 `build` must be a real directory (it is created when absent), and each level
 from `.vergil-state` down to the kind's last level must be a real directory,
@@ -2244,7 +2258,7 @@ before every write it makes there, and writes only to the path it prints.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_state_dir` (library: `lib/merge_review/state.py`, `lib/build_dir.py`) |
-| Args | `--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure`, with `--issue OWNER/NAME#N` (every kind but `hoshin`), `--round ID` (`design-review`), or `--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}` (`hoshin`) |
+| Args | `--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure`, with `--issue OWNER/NAME#N` (every kind but `hoshin`), `--round ID` (`design-review`, optional: without it the check is `design-review/<M>/` alone), or `--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}` (`hoshin`) |
 | Preconditions | Run in a clone (or worktree) of the `--issue` repository, or of the `--repo` repository for `hoshin` |
 | Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
 | Exit codes | 0 the path was printed, 1 a refusal or error, 2 bad arguments |
@@ -2893,8 +2907,10 @@ open PR the path does not accept (a fork's or an outsider's) is reported
 on an `outsider-pr:` line of its own, never a finding, and does not
 change the exit status. The output ends with
 `<repo> backstop: <n> finding(s); <m> outsider PR(s)`. The backstop is
-report-only: it never arms a PR. The audit is a security-signal job: it
-files no issue and posts nothing.
+report-only: it never arms a PR. An accepted PR left unarmed with no lock
+held is an `invariant-breach` that names the command a human runs to re-arm
+it by hand (`cd <main clone> && vrg-finalize-pr <PR URL>`). The audit is a
+security-signal job: it files no issue and posts nothing.
 
 | Attribute | Value |
 |---|---|

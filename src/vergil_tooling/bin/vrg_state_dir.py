@@ -7,16 +7,20 @@ options each takes:
 - ``issue-implement``, ``operational`` and ``upstream-report`` take ``--issue
   owner/name#N`` and check ``build/.vergil-state/<kind>/<N>/``.
 - ``design-review`` takes ``--issue owner/name#M``, the planning issue, and
-  ``--round ID``, a ``S``, ``P`` or ``A`` then digits, and checks
-  ``build/.vergil-state/design-review/<M>/<ID>/``. An existing round directory
-  is accepted; whether a round may pre-exist is the caller's decision.
+  an optional ``--round ID``, a ``S``, ``P`` or ``A`` then digits. Without
+  ``--round`` it checks and prints ``build/.vergil-state/design-review/<M>/``
+  alone (the seal step makes it before any round exists); with ``--round ID``
+  it checks ``build/.vergil-state/design-review/<M>/<ID>/``. An existing
+  directory is accepted and its contents are left untouched; whether a round
+  may pre-exist is the caller's decision.
 - ``hoshin`` takes ``--repo owner/name``, ``--date YYYY-MM-DD`` (a real
   calendar date) and ``--mode {start,end}``, and checks
   ``build/.vergil-state/hoshin/<date>-<mode>/``. There is no issue, so
   ``--issue`` does not apply to it.
 
 An option that does not apply to the kind, or a required one left out, is a
-usage error. ``build`` must be a real directory (it is created with a plain
+usage error; ``--round`` is the one option that may be left out for a kind
+that takes it (``design-review``). ``build`` must be a real directory (it is created with a plain
 mkdir when absent); each level from ``.vergil-state`` down to the kind's last
 level must be a real directory, not a symlink, with mode exactly 700, and an
 absent level is created mode 700. A level that fails stops the command before
@@ -81,6 +85,11 @@ _TAKES: dict[str, frozenset[str]] = {
     "hoshin": frozenset({"repo", "date", "mode"}),
 }
 
+#: The options a kind takes but may leave out, by the name of their destination.
+_OPTIONAL: dict[str, frozenset[str]] = {
+    "design-review": frozenset({"round"}),
+}
+
 #: The options that take a value, as ``(destination, flag)``, in report order.
 _VALUED = (
     ("issue", "--issue"),
@@ -122,6 +131,7 @@ def _ensure(args: argparse.Namespace) -> Path:
     issue = req.parse_task_issue(args.issue)
     req.check_clone_is_issue_repo(issue, command=_COMMAND)
     if args.kind == "design-review":
+        # --round omitted: the planning issue's directory alone.
         return ensure_design_review_dir(git.main_worktree_root(), issue.number, args.round)
     return ensure_task_dir(git.main_worktree_root(), args.kind, issue.number)
 
@@ -129,9 +139,10 @@ def _ensure(args: argparse.Namespace) -> Path:
 def _check_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Refuse, as a usage error, an option the kind does not take or one it lacks."""
     takes = _TAKES[args.kind]
+    optional = _OPTIONAL.get(args.kind, frozenset())
     for dest, flag in _VALUED:
         given = getattr(args, dest) is not None
-        if dest in takes and not given:
+        if dest in takes and dest not in optional and not given:
             parser.error(f"--kind {args.kind} requires {flag}")
         if dest not in takes and given:
             parser.error(f"{flag} does not apply to --kind {args.kind}")
@@ -171,7 +182,11 @@ def _parser() -> argparse.ArgumentParser:
         "--issue",
         help="the task issue, owner/name#N (design-review: the planning issue, owner/name#M)",
     )
-    parser.add_argument("--round", type=_round_arg, help="the design-review round, e.g. S1")
+    parser.add_argument(
+        "--round",
+        type=_round_arg,
+        help="the design-review round, e.g. S1 (optional for design-review)",
+    )
     parser.add_argument("--repo", type=_repo_arg, help="the repository, owner/name (hoshin)")
     parser.add_argument("--date", type=_date_arg, help="the hoshin date, YYYY-MM-DD")
     parser.add_argument("--mode", choices=HOSHIN_MODES, help="the hoshin mode, start or end")

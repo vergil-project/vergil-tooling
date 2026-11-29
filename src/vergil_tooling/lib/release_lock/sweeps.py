@@ -23,7 +23,12 @@ vergil-project/.github#1664. A release that has written the lock quiesces
   collision with another caller arming the same PR (an agent's watch
   re-arming its own PR the moment the lock is gone): the sweep reads the
   PR's auto-merge state and counts it as armed or merged, or reports it
-  refused with the collision as its reason.
+  refused with the collision as its reason. A PR whose base branch moved
+  through every retry of the path is not retried by the path again, but the
+  sweep gives it a bounded second pass (:data:`REARM_SECOND_PASS_ATTEMPTS`
+  rounds, :data:`REARM_SECOND_PASS_DELAY_SECS` apart); one still moved after
+  that is reported refused with the exact ``vrg-finalize-pr`` command that
+  re-arms it, and no unattended job arms it.
 
 Drafts cannot be auto-merged, so the re-arm sweep skips them; the disarm
 sweep lists them too and finds nothing to turn off. Every failed GitHub
@@ -112,7 +117,7 @@ from __future__ import annotations
 
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import github, pr_path
@@ -122,7 +127,10 @@ from vergil_tooling.lib.release_lock.model import (
     ARMING_EXPIRY_SECS,
     ARMING_POLL_SECS,
     ARMING_WAIT_BOUND_SECS,
+    REARM_SECOND_PASS_ATTEMPTS,
+    REARM_SECOND_PASS_DELAY_SECS,
     ReleaseLockError,
+    rearm_command,
 )
 
 if TYPE_CHECKING:
@@ -402,7 +410,87 @@ def _after_collision(url: str, collision: pr_path.ArmingCollisionError) -> tuple
     return "refused", str(collision)
 
 
-def rearm_all(repo: str, *, holder_pass: str | None = None) -> RearmResult:
+@dataclass
+class _Offers:
+    """The re-arm sweep's running tally, each PR's place kept in first-pass order.
+
+    *refused* holds a PR refused for a moved base from the first pass on, with
+    that reason, until a later pass settles it; *moved* holds the moved-base
+    error text of each PR still pending.
+    """
+
+    armed: list[str] = field(default_factory=list)
+    merged: list[str] = field(default_factory=list)
+    held: list[str] = field(default_factory=list)
+    refused: dict[str, str] = field(default_factory=dict)
+    failed: list[tuple[str, str]] = field(default_factory=list)
+    moved: dict[str, str] = field(default_factory=dict)
+
+
+def _moved_reason(moved: str) -> str:
+    return (
+        "the base branch moved and GitHub refused the arm after its retries "
+        f"({moved}); the PR is left open and unarmed"
+    )
+
+
+def _offer(url: str, holder_pass: str | None) -> tuple[str, str]:
+    """Offer *url* to the one PR path: its ``(outcome, detail)``.
+
+    The path's own errors propagate as it raises them, and a collision whose
+    state read fails too raises :class:`SweepError` naming both.
+    """
+    try:
+        offered = pr_path.arm(url, holder_pass=holder_pass)
+    except pr_path.ArmingCollisionError as exc:
+        try:
+            return _after_collision(url, exc)
+        except SweepError as read_exc:
+            msg = f"{exc}; then {read_exc}"
+            raise SweepError(msg) from read_exc
+    return offered.outcome, offered.detail
+
+
+def _settle(tally: _Offers, url: str, holder_pass: str | None) -> None:
+    """Offer *url* once, and record what came of it in *tally*."""
+    try:
+        outcome, detail = _offer(url, holder_pass)
+    except pr_path.BaseMovedError as exc:
+        # Still moved: the PR stays pending, and keeps its first-pass place.
+        tally.moved[url] = str(exc)
+        tally.refused[url] = _moved_reason(str(exc))
+        return
+    except (pr_path.PRPathError, SweepError) as exc:
+        tally.moved.pop(url, None)
+        tally.refused.pop(url, None)
+        tally.failed.append((url, str(exc)))
+        return
+    tally.moved.pop(url, None)
+    lists = {"armed": tally.armed, "merged": tally.merged, "held": tally.held}
+    if outcome in lists:
+        tally.refused.pop(url, None)
+        lists[outcome].append(url)
+    else:
+        # Assigning to an existing key keeps its first-pass place.
+        tally.refused[url] = detail
+
+
+def _second_pass(tally: _Offers, holder_pass: str | None, sleep: Callable[[float], None]) -> None:
+    """Offer each PR still moved again, up to the bound, pausing before each round."""
+    for _round in range(REARM_SECOND_PASS_ATTEMPTS):
+        if not tally.moved:
+            return
+        sleep(REARM_SECOND_PASS_DELAY_SECS)
+        for url in list(tally.moved):
+            _settle(tally, url, holder_pass)
+
+
+def rearm_all(
+    repo: str,
+    *,
+    holder_pass: str | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> RearmResult:
     """Offer every open, non-draft PR into ``develop`` with auto-merge off to the one PR path.
 
     *holder_pass* is passed to :func:`pr_path.arm`. A ``refused`` or ``held``
@@ -410,54 +498,31 @@ def rearm_all(repo: str, *, holder_pass: str | None = None) -> RearmResult:
     module docstring). A PR that cannot be offered (a :class:`PRPathError`
     or a failed read) does not stop the sweep: every other PR is offered
     first, then :class:`RearmSweepError` names each failure and carries the
-    result. A base branch that moved through every retry
-    (:class:`pr_path.BaseMovedError`) is not a failure: the PR is reported
-    as refused, with the moved base as its reason, and the sweep goes on. A
-    failed listing raises :class:`SweepError`.
+    result. A base branch that moved through every retry of the path
+    (:class:`pr_path.BaseMovedError`) is not a failure: the sweep offers
+    that PR again in a bounded second pass, :data:`REARM_SECOND_PASS_ATTEMPTS`
+    rounds each preceded by a pause of :data:`REARM_SECOND_PASS_DELAY_SECS`
+    through *sleep*. A PR still moved after the last round is reported as
+    refused, with the moved base as its reason and :func:`rearm_command` as
+    the command that re-arms it by hand. A failed listing raises
+    :class:`SweepError`.
     """
-    armed: list[str] = []
-    merged: list[str] = []
-    held: list[str] = []
-    refused: list[tuple[str, str]] = []
-    failed: list[tuple[str, str]] = []
+    tally = _Offers()
     for item in _develop_prs(repo):
         if item["isDraft"] or item["autoMergeRequest"] is not None:
             continue
-        url = str(item["url"])
-        outcome: str
-        detail: str
-        try:
-            offered = pr_path.arm(url, holder_pass=holder_pass)
-            outcome, detail = offered.outcome, offered.detail
-        except pr_path.ArmingCollisionError as exc:
-            try:
-                outcome, detail = _after_collision(url, exc)
-            except SweepError as read_exc:
-                failed.append((url, f"{exc}; then {read_exc}"))
-                continue
-        except pr_path.BaseMovedError as exc:
-            # The base moved through every retry of the path: the refusal landed
-            # nothing, the PR is open and unarmed, and a re-run offers it again.
-            refused.append(
-                (
-                    url,
-                    "the base branch moved and GitHub refused the arm after its retries "
-                    f"({exc}); the PR is left open and unarmed",
-                )
-            )
-            continue
-        except pr_path.PRPathError as exc:
-            failed.append((url, str(exc)))
-            continue
-        if outcome == "armed":
-            armed.append(url)
-        elif outcome == "merged":
-            merged.append(url)
-        elif outcome == "held":
-            held.append(url)
-        else:
-            refused.append((url, detail))
-    result = RearmResult(armed=armed, merged=merged, held=held, refused=refused)
-    if failed:
-        raise RearmSweepError(result, failed)
+        _settle(tally, str(item["url"]), holder_pass)
+    _second_pass(tally, holder_pass, sleep)
+    for url, moved in tally.moved.items():
+        tally.refused[url] = f"{_moved_reason(moved)}; the second pass did not arm it; " + (
+            f"re-arm it with: {rearm_command(url)}"
+        )
+    result = RearmResult(
+        armed=tally.armed,
+        merged=tally.merged,
+        held=tally.held,
+        refused=list(tally.refused.items()),
+    )
+    if tally.failed:
+        raise RearmSweepError(result, tally.failed)
     return result
