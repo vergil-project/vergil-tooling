@@ -98,7 +98,7 @@ _JQ_MOVED_FROM_TEST = r"^Moved from: GHSA(-[0-9a-z]{4}){3}[ \t]*$"
 _JQ_MOVED_TO_TEST = r"^Moved to: [A-Za-z0-9._-]+/[.]github GHSA(-[0-9a-z]{4}){3}[ \t]*$"
 _LIST_JQ = (
     '[.[] | [(.description // "") | split("\\n")[] | rtrimstr("\\r")] as $lines'
-    " | {ghsa_id, state,"
+    " | {ghsa_id, state, created_at, closed_at,"
     " affected: ((.vulnerabilities // []) | map(.package.name // empty) | first),"
     " submission: (.submission != null),"
     f' tracking: [$lines[] | select(test("{_JQ_TRACKING_TEST}"))],'
@@ -151,6 +151,10 @@ class Advisory:
     moved_from: tuple[str, ...] = ()
     # The ``(org, GHSA ID)`` its exact ``Moved to:`` lines name (a moved original).
     moved_to: tuple[tuple[str, str], ...] = ()
+    # ISO 8601 timestamps from the REST ``created_at`` and ``closed_at`` fields
+    # (None when the field is absent, e.g. ``closed_at`` while open). No text.
+    created_at: str | None = None
+    closed_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -350,6 +354,12 @@ def _advisory_from_row(row: Any) -> Advisory:
     def joined(key: str) -> str:
         return "\n".join(str(line) for line in row.get(key) or [])
 
+    def timestamp(key: str) -> str | None:
+        value = row.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"advisory {ghsa_id} row has a non-text {key}")
+        return value
+
     return Advisory(
         ghsa_id=ghsa_id,
         state=state,
@@ -358,6 +368,8 @@ def _advisory_from_row(row: Any) -> Advisory:
         external=state == "triage" or bool(row.get("submission")),
         moved_from=parse_moved_from(joined("moved_from")),
         moved_to=parse_moved_to(joined("moved_to")),
+        created_at=timestamp("created_at"),
+        closed_at=timestamp("closed_at"),
     )
 
 
@@ -365,9 +377,9 @@ def list_advisories(home: str) -> list[Advisory]:
     """Every advisory in *home*, in every state, across every page.
 
     The fetch projects each page to the GHSA ID, state, package name, whether
-    a ``submission`` exists and the ``Tracking issue:``, ``Moved from:`` and
-    ``Moved to:`` lines, so no other summary or
-    description text reaches stdout.
+    a ``submission`` exists, the ``created_at`` and ``closed_at`` timestamps and
+    the ``Tracking issue:``, ``Moved from:`` and ``Moved to:`` lines, so no other
+    summary or description text reaches stdout.
     """
     with _no_text():
         rows = github.read_json_paginated(_advisories(home), jq=_LIST_JQ)
