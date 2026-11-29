@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
 
 from vergil_tooling.bin import vrg_validate
-from vergil_tooling.lib import progress
+from vergil_tooling.lib import progress, validate_record
 from vergil_tooling.lib.progress import Stage, StageResult
 from vergil_tooling.lib.validate_record import (
     RECORD_PATH,
@@ -47,6 +49,33 @@ def _write(tmp_path: Path, **over: Any) -> Path:
     }
     fields.update(over)
     return write_record(tmp_path, **fields)
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+def test_write_record_holds_a_stop_signal_until_the_record_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivered: list[int] = []
+    completed_at_write: list[list[int]] = []
+    real_atomic_write = validate_record.atomic_write
+
+    def signal_during_write(path: Path, data: bytes) -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+        real_atomic_write(path, data)
+        completed_at_write.append(list(delivered))
+
+    monkeypatch.setattr(validate_record, "atomic_write", signal_during_write)
+    previous = signal.signal(signal.SIGTERM, lambda sig, _frame: delivered.append(sig))
+    try:
+        _write(tmp_path, results=_RESULTS)
+        delivered_after_return = list(delivered)
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+    # The signal was held back while the record was written ...
+    assert completed_at_write == [[]]
+    # ... and delivered once write_record had returned, with the record whole.
+    assert delivered_after_return == [signal.SIGTERM]
+    assert read_record(tmp_path).passed == ("common", "lint", "audit")
 
 
 def test_record_round_trip(tmp_path: Path) -> None:

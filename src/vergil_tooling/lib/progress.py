@@ -161,6 +161,25 @@ def _restore_stage_signals(previous: dict[signal.Signals, Any]) -> None:
         signal.signal(signum, signal.SIG_DFL if handler is None else handler)
 
 
+@contextlib.contextmanager
+def defer_stop_signals() -> Generator[None]:
+    """Hold the stage signals back until the block ends, then let any that came deliver.
+
+    For a write that must finish whole: a SIGTERM or SIGHUP inside the block
+    stays pending and is raised only once the block has exited, so the write is
+    never cut short. Where ``signal.pthread_sigmask`` is absent this is a plain
+    yield.
+    """
+    if not hasattr(signal, "pthread_sigmask"):
+        yield
+        return
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, set(_STAGE_SIGNALS))
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 def format_elapsed(seconds: float) -> str:
     """Format a per-stage duration: ``3.2s`` or ``1m01s``."""
     if seconds < 60:

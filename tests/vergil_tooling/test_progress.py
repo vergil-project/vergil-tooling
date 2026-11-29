@@ -840,6 +840,25 @@ def test_pipeline_signal_between_stages_still_summarizes(
     assert {sig: signal.getsignal(sig) for sig in before} == before
 
 
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_defer_stop_signals_holds_a_signal_until_the_block_ends(signum: int) -> None:
+    delivered: list[int] = []
+    previous = signal.signal(signum, lambda sig, _frame: delivered.append(sig))
+    mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    try:
+        with progress.defer_stop_signals():
+            os.kill(os.getpid(), signum)
+            inside = list(delivered)
+        after = list(delivered)
+        mask_after = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    finally:
+        signal.signal(signum, signal.SIG_DFL if previous is None else previous)
+    assert inside == []
+    assert after == [signum]
+    assert mask_after == mask_before
+
+
 def test_pipeline_installs_no_signal_handler_off_main_thread(tmp_path: Path) -> None:
     seen: list[object] = []
     stages = [

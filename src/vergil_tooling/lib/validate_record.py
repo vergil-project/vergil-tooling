@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 
 from vergil_tooling.lib.await_file import atomic_write
-from vergil_tooling.lib.progress import StageStatus
+from vergil_tooling.lib.progress import StageStatus, defer_stop_signals
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -129,7 +129,9 @@ def write_record(
     """Write the record of one run into *repo_root* and return its path.
 
     *skips* maps the name of each stage the run skipped to why. The file is
-    replaced atomically, so a reader never sees half a record.
+    replaced atomically, so a reader never sees half a record. A stop signal
+    (SIGTERM or SIGHUP) that arrives during the write is held back until the
+    write has completed, so it cannot lose the record.
     """
     path = repo_root / RECORD_PATH
     data = {
@@ -139,7 +141,9 @@ def write_record(
         "clean_at_start": clean_at_start,
         "stages": [_stage_entry(r, skips or {}) for r in results],
     }
-    atomic_write(path, (json.dumps(data, indent=2) + "\n").encode())
+    # Held back so a stop signal cannot cut the write short and lose the record.
+    with defer_stop_signals():
+        atomic_write(path, (json.dumps(data, indent=2) + "\n").encode())
     return path
 
 
