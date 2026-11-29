@@ -1199,6 +1199,111 @@ def read_json_paginated(
     return items
 
 
+RATE_LIMIT_MAX_WAIT_SECS = 900
+RATE_LIMIT_ENV = "VRG_RATE_LIMIT_MAX_WAIT_SECS"
+# Slack past GitHub's reported reset, so the retry does not land a little early
+# on a clock that disagrees with GitHub's.
+_RATE_LIMIT_MARGIN_SECS = 5.0
+
+
+class GraphQLRateLimitError(GitHubAPIError):
+    """The GraphQL rate limit was still exceeded, and waiting for it would pass the bound (#5449).
+
+    A :class:`GitHubAPIError`, so every caller that catches one still does. Its
+    message names the reset time GitHub reported, or that it could not be read,
+    and the bound that stopped the wait.
+    """
+
+    def __init__(self, message: str, last: subprocess.CalledProcessError) -> None:
+        super().__init__(last.returncode, last.cmd, last.stdout, last.stderr)
+        self.message = message
+
+    def __str__(self) -> str:
+        return self.message
+
+
+def _rate_limit_max_wait_secs() -> int:
+    """The total seconds a GraphQL call may wait out the rate limit, from ``$VRG_RATE_LIMIT_MAX_WAIT_SECS``."""
+    return _positive_secs_env(RATE_LIMIT_ENV, RATE_LIMIT_MAX_WAIT_SECS)
+
+
+def _epoch_now() -> float:
+    return time.time()
+
+
+def _iso_utc(epoch: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def _graphql_reset_epoch() -> float | None:
+    """GitHub's reset time for the GraphQL limit as epoch seconds, or None if it cannot be read.
+
+    Read from REST ``/rate_limit``, which is not counted against the GraphQL
+    limit. None means the caller backs off instead; why is logged, not hidden.
+    """
+    try:
+        raw = read_output("api", "rate_limit", "--jq", ".resources.graphql.reset")
+    except MissingGitHubTokenError:
+        raise
+    except subprocess.CalledProcessError as exc:
+        log.warning("cannot read the GraphQL rate-limit reset time (%s), backing off", error_text(exc))
+        return None
+    try:
+        return float(int(raw))
+    except ValueError:
+        log.warning("GraphQL rate-limit reset time %r is not an epoch, backing off", raw)
+        return None
+
+
+def _graphql_output(args: list[str]) -> str:
+    """The stdout of a ``gh api graphql`` call, waiting out the GraphQL rate limit (#5449).
+
+    A call refused for the rate limit is retried after GitHub's reset time plus a
+    small margin, or after :func:`retry.compute_delay` backoff when that time
+    cannot be read, for at most :data:`retry.MAX_RETRIES` retries. Each wait goes
+    through :func:`retry.pause`, so an enclosing :func:`retry.bounded` block still
+    holds. The waits together may not exceed ``$VRG_RATE_LIMIT_MAX_WAIT_SECS``
+    (default 900): a reset further away than what is left raises
+    :class:`GraphQLRateLimitError` at once, naming the reset time. Any other
+    failure propagates unchanged.
+    """
+    waited = 0.0
+    for attempt in range(retry.MAX_RETRIES + 1):
+        try:
+            return read_output(*args)
+        except subprocess.CalledProcessError as exc:
+            if not retry.is_rate_limited(exc):
+                raise
+            max_wait = float(_rate_limit_max_wait_secs())
+            reset = _graphql_reset_epoch()
+            if reset is None:
+                delay = retry.compute_delay(attempt)
+                when = "its reset time could not be read"
+            else:
+                delay = max(reset - _epoch_now(), 0.0) + _RATE_LIMIT_MARGIN_SECS
+                when = f"GitHub reports that it resets at {_iso_utc(reset)}"
+            if attempt == retry.MAX_RETRIES:
+                msg = (
+                    f"the GraphQL rate limit was still exceeded after {retry.MAX_RETRIES} "
+                    f"retries ({when}): {error_text(exc)}"
+                )
+                raise GraphQLRateLimitError(msg, exc) from exc
+            if waited + delay > max_wait:
+                msg = (
+                    f"the GraphQL rate limit is exceeded and {when}, but waiting for it would "
+                    f"pass the {max_wait:g}s bound (${RATE_LIMIT_ENV}): {error_text(exc)}"
+                )
+                raise GraphQLRateLimitError(msg, exc) from exc
+            log.warning(
+                "GraphQL rate limit exceeded (%s), waiting %.0fs before retrying",
+                when,
+                delay,
+            )
+            retry.pause(delay)
+            waited += delay
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def graphql(query: str, **variables: object) -> dict[str, object]:
     """Run a GraphQL query/mutation via ``gh api graphql`` and return ``data``.
 
@@ -1208,12 +1313,14 @@ def graphql(query: str, **variables: object) -> dict[str, object]:
     :class:`GitHubAPIError` from :func:`read_output`; the explicit ``errors``
     check guards the rarer 200-with-errors case. A response with no ``data``
     object raises :class:`RuntimeError` too, rather than read as an empty
-    answer (#4058).
+    answer (#4058). A call refused for the GraphQL rate limit waits for its
+    reset and is retried (see :func:`_graphql_output`, #5449); a mutation is
+    safe to retry there because the request is refused before it runs.
     """
     args = ["api", "graphql", "-f", f"query={query}"]
     for name, value in variables.items():
         args += ["-f" if isinstance(value, str) else "-F", f"{name}={value}"]
-    payload = json.loads(read_output(*args))
+    payload = json.loads(_graphql_output(args))
     if isinstance(payload, dict) and payload.get("errors"):
         raise RuntimeError(f"GraphQL errors: {payload['errors']}")
     data = payload.get("data") if isinstance(payload, dict) else None
