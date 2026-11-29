@@ -81,7 +81,7 @@ permissions exactly as documented.
    | **Contents** | Read and write |
    | **Issues** | Read and write |
    | **Pull requests** | **Read and write** |
-   | **Actions** | Read-only |
+   | **Actions** | **Read and write** |
    | **Checks** | Read-only |
    | **Commit statuses** | Read-only |
    | **Repository security advisories** | Read and write |
@@ -109,13 +109,24 @@ permissions exactly as documented.
        from the installation's settings page) before the new grant takes
        effect.
 
-   !!! note "Actions, Checks and Commit statuses are for reading CI"
+   !!! note "Actions is Read and write so the agent can rerun a failed job; Checks and Commit statuses are read-only"
        `pr-repair`, through `vrg-pr-await`, reads a PR's check runs,
        commit statuses and workflow runs. On a **private** repo, an App
        without these grants gets HTTP 403 "Resource not accessible by
        integration". On a public repo the reads succeed anyway, which
-       hides a missing grant. All three are read-only and grant no
-       ability to trigger, re-run or change CI.
+       hides a missing grant. Checks and Commit statuses are read-only
+       and grant no ability to trigger, re-run or change CI.
+
+       Actions is **Read and write** so the user agent can rerun a
+       failed job of a run on its own PR, when a CI failure comes from
+       GitHub itself (for example an outage) rather than from the code:
+       `vrg-gh run rerun <run-id> --failed` reruns a run's failed jobs,
+       and `vrg-gh run rerun <run-id> --job <job-id>` reruns one job.
+       The App grant is wider than a rerun; the wrapper, not the App,
+       limits the agent to rerun. `vrg-gh` still refuses `run cancel`,
+       `run delete` and `run download`. Raising Actions on an existing
+       App changes its permission set, so **each installation must
+       accept the change** before the new grant takes effect.
 
    !!! note "Pull requests and Workflows are Read and write"
        The user agent submits and finalizes its own PRs into `develop`
@@ -244,11 +255,12 @@ Follow Step 1.1, changing:
   | **Metadata** | Read-only (mandatory) |
   | **Workflows** | **No access** — leave untouched |
 
-  Actions, Checks and Commit statuses are the same read-only CI
-  grants as the user App (see the note in Step 1.1); they are not
-  inverted. Repository security advisories stays at No access: the
-  audit identity is not in use today, and whether it needs the grant
-  is decided when it is revived.
+  Checks and Commit statuses are the same read-only CI grants as the
+  user App (see the note in Step 1.1). Actions stays Read-only here,
+  unlike the user App's Read and write: the audit identity never
+  reruns CI, so it gets no write grant. Repository security advisories
+  stays at No access: the audit identity is not in use today, and
+  whether it needs the grant is decided when it is revived.
 
 Everything else (Webhook unchecked, **Any account**, the "Make
 public" warning) is identical to Step 1.1.
@@ -421,9 +433,10 @@ After both Apps are registered, installed, and configured:
 - [ ] `identities.toml` has a `vergil-user` and a `vergil-audit` stanza, each with
       the correct App ID and key path
 - [ ] Each App shows the correct repository permissions
-      (user: contents/issues/PRs/workflows write; audit: contents/issues
-      read, PRs write, no workflows; both hold Actions, Checks and
-      Commit statuses read-only)
+      (user: contents/issues/PRs/workflows/Actions write; audit:
+      contents/issues read, PRs write, no workflows; both hold Checks
+      and Commit statuses read-only, and the audit App holds Actions
+      read-only)
 - [ ] The user App holds **Repository security advisories: Read and
       write**, the audit App does not, and every installation has
       accepted the change

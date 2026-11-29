@@ -120,8 +120,10 @@ workflow the user agent pushes on a feature branch runs without them.
 - Commit and push to feature branches, workflow files included
   (`contents: write`, `workflows: write`)
 - Create and comment on issues (`issues: write`)
-- Read PR and CI status (`checks: read`, `statuses: read` and
-  `actions: read`)
+- Read PR and CI status (`checks: read`, `statuses: read`)
+- Rerun a failed job of a run on a PR in a managed repo (`actions:
+  write`, through `vrg-gh run rerun` with `--failed` or `--job`); it
+  cannot cancel, delete or download a run
 - Submit and finalize its own PRs into `develop` (`pull_requests:
   write`): it records the PR metadata with `vrg-pr-workflow
   report-ready`, then runs `vrg-submit-pr`, which opens the PR and
