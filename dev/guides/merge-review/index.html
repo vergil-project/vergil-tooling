@@ -19480,7 +19480,9 @@ schemas and the result check. In short:</p>
   reviewer, stores the reply and checks it.</li>
 <li><strong>The reviewer reads and reports.</strong> Its reply opens with one
   <code>merge-review-result</code> fenced block holding a JSON object, followed by prose
-  for the human. The block copies the request's <code>request_id</code>, a fresh random
+  for the human. The check tolerates prose the reviewer puts before that
+  block: it skips the prose, never reads it as part of the result, and
+  records <code>leading_prose: true</code> in the summary. The block copies the request's <code>request_id</code>, a fresh random
   value per request, which ties the result to the request it answers. It
   closes with a <code>Diff read: through line &lt;n&gt;</code> line (and, in a check, a
   <code>Fix diff read: through line &lt;n&gt;</code> line before it), where <code>&lt;n&gt;</code> is the last
@@ -19492,7 +19494,9 @@ schemas and the result check. In short:</p>
   dropped <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code> form is no longer accepted: it
   fails rule 11, whatever its numbers. When a count
   was accepted as one more, the check's summary names it in
-  <code>count_normalised</code> (<code>"Diff read"</code>, <code>"Fix diff read"</code> or <code>"both"</code>).</li>
+  <code>count_normalised</code> (<code>"Diff read"</code>, <code>"Fix diff read"</code> or <code>"both"</code>). It also
+  carries <code>leading_prose: true</code>, and only then, when prose came before the
+  block.</li>
 <li><strong>The caller acts only on a checked result.</strong> The result check refuses a
   reply whose coverage line reads less than the whole diff (rule 11), so a
   partial read cannot pass. A result that fails the
