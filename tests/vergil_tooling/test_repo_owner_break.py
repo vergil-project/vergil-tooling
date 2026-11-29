@@ -24,7 +24,7 @@ from tests.vergil_tooling.repo_owner_stubs import (
 from vergil_tooling.bin import vrg_repo_owner
 from vergil_tooling.lib import github, identity_mode
 from vergil_tooling.lib.repo_owner import breaking, clones, history, refs
-from vergil_tooling.lib.repo_owner.breaking import BreakError, BreakNotApplied
+from vergil_tooling.lib.repo_owner.breaking import BreakError, BreakNotAppliedError
 from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerWriteError, to_json
 
 if TYPE_CHECKING:
@@ -34,6 +34,11 @@ if TYPE_CHECKING:
 
 ACTOR = "human on host-a"
 REASON = "the owner left the project"
+
+
+def _as_read(text: str) -> str:
+    """The file text as the ref transport reads it: git's output has its trailing newline cut."""
+    return text.rstrip("\n")
 
 
 @pytest.fixture
@@ -122,7 +127,7 @@ def test_break_records_history_then_comments_then_deletes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     origins, _sha = _held(tmp_path, monkeypatch)
-    rec_text = to_json(record((ALPHA,), make_run(tmp_path, "r1")))
+    rec_text = _as_read(to_json(record((ALPHA,), make_run(tmp_path, "r1"))))
     events: list[str] = []
     real_delete = refs.delete_owner
 
@@ -163,7 +168,7 @@ def test_break_unreadable_ref_records_raw_text_no_comment(
     assert origins[ALPHA].sha(refs.OWNER_REF) is None
     [entry] = history.read_history(ALPHA)
     assert entry.action == "break"
-    assert entry.record == raw
+    assert entry.record == _as_read(raw)
     assert entry.reason.startswith(f"{REASON} (the record was unreadable: ")
     assert f"{refs.OWNER_REF} is unreadable" in entry.reason
 
@@ -173,14 +178,14 @@ def test_break_transport_failure_records_not_applied(
 ) -> None:
     origins, sha = _held(tmp_path, monkeypatch)
     _fail_delete(monkeypatch, "the push was refused")
-    with pytest.raises(BreakNotApplied, match="did not apply") as exc:
+    with pytest.raises(BreakNotAppliedError, match="did not apply") as exc:
         breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
     assert "the push was refused" in str(exc.value)
     assert origins[ALPHA].sha(refs.OWNER_REF) == sha
     entries = history.read_history(ALPHA)
     assert [entry.action for entry in entries] == ["break", "break-not-applied"]
     not_applied = entries[1]
-    assert not_applied.record == to_json(record((ALPHA,), make_run(tmp_path, "r1")))
+    assert not_applied.record == _as_read(to_json(record((ALPHA,), make_run(tmp_path, "r1"))))
     assert not_applied.actor == ACTOR
     assert "the delete failed" in not_applied.reason
     assert "the push was refused" in not_applied.reason
@@ -206,7 +211,7 @@ def test_break_not_applied_comment_failure_names_ref_still_held(
     monkeypatch.setattr(breaking, "_comment", comment)
     with pytest.raises(BreakError) as exc:
         breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
-    assert not isinstance(exc.value, BreakNotApplied)
+    assert not isinstance(exc.value, BreakNotAppliedError)
     message = str(exc.value)
     assert f"{refs.OWNER_REF} on {ALPHA} is still held" in message
     assert "gh is down" in message
@@ -233,12 +238,12 @@ def test_break_cas_mismatch_deletes_nothing(
         return real_delete(repo, expected=expected)
 
     monkeypatch.setattr(refs, "delete_owner", race)
-    with pytest.raises(BreakNotApplied, match="compare-and-swap mismatch"):
+    with pytest.raises(BreakNotAppliedError, match="compare-and-swap mismatch"):
         breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
     assert origins[ALPHA].sha(refs.OWNER_REF) == moved_sha
     entries = history.read_history(ALPHA)
     assert [entry.action for entry in entries] == ["break", "break-not-applied"]
-    assert entries[1].record == to_json(moved)
+    assert entries[1].record == _as_read(to_json(moved))
     assert [task for task, _body in posted] == [TASK, TASK]
     assert f"held by epic {EPIC}, task {OTHER_TASK}" in posted[1][1]
 
@@ -323,7 +328,7 @@ def test_break_comment_failure_before_delete_does_not_delete(
             raise BreakError(msg)
 
     monkeypatch.setattr(breaking, "_comment", comment)
-    with pytest.raises(BreakNotApplied, match="gh is down"):
+    with pytest.raises(BreakNotAppliedError, match="gh is down"):
         breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
     assert origins[ALPHA].sha(refs.OWNER_REF) == sha
     assert [entry.action for entry in history.read_history(ALPHA)] == [
@@ -341,16 +346,24 @@ def test_break_not_applied_entry_failure_names_ref_still_held(
     _fail_delete(monkeypatch)
     real_append = history.append
 
-    def append(repo: str, *, action: str, **kwargs: str) -> None:
+    def append(
+        repo: str,
+        *,
+        action: history.Action,
+        record: str,
+        actor: str,
+        at: str,
+        reason: str,
+    ) -> None:
         if action == "break-not-applied":
             msg = "the history push was refused"
             raise OwnerWriteError(msg)
-        real_append(repo, action=action, **kwargs)  # type: ignore[arg-type]
+        real_append(repo, action=action, record=record, actor=actor, at=at, reason=reason)
 
     monkeypatch.setattr(history, "append", append)
     with pytest.raises(BreakError) as exc:
         breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
-    assert not isinstance(exc.value, BreakNotApplied)
+    assert not isinstance(exc.value, BreakNotAppliedError)
     message = str(exc.value)
     assert f"{refs.OWNER_REF} on {ALPHA} is still held" in message
     assert "the history push was refused" in message
@@ -359,18 +372,18 @@ def test_break_not_applied_entry_failure_names_ref_still_held(
     assert [task for task, _body in posted] == [TASK]
 
 
-def test_break_ref_gone_before_delete_is_not_applied(
+def test_break_ref_gone_at_a_failed_delete_records_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posted: list[tuple[str, str]]
 ) -> None:
     origins, _sha = _held(tmp_path, monkeypatch)
-    real_delete = refs.delete_owner
 
-    def gone_then_delete(repo: str, *, expected: str) -> bool:
+    def gone_then_fail(repo: str, *, expected: str) -> bool:
         origins[repo].git("update-ref", "-d", refs.OWNER_REF)
-        return real_delete(repo, expected=expected)
+        msg = "the push failed after the ref was removed"
+        raise OwnerWriteError(msg)
 
-    monkeypatch.setattr(refs, "delete_owner", gone_then_delete)
-    with pytest.raises(BreakNotApplied, match=f"{refs.OWNER_REF} is absent"):
+    monkeypatch.setattr(refs, "delete_owner", gone_then_fail)
+    with pytest.raises(BreakNotAppliedError, match=f"{refs.OWNER_REF} is absent"):
         breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
     entries = history.read_history(ALPHA)
     assert [entry.action for entry in entries] == ["break", "break-not-applied"]
@@ -386,12 +399,12 @@ def test_break_unreadable_ref_not_applied_records_failure_no_comment(
     sha = origins[ALPHA].commit(refs.OWNER_FILE, raw)
     origins[ALPHA].set_ref(refs.OWNER_REF, sha)
     _fail_delete(monkeypatch)
-    with pytest.raises(BreakNotApplied):
+    with pytest.raises(BreakNotAppliedError):
         breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
     assert origins[ALPHA].sha(refs.OWNER_REF) == sha
     entries = history.read_history(ALPHA)
     assert [entry.action for entry in entries] == ["break", "break-not-applied"]
-    assert entries[0].record == raw
+    assert entries[0].record == _as_read(raw)
     assert entries[1].record.startswith(f"{refs.OWNER_REF} is unreadable: ")
     assert posted == []
 
@@ -402,7 +415,7 @@ def test_break_not_applied_reread_failure_records_the_failure(
     origins, sha = _held(tmp_path, monkeypatch)
     _fail_delete(monkeypatch)
     _read_fails_after_first(monkeypatch)
-    with pytest.raises(BreakNotApplied, match="the re-read timed out"):
+    with pytest.raises(BreakNotAppliedError, match="the re-read timed out"):
         breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
     assert origins[ALPHA].sha(refs.OWNER_REF) == sha
     entries = history.read_history(ALPHA)

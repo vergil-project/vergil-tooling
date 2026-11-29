@@ -8,7 +8,7 @@ unrecorded.
 
 A delete that does not apply, by a compare-and-swap mismatch or any other failure (a transport error
 included), deletes nothing: the ref is re-read, a ``break-not-applied`` entry records what is there
-now, a follow-up comment on the task says the break did not apply, and :class:`BreakNotApplied`
+now, a follow-up comment on the task says the break did not apply, and :class:`BreakNotAppliedError`
 is raised. If that entry or that comment cannot be written, :class:`BreakError` names the ref as
 still held. An unreadable ref is broken like any other, with no comment.
 """
@@ -27,7 +27,7 @@ from vergil_tooling.lib.repo_owner.run import utc_now
 if TYPE_CHECKING:
     from vergil_tooling.lib.repo_owner.refs import OwnerState
 
-__all__ = ["BreakError", "BreakNotApplied", "break_owner"]
+__all__ = ["BreakError", "BreakNotAppliedError", "break_owner"]
 
 # Every way posting a comment can fail: a gh failure, no App installation or
 # token, and gh not runnable.
@@ -44,7 +44,7 @@ class BreakError(RepoOwnerError):
     """A break could not be done or recorded; the message names what failed."""
 
 
-class BreakNotApplied(BreakError):
+class BreakNotAppliedError(BreakError):
     """A break deleted nothing: its delete did not apply, and that is recorded."""
 
 
@@ -126,7 +126,7 @@ def _not_applied(
     commented: bool,
     cause: BaseException | None,
 ) -> NoReturn:
-    """Record that the delete of *repo*'s ownership did not apply, then raise BreakNotApplied.
+    """Record that the delete of *repo*'s ownership did not apply, then raise BreakNotAppliedError.
 
     *state* is the ownership as the break read it; its task, when it parsed, gets the follow-up
     comment. *commented* says whether the break's own comment was posted.
@@ -167,7 +167,7 @@ def _not_applied(
                 cause=exc,
             )
     msg = f"the break of {repo} did not apply: {why}. Nothing was deleted; {now}"
-    raise BreakNotApplied(msg) from cause
+    raise BreakNotAppliedError(msg) from cause
 
 
 def break_owner(repo: str, *, reason: str, actor: str) -> None:
@@ -177,7 +177,7 @@ def break_owner(repo: str, *, reason: str, actor: str) -> None:
     Raises :class:`BreakError` for an empty *reason*, for no ownership being held (nothing is
     written), and when recording the break fails (nothing is deleted). A failed first read of the
     ref raises :class:`~vergil_tooling.lib.repo_owner.model.OwnerReadError` with nothing written.
-    A delete that does not apply raises :class:`BreakNotApplied`, see the module docstring.
+    A delete that does not apply raises :class:`BreakNotAppliedError`, see the module docstring.
     """
     reason = reason.strip()
     if not reason:
