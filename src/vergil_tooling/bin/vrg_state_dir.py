@@ -29,9 +29,11 @@ there and writes only to the path it prints.
 
 Before it creates or checks anything it refuses unless the current clone's
 ``origin`` is the repository the kind is about: the ``--issue`` repository, or
-the ``--repo`` repository for ``hoshin``. The directory is resolved from the
-current directory's main clone, so a run from another repository's clone would
-put it where no later run looks.
+the ``--repo`` repository for ``hoshin``. For ``design-review`` the repository
+is the docs repo, ``<owner>/.github``, the planning issue's epic home, not the
+planning issue's own repository, which may be a member repo. The directory is
+resolved from the current directory's main clone, so a run from another
+repository's clone would put it where no later run looks.
 
 It makes the checks ``vrg-merge-review-request --ensure-dir`` makes for
 ``merge-review/``, through the same code (``lib/merge_review/state.py``).
@@ -129,10 +131,13 @@ def _ensure(args: argparse.Namespace) -> Path:
         req.check_clone_is_repo(owner, repo, command=_COMMAND, what="the repo named by --repo")
         return ensure_hoshin_dir(git.main_worktree_root(), args.date, args.mode)
     issue = req.parse_task_issue(args.issue)
-    req.check_clone_is_issue_repo(issue, command=_COMMAND)
     if args.kind == "design-review":
+        # The planning issue may live in a member repo; its directory is in the
+        # docs repo's main clone, <owner>/.github (doctrine §1.5, §1.9, §2.7).
+        req.check_clone_is_repo(issue.owner, ".github", command=_COMMAND, what="the docs repo")
         # --round omitted: the planning issue's directory alone.
         return ensure_design_review_dir(git.main_worktree_root(), issue.number, args.round)
+    req.check_clone_is_issue_repo(issue, command=_COMMAND)
     return ensure_task_dir(git.main_worktree_root(), args.kind, issue.number)
 
 
