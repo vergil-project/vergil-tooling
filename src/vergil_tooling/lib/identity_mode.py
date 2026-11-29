@@ -258,6 +258,22 @@ def any_agent_signal() -> bool:
     return any(reading.present and reading.implied in _AGENT_MODES for reading in _read_signals())
 
 
+def agent_indicated() -> bool:
+    """Return True when an agent identity is indicated, failing closed.
+
+    The shared check a human-only command refuses on: ``is_agent() or
+    any_agent_signal()``. With ``VRG_AUTOMATION_APP`` unset it makes no network
+    call. With it set, ``is_agent()`` runs :func:`resolve`, which verifies the
+    token, so this raises :class:`automation_identity.AutomationIdentityError`
+    (:class:`ContradictoryIdentityError` when a verified token sits alongside an
+    agent signal) rather than returning a value, when verification fails or
+    contradicts an agent signal. A caller exits with that error; it never treats
+    the raise as a refusal or a pass. ``is_agent()`` is kept for parity with the
+    inline copies of this check; ``any_agent_signal()`` carries the decision.
+    """
+    return is_agent() or any_agent_signal()
+
+
 def is_human() -> bool:
     """Return True if running as the human (Chief Steward); never for AUTOMATION."""
     return current_mode() == IdentityMode.HUMAN
