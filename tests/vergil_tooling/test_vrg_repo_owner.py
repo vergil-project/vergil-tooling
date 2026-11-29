@@ -562,9 +562,7 @@ def _ref(slug: str) -> epics.IssueRef:
     return epics.parse_issue_ref(slug, default_repo="")
 
 
-def _group(
-    task: str = _GROUP, members: tuple[str, ...] = (_MEMBER,)
-) -> coordinated_release.Group:
+def _group(task: str = _GROUP, members: tuple[str, ...] = (_MEMBER,)) -> coordinated_release.Group:
     by_repo: dict[str, tuple[str, ...]] = {}
     for member in members:
         repo = member.rsplit("#", 1)[0]
