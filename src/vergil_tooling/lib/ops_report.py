@@ -14,8 +14,20 @@ automation App, under the org's operations epic
   report is a failure or a cancel; otherwise nothing.
 - **no result** (every GitHub job of the named job skipped): nothing at all.
 
-**Nothing here closes an issue** (spec §2.3): a recovered issue stays open
-for the human, or an agent working the queue, to close.
+**A run closes only its own duplicate.** Nothing here closes an issue except
+one case. Concurrent runs for one job can each open an issue before any of
+them sees the others. After a create, the run lists the open ops issues
+again; if one is older (lower-numbered) than the issue it just made, that
+older issue is the survivor. The run posts its report on the survivor as a
+comment, then closes its own new issue as not planned, naming the survivor.
+A run never closes an issue it did not create. A recovered issue stays open
+for the human, or an agent working the queue, to close (spec §2.3).
+
+The duplicate check narrows the race but does not close it. The newer run
+closes itself only when its re-check lists the older issue. If the search
+index has not yet listed the older issue to it, the newer run keeps its
+issue. The older run keeps its own too, since the newer issue is not older
+than it. Both then stay open until a human closes one.
 
 **Every read goes through the trust layer** (:mod:`vergil_tooling.lib.trust`,
 epic vergil-project/.github#1467). An issue counts only when its author, its
@@ -374,8 +386,10 @@ def report(
     """Report *job*'s *result* in *repo* (``owner/name``) on its ops issue.
 
     ``None`` (every GitHub job skipped) reads and writes nothing. Any failed
-    read or write raises; nothing is ever closed. Two open ops issues for the
-    key (a race) get the report on the oldest, naming the others. Every issue
+    read or write raises. Only a run's own just-created issue is ever closed, and
+    only when a concurrent run's older issue is open (:func:`_create`). Two open
+    ops issues for the key (a race) get the report on the oldest, naming the
+    others. Every issue
     found or created is linked under the org's operations epic if it is not
     already. *sleep* and *clock* are the create's visibility wait's, for tests.
     """
@@ -436,6 +450,10 @@ def _create(
     """Open *job*'s ops issue under the operations epic and wait until it is listed.
 
     Its body names each skipped, edited open ops issue in *edited* by number.
+    Then it re-lists the open ops issues. If an older one is open, a concurrent
+    run opened that one first: this run comments its report there, closes the
+    issue it just created as a duplicate, and returns ``"commented"``. Otherwise
+    it returns ``"created"``.
     """
     epic = epics.ensure_operations_epic(repo)
     # The chain layer's capacity check, before the create (epic
@@ -462,4 +480,49 @@ def _create(
     owner, name = _split(repo)
     _ensure_linked(epics.IssueRef(owner, name, number), epic)
     _await_listed(repo, job, number, authors=authors, sleep=sleep, clock=clock)
-    return "created"
+    listed = _listed_after_create(repo, job, number, authors=authors)
+    if not listed or listed[0] >= number:
+        return "created"
+    # A concurrent run opened an older issue for this job: it survives. This run
+    # posts its report there and closes the duplicate it just made.
+    oldest = listed[0]
+    others = [n for n in listed if n not in (oldest, number)]
+    _ensure_linked(epics.IssueRef(owner, name, oldest), epic)
+    text = _text(result, job=job, run_url=run_url, step=step, today=today, others=others)
+    try:
+        _comment(repo, oldest, text)
+    except Exception as exc:
+        raise OpsReportError(
+            f"{repo}#{number} duplicates {repo}#{oldest}, and commenting the report on"
+            f" {repo}#{oldest} failed: {error_text(exc)}; {repo}#{number} is still open"
+        ) from exc
+    try:
+        github.close_issue(
+            repo,
+            number,
+            comment=f"Duplicate of #{oldest}: a concurrent run opened it first.",
+            reason="not planned",
+        )
+    except Exception as exc:
+        raise OpsReportError(
+            f"posted the report on {repo}#{oldest}, but closing its duplicate"
+            f" {repo}#{number} failed: {error_text(exc)}"
+        ) from exc
+    return "commented"
+
+
+def _listed_after_create(
+    repo: str, job: str, created: int, *, authors: TrustedAuthors
+) -> list[int]:
+    """The open ops issues of *job* in *repo*, oldest first, for the duplicate check.
+
+    Read once *created* is listed. A failed read raises, naming the issue this
+    run created, so the duplicate it may be is never left unnoticed.
+    """
+    try:
+        return find_open_reports(repo, job, authors=authors)
+    except Exception as exc:
+        raise OpsReportError(
+            f"created {repo}#{created} but checking for a duplicate failed:"
+            f" {error_text(exc)}; {repo}#{created} stays open unchecked"
+        ) from exc

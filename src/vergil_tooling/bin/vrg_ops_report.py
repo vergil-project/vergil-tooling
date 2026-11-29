@@ -5,7 +5,8 @@ App (``VRG_AUTOMATION_APP`` set and the token verified as that App's): any
 other identity is refused before anything is read. ``--results`` takes the
 GitHub job results of every job that makes up the named job, combined into
 one (:func:`~vergil_tooling.lib.ops_report.combine_results`). The rules live
-in :mod:`vergil_tooling.lib.ops_report`; nothing here closes an issue.
+in :mod:`vergil_tooling.lib.ops_report`. It closes an issue only to drop its
+own duplicate, when a concurrent run opened an older one first.
 
 Exit 0 on every outcome (``created``, ``commented``, ``recovered``,
 ``nothing``), printed on stdout; 1 on any read, write or identity error, named
@@ -115,7 +116,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description=(
             "Report an unattended job's result on its ops issue under the org's "
             "operations epic: open it on a failure or cancel, comment on it, or "
-            "record the first green run after one. Never closes an issue."
+            "record the first green run after one. Closes an issue only to drop its own "
+            "duplicate, when a concurrent run opened an older one first."
         ),
     )
     parser.add_argument(
