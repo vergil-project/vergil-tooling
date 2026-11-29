@@ -693,8 +693,8 @@ record bound to another run or task. `handoff` records the run's hand-off of
 the repos in `handoff.json`, bound to the run identity in `run.json`, and
 `--check` verifies it. `take` creates `run.json` in its `--run-dir` with a fresh
 token when it is absent, and reads it when present; a run directory whose levels
-fail the state checks is refused, never repaired. `give-up`, `handoff` and
-`status` read the identity and fail when `run.json` is absent. `status` prints each repo's owner, age and staleness:
+fail the state checks is refused, never repaired. `give-up` and `handoff`
+read the identity and fail when `run.json` is absent. `status` is a read-only listing that needs no run identity and takes no `--run-dir`. `status` prints each repo's owner, age and staleness:
 with no `--repo` it covers the fleet's repos under the roots, and with
 `--repo` it reads those alone, needing no clone. Every take and give-up is
 recorded in the history with its actor.

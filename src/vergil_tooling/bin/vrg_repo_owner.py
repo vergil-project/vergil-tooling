@@ -27,9 +27,9 @@ could not be read (the rest are still printed).
 ``take`` creates the run's identity in ``--run-dir`` when its ``run.json`` is absent, with a fresh
 token, and reads it when present; the run directory must be ``<main clone>/build/.vergil-state/
 operational/<N>``, and a level of it that fails the state checks is refused, never repaired.
-``give-up``, ``handoff`` and ``status`` read the identity that a take recorded and fail when no
-``run.json`` is there, creating nothing. No clone is resolved except by ``take``. Any identity may
-run it.
+``give-up`` and ``handoff`` read the identity that a take recorded and fail when no ``run.json``
+is there, creating nothing. ``status`` is a read-only listing that needs no run identity and takes
+no ``--run-dir``. No clone is resolved except by ``take``. Any identity may run ``status``.
 """
 
 from __future__ import annotations
