@@ -329,6 +329,9 @@ def test_create_issue_includes_assignees() -> None:
     assert "alice" in args and "bob" in args
 
 
+_DEVELOP_PR_VIEW = {"baseRefName": "develop", "body": "# Pull Request\n\nRef #1\n"}
+
+
 def test_edit_pr_body_passes_body_via_file() -> None:
     """edit_pr_body writes the body to a temp file and passes it to gh."""
     captured: dict[str, str] = {}
@@ -338,9 +341,12 @@ def test_edit_pr_body_passes_body_via_file() -> None:
         assert args[3] == "--body-file"
         captured["body"] = Path(args[4]).read_text()
 
-    with patch("vergil_tooling.lib.github.run", side_effect=fake_run):
-        github.edit_pr_body("https://github.com/pr/1", body="# Pull Request\n\nnew body")
-    assert captured["body"] == "# Pull Request\n\nnew body"
+    with (
+        patch("vergil_tooling.lib.github.read_json", return_value=_DEVELOP_PR_VIEW),
+        patch("vergil_tooling.lib.github.run", side_effect=fake_run),
+    ):
+        github.edit_pr_body("https://github.com/pr/1", body="# Pull Request\n\nnew body\n\nRef #1\n")
+    assert captured["body"] == "# Pull Request\n\nnew body\n\nRef #1\n"
 
 
 def test_edit_pr_body_cleans_up_temp_file() -> None:
@@ -349,9 +355,85 @@ def test_edit_pr_body_cleans_up_temp_file() -> None:
     def fake_run(*args: str) -> None:
         paths.append(Path(args[4]))
 
-    with patch("vergil_tooling.lib.github.run", side_effect=fake_run):
-        github.edit_pr_body("123", body="body")
+    with (
+        patch("vergil_tooling.lib.github.read_json", return_value=_DEVELOP_PR_VIEW),
+        patch("vergil_tooling.lib.github.run", side_effect=fake_run),
+    ):
+        github.edit_pr_body("123", body="Ref #1\n")
     assert paths and not paths[0].exists()
+
+
+def test_edit_pr_body_reads_base_and_body_first() -> None:
+    with (
+        patch("vergil_tooling.lib.github.read_json", return_value=_DEVELOP_PR_VIEW) as read,
+        patch("vergil_tooling.lib.github.run") as run,
+    ):
+        github.edit_pr_body("123", body="Ref #1\n")
+    read.assert_called_once_with("pr", "view", "123", "--json", "baseRefName,body")
+    run.assert_called_once()
+
+
+def test_edit_pr_body_passes_develop_pr_with_closing_lines_unchanged() -> None:
+    with (
+        patch("vergil_tooling.lib.github.read_json", return_value=_DEVELOP_PR_VIEW),
+        patch("vergil_tooling.lib.github.run") as run,
+    ):
+        github.edit_pr_body("123", body="# Retitled\n\nRef #1\n")
+    run.assert_called_once()
+
+
+def test_edit_pr_body_refuses_adding_a_closing_line_on_develop() -> None:
+    with (
+        patch("vergil_tooling.lib.github.read_json", return_value=_DEVELOP_PR_VIEW),
+        patch("vergil_tooling.lib.github.run") as run,
+        pytest.raises(github.ClosingLineError, match=r"adds Closes #1") as excinfo,
+    ):
+        github.edit_pr_body("123", body="Ref #1\n\nCloses #1\n")
+    assert "epic vergil-project/.github#1672" in str(excinfo.value)
+    assert "vrg-submit-pr" in str(excinfo.value)
+    run.assert_not_called()
+
+
+def test_edit_pr_body_refuses_removing_a_ref_line_on_develop() -> None:
+    with (
+        patch("vergil_tooling.lib.github.read_json", return_value=_DEVELOP_PR_VIEW),
+        patch("vergil_tooling.lib.github.run") as run,
+        pytest.raises(github.ClosingLineError, match=r"removes Ref #1"),
+    ):
+        github.edit_pr_body("123", body="# Pull Request\n\nno linkage\n")
+    run.assert_not_called()
+
+
+def test_edit_pr_body_passes_non_develop_pr_with_changed_closing_lines() -> None:
+    view = {"baseRefName": "main", "body": "Ref #1\n"}
+    with (
+        patch("vergil_tooling.lib.github.read_json", return_value=view),
+        patch("vergil_tooling.lib.github.run") as run,
+    ):
+        github.edit_pr_body("123", body="Closes #2\n")
+    run.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "view",
+    [
+        None,
+        ["develop"],
+        {},
+        {"baseRefName": None, "body": "Ref #1\n"},
+        {"baseRefName": "", "body": "Ref #1\n"},
+        {"baseRefName": "develop", "body": None},
+        {"baseRefName": "develop"},
+    ],
+)
+def test_edit_pr_body_rejects_a_malformed_view_without_editing(view: object) -> None:
+    with (
+        patch("vergil_tooling.lib.github.read_json", return_value=view),
+        patch("vergil_tooling.lib.github.run") as run,
+        pytest.raises(ValueError, match="did not return a base branch and a body"),
+    ):
+        github.edit_pr_body("123", body="Ref #1\n")
+    run.assert_not_called()
 
 
 def test_run_completed_true_when_status_completed(monkeypatch: pytest.MonkeyPatch) -> None:

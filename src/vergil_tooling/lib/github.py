@@ -26,11 +26,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from vergil_tooling.lib import gh_version, retry
+from vergil_tooling.lib import gh_version, linkage, retry
 from vergil_tooling.lib.process_errors import error_text, failure_detail, failure_message
 from vergil_tooling.lib.ref_refusal import ruleset_hint
 
@@ -1409,8 +1410,49 @@ def create_issue(
     return read_output(*args)
 
 
+class ClosingLineError(RuntimeError):
+    """An edit would change a PR's closing lines into ``develop`` (epic vergil-project/.github#1672)."""
+
+
+def _closing_line_change_message(pr: str, before: Counter[str], after: Counter[str]) -> str:
+    """Why replacing *pr*'s body would change its closing lines, naming each line changed."""
+    removed = sorted((before - after).elements())
+    added = sorted((after - before).elements())
+    changes = []
+    if removed:
+        changes.append(f"removes {', '.join(removed)}")
+    if added:
+        changes.append(f"adds {', '.join(added)}")
+    return (
+        f"The PR {pr} is into develop, and its closing lines (Ref and Closes, and Fixes and "
+        "Resolves) stay as checked (epic vergil-project/.github#1672): this edit "
+        f"{' and '.join(changes)}. Keep the closing lines unchanged; the PR's linkage is "
+        "set by 'vrg-submit-pr'."
+    )
+
+
 def edit_pr_body(pr: str, *, body: str) -> None:
-    """Replace a PR's body, passing the text via a temp file."""
+    """Replace a PR's body, passing the text via a temp file.
+
+    On a PR into ``develop`` the body's closing lines must stay as checked, so the
+    edit is refused with :class:`ClosingLineError` before ``gh`` runs when the new
+    body's closing lines differ from the current body's. The base and current body
+    are read first, and a read that does not return both as strings raises
+    ``ValueError`` rather than guessing.
+    """
+    view = read_json("pr", "view", pr, "--json", "baseRefName,body")
+    base = view.get("baseRefName") if isinstance(view, dict) else None
+    current = view.get("body") if isinstance(view, dict) else None
+    if not isinstance(base, str) or not base or not isinstance(current, str):
+        raise ValueError(
+            f"gh pr view {pr} did not return a base branch and a body, so the body is not "
+            f"edited: {view!r}"
+        )
+    if base == "develop":
+        before = linkage.closing_lines(current)
+        after = linkage.closing_lines(body)
+        if before != after:
+            raise ClosingLineError(_closing_line_change_message(pr, before, after))
     with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
         f.write(body)
         tmp_path = f.name
