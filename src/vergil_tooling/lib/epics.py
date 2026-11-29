@@ -1994,11 +1994,15 @@ def queue_or_archive_kind(epic: IssueRef) -> str | None:
     its stamped title alone, and its kind comes from its kind label or its
     title prefix. None for a development epic, an ad-hoc epic or archive, or a
     non-epic. One read of the labels and title; a failed read raises. A
-    continuation is its head's kind, read from the head.
+    continuation is its head's kind, read from the head. A continuation is
+    recognised as the chain layer recognises it (:func:`_chain_head`): by its
+    ``continuation`` label, or by an ``epic`` label with a trusted ``Continues:``
+    line, so a broken one raises chain drift rather than reading as its own kind.
     """
     labels, title = _labels_and_title(epic)
-    if is_continuation(labels):
-        labels, title = _labels_and_title(epic_chain.head_of(epic))
+    head = _chain_head(epic, labels)
+    if head != epic:
+        labels, title = _labels_and_title(head)
     live = _queue_key(labels)
     if live is not None or not is_archive(labels, title):
         return live

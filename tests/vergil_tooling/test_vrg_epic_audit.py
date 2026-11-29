@@ -1234,6 +1234,7 @@ def _run_report(
         patch(f"{_SEC}.security_issues", return_value=issues),
         patch(f"{_SEC}.epics.native_parent_of", native_parent_of),
         patch(f"{_SEC}.epics._labels_and_title", labels_and_title),
+        patch(f"{_SEC}.epics._container_parent", return_value=None),
         listed,
         patch(f"{_SEC}.github.write_json", write),
     ):
