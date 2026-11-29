@@ -2225,19 +2225,24 @@ requires, and print its absolute path. `--kind` is one of:
 - `operational` (the security items of `issue-validate` and `issue-deploy`),
   `issue-implement` or `upstream-report`, each with `--issue OWNER/NAME#N`,
   checking `build/.vergil-state/<kind>/<N>/`.
-- `design-review`, with `--issue OWNER/NAME#M` (the planning issue) and
-  `--round ID`, a `S`, `P` or `A` then digits (`S1`, `P12`, `A3`), checking
+- `design-review`, with `--issue OWNER/NAME#M` (the planning issue) and an
+  optional `--round ID`, a `S`, `P` or `A` then digits (`S1`, `P12`, `A3`).
+  Without `--round` it checks and prints the planning issue's directory alone,
+  `build/.vergil-state/design-review/<M>/`, before any round exists (the
+  design-review seal step runs it there). With `--round ID` it checks
   `build/.vergil-state/design-review/<M>/<ID>/`. The tool is idempotent: an
-  existing private round directory is accepted. Whether a round may pre-exist
-  is the caller's decision under doctrine §1.5, not the tool's.
+  existing directory is accepted and its contents are left untouched. Whether
+  a round may pre-exist is the caller's decision under doctrine §1.5, not the
+  tool's.
 - `hoshin`, with `--repo OWNER/NAME`, `--date YYYY-MM-DD` (a real calendar
   date) and `--mode start` or `--mode end`, checking
   `build/.vergil-state/hoshin/<date>-<mode>/`. There is no issue, so `--issue`
   does not apply to it.
 
-An option the kind does not take, a required one left out, or a malformed
-`--round`, `--date`, `--repo` or `--mode` is a usage error (exit 2, nothing on
-stdout, nothing created).
+An option the kind does not take, a required one left out (`--round` is
+optional for `design-review` only), or a malformed `--round`, `--date`,
+`--repo` or `--mode` is a usage error (exit 2, nothing on stdout, nothing
+created).
 
 `build` must be a real directory (it is created when absent), and each level
 from `.vergil-state` down to the kind's last level must be a real directory,
@@ -2253,7 +2258,7 @@ before every write it makes there, and writes only to the path it prints.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_state_dir` (library: `lib/merge_review/state.py`, `lib/build_dir.py`) |
-| Args | `--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure`, with `--issue OWNER/NAME#N` (every kind but `hoshin`), `--round ID` (`design-review`), or `--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}` (`hoshin`) |
+| Args | `--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure`, with `--issue OWNER/NAME#N` (every kind but `hoshin`), `--round ID` (`design-review`, optional: without it the check is `design-review/<M>/` alone), or `--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}` (`hoshin`) |
 | Preconditions | Run in a clone (or worktree) of the `--issue` repository, or of the `--repo` repository for `hoshin` |
 | Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
 | Exit codes | 0 the path was printed, 1 a refusal or error, 2 bad arguments |
