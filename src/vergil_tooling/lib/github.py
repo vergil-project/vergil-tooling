@@ -1322,6 +1322,31 @@ def _wait_out_rate_limit(call: Callable[[], str]) -> str:
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+_HTTP_STATUS_LINE = re.compile(r"HTTP/\d+(?:\.\d+)? \d{3}")
+
+
+def _graphql_body(stdout: str) -> str:
+    """The JSON body of a ``gh api graphql -i`` stdout, its status line and headers removed (#5541).
+
+    ``-i`` puts the HTTP status line, the response headers, a blank line and then
+    the body on stdout. The headers stay on stdout so :func:`retry.retry_after_secs`
+    can read a refusal's ``Retry-After``; a successful answer's body is what the
+    caller parses. Only one header block is read: a stdout with no status line, or
+    with no blank line after its headers, raises :class:`RuntimeError` rather than
+    being guessed at. The body is never echoed into the error.
+    """
+    parts = re.split(r"\r?\n\r?\n", stdout, maxsplit=1)
+    if len(parts) != 2:
+        msg = "GraphQL response has no blank line between its HTTP headers and body (gh api -i)"
+        raise RuntimeError(msg)
+    head, body = parts
+    first_line = head.splitlines()[0] if head else ""
+    if _HTTP_STATUS_LINE.match(first_line) is None:
+        msg = "GraphQL response has no HTTP status line first (gh api -i)"
+        raise RuntimeError(msg)
+    return body
+
+
 def graphql(query: str, **variables: object) -> dict[str, object]:
     """Run a GraphQL query/mutation via ``gh api graphql`` and return ``data``.
 

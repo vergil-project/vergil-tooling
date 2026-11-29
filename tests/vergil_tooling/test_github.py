@@ -1408,6 +1408,35 @@ def test_graphql_bad_wait_bound_fails_loudly(
     assert rate_clock == []
 
 
+@pytest.mark.parametrize(
+    ("stdout", "body"),
+    [
+        ('HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"data": {}}', '{"data": {}}'),
+        ("HTTP/1.1 200 OK\nX-Ratelimit-Remaining: 9\n\n[1, 2]", "[1, 2]"),
+        ("HTTP/2.0 200 OK\r\n\r\n", ""),
+        ("HTTP/2.0 200 OK\n\r\nbody", "body"),
+    ],
+)
+def test_graphql_body_is_what_follows_the_headers(stdout: str, body: str) -> None:
+    assert github._graphql_body(stdout) == body
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        '{"data": {"ok": 1}}',  # no -i: the body alone, no status line
+        "",
+        "HTTP/2.0 200 OK\r\nContent-Type: application/json",  # headers, no blank line
+        'HTTP/2.0 200 OK\nContent-Type: application/json\n{"data": {}}',  # no blank line
+        'Content-Type: application/json\r\n\r\n{"data": {}}',  # no status line first
+        'garbage\r\n\r\n{"data": {}}',
+    ],
+)
+def test_graphql_body_rejects_a_response_it_cannot_split(stdout: str) -> None:
+    with pytest.raises(RuntimeError, match="gh api -i"):
+        github._graphql_body(stdout)
+
+
 def test_graphql_other_errors_are_unchanged(rate_clock: list[float]) -> None:
     original = github.GitHubAPIError(1, ["gh"], stderr="HTTP 404: Not Found")
     with (
