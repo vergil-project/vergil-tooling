@@ -23,6 +23,7 @@ from vergil_tooling.lib import (
     security_records,
     trust,
 )
+from vergil_tooling.lib.automation_identity import AutomationIdentityError
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.release_groups import audit as group_audit
 from vergil_tooling.lib.release_groups import record as group_record
@@ -39,13 +40,6 @@ if TYPE_CHECKING:
     from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
 _DEFAULT_WINDOW_DAYS = 30
-
-# Set by the scheduled reconciliation workflow (ops-epic-sweep) to authorize the
-# automated ``--close``. The sweep only closes provably-complete drift (epics
-# whose children are all closed, tasks whose PR merged), so it is a trusted,
-# deterministic automation — allowed to close even though it is not a human. An
-# interactive agent session never sets this, so the human/agent gate stands.
-_SWEEP_ENV = "VRG_EPIC_SWEEP"
 
 
 @cli_main
@@ -72,18 +66,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"vrg-epic-audit: {exc}", file=sys.stderr)
             return 1
         return _epic_listing(epic)
-    # Gate the write path before any network work so a rejected agent run is
-    # cheap and unambiguous. A human may close interactively; the scheduled
-    # reconciliation sweep (ops-epic-sweep) closes via the _SWEEP_ENV signal.
-    if args.close and not (identity_mode.is_human() or _automated_sweep()):
-        print(
-            "vrg-epic-audit: --close is a human action and was refused in an "
-            "interactive agent session; run without --close to preview the "
-            "drift, or run as a human to apply the closes. (The scheduled sweep "
-            f"authorizes automated closes via ${_SWEEP_ENV}.)",
-            file=sys.stderr,
-        )
-        return 1
+    # Gate the write path before any network work beyond the identity check, so a
+    # refused run is cheap and unambiguous. An identity error is reported, not raised.
+    if args.close:
+        try:
+            allowed = _close_allowed()
+        except AutomationIdentityError as exc:
+            print(f"vrg-epic-audit: {exc}", file=sys.stderr)
+            return 1
+        if not allowed:
+            print(
+                "vrg-epic-audit: --close is allowed only as the verified automation "
+                "identity (the scheduled sweep) or as a human outside GitHub Actions; "
+                "this session is refused. Run without --close to preview the drift.",
+                file=sys.stderr,
+            )
+            return 1
     org = github.detect_org()
     if org is None:
         print(
@@ -98,6 +96,23 @@ def main(argv: list[str] | None = None) -> int:
     # installation can do (#3513).
     with github.target_org(org):
         return _audit(args, org)
+
+
+def _close_allowed() -> bool:
+    """Return True when this run may ``--close``: the verified automation identity, or a human.
+
+    ``is_automation()`` is checked first. A human may close only outside GitHub
+    Actions and with no agent indicated. Raises
+    :class:`AutomationIdentityError` when ``VRG_AUTOMATION_APP`` is set and the
+    identity cannot be verified or contradicts an agent signal.
+    """
+    if identity_mode.is_automation():
+        return True
+    return (
+        identity_mode.is_human()
+        and not identity_mode.agent_indicated()
+        and os.environ.get(GITHUB_ACTIONS_ENV) != "true"
+    )
 
 
 def _outsider_report(args: argparse.Namespace) -> int:
@@ -455,7 +470,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             "release groups of each open development or proxy epic that are "
             "broken (a split, a closed member no merged PR closes, a rule break, "
             "an edited record, or an unreadable log; a 'Release groups' section, "
-            "and exit 1). Read-only by default; pass --close (as a human) to close "
+            "and exit 1). Read-only by default; pass --close (as a human outside GitHub "
+            "Actions, or as the verified automation identity) to close "
             "the drift it finds (invariant violations are report-only)."
         ),
         epilog=(
@@ -527,8 +543,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             "'vrg-security-record sync' for that. Last, report each broken "
             "release group (a 'Release groups' section; it repairs nothing, and "
             "exits 1). A "
-            "human action (or the scheduled reconciliation sweep) — refused in "
-            "interactive agent sessions. Default: read-only."
+            "allowed only as the verified automation identity (the scheduled "
+            "reconciliation sweep) or as a human outside GitHub Actions; refused "
+            "for any agent. Default: read-only."
         ),
     )
     parser.add_argument(
@@ -577,11 +594,6 @@ def _since(raw: str) -> str:
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
     return raw
-
-
-def _automated_sweep() -> bool:
-    """True when running as the trusted scheduled reconciliation sweep."""
-    return os.environ.get(_SWEEP_ENV) == "1"
 
 
 def _positive_int(raw: str) -> int:
