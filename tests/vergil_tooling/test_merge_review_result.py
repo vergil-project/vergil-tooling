@@ -215,10 +215,12 @@ def test_location_path_only_accepted() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "prose first\n" + _result(),  # block not first
         _result() + "\n" + _result(),  # two blocks
         "```merge-review-result\n{not json\n```\n",
         "",
+        "just prose, no block\n",  # a missing block
+        "prose\n~~~merge-review-result\n{}\n~~~\n",  # tilde-fenced block after prose
+        "prose\n```merge-review-result\n{}\n",  # prose, then a block never closed
         "```json\n{}\n```\n",  # wrong info string
         "````merge-review-result\n{}\n````\n",  # four-backtick fence
         "```merge-review-result\n{}\n",  # never closed
@@ -248,6 +250,42 @@ def test_other_fenced_blocks_in_prose_accepted() -> None:
         f"{_coverage()}\n"
     )
     assert parse_result(text, _request()).step == "review"
+
+
+def test_leading_prose_with_valid_block_passes() -> None:
+    r = parse_result("Here is my review.\n\n" + _result(), _request())
+    assert r.leading_prose is True
+    assert r.findings[0].id == "R1"
+    assert r.findings[0].summary == "The new flag is parsed but never passed to run()."
+
+
+def test_leading_prose_is_never_part_of_the_result() -> None:
+    prose = 'I checked {"findings": []} and R9 by hand.\n'
+    r = parse_result(prose + _result(), _request())
+    assert [f.id for f in r.findings] == ["R1"]
+
+
+def test_leading_prose_with_indented_block_passes() -> None:
+    assert parse_result("Review below.\n  " + _result(), _request()).leading_prose is True
+
+
+def test_whitespace_only_leading_text_does_not_set_the_flag() -> None:
+    r = parse_result("\n \t\n" + _result(), _request())
+    assert r.leading_prose is False
+
+
+def test_no_leading_prose_does_not_set_the_flag() -> None:
+    assert parse_result(_result(), _request()).leading_prose is False
+
+
+def test_leading_prose_with_malformed_block_still_fails() -> None:
+    text = "Here is my review.\n```merge-review-result\n{not json\n```\n"
+    assert _refused(text).startswith("rule 1 (shape): the block is not valid JSON")
+
+
+def test_leading_prose_with_two_blocks_still_fails() -> None:
+    text = "Here is my review.\n" + _result() + "\n" + _result()
+    assert "second merge-review-result block" in _refused(text)
 
 
 def test_duplicate_key_rejected_without_naming_it() -> None:
@@ -733,6 +771,21 @@ def test_cli_requires_both_paths(capsys: pytest.CaptureFixture[str]) -> None:
         vrg_merge_review_check.main(["--request", "x"])
     assert excinfo.value.code == 2
     assert "--result" in capsys.readouterr().err
+
+
+def test_cli_leading_prose_is_summarised(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = _files(tmp_path, "Here is my review.\n" + _result())
+    assert vrg_merge_review_check.main(args) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["leading_prose"] is True
+    assert out["step"] == "review"
+
+
+def test_cli_no_leading_prose_omits_the_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert vrg_merge_review_check.main(_files(tmp_path, _result())) == 0
+    assert "leading_prose" not in json.loads(capsys.readouterr().out)
 
 
 # --- rule 10: the capture record ------------------------------------------
