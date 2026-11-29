@@ -697,6 +697,28 @@ confirms a blocked-by task's release with it. See the
 | Exit codes | 0 `pass`, 3 `fail`, 4 `none` (no counting record), 1 an error, 2 a usage error |
 | Status | Active |
 
+### vrg-plugin-loaded
+
+Check that the plugin release carrying the given tasks is loaded in every
+running Claude Code session, read-only and deterministically. It runs the
+[`vrg-release-record`](#vrg-release-record) check on each task (every task must
+pass), then requires an install of the plugin (`--plugin`, default `vergil`) in
+`~/.claude/plugins/installed_plugins.json` at that release version or later
+whose `gitCommitSha` carries the release tag's commit, then reads each session
+transcript under `~/.claude/projects/*/*.jsonl` active since that install that
+uses the plugin and requires each to have started or reloaded
+(`/reload-plugins`) after it. It prints JSON with `--json` and names every
+failed check. See the [vrg-plugin-loaded reference](dev/plugin-loaded.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_plugin_loaded` |
+| Args | `--task OWNER/REPO#N` (repeatable, one repo), `--plugin NAME`, `--claude-dir DIR`, `--json` |
+| Preconditions | `gh` authenticated and the trusted-authors configuration (for the release check); read access to the task's repo for `git ls-remote` and `git fetch`; a Claude Code directory with `plugins/installed_plugins.json` |
+| Failure mode | A failed read, or a missing or malformed `installed_plugins.json`, `projects` directory or transcript, is an error on stderr, never a pass |
+| Exit codes | 0 all checks pass, 3 a check failed, 1 an error, 2 a usage error |
+| Status | Active |
+
 ### vrg-promote
 
 Move the rolling `vX.Y` tag to release `vX.Y.Z`. It is human-only: it
