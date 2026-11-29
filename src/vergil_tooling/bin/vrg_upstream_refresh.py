@@ -387,7 +387,7 @@ def _report(repo: str, result: SyncResult) -> None:
         print(f"{repo}: the refresh PR {result.pr_url} merged")
     elif result.status == "held":
         print(
-            f"{repo}: the refresh PR {result.pr_url} is {result.detail}; the unlock sweep arms it"
+            f"{repo}: the refresh PR {result.pr_url} is {result.detail}; the release's re-arm sweep arms it"
         )
     else:
         print(f"{repo}: in sync; nothing to refresh on develop")

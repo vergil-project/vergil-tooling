@@ -2068,7 +2068,7 @@ def test_update_reports_a_sync_pr_held_by_a_release(capsys: pytest.CaptureFixtur
     with stack:
         assert main(["update", "--repo", "o/r"]) == 0
     out = capsys.readouterr().out
-    assert f"o/r: sync PR {url} is held for release 2.1.400; the unlock sweep arms it" in out
+    assert f"o/r: sync PR {url} is held for release 2.1.400; the release's re-arm sweep arms it" in out
 
 
 @pytest.mark.parametrize("bypass", [False, True])

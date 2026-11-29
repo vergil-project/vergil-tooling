@@ -247,7 +247,7 @@ def _publish_raising(exc: BaseException) -> Callable[..., SyncResult]:
             0,
             "out",
             "o/r: the refresh PR https://github.com/o/r/pull/9 is held for release 2.1.400; "
-            "the unlock sweep arms it",
+            "the release's re-arm sweep arms it",
         ),
         (
             PRNotMergedError("o/r", "https://github.com/o/r/pull/9", "Checks failed"),

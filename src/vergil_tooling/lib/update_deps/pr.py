@@ -166,9 +166,9 @@ def arm_and_wait(ctx: UpdateDepsContext, *, holder_pass: str | None = None) -> N
     - ``refused``: nothing was turned on. The path's reason is recorded as a
       merge failure (:func:`record_merge_failure`), with no wait.
     - ``held``: a release holds the lock, and the path left the PR unarmed.
-      It is reported (``held for release <v>; the unlock sweep arms it``) and
+      It is reported (``held for release <v>; the release's re-arm sweep arms it``) and
       marked on *ctx* (``ctx.held``), with no wait and no failure recorded:
-      the release's unlock sweep arms it (spec §5.4, §5.5).
+      the release's re-arm sweep arms it (spec §5.4, §5.5).
 
     A wait that ends without a merge (a closed PR, a failed check, a conflict,
     the deadline) is recorded the same way, not raised (spec §5.2). A step of
@@ -204,7 +204,7 @@ def arm_and_wait(ctx: UpdateDepsContext, *, holder_pass: str | None = None) -> N
         record_merge_failure(ctx, f"The one PR path refused {result.pr_url}: {result.detail}")
         return
     if result.outcome == "held":
-        print(f"{pr_url}: {result.detail}; the unlock sweep arms it")
+        print(f"{pr_url}: {result.detail}; the release's re-arm sweep arms it")
         ctx.held = result.detail
         return
     if result.outcome == "armed":
