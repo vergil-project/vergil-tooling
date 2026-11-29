@@ -1332,7 +1332,7 @@ def graphql(query: str, **variables: object) -> dict[str, object]:
     check guards the rarer 200-with-errors case. A response with no ``data``
     object raises :class:`RuntimeError` too, rather than read as an empty
     answer (#4058). A call refused for the GraphQL rate limit waits for its
-    reset and is retried (see :func:`_graphql_output`, #5449); a mutation is
+    reset and is retried (see :func:`_wait_out_rate_limit`, #5449); a mutation is
     safe to retry there because the request is refused before it runs.
     """
     args = ["api", "graphql", "-f", f"query={query}"]
