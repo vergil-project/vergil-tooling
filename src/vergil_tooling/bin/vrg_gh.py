@@ -319,6 +319,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"vrg-gh: pr update-branch is refused. {refused}", file=sys.stderr)
             return 1
 
+    if top == "run" and sub == "rerun" and mode == identity_mode.IdentityMode.USER:
+        refused = _run_rerun_refusal(argv[2:])
+        if refused is not None:
+            print(f"vrg-gh: run rerun is refused. {refused}", file=sys.stderr)
+            return 1
+
     if top == "pr" and sub == "edit":
         refused = _closing_line_refusal(argv[2:])
         if refused is not None:
@@ -370,6 +376,59 @@ def _rerun_confirmation(args: list[str]) -> str:
     if run is not None and _JOB_ID_RE.fullmatch(run):
         return f"Requested rerun{scope} of run {run}"
     return f"Requested rerun{scope}"
+
+
+# The user agent's `run rerun` is narrowed to the forms it needs (issue #5208):
+# a run id with --failed, --job <id> and --repo <owner/repo>. Anything else is
+# refused before gh runs.
+_RERUN_ALLOWED = (
+    "Allowed: <run-id> with --failed, --job <id> and --repo <owner/repo>; other flags are refused."
+)
+_RERUN_RUN_ID = "<run-id>"
+
+
+def _run_rerun_refusal(args: list[str]) -> str | None:
+    """Why the user agent's ``run rerun`` *args* must not run, or ``None`` when they may.
+
+    Only a ``<run-id>`` (digits), ``--failed``, ``--job <id>`` (digits) and
+    ``--repo <owner/repo>`` are admitted, each value flag at most once, and a
+    run id or a job id is required: a bare ``run rerun`` would prompt
+    interactively. A missing value, a non-numeric id and any other flag are
+    refused. ``--help`` is not gated and forwards to gh.
+    """
+    if any(arg in ("-h", "--help") for arg in args):
+        return None
+    seen: set[str] = set()
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == "--failed":
+            continue
+        flag, sep, inline = arg.partition("=")
+        if sep and flag in ("--job", "--repo"):
+            name, value = flag, inline
+        elif arg in ("--job", "-j", "--repo", "-R"):
+            if i >= len(args):
+                return f"{arg} needs a value. {_RERUN_ALLOWED}"
+            name, value = arg, args[i]
+            i += 1
+        elif arg.startswith("-"):
+            return f"{arg!r} is not allowed. {_RERUN_ALLOWED}"
+        else:
+            name, value = _RERUN_RUN_ID, arg
+        canon = {"-j": "--job", "-R": "--repo"}.get(name, name)
+        if canon in seen:
+            return f"{canon} is given more than once. {_RERUN_ALLOWED}"
+        seen.add(canon)
+        if canon == "--repo":
+            if not value or value.startswith("-"):
+                return f"{canon} needs an <owner/repo> value. {_RERUN_ALLOWED}"
+        elif not _JOB_ID_RE.fullmatch(value):
+            return f"{name} takes a numeric id, not {value!r}. {_RERUN_ALLOWED}"
+    if "--job" not in seen and _RERUN_RUN_ID not in seen:
+        return f"A <run-id> or --job <id> is required. {_RERUN_ALLOWED}"
+    return None
 
 
 def _get_allowed() -> dict[str, set[str]]:
