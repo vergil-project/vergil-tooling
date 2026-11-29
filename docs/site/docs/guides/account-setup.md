@@ -109,7 +109,7 @@ permissions exactly as documented.
        from the installation's settings page) before the new grant takes
        effect.
 
-   !!! note "Actions is Read and write so the agent can rerun a failed job; Checks and Commit statuses are read-only"
+   !!! note "Checks and Commit statuses are for reading CI"
        `pr-repair`, through `vrg-pr-await`, reads a PR's check runs,
        commit statuses and workflow runs. On a **private** repo, an App
        without these grants gets HTTP 403 "Resource not accessible by
@@ -117,16 +117,17 @@ permissions exactly as documented.
        hides a missing grant. Checks and Commit statuses are read-only
        and grant no ability to trigger, re-run or change CI.
 
-       Actions is **Read and write** so the user agent can rerun a
-       failed job of a run on its own PR, when a CI failure comes from
-       GitHub itself (for example an outage) rather than from the code:
-       `vrg-gh run rerun <run-id> --failed` reruns a run's failed jobs,
-       and `vrg-gh run rerun <run-id> --job <job-id>` reruns one job.
-       The App grant is wider than a rerun; the wrapper, not the App,
-       limits the agent to rerun. `vrg-gh` still refuses `run cancel`,
-       `run delete` and `run download`. Raising Actions on an existing
-       App changes its permission set, so **each installation must
-       accept the change** before the new grant takes effect.
+   !!! note "Actions is Read and write so the user agent can rerun a failed job"
+       The user agent reruns a failed job of a run on its own PR when a
+       CI failure comes from GitHub itself (for example an outage) rather
+       than from the code: `vrg-gh run rerun <run-id> --failed` reruns a
+       run's failed jobs, and `vrg-gh run rerun <run-id> --job <job-id>`
+       reruns one job. The App grant is wider than a rerun; the wrapper,
+       not the App, limits the agent to rerun. `vrg-gh` still refuses
+       `run cancel`, `run delete` and `run download`. Raising Actions on
+       an existing App changes its permission set, so **each
+       installation must accept the change** before the new grant takes
+       effect.
 
    !!! note "Pull requests and Workflows are Read and write"
        The user agent submits and finalizes its own PRs into `develop`
