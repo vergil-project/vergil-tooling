@@ -65,7 +65,10 @@ Each evidence-producing gate uploads exactly one workflow-run artifact:
 
 - **Artifact name:** `ci-evidence-<gate>` — for example `ci-evidence-security`,
   `ci-evidence-test`, `ci-evidence-audit`, `ci-evidence-quality`,
-  `ci-evidence-package`.
+  `ci-evidence-package`. A re-run overwrites a same-named artifact, so the gate
+  also uploads a per-attempt copy, `ci-evidence-<gate>-attempt-<n>`, where `<n>`
+  is the attempt that ran the gate's `<gate> / evidence` job; the harvest reads
+  that copy first (see [the release's CI run](#why-the-provenance-anchor-is-the-release-pr-not-the-released-commit)).
 - **Contents:** the gate's full report files (SARIF, coverage XML, JUnit
   XML, audit/license JSON, SBOM, …), plus an `evidence.json` fragment at the
   artifact root describing what the gate ran and found.
@@ -534,8 +537,12 @@ reads only what that earlier attempt produced:
   the commit's latest check runs.
 - **Scanner checks:** the `CodeQL`, `Semgrep OSS` and `Trivy` checks are the
   newest that started between the attempt's first job and the next attempt.
-- **Artifacts:** only an evidence artifact created in that same window is
-  used.
+- **Artifacts:** each gate's evidence is its per-attempt copy,
+  `ci-evidence-<gate>-attempt-<n>`, where `<n>` is the attempt that ran the
+  gate's `<gate> / evidence` job (for a job carried over from an earlier
+  attempt, that earlier attempt). A run from before the per-attempt upload has
+  no such copy, and the harvest then reads the plain `ci-evidence-<gate>`
+  artifact, using only one created in that same window.
 
 If a required check or an evidence artifact cannot be tied to the attempt,
 the harvest fails and names it. The manifest's CI run URL names the attempt.

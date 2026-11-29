@@ -692,8 +692,18 @@ def validate_completeness(
 
 # Prefix a gate workflow uploads its evidence artifact under
 # (``ci-evidence-<gate>``); the producer convention that decouples gate
-# workflows from this harvester (spec §7).
+# workflows from this harvester (spec §7). A re-run overwrites a same-named
+# artifact, so the producer also uploads a per-attempt copy named
+# ``ci-evidence-<gate>-attempt-<n>`` (:func:`_attempt_artifact_name`), which
+# the harvest reads first (#5307).
 _EVIDENCE_ARTIFACT_PREFIX = "ci-evidence-"
+# The job that runs a gate's evidence step is named ``<gate> / evidence``.
+_EVIDENCE_JOB_SUFFIX = " / evidence"
+
+
+def _attempt_artifact_name(gate: str, attempt: int) -> str:
+    """The per-attempt copy of *gate*'s evidence artifact, from attempt *attempt*."""
+    return f"{_EVIDENCE_ARTIFACT_PREFIX}{gate}-attempt-{attempt}"
 
 
 class NoQualifyingRunError(Exception):
@@ -1194,6 +1204,45 @@ def read_attempt_gate_conclusions(
     return conclusions
 
 
+def read_evidence_job_attempts(repo: str, run_id: int, attempt: int) -> dict[str, int]:
+    """The gate → attempt map of *run_id*'s evidence jobs, read from *attempt*'s jobs (#5307).
+
+    Read from ``actions/runs/{id}/attempts/{n}/jobs``. A gate's evidence job is
+    named ``<gate> / evidence``; its own ``run_attempt`` is the attempt that ran
+    it, so a job carried over from an earlier attempt maps to that earlier
+    attempt, whose per-attempt artifact is the one to harvest. A gate with no
+    evidence job in the list has no entry. A job that is not an object, an
+    evidence job whose ``run_attempt`` is not a positive integer, and a gate
+    with two evidence jobs all raise :class:`EvidenceArtifactError` naming the
+    job: none is skipped.
+    """
+    raw = github.read_json_paginated(
+        f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs", "jobs"
+    )
+    label = f"attempt {attempt} of CI run {run_id}"
+    attempts: dict[str, int] = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            msg = f"{label} lists a job that is not an object: {item!r}"
+            raise EvidenceArtifactError(msg)
+        job = cast("dict[str, Any]", item)
+        name = job.get("name")
+        if not isinstance(name, str) or not name.endswith(_EVIDENCE_JOB_SUFFIX):
+            continue
+        gate = name.removesuffix(_EVIDENCE_JOB_SUFFIX)
+        if not gate:
+            continue
+        run_attempt = job.get("run_attempt")
+        if not isinstance(run_attempt, int) or isinstance(run_attempt, bool) or run_attempt < 1:
+            msg = f"evidence job {name!r} of {label} has no usable run_attempt ({run_attempt!r})"
+            raise EvidenceArtifactError(msg)
+        if gate in attempts:
+            msg = f"{label} lists evidence job {name!r} more than once"
+            raise EvidenceArtifactError(msg)
+        attempts[gate] = run_attempt
+    return attempts
+
+
 def _artifacts_in_scope(
     gate: str, candidates: Sequence[dict[str, Any]], scope: AttemptScope
 ) -> list[dict[str, Any]]:
@@ -1222,47 +1271,54 @@ def download_evidence_artifacts(
     required: Sequence[EvidenceGate],
     *,
     scope: AttemptScope | None = None,
+    job_attempts: Mapping[str, int] | None = None,
 ) -> list[Path]:
     """Download *run_id*'s evidence artifacts for the *required* gates only.
 
-    Only the **exact** ``ci-evidence-<gate>`` artifact of each required gate is
-    consumed, each into its own ``dest/<gate>/`` directory. The security gate
-    also uploads SARIF *partials* (``ci-evidence-security-part-codeql`` and
-    friends) that carry no ``evidence.json``; scoping to the exact required-gate
-    names ignores those partials — and any other non-matching artifact — rather
-    than mis-parsing them as gates (issue #2340). A required gate whose artifact
-    is genuinely absent from the run is simply not downloaded, surfacing as a
-    substantive :class:`IncompleteEvidenceError` at completeness validation
-    rather than being silently skipped. Returns the created gate directories,
-    sorted for determinism.
+    Only the **exact** evidence artifact of each required gate is consumed, each
+    into its own ``dest/<gate>/`` directory. The security gate also uploads
+    SARIF *partials* (``ci-evidence-security-part-codeql`` and friends) that
+    carry no ``evidence.json``; matching exact required-gate names ignores those
+    partials — and any other non-matching artifact — rather than mis-parsing them
+    as gates (issue #2340). A required gate whose artifact is genuinely absent
+    from the run is simply not downloaded, surfacing as a substantive
+    :class:`IncompleteEvidenceError` at completeness validation rather than
+    being silently skipped. Returns the created gate directories, sorted for
+    determinism.
 
-    A re-run of a gate's evidence job uploads a second artifact under the
-    **same** name, so a gate can list several copies (issue #3171). Exactly
-    one is consumed — the newest unexpired copy (:func:`_choose_artifact`) —
-    and it is fetched **by id** (``actions/artifacts/{id}/zip``), because
+    With *job_attempts* (the gate → attempt map of :func:`read_evidence_job_attempts`,
+    #5307), a gate is first looked up under its per-attempt name
+    ``ci-evidence-<gate>-attempt-<n>``, *n* being the attempt that ran its
+    evidence job. Every re-run overwrites a same-named artifact, so that copy
+    is the one that survives the run's later attempts. The per-attempt name is
+    unambiguous, so its copies are not filtered by creation time. A gate with
+    no per-attempt copy falls back to the plain ``ci-evidence-<gate>`` name, as
+    for runs from before the per-attempt upload, and the fallback is logged.
+
+    A gate can list several copies under one name (issue #3171). Exactly one is
+    consumed — the newest unexpired copy (:func:`_choose_artifact`) — and it is
+    fetched **by id** (``actions/artifacts/{id}/zip``), because
     ``gh run download --name`` cannot tell same-named artifacts apart and
     extracting both into one directory collides.
 
-    With *scope* (an earlier attempt that passed, #5153), only the copies
-    created inside that attempt's window are candidates, so a later
-    attempt's artifact is never consumed; a gate with copies but none in the
-    window raises :class:`AttemptScopeError`.
+    With *scope* (an earlier attempt that passed, #5153), only the plain-name
+    copies created inside that attempt's window are candidates, so a later
+    attempt's artifact is never consumed; a gate with plain copies but none in
+    the window raises :class:`AttemptScopeError`.
     """
-    wanted = {f"{_EVIDENCE_ARTIFACT_PREFIX}{gate.name}": gate.name for gate in required}
     # Every page, not just the first 30: a release PR's CI run uploads more
     # artifacts than one default page holds, and a required gate's artifact on
     # page 2 otherwise reads as "no evidence artifact" (issue #3160).
     raw = github.read_json_paginated(f"repos/{repo}/actions/runs/{run_id}/artifacts", "artifacts")
     artifacts = cast("list[dict[str, Any]]", raw)
-    by_gate: dict[str, list[dict[str, Any]]] = {}
+    by_name: dict[str, list[dict[str, Any]]] = {}
     for artifact in artifacts:
-        gate = wanted.get(str(artifact.get("name", "")))
-        if gate is not None:
-            by_gate.setdefault(gate, []).append(artifact)
+        by_name.setdefault(str(artifact.get("name", "")), []).append(artifact)
     gate_dirs: list[Path] = []
-    for gate, listed in sorted(by_gate.items()):
-        candidates = listed if scope is None else _artifacts_in_scope(gate, listed, scope)
-        chosen = _choose_artifact(gate, candidates)
+    for gate in sorted({g.name for g in required}):
+        chosen = _select_gate_artifact(gate, by_name, scope, (job_attempts or {}).get(gate))
+        if chosen is None:
+            continue
         gate_dir = dest / gate
         gate_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory() as tmp:
@@ -1274,19 +1330,56 @@ def download_evidence_artifacts(
     return sorted(gate_dirs)
 
 
+def _select_gate_artifact(
+    gate: str,
+    by_name: Mapping[str, Sequence[dict[str, Any]]],
+    scope: AttemptScope | None,
+    attempt: int | None,
+) -> Mapping[str, Any] | None:
+    """The one artifact to consume for *gate*, or None when the run has none (#5307).
+
+    *attempt* is the attempt that ran the gate's evidence job, when known: its
+    per-attempt copy wins. Otherwise the plain ``ci-evidence-<gate>`` copies
+    are used, scoped to *scope* when given.
+    """
+    if attempt is not None:
+        name = _attempt_artifact_name(gate, attempt)
+        per_attempt = by_name.get(name, [])
+        if per_attempt:
+            return _choose_artifact(gate, per_attempt, name)
+        log.info(
+            "gate %r has no per-attempt evidence artifact %s (attempt %d); using the "
+            "plain %s%s artifact",
+            gate,
+            name,
+            attempt,
+            _EVIDENCE_ARTIFACT_PREFIX,
+            gate,
+        )
+    name = f"{_EVIDENCE_ARTIFACT_PREFIX}{gate}"
+    listed = by_name.get(name, [])
+    if not listed:
+        return None
+    candidates = listed if scope is None else _artifacts_in_scope(gate, listed, scope)
+    return _choose_artifact(gate, candidates, name)
+
+
 def _artifact_recency(artifact: Mapping[str, Any]) -> tuple[str, int]:
     """Sort key: newest ``created_at`` (ISO-8601 sorts lexically), then highest id."""
     return (str(artifact.get("created_at") or ""), int(artifact["id"]))
 
 
-def _choose_artifact(gate: str, candidates: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+def _choose_artifact(
+    gate: str, candidates: Sequence[Mapping[str, Any]], name: str
+) -> Mapping[str, Any]:
     """Pick the one artifact to consume for *gate* from its same-named *candidates*.
 
-    The newest unexpired copy wins (highest ``created_at``, ties broken by the
-    highest ``id``). When several copies exist a warning names every id and the
-    chosen one, so a re-run's duplicate is visible rather than silent. Every
-    copy expired raises :class:`EvidenceArtifactError` — there is nothing left
-    to harvest, and that must fail loudly (issue #3171).
+    *name* is the artifact name they all share. The newest unexpired copy wins
+    (highest ``created_at``, ties broken by the highest ``id``). When several
+    copies exist a warning names every id and the chosen one, so a re-run's
+    duplicate is visible rather than silent. Every copy expired raises
+    :class:`EvidenceArtifactError` — there is nothing left to harvest, and that
+    must fail loudly (issue #3171).
     """
     live = [a for a in candidates if not a.get("expired")]
     if not live:
@@ -1296,12 +1389,11 @@ def _choose_artifact(gate: str, candidates: Sequence[Mapping[str, Any]]) -> Mapp
     chosen = max(live, key=_artifact_recency)
     if len(candidates) > 1:
         log.warning(
-            "gate %r has %d evidence artifacts named %s%s (ids %s); using the newest "
+            "gate %r has %d evidence artifacts named %s (ids %s); using the newest "
             "unexpired one, id %s",
             gate,
             len(candidates),
-            _EVIDENCE_ARTIFACT_PREFIX,
-            gate,
+            name,
             sorted(int(a["id"]) for a in candidates),
             chosen["id"],
         )
@@ -1515,9 +1607,10 @@ def run_harvest(
 
     Each line is one library stage: resolve the release PR, its validated head
     SHA and the newest passing CI attempt; derive the required gates and the
-    check-run conclusions; download and parse the evidence artifacts (of an
-    earlier attempt, only what :func:`attempt_scope` ties to that attempt,
-    #5153); enforce completeness
+    check-run conclusions; download and parse the evidence artifacts (each
+    gate's per-attempt copy of the attempt that ran its evidence job, #5307;
+    of an earlier attempt, only what :func:`attempt_scope` ties to that
+    attempt, #5153); enforce completeness
     (raises :class:`IncompleteEvidenceError` before any state is persisted on a
     missing gate) and refuse a skip record not of the validated head
     (:func:`validate_skip_heads`). The harvested ``evidence/gates/`` tree and a
@@ -1540,7 +1633,10 @@ def run_harvest(
     required = resolve_required_gates(repo, head_sha)
     if passed.is_latest:
         conclusions = read_gate_conclusions(repo, head_sha, check_suite_id=passed.check_suite_id)
-        gate_dirs = download_evidence_artifacts(repo, passed.run_id, gates_dest, required)
+        job_attempts = read_evidence_job_attempts(repo, passed.run_id, passed.attempt)
+        gate_dirs = download_evidence_artifacts(
+            repo, passed.run_id, gates_dest, required, job_attempts=job_attempts
+        )
     else:
         # The run's latest attempt did not pass, but an earlier one did (a
         # re-run after the release PR merged fails its version check, #5153).
@@ -1555,8 +1651,9 @@ def run_harvest(
             passed.url,
         )
         conclusions = read_attempt_gate_conclusions(repo, head_sha, scope, required)
+        job_attempts = read_evidence_job_attempts(repo, passed.run_id, passed.attempt)
         gate_dirs = download_evidence_artifacts(
-            repo, passed.run_id, gates_dest, required, scope=scope
+            repo, passed.run_id, gates_dest, required, scope=scope, job_attempts=job_attempts
         )
     harvested = load_harvested_gates(gate_dirs, required, conclusions)
     validate_completeness(required, harvested)

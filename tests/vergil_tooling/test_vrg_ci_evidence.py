@@ -65,6 +65,10 @@ def _wire_github_stages(
         "read_gate_conclusions",
         lambda _repo, _sha, *, check_suite_id: conclusions if check_suite_id == 501 else {},
     )
+    # No evidence job is listed, so every gate takes its plain-name artifact (#5307).
+    monkeypatch.setattr(
+        ci_evidence, "read_evidence_job_attempts", lambda _repo, _run_id, _attempt: {}
+    )
     monkeypatch.setattr(ci_evidence, "download_evidence_artifacts", download)
 
 
@@ -72,7 +76,7 @@ def _full_download(gates: tuple[str, ...]) -> Any:
     """A download fixture that stages ``evidence.json`` + a report for each gate."""
 
     def _download(
-        _repo: str, _run_id: int, dest: Path, _required: tuple[EvidenceGate, ...]
+        _repo: str, _run_id: int, dest: Path, _required: tuple[EvidenceGate, ...], **_k: Any
     ) -> list[Path]:
         gate_dirs: list[Path] = []
         for gate in gates:
@@ -252,7 +256,7 @@ def test_bundle_expired_evidence_artifact_errors(
 ) -> None:
     """Every copy of a gate's artifact expired → one-line error, exit 1 (#3171)."""
 
-    def _download(*_a: Any) -> list[Path]:
+    def _download(*_a: Any, **_k: Any) -> list[Path]:
         raise ci_evidence.EvidenceArtifactError("every evidence artifact for gate 'test' expired")
 
     _wire_github_stages(
@@ -313,6 +317,7 @@ def _break_github_stages(monkeypatch: pytest.MonkeyPatch) -> None:
         "select_passed_attempt",
         "resolve_required_gates",
         "read_gate_conclusions",
+        "read_evidence_job_attempts",
         "download_evidence_artifacts",
     ):
         monkeypatch.setattr(ci_evidence, name, _boom)
@@ -875,7 +880,7 @@ def _skip_download(head: str) -> Any:
     """A download fixture whose ``test`` gate holds only a skip record of *head*."""
 
     def _download(
-        _repo: str, _run_id: int, dest: Path, _required: tuple[EvidenceGate, ...]
+        _repo: str, _run_id: int, dest: Path, _required: tuple[EvidenceGate, ...], **_k: Any
     ) -> list[Path]:
         gate_dir = dest / "test"
         gate_dir.mkdir(parents=True)
