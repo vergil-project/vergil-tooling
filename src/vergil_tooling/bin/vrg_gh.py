@@ -51,8 +51,9 @@ _ALLOWED: dict[str, set[str]] = {
         "update-branch",
     },
     # `rerun` lets an agent retry a failed CI job without a human round trip:
-    # it repeats an existing run and crosses no human gate. It starts CI
-    # work, so it stays off the audit allowlist. See issue #3420.
+    # it repeats an existing run and crosses no human gate. It needs the user
+    # App's Actions: write grant (issue #5208). It starts CI work, so it stays
+    # off the audit allowlist. See issue #3420.
     "run": {"list", "view", "watch", "rerun"},
     # `workflow` and `cache` are read-only here. `workflow run` is denied
     # outright (see _DENIED_ALWAYS); enable/disable and cache delete fall to

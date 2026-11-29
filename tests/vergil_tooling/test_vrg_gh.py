@@ -207,6 +207,18 @@ def test_release_write_actions_rejected(sub: str, capsys: pytest.CaptureFixture[
     assert sub in err
 
 
+# -- run (list/view/watch, plus rerun for the user identity) -----------------
+
+
+def test_run_allowlist_is_fixed() -> None:
+    # Guard against widening `run` beyond list/view/watch and rerun (issue
+    # #5208). rerun is audit-barred because it starts CI work (issue #3420).
+    from vergil_tooling.bin.vrg_gh import _ALLOWED, _ALLOWED_AUDIT
+
+    assert _ALLOWED["run"] == {"list", "view", "watch", "rerun"}
+    assert "run" not in _ALLOWED_AUDIT
+
+
 # -- variable (read-only) ----------------------------------------------------
 
 
@@ -1096,11 +1108,20 @@ class TestAgentDenials:
         args = mock_run.call_args[0][0]
         assert args == ["gh", "pr", "update-branch", "42", *extra]
 
-    @pytest.mark.parametrize("extra", [[], ["--failed"]])
-    def test_run_rerun_allowed_for_user_agent(self, extra: list[str]) -> None:
+    @pytest.mark.parametrize(
+        "tail",
+        [
+            ["123"],
+            ["123", "--failed"],
+            ["--repo", "o/r", "123", "--failed"],
+            ["123", "--job", "456"],
+        ],
+    )
+    def test_run_rerun_allowed_for_user_agent(self, tail: list[str]) -> None:
         # Allowed for USER: retrying a failed CI job repeats an existing run
-        # and crosses no human gate (issue #3420). AUDIT stays barred (see
-        # TestAuditAllowlist).
+        # and crosses no human gate (issue #3420). The user App's Actions:
+        # write grant lets gh perform it (issue #5208). AUDIT stays barred
+        # (see TestAuditAllowlist).
         with (
             patch(
                 "vergil_tooling.bin.vrg_gh.github.get_installation_token",
@@ -1109,10 +1130,35 @@ class TestAgentDenials:
             patch("vergil_tooling.lib.retry.subprocess.run") as mock_run,
         ):
             mock_run.return_value = _completed()
-            rc = main(["run", "rerun", "123", *extra])
+            rc = main(["run", "rerun", *tail])
         assert rc == 0
         args = mock_run.call_args[0][0]
-        assert args == ["gh", "run", "rerun", "123", *extra]
+        assert args == ["gh", "run", "rerun", *tail]
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["run", "cancel", "123"],
+            ["run", "delete", "123"],
+            ["run", "download", "123"],
+        ],
+    )
+    def test_run_actions_beyond_rerun_refused_for_user_agent(
+        self, argv: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Only rerun is added for the user identity (issue #5208): cancel,
+        # delete and download stay off the allowlist, so gh is never invoked.
+        with (
+            patch(
+                "vergil_tooling.bin.vrg_gh.github.get_installation_token",
+                return_value=None,
+            ),
+            patch("vergil_tooling.lib.retry.subprocess.run") as mock_run,
+        ):
+            rc = main(argv)
+        assert rc != 0
+        mock_run.assert_not_called()
+        assert f"{argv[0]} {argv[1]} is not recognized" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         ("rerun_args", "expected"),
