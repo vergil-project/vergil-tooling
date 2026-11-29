@@ -1288,6 +1288,86 @@ def test_graphql_missing_token_on_the_reset_read_propagates(rate_clock: list[flo
     assert rate_clock == []
 
 
+_SECONDARY_LIMITED = (
+    "GraphQL: You have exceeded a secondary rate limit. Please wait a few minutes before "
+    "you try again. (https://api.github.com/graphql)"
+)
+
+
+def _secondary_error(retry_after: str = "30") -> github.GitHubAPIError:
+    stderr = f"Retry-After: {retry_after}\n{_SECONDARY_LIMITED}"
+    return github.GitHubAPIError(1, ["gh", "api", "graphql"], stderr=stderr)
+
+
+def _reset_reads(mock_read: Any) -> list[object]:
+    return [c for c in mock_read.call_args_list if c.args[:2] == ("api", "rate_limit")]
+
+
+def test_graphql_secondary_limit_waits_the_retry_after_interval(rate_clock: list[float]) -> None:
+    read = _gql_outcomes([_secondary_error("30"), json.dumps({"data": {"ok": 1}})])
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read) as mock_read:
+        assert github.graphql("query") == {"ok": 1}
+    # The reported interval, exactly, then one retry; the primary reset is not read.
+    assert rate_clock == [30.0]
+    assert _reset_reads(mock_read) == []
+
+
+def test_graphql_secondary_interval_beyond_the_bound_fails_loudly(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(github.RATE_LIMIT_ENV, "20")
+    with (
+        patch(
+            "vergil_tooling.lib.github.read_output",
+            side_effect=_gql_outcomes([_secondary_error("30")]),
+        ),
+        pytest.raises(
+            github.GraphQLRateLimitError,
+            match=r"secondary rate limit with Retry-After of 30s.*20s bound",
+        ),
+    ):
+        github.graphql("query")
+    assert rate_clock == []  # raised at once, without sleeping
+
+
+def test_graphql_secondary_total_wait_is_bounded_across_retries(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first wait (60s) fits the 100s bound; the second would total 120s.
+    monkeypatch.setenv(github.RATE_LIMIT_ENV, "100")
+    outcomes = [_secondary_error("60"), _secondary_error("60")]
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=_gql_outcomes(outcomes)),
+        pytest.raises(github.GraphQLRateLimitError, match="Retry-After of 60s.*100s bound"),
+    ):
+        github.graphql("query")
+    assert rate_clock == [60.0]
+
+
+def test_graphql_secondary_limit_without_retry_after_falls_back_to_backoff(
+    rate_clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github.retry, "compute_delay", lambda attempt: 2.0 + attempt)
+    no_header = github.GitHubAPIError(1, ["gh", "api", "graphql"], stderr=_SECONDARY_LIMITED)
+    read = _gql_outcomes([no_header, json.dumps({"data": {"ok": 1}})])
+    with patch("vergil_tooling.lib.github.read_output", side_effect=read) as mock_read:
+        assert github.graphql("query") == {"ok": 1}
+    assert rate_clock == [2.0]
+    assert _reset_reads(mock_read) == []
+
+
+def test_graphql_secondary_limit_still_limited_after_the_retries_fails_loudly(
+    rate_clock: list[float],
+) -> None:
+    outcomes: list[object] = [_secondary_error("1") for _ in range(github.retry.MAX_RETRIES + 1)]
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=_gql_outcomes(outcomes)),
+        pytest.raises(github.GraphQLRateLimitError, match="still exceeded after 4 retries"),
+    ):
+        github.graphql("query")
+    assert rate_clock == [1.0] * github.retry.MAX_RETRIES
+
+
 def test_epoch_now_is_the_wall_clock() -> None:
     assert abs(github._epoch_now() - time.time()) < 60
 

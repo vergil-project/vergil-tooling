@@ -1257,17 +1257,39 @@ def _graphql_reset_epoch() -> float | None:
         return None
 
 
+def _refusal_wait(exc: subprocess.CalledProcessError, attempt: int) -> tuple[float, str]:
+    """The seconds to wait before retrying a refused call, and what GitHub reported (#5449, #5530).
+
+    A secondary limit waits GitHub's ``Retry-After`` interval, exactly as reported.
+    A primary limit waits until GitHub's reset time plus a margin. Either falls
+    back to :func:`retry.compute_delay` backoff when its interval or reset time
+    cannot be read; the reason is logged by the caller's wait, not hidden.
+    """
+    if retry.is_secondary_rate_limited(exc):
+        interval = retry.retry_after_secs(exc)
+        if interval is None:
+            log.warning("GraphQL secondary rate limit has no readable Retry-After, backing off")
+            return retry.compute_delay(attempt), "its Retry-After interval could not be read"
+        return interval, f"GitHub reports a secondary rate limit with Retry-After of {interval:g}s"
+    reset = _graphql_reset_epoch()
+    if reset is None:
+        return retry.compute_delay(attempt), "its reset time could not be read"
+    delay = max(reset - _epoch_now(), 0.0) + _RATE_LIMIT_MARGIN_SECS
+    return delay, f"GitHub reports that it resets at {_iso_utc(reset)}"
+
+
 def _wait_out_rate_limit(call: Callable[[], str]) -> str:
     """The stdout of *call*, a ``gh api graphql`` run, waiting out the rate limit (#5449).
 
-    A call refused for the rate limit is retried after GitHub's reset time plus a
-    small margin, or after :func:`retry.compute_delay` backoff when that time
-    cannot be read, for at most :data:`retry.MAX_RETRIES` retries. Each wait goes
-    through :func:`retry.pause`, so an enclosing :func:`retry.bounded` block still
-    holds. The waits together may not exceed ``$VRG_RATE_LIMIT_MAX_WAIT_SECS``
-    (default 900): a reset further away than what is left raises
-    :class:`GraphQLRateLimitError` at once, naming the reset time. Any other
-    failure propagates unchanged.
+    A call refused for the primary rate limit is retried after GitHub's reset time
+    plus a small margin; one refused for a secondary limit (#5530) after the
+    ``Retry-After`` interval GitHub reports. Either falls back to
+    :func:`retry.compute_delay` backoff when its time cannot be read. Retries are
+    at most :data:`retry.MAX_RETRIES`. Each wait goes through :func:`retry.pause`,
+    so an enclosing :func:`retry.bounded` block still holds. The waits together may
+    not exceed ``$VRG_RATE_LIMIT_MAX_WAIT_SECS`` (default 900): a wait further away
+    than what is left raises :class:`GraphQLRateLimitError` at once, naming the
+    reset time or ``Retry-After`` interval. Any other failure propagates unchanged.
     """
     waited = 0.0
     for attempt in range(retry.MAX_RETRIES + 1):
@@ -1277,13 +1299,7 @@ def _wait_out_rate_limit(call: Callable[[], str]) -> str:
             if not retry.is_rate_limited(exc):
                 raise
             max_wait = float(_rate_limit_max_wait_secs())
-            reset = _graphql_reset_epoch()
-            if reset is None:
-                delay = retry.compute_delay(attempt)
-                when = "its reset time could not be read"
-            else:
-                delay = max(reset - _epoch_now(), 0.0) + _RATE_LIMIT_MARGIN_SECS
-                when = f"GitHub reports that it resets at {_iso_utc(reset)}"
+            delay, when = _refusal_wait(exc, attempt)
             if attempt == retry.MAX_RETRIES:
                 msg = (
                     f"the GraphQL rate limit was still exceeded after {retry.MAX_RETRIES} "
