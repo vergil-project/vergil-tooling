@@ -3279,7 +3279,10 @@ def test_queue_kind_reads_epic_labels(labels: set[str], expected: str | None) ->
 )
 def test_queue_or_archive_kind(labels: set[str], title: str, expected: str | None) -> None:
     row = {"labels": [{"name": name} for name in sorted(labels)], "title": title}
-    with patch("vergil_tooling.lib.epics.github.read_json", return_value=row) as read:
+    with (
+        patch("vergil_tooling.lib.epics._container_parent", return_value=None),
+        patch("vergil_tooling.lib.epics.github.read_json", return_value=row) as read,
+    ):
         assert epics.queue_or_archive_kind(EPIC) == expected
     read.assert_called_once_with(
         "issue", "view", "40", "--repo", "org/.github", "--json", "labels,title"
@@ -4936,6 +4939,7 @@ def test_continuation_missing_a_label_is_drift_for_every_reader(
         lambda: epics.native_parent_of(item),
         lambda: epics.unbuildable_parent_kind(item.slug, default_repo="org/repo-a"),
         lambda: epics.queue_kind(INTAKE_C2),
+        lambda: epics.queue_or_archive_kind(INTAKE_C2),
         lambda: epics.child_states(INTAKE_HEAD),
     ]
     if lost == epics.CONTINUATION_LABEL:

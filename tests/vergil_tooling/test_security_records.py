@@ -1677,6 +1677,8 @@ class Parents:
         self.reads: list[IssueRef] = []
         monkeypatch.setattr(epics, "native_parent_of", self.native_parent_of)
         monkeypatch.setattr(epics, "_labels_and_title", lambda ref: EPIC_ROWS[ref])
+        # Each epic in EPIC_ROWS is top-level: the chain's parent read finds none.
+        monkeypatch.setattr(epics, "_container_parent", lambda ref: None)
 
     def native_parent_of(self, ref: IssueRef) -> IssueRef | None:
         self.reads.append(ref)
