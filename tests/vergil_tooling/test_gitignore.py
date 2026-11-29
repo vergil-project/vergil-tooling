@@ -83,6 +83,7 @@ _LEGACY_GITIGNORE_PATTERNS: tuple[str, ...] = (
     ".mypy_cache/",
     ".ruff_cache/",
     ".coverage",
+    ".coverage.*",
     "coverage.xml",
     "junit.xml",
     "pip-audit.json",
