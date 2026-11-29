@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.360] - 2026-11-29
+
+### Chores
+
+- uv lock --upgrade
+
+### Documentation
+
+- keep the shell in the main clone in the prompt contract (#5502)
+
+### Features
+
+- gate epic-audit --close on the verified automation identity (#5501)
+- add vrg-writer-ledger and vrg-non-review-item (#5500)
+
 ## [2.1.359] - 2026-11-29
 
 ### Bug fixes
