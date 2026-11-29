@@ -859,6 +859,16 @@ def test_defer_stop_signals_holds_a_signal_until_the_block_ends(signum: int) -> 
     assert mask_after == mask_before
 
 
+def test_defer_stop_signals_is_a_plain_yield_without_pthread_sigmask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delattr(signal, "pthread_sigmask")
+    ran: list[str] = []
+    with progress.defer_stop_signals():
+        ran.append("block")
+    assert ran == ["block"]
+
+
 def test_pipeline_installs_no_signal_handler_off_main_thread(tmp_path: Path) -> None:
     seen: list[object] = []
     stages = [
