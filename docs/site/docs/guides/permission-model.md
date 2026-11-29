@@ -301,6 +301,12 @@ is `Closes` (and its variants) and the autoclose family `Fixes` and
 `Resolves`, plain or in `- <label>:` form. Prose edits pass, and so do
 edits on any other base and title-only edits.
 
+The same check covers the body edits the dependency-update tooling makes
+(`vrg-update-deps` through `github.edit_pr_body`): it reads the PR's base
+and body first and refuses a closing-line change into `develop` before
+`gh pr edit` runs. The update PR's body is built so it never carries a
+closing line, so the check passes for those edits.
+
 The wrapper reads the current base and body with `gh pr view` on the
 same target and `--repo`. The lookup fails closed: a read that fails, a
 response with no base or body, a body given more than one way, or a
