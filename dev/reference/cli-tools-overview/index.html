@@ -24289,19 +24289,24 @@ requires, and print its absolute path. <code>--kind</code> is one of:</p>
 <li><code>operational</code> (the security items of <code>issue-validate</code> and <code>issue-deploy</code>),
   <code>issue-implement</code> or <code>upstream-report</code>, each with <code>--issue OWNER/NAME#N</code>,
   checking <code>build/.vergil-state/&lt;kind&gt;/&lt;N&gt;/</code>.</li>
-<li><code>design-review</code>, with <code>--issue OWNER/NAME#M</code> (the planning issue) and
-  <code>--round ID</code>, a <code>S</code>, <code>P</code> or <code>A</code> then digits (<code>S1</code>, <code>P12</code>, <code>A3</code>), checking
+<li><code>design-review</code>, with <code>--issue OWNER/NAME#M</code> (the planning issue) and an
+  optional <code>--round ID</code>, a <code>S</code>, <code>P</code> or <code>A</code> then digits (<code>S1</code>, <code>P12</code>, <code>A3</code>).
+  Without <code>--round</code> it checks and prints the planning issue's directory alone,
+  <code>build/.vergil-state/design-review/&lt;M&gt;/</code>, before any round exists (the
+  design-review seal step can use it there). With <code>--round ID</code> it checks
   <code>build/.vergil-state/design-review/&lt;M&gt;/&lt;ID&gt;/</code>. The tool is idempotent: an
-  existing private round directory is accepted. Whether a round may pre-exist
-  is the caller's decision under doctrine §1.5, not the tool's.</li>
+  existing directory is accepted and its contents are left untouched. Whether
+  a round may pre-exist is the caller's decision under doctrine §1.5, not the
+  tool's.</li>
 <li><code>hoshin</code>, with <code>--repo OWNER/NAME</code>, <code>--date YYYY-MM-DD</code> (a real calendar
   date) and <code>--mode start</code> or <code>--mode end</code>, checking
   <code>build/.vergil-state/hoshin/&lt;date&gt;-&lt;mode&gt;/</code>. There is no issue, so <code>--issue</code>
   does not apply to it.</li>
 </ul>
-<p>An option the kind does not take, a required one left out, or a malformed
-<code>--round</code>, <code>--date</code>, <code>--repo</code> or <code>--mode</code> is a usage error (exit 2, nothing on
-stdout, nothing created).</p>
+<p>An option the kind does not take, a required one left out (<code>--round</code> is
+optional for <code>design-review</code> only), or a malformed <code>--round</code>, <code>--date</code>,
+<code>--repo</code> or <code>--mode</code> is a usage error (exit 2, nothing on stdout, nothing
+created).</p>
 <p><code>build</code> must be a real directory (it is created when absent), and each level
 from <code>.vergil-state</code> down to the kind's last level must be a real directory,
 not a symlink, with mode exactly 700; an absent level is created mode 700. A
@@ -24326,7 +24331,7 @@ before every write it makes there, and writes only to the path it prints.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure</code>, with <code>--issue OWNER/NAME#N</code> (every kind but <code>hoshin</code>), <code>--round ID</code> (<code>design-review</code>), or <code>--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}</code> (<code>hoshin</code>)</td>
+<td><code>--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure</code>, with <code>--issue OWNER/NAME#N</code> (every kind but <code>hoshin</code>), <code>--round ID</code> (<code>design-review</code>, optional: without it the check is <code>design-review/&lt;M&gt;/</code> alone), or <code>--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}</code> (<code>hoshin</code>)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
