@@ -325,4 +325,4 @@ failed checks as its likely cause (issue #4294).
 | 0 | Every stage succeeded |
 | 1 | A stage failed, including a deferred failure such as a missed publish job, a failed install or a failed dependency update; the command was refused; or the release was abandoned on a [stray merge](../../guides/releasing.md#stray-merges) |
 | 2 | Usage error, such as `--supersede` with `--resume` or a `--supersede` version that is not `X.Y.Z` |
-| 130 | Interrupted (Ctrl-C) |
+| 130 | Interrupted (Ctrl-C); 128 + the signal number when a stop signal ends the run: 143 for SIGTERM, 129 for SIGHUP |
