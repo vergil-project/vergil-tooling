@@ -15441,6 +15441,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-plugin-loaded" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-plugin-loaded
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-promote" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -16865,6 +16876,8 @@
       
         
       
+        
+      
     
     
     
@@ -17012,6 +17025,34 @@
     
   
     vrg-release-record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/plugin-loaded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-plugin-loaded
   
 
     
@@ -20236,6 +20277,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-plugin-loaded" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-plugin-loaded
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-promote" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -22155,6 +22207,51 @@ confirms a blocked-by task's release with it. See the
 <tr>
 <td>Exit codes</td>
 <td>0 <code>pass</code>, 3 <code>fail</code>, 4 <code>none</code> (no counting record), 1 an error, 2 a usage error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-plugin-loaded">vrg-plugin-loaded<a class="headerlink" href="#vrg-plugin-loaded" title="Permanent link">&para;</a></h3>
+<p>Check that the plugin release carrying the given tasks is loaded in every
+running Claude Code session, read-only and deterministically. It runs the
+<a href="#vrg-release-record"><code>vrg-release-record</code></a> check on each task (every task must
+pass), then requires an install of the plugin (<code>--plugin</code>, default <code>vergil</code>) in
+<code>~/.claude/plugins/installed_plugins.json</code> at that release version or later
+whose <code>gitCommitSha</code> carries the release tag's commit, then reads each session
+transcript under <code>~/.claude/projects/*/*.jsonl</code> active since that install that
+uses the plugin and requires each to have started or reloaded
+(<code>/reload-plugins</code>) after it. It prints JSON with <code>--json</code> and names every
+failed check. See the <a href="../dev/plugin-loaded/">vrg-plugin-loaded reference</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_plugin_loaded</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>--task OWNER/REPO#N</code> (repeatable, one repo), <code>--plugin NAME</code>, <code>--claude-dir DIR</code>, <code>--json</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>gh</code> authenticated and the trusted-authors configuration (for the release check); read access to the task's repo for <code>git ls-remote</code> and <code>git fetch</code>; a Claude Code directory with <code>plugins/installed_plugins.json</code></td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A failed read, or a missing or malformed <code>installed_plugins.json</code>, <code>projects</code> directory or transcript, is an error on stderr, never a pass</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 all checks pass, 3 a check failed, 1 an error, 2 a usage error</td>
 </tr>
 <tr>
 <td>Status</td>
