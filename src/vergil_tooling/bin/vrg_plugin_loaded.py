@@ -57,7 +57,7 @@ from vergil_tooling.lib.pending_release import LOOKUP_ERRORS, lookup_failure_rea
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Generator, Sequence
 
 EXIT_PASS = 0
 EXIT_ERROR = 1
@@ -71,6 +71,7 @@ _SHORT_SHA = 7
 _INSTALLED_FILE = Path("plugins") / "installed_plugins.json"
 _RELOAD_COMMAND = "<command-name>/reload-plugins</command-name>"
 _NOT_EVALUATED = "not-evaluated"
+_RELEASE_UNKNOWN = "the release check failed, so the release is not known"
 # The GitHub URL the bare fetch reads a repo from (tests point it at a local origin).
 _GITHUB_URL = "https://github.com"
 
@@ -150,7 +151,8 @@ class Report:
 
     @property
     def verdict(self) -> str:
-        return "pass" if all(check["verdict"] == "pass" for check in self.checks.values()) else "fail"
+        every_pass = all(check["verdict"] == "pass" for check in self.checks.values())
+        return "pass" if every_pass else "fail"
 
     def as_json(self) -> dict[str, object]:
         return {
@@ -200,9 +202,10 @@ def run(tasks: Sequence[str], *, plugin: str, claude_dir: Path) -> Report:
     """The three checks for *tasks*' release, against *claude_dir*. Raises on a failed read."""
     results = [vrg_release_record.check(task) for task in tasks]
     failing = [result for result in results if result.verdict != "pass"]
+    reasons = [f"{r.task} carries no passing release ({r.verdict})" for r in failing]
     release: dict[str, object] = {
         "verdict": "fail" if failing else "pass",
-        "reasons": [f"{result.task} carries no passing release ({result.verdict})" for result in failing],
+        "reasons": reasons,
         "tasks": [result.as_json() for result in results],
     }
     if failing:
@@ -210,8 +213,8 @@ def run(tasks: Sequence[str], *, plugin: str, claude_dir: Path) -> Report:
             plugin,
             {
                 "release": release,
-                "installed": _not_evaluated("the release check failed, so the release is not known"),
-                "sessions": _not_evaluated("the release check failed, so the release is not known"),
+                "installed": _not_evaluated(_RELEASE_UNKNOWN),
+                "sessions": _not_evaluated(_RELEASE_UNKNOWN),
             },
         )
     releases = {
@@ -226,9 +229,7 @@ def run(tasks: Sequence[str], *, plugin: str, claude_dir: Path) -> Report:
         sessions = _not_evaluated("the installed check failed, so no install time is known")
     else:
         marketplaces = {install.marketplace for install in installs}
-        sessions = _sessions_check(
-            claude_dir, plugin, marketplaces, chosen.last_updated
-        )
+        sessions = _sessions_check(claude_dir, plugin, marketplaces, chosen.last_updated)
     return Report(plugin, {"release": release, "installed": installed, "sessions": sessions})
 
 
@@ -275,7 +276,8 @@ def _plugin_installs(path: Path, plugin: str) -> list[_Install]:
     except json.JSONDecodeError as exc:
         msg = f"{path} is not valid JSON: {exc.msg} at line {exc.lineno}"
         raise PluginLoadedError(msg) from exc
-    if not isinstance(data, dict) or data.get("version") != 2 or not isinstance(data.get("plugins"), dict):
+    is_v2 = isinstance(data, dict) and data.get("version") == 2
+    if not is_v2 or not isinstance(data.get("plugins"), dict):
         msg = f"{path} is not an installed_plugins.json of version 2 with a plugins object"
         raise PluginLoadedError(msg)
     installs: list[_Install] = []
@@ -368,9 +370,7 @@ def _installed_check(
         "reasons": reasons_out,
         "release": required,
         "tags": tag_commits,
-        "installs": [
-            install.as_json(reasons, used=install is chosen) for install, reasons in rows
-        ],
+        "installs": [install.as_json(reasons, used=install is chosen) for install, reasons in rows],
     }
     return check, chosen
 
@@ -397,7 +397,7 @@ def _carries(
 
 
 @contextmanager
-def _bare_fetch(repo: str) -> Iterator[tuple[tuple[str, ...], Path]]:
+def _bare_fetch(repo: str) -> Generator[tuple[tuple[str, ...], Path]]:
     """A temporary bare repository fetching *repo* from GitHub: commits only, no trees or blobs."""
     with tempfile.TemporaryDirectory(prefix="vrg-plugin-loaded-") as tmp:
         bare = Path(tmp) / "repo.git"
@@ -432,7 +432,7 @@ def _tag_commit(here: tuple[str, ...], repo: str, tag: str) -> str:
 def _sessions_check(
     claude_dir: Path, plugin: str, marketplaces: set[str], install_time: datetime
 ) -> dict[str, object]:
-    """Every transcript active since *install_time* that uses *plugin* must have reloaded after it."""
+    """Each active transcript that uses *plugin* must start or reload after *install_time*."""
     projects = claude_dir / "projects"
     if not projects.is_dir():
         msg = f"no projects directory at {projects}, so the sessions cannot be checked"
@@ -454,7 +454,7 @@ def _sessions_check(
         effective = started if last_reload is None else max(started, last_reload)
         if effective > install_time:
             continue
-        detail = {
+        detail: dict[str, object] = {
             "session": path.stem,
             "project": path.parent.name,
             "path": str(path),

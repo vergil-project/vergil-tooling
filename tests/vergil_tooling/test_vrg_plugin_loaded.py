@@ -123,7 +123,9 @@ def _start(timestamp: str, text: str = "/vergil:issue-deploy") -> dict[str, Any]
 
 
 def _reload(timestamp: str) -> dict[str, Any]:
-    content = "<command-name>/reload-plugins</command-name>\n<command-message>reload</command-message>"
+    content = (
+        "<command-name>/reload-plugins</command-name>\n<command-message>reload</command-message>"
+    )
     return {"type": "user", "timestamp": timestamp, "message": {"role": "user", "content": content}}
 
 
@@ -248,8 +250,9 @@ def test_session_started_before_install_with_no_reload_fails(
         "started": "2026-11-20T08:00:00+00:00",
         "lastReload": None,
     }
-    assert "session s1 in -home-u-proj started 2026-11-20T08:00:00+00:00" in (
-        result["checks"]["sessions"]["reasons"][0]
+    assert (
+        "session s1 in -home-u-proj started 2026-11-20T08:00:00+00:00"
+        in (result["checks"]["sessions"]["reasons"][0])
     )
 
 
@@ -389,9 +392,7 @@ def test_install_older_than_the_release_fails(
     rc, out, _ = _run(_args(claude), capsys, _one_release("2.1.3"))
     assert rc == 3
     installed = _json(out)["checks"]["installed"]
-    assert installed["reasons"] == [
-        f"{_PLUGIN_KEY} is at 2.1.2, older than the release 2.1.3"
-    ]
+    assert installed["reasons"] == [f"{_PLUGIN_KEY} is at 2.1.2, older than the release 2.1.3"]
 
 
 def test_install_at_the_release_version_with_another_sha_fails(
@@ -404,9 +405,7 @@ def test_install_at_the_release_version_with_another_sha_fails(
     rc, out, _ = _run(_args(claude), capsys, _one_release("2.1.3"))
     assert rc == 3
     [reason] = _json(out)["checks"]["installed"]["reasons"]
-    assert reason == (
-        f"{_PLUGIN_KEY} 2.1.3 is at {later[:7]}, but v2.1.3 is at {base[:7]}"
-    )
+    assert reason == (f"{_PLUGIN_KEY} 2.1.3 is at {later[:7]}, but v2.1.3 is at {base[:7]}")
 
 
 def test_later_install_containing_the_release_passes(
@@ -565,14 +564,26 @@ def _bad_installed(**changes: object) -> dict[str, Any]:
         pytest.param("not json", "is not valid JSON: Expecting value at line 1", id="not-json"),
         pytest.param('{"version": 1, "plugins": {}}', "of version 2", id="version-1"),
         pytest.param('{"version": 2, "plugins": []}', "of version 2", id="plugins-list"),
-        pytest.param('{"version": 2, "plugins": {"vergil": []}}', "not <name>@<marketplace>", id="no-at"),
-        pytest.param('{"version": 2, "plugins": {"vergil@": []}}', "not <name>@<marketplace>", id="no-marketplace"),
-        pytest.param('{"version": 2, "plugins": {"@m": []}}', "not <name>@<marketplace>", id="no-name"),
-        pytest.param('{"version": 2, "plugins": {"vergil@m": {}}}', "is not a list of installs", id="not-list"),
-        pytest.param('{"version": 2, "plugins": {"vergil@m": ["x"]}}', "is not an object", id="entry-string"),
         pytest.param(
-            {"version": "2.1"}, "has version '2.1', not X.Y.Z", id="bad-version"
+            '{"version": 2, "plugins": {"vergil": []}}', "not <name>@<marketplace>", id="no-at"
         ),
+        pytest.param(
+            '{"version": 2, "plugins": {"vergil@": []}}',
+            "not <name>@<marketplace>",
+            id="no-marketplace",
+        ),
+        pytest.param(
+            '{"version": 2, "plugins": {"@m": []}}', "not <name>@<marketplace>", id="no-name"
+        ),
+        pytest.param(
+            '{"version": 2, "plugins": {"vergil@m": {}}}',
+            "is not a list of installs",
+            id="not-list",
+        ),
+        pytest.param(
+            '{"version": 2, "plugins": {"vergil@m": ["x"]}}', "is not an object", id="entry-string"
+        ),
+        pytest.param({"version": "2.1"}, "has version '2.1', not X.Y.Z", id="bad-version"),
         pytest.param({"gitCommitSha": "abc"}, "not a 40-character", id="bad-sha"),
         pytest.param({"installPath": ""}, "has no installPath string", id="empty-path"),
         pytest.param({"scope": _DROP}, "has no scope string", id="no-scope"),
@@ -595,7 +606,7 @@ def test_malformed_installed_plugins_is_an_error(
     plugins_file = claude / "plugins"
     plugins_file.mkdir()
     if isinstance(text, dict):
-        entry = _bad_installed(**{k: v for k, v in text.items()})
+        entry = _bad_installed(**text)
         text = json.dumps({"version": 2, "plugins": {_PLUGIN_KEY: [entry]}})
     (plugins_file / "installed_plugins.json").write_text(text)
     rc, out, err = _run(_args(claude), capsys, _one_release("2.1.3"))
@@ -661,7 +672,10 @@ def test_readable_summary_without_json(
 
 
 def test_default_claude_dir_is_the_home_claude_directory(
-    origin: _Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    origin: _Origin,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
@@ -683,7 +697,9 @@ def test_default_claude_dir_is_the_home_claude_directory(
         pytest.param(["--task", "o/r#5", "--plugin", "a@b"], id="bad-plugin"),
     ],
 )
-def test_bad_arguments_are_usage_errors(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+def test_bad_arguments_are_usage_errors(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as exc:
         main(argv)
     assert exc.value.code == 2
