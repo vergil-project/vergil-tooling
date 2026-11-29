@@ -15430,6 +15430,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-repo-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-repo-owner
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-release-record" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -20266,6 +20277,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-repo-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-repo-owner
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-release-record" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -22163,6 +22185,60 @@ as one object: <code>repo</code>, <code>action</code> (<code>break</code>), <cod
 <tr>
 <td>Exit codes</td>
 <td>0 the lock was read (held or not, stale or not) or broken and re-armed, 1 a failed read, a refusal or a failed break, 2 usage error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-repo-owner">vrg-repo-owner<a class="headerlink" href="#vrg-repo-owner" title="Permanent link">&para;</a></h3>
+<p>Take, give up, hand off and read the ownership of repos for a coordinated
+release (epic vergil-project/.github#1818). The ownership of each repo is the
+ref <code>refs/vergil/repo-owner</code> on its origin, with its history in
+<code>refs/vergil/repo-owner-history</code>; nothing else records it. <code>take</code> takes every
+repo of a coordinated group for one release task, all or nothing, in sorted
+order: a repo held by anything else gives back the repos this run took, and
+every hold is reported at once, each with its epic, task and run. A take
+resolves each repo's main clone under the roots first, so a missing clone
+takes nothing. <code>--wait</code> retries every five minutes while the only holds are by
+other tasks. <code>give-up</code> gives up what the run holds for the task, refusing any
+record bound to another run or task. <code>handoff</code> records the run's hand-off of
+the repos in <code>handoff.json</code>, bound to the run identity in <code>run.json</code>, and
+<code>--check</code> verifies it. <code>take</code> creates <code>run.json</code> in its <code>--run-dir</code> with a fresh
+token when it is absent, and reads it when present; a run directory whose levels
+fail the state checks is refused, never repaired. <code>give-up</code> and <code>handoff</code>
+read the identity and fail when <code>run.json</code> is absent. <code>status</code> is a read-only listing that needs no run identity and takes no <code>--run-dir</code>. <code>status</code> prints each repo's owner, age and staleness:
+with no <code>--repo</code> it covers the fleet's repos under the roots, and with
+<code>--repo</code> it reads those alone, needing no clone. Every take and give-up is
+recorded in the history with its actor.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_repo_owner</code> (<code>lib/repo_owner/</code>: <code>run.py</code>, <code>clones.py</code>, <code>take.py</code>, <code>stale.py</code>, <code>status.py</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>take --epic &lt;ref&gt; --task &lt;ref&gt; --run-dir &lt;path&gt; --repo &lt;owner&gt;/&lt;repo&gt;</code> (repeatable), with <code>--root DIR</code> (repeatable), <code>--wait</code> and <code>--json</code>; <code>give-up --task &lt;ref&gt; --run-dir &lt;path&gt;</code> with <code>--repo</code> (repeatable; default: the repos <code>taken.json</code> lists); <code>handoff --run-dir &lt;path&gt; --repo &lt;owner&gt;/&lt;repo&gt;</code> (repeatable), with <code>--check</code>; <code>status</code> with <code>--repo</code> (repeatable), or <code>--root</code> and <code>--json</code> with no <code>--repo</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>gh</code> authenticated and <code>git</code> able to read the origins over HTTPS; <code>take</code> and status without <code>--repo</code> also need the repos' main clones under the roots (default: the platform's repo roots)</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A ref that cannot be read or parsed is held and reported, never read as free: <code>take</code> reports it as <code>unreadable</code> and <code>status</code> as an error for that repo. A failed give-back names each repo still held. A failed read prints <code>vrg-repo-owner:</code> on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td><code>take</code>: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. <code>give-up</code> and <code>handoff</code>: 0, or 1 naming what is still held or differs. <code>status</code>: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). 2 usage error</td>
 </tr>
 <tr>
 <td>Status</td>
