@@ -201,7 +201,7 @@ rejected as not recognized.
 | `run list` | yes | yes | — | CI status |
 | `run view` | yes | yes | — | CI status |
 | `run watch` | yes | yes | — | Blocking wait for CI |
-| `run rerun` | yes | yes | — | Retry a failed CI job (`--failed` allowed) |
+| `run rerun` | yes | yes | — | Retry a failed CI job: a run id with `--failed`, `--job <id>` and `--repo <owner/repo>`, other flags refused; needs the user App's Actions: write grant. `run cancel`, `run delete` and `run download` stay refused |
 | `run job-log` | yes | yes | yes | One job's log, read-only; see [`run job-log`](#run-job-log) |
 | `workflow list` | yes | yes | yes | Read-only CI configuration |
 | `workflow view` | yes | yes | yes | Read-only CI configuration |
