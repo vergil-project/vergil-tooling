@@ -103,10 +103,10 @@ reads those issues before it moves anything. A split
 of an item naming several advisories is refused before any change, since which
 advisory goes to which task cannot be inferred. A planning move of a member-repo
 item retargets its advisories as a one-off transfer does, and a planning item
-already in ``.github`` leaves them alone. The advisory lines a split or a move reads come only from a
-body the trust layer trusts: an untrusted body is a stop before any write
-(:class:`~vergil_tooling.lib.trust.UntrustedContentError`), and a recreate
-copies that same trusted body, read before the move.
+already in ``.github`` leaves them alone. The advisory lines a split or a move
+reads come only from a body the trust layer trusts: an untrusted body is a stop
+before any write (:class:`~vergil_tooling.lib.trust.UntrustedContentError`), and
+a recreate copies that same trusted body, read before the move.
 
 An item under the hoshin epic, an ops issue under the operations epic, a
 task in a development epic, an epic, and an unparented issue are refused
