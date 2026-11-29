@@ -1021,7 +1021,13 @@ before an issue is created, so a refusal (a closed epic, the nesting limit)
 creates nothing. An issue found or
 created that is not linked in the operations epic's chain is linked. After a
 create it waits until the lookup lists the new issue, so the next run finds
-it. It **never closes an issue**. Every read goes through the trust layer:
+it. It then looks again: when a concurrent run opened an older open ops issue
+for the same key first, the report is posted as a comment on that older issue
+and the run's own new issue is closed as not planned, naming the older one
+(`Duplicate of #N`). This is the one case in which it closes an issue, and it
+never closes one it did not create. The check narrows a race between runs
+without closing it: a re-check that does not yet list the older issue leaves
+both open for a human to close. Every read goes through the trust layer:
 only issues, and report comments, written by the automation App count, so
 an outsider's issue with the same title or an outsider's
 `ops-report: recovered` comment is ignored. An open ops issue the App

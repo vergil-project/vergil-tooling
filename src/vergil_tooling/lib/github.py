@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from vergil_tooling.lib import gh_version, linkage, retry
 from vergil_tooling.lib.process_errors import error_text, failure_detail, failure_message
@@ -2848,8 +2848,18 @@ def pr_closing_references(pr: str) -> PRClosingReferences:
     )
 
 
-def close_issue(repo: str, number: int, *, comment: str) -> None:
-    """Close *repo*#*number* as completed, posting *comment*; raise on failure."""
+def close_issue(
+    repo: str,
+    number: int,
+    *,
+    comment: str,
+    reason: Literal["completed", "not planned"] = "completed",
+) -> None:
+    """Close *repo*#*number* with *reason*, posting *comment*; raise on failure.
+
+    *reason* is ``"completed"`` unless the caller says otherwise, so the existing
+    callers close as completed as before.
+    """
     run(
         "issue",
         "close",
@@ -2857,7 +2867,7 @@ def close_issue(repo: str, number: int, *, comment: str) -> None:
         "--repo",
         repo,
         "--reason",
-        "completed",
+        reason,
         "--comment",
         comment,
     )

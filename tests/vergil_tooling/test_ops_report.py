@@ -86,6 +86,7 @@ class FakeGitHub:
         self.item_reads: list[int] = []
         self.created: list[dict[str, Any]] = []
         self.comments: list[tuple[int, str]] = []
+        self.closes: list[tuple[int, str, str]] = []
         self.runs: list[tuple[str, ...]] = []
         self.graph = FakeSubIssueGraph()
         self.fail_link = False
@@ -203,6 +204,14 @@ class FakeGitHub:
             assert args[args.index("--repo") + 1] == REPO
             self.issues[number]["comments"].append((APP, body))
             self.comments.append((number, body))
+            return
+        if args[:2] == ("issue", "close"):
+            number = int(args[2])
+            assert args[args.index("--repo") + 1] == REPO
+            reason = args[args.index("--reason") + 1]
+            comment = args[args.index("--comment") + 1]
+            self.issues[number]["state"] = "CLOSED"
+            self.closes.append((number, reason, comment))
             return
         raise AssertionError(f"unexpected gh call: {args}")
 
@@ -624,9 +633,10 @@ def test_report_waits_until_created_issue_listed(
         REPO, JOB, "failure", run_url=RUN, step=None, today=TODAY, sleep=sleeps.append
     )
     assert outcome == "created"
-    # The first lookup, the two lagging probes, then the one that lists it.
+    # The first lookup, the two lagging probes, the one that lists it, then the
+    # duplicate re-check.
     assert len(sleeps) == 2
-    assert len([q for q in gh.searches if "is:open" in q]) == 4
+    assert len([q for q in gh.searches if "is:open" in q]) == 5
 
 
 def test_report_raises_when_created_issue_never_listed(gh: FakeGitHub, links: Links) -> None:
@@ -649,11 +659,125 @@ def test_report_raises_when_created_issue_never_listed(gh: FakeGitHub, links: Li
         )
 
 
-def test_report_never_closes(gh: FakeGitHub, links: Links) -> None:
+def test_report_closes_nothing_without_a_duplicate(gh: FakeGitHub, links: Links) -> None:
     for result in ("failure", "failure", "success", "success", "cancelled", None):
         _report(result)
     assert [n for n, _ in gh.comments] == [100, 100, 100]
     _no_close(gh)
+    assert gh.issues[100]["state"] == "OPEN"
+
+
+def _concurrent_run_opens(gh: FakeGitHub, monkeypatch: pytest.MonkeyPatch, *numbers: int) -> None:
+    """Have *numbers* appear as other runs' ops issues, right after this run creates its own."""
+    create = gh.create_issue
+
+    def create_while_others_open(*, repo: str, title: str, body: str, labels: list[str]) -> str:
+        url = create(repo=repo, title=title, body=body, labels=labels)
+        for number in numbers:
+            gh.add(number)
+        return url
+
+    monkeypatch.setattr(github, "create_issue", create_while_others_open)
+
+
+def test_report_duplicate_comments_on_oldest_and_closes_own(
+    gh: FakeGitHub, links: Links, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _concurrent_run_opens(gh, monkeypatch, 50)
+    assert _report("failure") == "commented"
+    [(number, body)] = gh.comments
+    assert number == 50
+    assert body.splitlines()[0] == ops_report.MARKER_FAILURE
+    assert RUN in body
+    assert "also open" not in body
+    assert gh.closes == [
+        (100, "not planned", "Duplicate of #50: a concurrent run opened it first.")
+    ]
+    assert gh.issues[100]["state"] == "CLOSED"
+    assert gh.issues[50]["state"] == "OPEN"
+    assert gh.graph.parent_of(_ref(50)) == OPS_EPIC
+    assert ("add", OPS_EPIC, _ref(50)) in gh.graph.mutations
+
+
+def test_report_duplicate_names_other_open_issues_on_oldest(
+    gh: FakeGitHub, links: Links, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _concurrent_run_opens(gh, monkeypatch, 50, 60)
+    assert _report("cancelled") == "commented"
+    [(number, body)] = gh.comments
+    assert number == 50
+    assert body.splitlines()[0] == ops_report.MARKER_CANCELLED
+    assert "also open with this title: #60" in body
+    assert "#100" not in body
+    assert [number for number, _, _ in gh.closes] == [100]
+
+
+def test_report_newer_concurrent_issue_keeps_own(
+    gh: FakeGitHub, links: Links, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _concurrent_run_opens(gh, monkeypatch, 200)
+    assert _report("failure") == "created"
+    assert gh.comments == []
+    _no_close(gh)
+    assert gh.issues[100]["state"] == "OPEN"
+
+
+def test_report_failed_duplicate_close_raises(
+    gh: FakeGitHub, links: Links, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _concurrent_run_opens(gh, monkeypatch, 50)
+    real_run = gh.run
+
+    def run_with_failing_close(*args: str) -> None:
+        if args[:2] == ("issue", "close"):
+            raise github.GitHubAPIError(1, ["gh"], stderr="HTTP 502: bad gateway")
+        real_run(*args)
+
+    monkeypatch.setattr(github, "run", run_with_failing_close)
+    with pytest.raises(ops_report.OpsReportError, match=f"closing its duplicate {REPO}#100 failed"):
+        _report("failure")
+    assert [number for number, _ in gh.comments] == [50]
+    assert gh.issues[100]["state"] == "OPEN"
+
+
+def test_report_failed_duplicate_check_names_created_issue(
+    gh: FakeGitHub, links: Links, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The create's visibility wait lists the new issue; the duplicate re-check, the
+    # next search after the create, is the one that fails.
+    real = gh.graphql
+    searches_after_create: list[str] = []
+
+    def fail_the_recheck(query: str, **variables: Any) -> dict[str, Any]:
+        if gh.created and query == trust._SEARCH_QUERIES["issue"]:
+            searches_after_create.append(query)
+            if len(searches_after_create) == 2:
+                raise github.GitHubAPIError(1, ["gh"], stderr="HTTP 502: bad gateway")
+        return real(query, **variables)
+
+    monkeypatch.setattr(github, "graphql", fail_the_recheck)
+    with pytest.raises(ops_report.OpsReportError, match=f"created {REPO}#100 but checking"):
+        _report("failure")
+    assert gh.comments == []
+    assert gh.closes == []
+    assert gh.issues[100]["state"] == "OPEN"
+
+
+def test_report_failed_duplicate_comment_raises_and_keeps_own(
+    gh: FakeGitHub, links: Links, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _concurrent_run_opens(gh, monkeypatch, 50)
+    real_run = gh.run
+
+    def run_with_failing_comment(*args: str) -> None:
+        if args[:2] == ("issue", "comment"):
+            raise github.GitHubAPIError(1, ["gh"], stderr="HTTP 502: bad gateway")
+        real_run(*args)
+
+    monkeypatch.setattr(github, "run", run_with_failing_comment)
+    with pytest.raises(ops_report.OpsReportError, match=f"{REPO}#100 is still open"):
+        _report("failure")
+    assert gh.closes == []
     assert gh.issues[100]["state"] == "OPEN"
 
 

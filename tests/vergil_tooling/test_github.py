@@ -3660,6 +3660,27 @@ def test_close_issue_closes_as_completed_with_comment() -> None:
     )
 
 
+def test_close_issue_closes_as_not_planned_when_asked() -> None:
+    with patch(f"{_GH}.run") as run:
+        github.close_issue(
+            "o/r",
+            7,
+            comment="Duplicate of #3: a concurrent run opened it first.",
+            reason="not planned",
+        )
+    run.assert_called_once_with(
+        "issue",
+        "close",
+        "7",
+        "--repo",
+        "o/r",
+        "--reason",
+        "not planned",
+        "--comment",
+        "Duplicate of #3: a concurrent run opened it first.",
+    )
+
+
 # -- repo_exists (issues #2709, #4907) ---------------------------------------
 def test_repo_exists_does_not_read_visibility() -> None:
     # The probe asks GitHub for the repo's name only, never its visibility.
