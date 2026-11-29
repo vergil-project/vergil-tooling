@@ -15774,6 +15774,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-non-review-item" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-non-review-item
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-writer-ledger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-writer-ledger
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-audit" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -20547,6 +20569,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-non-review-item" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-non-review-item
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-writer-ledger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-writer-ledger
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-audit" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -24374,6 +24418,129 @@ before every write it makes there, and writes only to the path it prints.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 the path was printed, 1 a refusal or error, 2 bad arguments</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-non-review-item">vrg-non-review-item<a class="headerlink" href="#vrg-non-review-item" title="Permanent link">&para;</a></h3>
+<p>Assign and post the <code>N0.&lt;i&gt;</code> IDs of non-review items on a task issue, as
+doctrine §1.7 requires. A non-review item is a finding the run leaves for the
+human on the issue, not a security item. Two subcommands:</p>
+<ul>
+<li><code>next-id --issue OWNER/NAME#N</code> prints the ID the next item would get: one
+  more than the highest <code>N0.&lt;i&gt;</code> token in the bodies of the issue's trusted
+  comments, or <code>N0.1</code> when there is none. A token counts only as a whole
+  token. The issue body and an untrusted comment are not counted, and an
+  <code>N0.S&lt;i&gt;</code> security token never counts. It is read-only.</li>
+<li><code>post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]</code> posts
+  one comment, headed <code>Awaiting a ruling</code>, with each file's item as
+  <code>- N0.&lt;i&gt;: &lt;first line&gt;</code> and its continuation lines indented by two spaces.
+  Each file holds one item's text with no ID in it. The IDs run on from the
+  next ID, in file order. The posted comment's ID goes to stdout and the
+  assigned IDs to stderr.</li>
+</ul>
+<p>A <code>post</code> is refused, with nothing posted, when an item file is unreadable or
+empty, when an item starts with an <code>N0.</code> ID (the tool assigns the ID), when any
+item holds an <code>N0.S&lt;i&gt;</code> security token (security items are never posted here;
+their details stay in the terminal and only a count is posted), when a text is
+not plain text, and when the issue has an open ruling exchange (the open request
+is named). At least one <code>--item-file</code> is required, so an item is never posted
+without an ID. <code>post</code> runs only in the <code>user</code> identity mode, as the derived
+agent login, and posts exactly once. <code>next-id</code> needs neither.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_non_review_item</code> (library: <code>lib/non_review_items.py</code>, <code>lib/rulings/</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>next-id --issue OWNER/NAME#N</code>, or <code>post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>Trusted authors are configured with exactly one human login; <code>post</code> runs in the <code>user</code> identity mode, with the derived agent login on the trusted authors' <code>agents</code> list; GitHub is reachable to read the issue's comments</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td><code>vrg-non-review-item: &lt;reason&gt;</code> on stderr; a refusal posts nothing</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 success, 1 a refusal or error, 2 bad arguments (including no <code>--item-file</code>)</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-writer-ledger">vrg-writer-ledger<a class="headerlink" href="#vrg-writer-ledger" title="Permanent link">&para;</a></h3>
+<p>Record the writer's commits in the <code>issue-implement</code> ledger, and check that
+every commit of a run is on it, so that a run cannot go on without the
+writer's record. The ledger is <code>build/.vergil-state/issue-implement/&lt;N&gt;/writer-commits</code>
+in the main clone. Each line is one commit, tab separated: its kind, its full
+SHA and its subject. The kind is <code>writer</code>, <code>security-fix</code> or <code>rebase</code>. Lines are
+only ever appended. Two subcommands:</p>
+<ul>
+<li><code>add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA
+  [--commit SHA ...]</code> appends one line per commit. Each commit must resolve and
+  be an ancestor of <code>HEAD</code>, and its subject is read from git, never typed by
+  the caller. Every commit is checked before any line is written, so a bad one
+  writes nothing. A line already on the ledger is skipped with a note on
+  stderr, so a re-run is safe. Each line written is printed on stdout.</li>
+<li><code>check --issue OWNER/NAME#N --base REF [--after-rebase]</code> is the run's gate.
+  The ledger must exist: a missing ledger is refused, and the message says the
+  run must not continue. Every commit of <code>REF..HEAD</code> must have its subject on
+  the ledger. Commits match by subject, never by SHA, because a rebase keeps
+  subjects and changes SHAs. A commit with no matching line is listed, with
+  its SHA and subject, as not in the ledger. With <code>--after-rebase</code>, every ledger
+  subject that is not a <code>fixup!</code> subject must also appear exactly once in the
+  range, and a missing or duplicated subject is refused. <code>check</code> creates
+  nothing, and on success it prints one line: how many commits it checked.</li>
+</ul>
+<p>A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
+because a ledger line has exactly three fields. Both subcommands run in a clone
+(or worktree) of the issue's repository, as <code>vrg-state-dir</code> does. Each checks
+the directory level by level, refusing a symlink, a non-directory or a mode
+other than 700, and refuses a ledger file that is a symlink or not a regular
+file. The ledger is created mode 600.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_writer_ledger</code> (library: <code>lib/writer_ledger.py</code>, <code>lib/merge_review/state.py</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]</code>, or <code>check --issue OWNER/NAME#N --base REF [--after-rebase]</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>Run in a clone (or worktree) of the issue's repository; every <code>--commit</code> is an ancestor of <code>HEAD</code></td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td><code>ERROR: &lt;reason&gt;</code> on stderr, nothing on stdout</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 success, 1 a refusal or error, 2 bad arguments</td>
 </tr>
 <tr>
 <td>Status</td>
