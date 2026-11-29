@@ -373,7 +373,9 @@ def test_chain_fold_into_middle_voids_later_records(repo: Path, thread: Thread) 
     reason = result.reasons[0]
     assert f"commit {third[:12]} (third change (#9))" in reason
     assert f"its record on {THREE}" in reason
-    assert f"predates the review of commit {second[:12]}" in reason
+    assert (
+        f"the review chain is broken after commit {second[:12]}, the last reviewed commit" in reason
+    )
 
 
 def test_chain_rereview_of_later_commits_restores(repo: Path, thread: Thread) -> None:
@@ -465,7 +467,111 @@ def test_chain_exemption_approved_before_the_rereview_does_not_count(
     assert not result.ok
     assert len(result.reasons) == 1
     assert f"commit {third2[:12]}" in result.reasons[0]
-    assert f"predates the review of commit {second2[:12]}" in result.reasons[0]
+    assert (
+        f"the review chain is broken after commit {second2[:12]}, the last reviewed commit"
+        in result.reasons[0]
+    )
+
+
+def test_chain_rewritten_break_with_later_record_names_the_break(
+    repo: Path, thread: Thread
+) -> None:
+    _records_in_order(repo, thread)
+    _first, second, third = _fold_into_second(repo)
+    thread.record(TWO, second, commit_fingerprint(repo, second))
+    result = _evaluate(repo, REFS3)
+    assert not result.ok
+    assert len(result.reasons) == 1
+    reason = result.reasons[0]
+    assert f"commit {third[:12]} (third change (#9))" in reason
+    assert f"its record on {THREE}" in reason
+    assert (
+        f"no longer counts, as the review chain is broken after commit {second[:12]},"
+        " the last reviewed commit; it must be reviewed again" in reason
+    )
+
+
+def test_chain_rewritten_break_without_later_record_names_the_break(
+    repo: Path, thread: Thread
+) -> None:
+    first, second, _third = _batch3(repo)
+    thread.record(ONE, first, commit_fingerprint(repo, first))
+    thread.record(TWO, second, commit_fingerprint(repo, second))
+    _first, second2, third2 = _fold_into_second(repo)
+    thread.record(TWO, second2, commit_fingerprint(repo, second2))
+    thread.empty(THREE)
+    result = _evaluate(repo, REFS3)
+    assert not result.ok
+    assert len(result.reasons) == 1
+    reason = result.reasons[0]
+    assert f"covers its commit {third2[:12]}" in reason
+    assert f"covers its commit {third2[:12]}" in reason
+    assert (
+        f"as the review chain is broken after commit {second2[:12]}, the last reviewed commit"
+        in reason
+    )
+
+
+def test_chain_unreviewed_break_with_later_record_names_the_break(
+    repo: Path, thread: Thread
+) -> None:
+    first, second, third = _batch3(repo)
+    thread.record(ONE, first, commit_fingerprint(repo, first))
+    thread.empty(TWO)
+    thread.record(THREE, third, commit_fingerprint(repo, third))
+    result = _evaluate(repo, REFS3)
+    assert not result.ok
+    assert len(result.reasons) == 2
+    assert f"covers its commit {second[:12]}" in result.reasons[0]
+    assert "no merge-review record" in result.reasons[0]
+    assert (
+        f"as the review chain is broken after commit {first[:12]}, the last reviewed commit"
+        in result.reasons[0]
+    )
+    assert f"commit {third[:12]} (third change (#9))" in result.reasons[1]
+    assert f"its record on {THREE}" in result.reasons[1]
+    assert (
+        f"as the review chain is broken after commit {first[:12]}, the last reviewed commit"
+        in result.reasons[1]
+    )
+    assert "no longer counts" in result.reasons[1]
+
+
+def test_chain_unreviewed_break_without_later_record_names_the_break(
+    repo: Path, thread: Thread
+) -> None:
+    first, second, third = _batch3(repo)
+    thread.record(ONE, first, commit_fingerprint(repo, first))
+    thread.empty(TWO)
+    thread.empty(THREE)
+    result = _evaluate(repo, REFS3)
+    assert not result.ok
+    assert len(result.reasons) == 2
+    assert f"covers its commit {second[:12]}" in result.reasons[0]
+    assert f"covers its commit {third[:12]}" in result.reasons[1]
+    assert f"covers its commit {third[:12]}" in result.reasons[1]
+    assert (
+        f"as the review chain is broken after commit {first[:12]}, the last reviewed commit"
+        in result.reasons[1]
+    )
+    assert f"commit {third[:12]}" not in result.reasons[0]
+
+
+def test_chain_unreviewed_break_at_first_commit_names_no_break(repo: Path, thread: Thread) -> None:
+    first, second, third = _batch3(repo)
+    thread.empty(ONE)
+    thread.empty(TWO)
+    thread.record(THREE, third, commit_fingerprint(repo, third))
+    result = _evaluate(repo, REFS3)
+    assert not result.ok
+    assert len(result.reasons) == 3
+    no_record = "merge review: no merge-review record or approved exemption on"
+    assert result.reasons[0].startswith(f"{no_record} {ONE} covers its commit {first[:12]}")
+    assert result.reasons[1].startswith(f"{no_record} {TWO} covers its commit {second[:12]}")
+    assert result.reasons[2].startswith(f"{no_record} {THREE} covers its commit {third[:12]}")
+    assert "and none on the batch covers the whole change" in result.reasons[2]
+    for reason in result.reasons:
+        assert "review chain is broken" not in reason
 
 
 def test_whole_change_record_still_covers_every_commit(repo: Path, thread: Thread) -> None:
