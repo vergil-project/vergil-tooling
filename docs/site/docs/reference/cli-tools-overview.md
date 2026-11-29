@@ -679,7 +679,7 @@ as one object: `repo`, `action` (`break`), `old_sha`, `tracking_issue`,
 
 ### vrg-repo-owner
 
-Take, give up, hand off and read the ownership of repos for a coordinated
+Take, give up, hand off, break and read the ownership of repos for a coordinated
 release (epic vergil-project/.github#1818). The ownership of each repo is the
 ref `refs/vergil/repo-owner` on its origin, with its history in
 `refs/vergil/repo-owner-history`; nothing else records it. `take` takes every
@@ -691,7 +691,13 @@ takes nothing. `--wait` retries every five minutes while the only holds are by
 other tasks. `give-up` gives up what the run holds for the task, refusing any
 record bound to another run or task. `handoff` records the run's hand-off of
 the repos in `handoff.json`, bound to the run identity in `run.json`, and
-`--check` verifies it. `take` creates `run.json` in its `--run-dir` with a fresh
+`--check` verifies it. `break --repo <owner>/<repo> --reason "<why>"` is the
+human's escape hatch: it refuses every agent identity and agent signal before
+anything is read, resolves no clone, records the old ownership and the reason in
+the history and on the owning task, then deletes the ref by compare-and-swap. A
+delete that does not apply deletes nothing: it records a `break-not-applied`
+entry and a follow-up comment, and exits 1.
+`take` creates `run.json` in its `--run-dir` with a fresh
 token when it is absent, and reads it when present; a run directory whose levels
 fail the state checks is refused, never repaired. `give-up` and `handoff`
 read the identity and fail when `run.json` is absent. `status` is a read-only listing that needs no run identity and takes no `--run-dir`. `status` prints each repo's owner, age and staleness:
@@ -702,10 +708,10 @@ recorded in the history with its actor.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_repo_owner` (`lib/repo_owner/`: `run.py`, `clones.py`, `take.py`, `stale.py`, `status.py`) |
-| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo` |
+| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo`; `break --repo <owner>/<repo> --reason "<why>"` (human only) |
 | Preconditions | `gh` authenticated and `git` able to read the origins over HTTPS; `take` and status without `--repo` also need the repos' main clones under the roots (default: the platform's repo roots) |
 | Failure mode | A ref that cannot be read or parsed is held and reported, never read as free: `take` reports it as `unreadable` and `status` as an error for that repo. A failed give-back names each repo still held. A failed read prints `vrg-repo-owner:` on stderr |
-| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). 2 usage error |
+| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). `break`: 0 broken, 1 a refusal, a failed record or a delete that did not apply. 2 usage error |
 | Status | Active |
 
 ### vrg-release-record
