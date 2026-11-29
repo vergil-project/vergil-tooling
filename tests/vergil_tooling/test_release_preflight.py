@@ -20,7 +20,7 @@ from vergil_tooling.lib.release import checklist, state
 from vergil_tooling.lib.release import preflight as preflight_module
 from vergil_tooling.lib.release.context import ReleaseError
 from vergil_tooling.lib.release.lock_guard import UnlockGuard
-from vergil_tooling.lib.release.ownership import OwnershipRefused
+from vergil_tooling.lib.release.ownership import OwnershipRefusedError
 from vergil_tooling.lib.release.preflight import (
     PendingDepsPr,
     _check_branch_and_tree,
@@ -3487,9 +3487,12 @@ _TASK = "owner/release-repo#5356"
 
 
 def _logged_checks(
-    lock_run: _LockRun, ownership_check: MagicMock, *, errors: list[Exception | None] | None = None
+    lock_run: _LockRun,
+    ownership_check: MagicMock,
+    *,
+    errors: list[Exception | None] | None = None,
 ) -> None:
-    """Log each ownership check as a ``check`` event; *errors* are raised in call order (None passes)."""
+    """Log each ownership check as a ``check`` event; *errors* raise in call order (None passes)."""
     results = list(errors or [])
 
     def check(repo: str, *, epic: str | None, task: str | None) -> None:
@@ -3502,9 +3505,9 @@ def _logged_checks(
 
 
 def test_first_check_before_lock_taken(lock_run: _LockRun, ownership_check: MagicMock) -> None:
-    refusal = OwnershipRefused(phase="preflight", command="check", message="owned by another")
+    refusal = OwnershipRefusedError(phase="preflight", command="check", message="owned by another")
     _logged_checks(lock_run, ownership_check, errors=[refusal])
-    with pytest.raises(OwnershipRefused, match="owned by another"):
+    with pytest.raises(OwnershipRefusedError, match="owned by another"):
         lock_run.run()
     # Refused before anything else: nothing is taken, quiesced, reclaimed or cut.
     assert lock_run.names() == ["sync", "check"]
@@ -3514,9 +3517,9 @@ def test_first_check_before_lock_taken(lock_run: _LockRun, ownership_check: Magi
 def test_taken_between_checks_aborts_through_unlock(
     lock_run: _LockRun, ownership_check: MagicMock
 ) -> None:
-    refusal = OwnershipRefused(phase="preflight", command="check", message="taken since")
+    refusal = OwnershipRefusedError(phase="preflight", command="check", message="taken since")
     _logged_checks(lock_run, ownership_check, errors=[None, refusal])
-    with pytest.raises(OwnershipRefused, match="taken since"):
+    with pytest.raises(OwnershipRefusedError, match="taken since"):
         lock_run.run()
     names = lock_run.names()
     assert names.count("check") == 2

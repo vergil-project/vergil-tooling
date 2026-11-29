@@ -1,4 +1,4 @@
-"""Tests for the repo-ownership check a release runs (spec §5.3 of epic vergil-project/.github#1818)."""
+"""Tests for the repo-ownership check a release runs (spec §5.3 of epic #1818)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from vergil_tooling.lib.release.context import ReleaseError
-from vergil_tooling.lib.release.ownership import OwnershipRefused, check
+from vergil_tooling.lib.release.ownership import OwnershipRefusedError, check
 from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerRecord, RunIdentity
 from vergil_tooling.lib.repo_owner.refs import OwnerState
 
@@ -59,7 +59,7 @@ def test_plain_release_unowned_runs(owner_state: MagicMock) -> None:
 
 def test_plain_release_owned_fails_naming_owner(owner_state: MagicMock) -> None:
     owner_state.return_value = _owned()
-    with pytest.raises(OwnershipRefused, match=_EPIC) as exc:
+    with pytest.raises(OwnershipRefusedError, match=_EPIC) as exc:
         check(_REPO, epic=None, task=None)
     assert _TASK in str(exc.value)
     assert "vrg-repo-owner status" in str(exc.value)
@@ -67,25 +67,25 @@ def test_plain_release_owned_fails_naming_owner(owner_state: MagicMock) -> None:
 
 def test_unreadable_owner_fails_plain_release(owner_state: MagicMock) -> None:
     owner_state.side_effect = OwnerReadError("the remote could not be reached")
-    with pytest.raises(OwnershipRefused, match="could not be reached"):
+    with pytest.raises(OwnershipRefusedError, match="could not be reached"):
         check(_REPO, epic=None, task=None)
 
 
 def test_held_but_unreadable_owner_fails_plain_release(owner_state: MagicMock) -> None:
     owner_state.return_value = _unreadable()
-    with pytest.raises(OwnershipRefused, match="is unreadable: bad"):
+    with pytest.raises(OwnershipRefusedError, match="is unreadable: bad"):
         check(_REPO, epic=None, task=None)
 
 
 def test_unreadable_owner_fails_with_epic(owner_state: MagicMock) -> None:
     owner_state.side_effect = OwnerReadError("the remote could not be reached")
-    with pytest.raises(OwnershipRefused, match="could not be reached"):
+    with pytest.raises(OwnershipRefusedError, match="could not be reached"):
         check(_REPO, epic=_EPIC, task=_TASK)
 
 
 def test_held_but_unreadable_owner_fails_with_epic(owner_state: MagicMock) -> None:
     owner_state.return_value = _unreadable()
-    with pytest.raises(OwnershipRefused, match="is unreadable: bad"):
+    with pytest.raises(OwnershipRefusedError, match="is unreadable: bad"):
         check(_REPO, epic=_EPIC, task=_TASK)
 
 
@@ -96,19 +96,19 @@ def test_epic_task_match_runs(owner_state: MagicMock) -> None:
 
 def test_epic_match_other_task_refused(owner_state: MagicMock) -> None:
     owner_state.return_value = _owned(task="owner/release-repo#9999")
-    with pytest.raises(OwnershipRefused, match="owner/release-repo#9999") as exc:
+    with pytest.raises(OwnershipRefusedError, match="owner/release-repo#9999") as exc:
         check(_REPO, epic=_EPIC, task=_TASK)
     assert _TASK in str(exc.value)
 
 
 def test_other_epic_refused(owner_state: MagicMock) -> None:
     owner_state.return_value = _owned(epic="owner/other-epic#7")
-    with pytest.raises(OwnershipRefused, match="owner/other-epic#7"):
+    with pytest.raises(OwnershipRefusedError, match="owner/other-epic#7"):
         check(_REPO, epic=_EPIC, task=_TASK)
 
 
 def test_epic_and_task_given_but_repo_unowned_refused(owner_state: MagicMock) -> None:
-    with pytest.raises(OwnershipRefused, match="not owned"):
+    with pytest.raises(OwnershipRefusedError, match="not owned"):
         check(_REPO, epic=_EPIC, task=_TASK)
 
 
@@ -125,7 +125,7 @@ def test_task_without_epic_raises_value_error(owner_state: MagicMock) -> None:
 
 
 def test_refusals_are_release_errors() -> None:
-    assert issubclass(OwnershipRefused, ReleaseError)
+    assert issubclass(OwnershipRefusedError, ReleaseError)
 
 
 def test_release_never_writes_owner_refs() -> None:
@@ -142,7 +142,7 @@ def test_release_never_writes_owner_refs() -> None:
         for state in states:
             with patch(_READ, return_value=state):
                 for epic, task in ((None, None), (_EPIC, _TASK)):
-                    with contextlib.suppress(OwnershipRefused):
+                    with contextlib.suppress(OwnershipRefusedError):
                         check(_REPO, epic=epic, task=task)
         take.assert_not_called()
         delete.assert_not_called()

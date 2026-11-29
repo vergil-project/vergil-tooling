@@ -19,12 +19,12 @@ _RECONCILE = (
 )
 
 
-class OwnershipRefused(ReleaseError):
+class OwnershipRefusedError(ReleaseError):
     """The release is refused because of the repo's ownership ref."""
 
 
-def _refuse(repo: str, message: str) -> OwnershipRefused:
-    return OwnershipRefused(
+def _refuse(repo: str, message: str) -> OwnershipRefusedError:
+    return OwnershipRefusedError(
         phase="preflight",
         command=f"check {OWNER_REF} on {repo}",
         message=f"{message} {_RECONCILE}",
