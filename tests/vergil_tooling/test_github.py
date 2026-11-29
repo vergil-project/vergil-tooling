@@ -9,6 +9,7 @@ import logging
 import socket
 import ssl
 import subprocess
+import time
 import urllib.error
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -1268,6 +1269,27 @@ def test_graphql_failed_reset_read_falls_back_to_backoff(
     with patch("vergil_tooling.lib.github.read_output", side_effect=read):
         assert github.graphql("query") == {"ok": 1}
     assert rate_clock == [3.0]
+
+
+def test_graphql_missing_token_on_the_reset_read_propagates(rate_clock: list[float]) -> None:
+    missing = github.MissingGitHubTokenError(1, ["gh"], stderr="gh_token environment variable")
+    gql = _gql_outcomes([_rate_limit_error()])
+
+    def read(*args: str) -> str:
+        if args[:2] == ("api", "rate_limit"):
+            raise missing
+        return gql(*args)
+
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=read),
+        pytest.raises(github.MissingGitHubTokenError),
+    ):
+        github.graphql("query")
+    assert rate_clock == []
+
+
+def test_epoch_now_is_the_wall_clock() -> None:
+    assert abs(github._epoch_now() - time.time()) < 60
 
 
 def test_graphql_still_limited_after_the_retries_fails_loudly(
