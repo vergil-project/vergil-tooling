@@ -339,6 +339,43 @@ def test_break_comment_failure_before_delete_does_not_delete(
     assert "did not apply" in calls[1]
 
 
+def test_break_comment_then_entry_failure_names_ref_still_held_without_comment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origins, sha = _held(tmp_path, monkeypatch)
+    _no_delete(monkeypatch)
+    real_append = history.append
+
+    def append(
+        repo: str,
+        *,
+        action: history.Action,
+        record: str,
+        actor: str,
+        at: str,
+        reason: str,
+    ) -> None:
+        if action == "break-not-applied":
+            msg = "the history push was refused"
+            raise OwnerWriteError(msg)
+        real_append(repo, action=action, record=record, actor=actor, at=at, reason=reason)
+
+    def comment(task: str, body: str) -> None:
+        msg = f"commenting on the task {task} failed: gh is down"
+        raise BreakError(msg)
+
+    monkeypatch.setattr(breaking, "_comment", comment)
+    monkeypatch.setattr(history, "append", append)
+    with pytest.raises(BreakError) as exc:
+        breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
+    assert not isinstance(exc.value, BreakNotAppliedError)
+    message = str(exc.value)
+    assert f"{refs.OWNER_REF} on {ALPHA} is still held" in message
+    assert "the `break` history entry is already written" in message
+    assert "its comment" not in message
+    assert origins[ALPHA].sha(refs.OWNER_REF) == sha
+
+
 def test_break_not_applied_entry_failure_names_ref_still_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posted: list[tuple[str, str]]
 ) -> None:
