@@ -5,6 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.361] - 2026-11-29
+
+### Bug fixes
+
+- recognise a continuation in queue_or_archive_kind as the chain layer does (#5440)
+- leave a closed child in an archived repo in place in the batch drain (#5309)
+- report a failed gh call, not a traceback (#5379)
+- ignore parallel coverage data files (#5456)
+- check the docs repo for design-review directories (#5521)
+- route edit_pr_body through the closing-line guard (#5522)
+- name the chain break in the merge-review gate reason (#5377)
+- set the Branch as reviewed field from the run (#5438)
+- run the re-arm sweep before unlock on every unlock path (#5529)
+- keep one open ops issue per job under concurrent failures (#5531)
+- report a lost lease race instead of raising (#5537)
+- end a run killed by SIGTERM or SIGHUP with its summary and a 128 + signal exit status (#5544)
+- copy statusline.sh into the VM with the Claude config (#5546)
+- wait out a secondary GraphQL rate limit by Retry-After (#5530)
+- point the graphql docstring at _wait_out_rate_limit (#5534)
+- map SIGTERM and SIGHUP in run_stage like run_pipeline (#5528)
+- block SIGTERM and SIGHUP in the lima, vm_cloud and release-lock threads (#5540)
+
+### Documentation
+
+- say a PR merged at once is still finalized (#5304)
+- bring the guide, reference and docstrings in line with current tooling behaviour (#5525)
+- keep the shell in the main clone in worktree-convention rule 2 (#5526)
+- document the epic sweep's automation-job authorization for --close (#5533)
+
+### Features
+
+- add vrg-plugin-loaded to check a release is loaded in every running session (#5506)
+- show when each record opened and closed in list (#5504)
+- tolerate and record leading prose before the result block (#5510)
+- print a line for each epic vrg-epic-rollup closes (#5437)
+- harvest the per-attempt evidence artifact (#5520)
+- factor ref helpers into ref_store and add the repo ownership record and refs (#5524)
+- make vrg-writer-ledger check --issue repeatable (#5527)
+- wait out the GraphQL rate limit instead of failing (#5532)
+- move a member-repo item into the planning home when routed to planning (#5545)
+- add vrg-repo-owner take, give-up, status and handoff (#5548)
+- read Retry-After from the GraphQL response headers (#5550)
+- let the user agent rerun a failed Actions job on its own PR (#5551)
+
+### Performance
+
+- read retarget issue bodies body-only (#5536)
+
+### Refactoring
+
+- rename the pr-watch skill to pr-repair in the tooling's text (#5535)
+
 ## [2.1.360] - 2026-11-29
 
 ### Chores
