@@ -22016,7 +22016,7 @@ and the <a href="../../guides/releasing/">Releasing guide</a>.</p>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success, 1 any failure or refusal, 2 usage error (such as <code>--supersede</code> with <code>--resume</code>), 130 interrupted</td>
+<td>0 success, 1 any failure or refusal, 2 usage error (such as <code>--supersede</code> with <code>--resume</code>), 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP)</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -22507,7 +22507,7 @@ the <a href="../dependency-update-config/">dependency-update reference</a>.</p>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success or no-op, 1 failure or refusal, 130 interrupted</td>
+<td>0 success or no-op, 1 failure or refusal, 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP)</td>
 </tr>
 <tr>
 <td>Status</td>
