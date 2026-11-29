@@ -29,7 +29,10 @@ After the branches, the audit runs the release lock's backstop
 (:func:`~vergil_tooling.lib.agent_audit.backstop`, epic
 vergil-project/.github#1664): an open PR into ``develop`` that the one PR
 path accepts with auto-merge off while no release lock is held, an open draft
-PR into ``develop``, a stale lock and an unreadable lock are findings. An open
+PR into ``develop``, a stale lock and an unreadable lock are findings, and so
+are the repo's own ownership when it is stale (``stale-ownership``) or
+unreadable (``unreadable-ownership``); the ownership checks read the ref and
+its issues, never a clone or ``vrg-repo-owner status``. An open
 PR the path does not accept is reported on an ``outsider-pr:`` line of its
 own, which is not a finding and does not change the exit status. The line
 ``<owner/name> backstop: <n> finding(s); <m> outsider PR(s)`` closes the
@@ -153,7 +156,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             " the merge and auto-merge actors of every PR, and, on an"
             " agent-involved PR merged into develop, its merge-review coverage."
             " Then, report-only, the release lock's backstop: open develop PRs"
-            " left unarmed with no lock held, drafts, and a stale or unreadable lock."
+            " left unarmed with no lock held, drafts, a stale or unreadable lock, and a"
+            " stale or unreadable repo ownership."
             " Run it in a full-history"
             " clone of the repository. It files no issue and posts nothing."
         ),

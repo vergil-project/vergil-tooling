@@ -15,7 +15,7 @@ from collections.abc import Iterator, MutableMapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -41,6 +41,12 @@ from vergil_tooling.lib.release_lock.model import LockRecord, RefReadError, rear
 from vergil_tooling.lib.release_lock.refs import LockState
 from vergil_tooling.lib.release_lock.stale import IssueReadError, Staleness
 from vergil_tooling.lib.release_lock.status import StatusError
+from vergil_tooling.lib.repo_owner import clones as owner_clones
+from vergil_tooling.lib.repo_owner import refs as owner_refs
+from vergil_tooling.lib.repo_owner import stale as owner_stale
+from vergil_tooling.lib.repo_owner import status as owner_status
+from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerRecord, RunIdentity
+from vergil_tooling.lib.repo_owner.refs import OwnerState
 from vergil_tooling.lib.rulings import RulingError
 from vergil_tooling.lib.trusted_authors import (
     OrgConfig,
@@ -466,6 +472,55 @@ def lock(monkeypatch: pytest.MonkeyPatch) -> FakeLock:
     monkeypatch.setattr(lock_stale, "judge", fake.judge)
     monkeypatch.setattr(lock_status, "develop_prs", fake.develop_prs)
     monkeypatch.setattr(pr_path, "accepts", fake.accepts)
+    return fake
+
+
+_OWNER_SHA = "d" * 40
+
+
+def _owner_record() -> OwnerRecord:
+    return OwnerRecord(
+        epic=f"{REPO}#1818",
+        task=f"{REPO}#5361",
+        group=(REPO,),
+        run=RunIdentity(identity="human", host="mac.local", run_dir="/run", token="t"),
+        taken_at="2026-11-27T11:00:00Z",
+    )
+
+
+@dataclass
+class FakeOwner:
+    """The repo's own ownership as the audit reads it: the ref, and the staleness judged."""
+
+    state: OwnerState | Exception = field(
+        default_factory=lambda: OwnerState(sha=None, record=None, error="")
+    )
+    staleness: owner_stale.Staleness | Exception = owner_stale.Staleness(
+        stale=False, reason="task and epic open"
+    )
+
+    def hold(self) -> None:
+        self.state = OwnerState(sha=_OWNER_SHA, record=_owner_record(), error="")
+
+    def read_owner(self, repo: str) -> OwnerState:
+        assert repo == REPO
+        if isinstance(self.state, Exception):
+            raise self.state
+        return self.state
+
+    def judge(self, state: OwnerState) -> owner_stale.Staleness:
+        assert state.record is not None
+        if isinstance(self.staleness, Exception):
+            raise self.staleness
+        return self.staleness
+
+
+@pytest.fixture(autouse=True)
+def owner(monkeypatch: pytest.MonkeyPatch) -> FakeOwner:
+    """Every test here reads the ownership through this fake, absent unless a test holds it."""
+    fake = FakeOwner()
+    monkeypatch.setattr(owner_refs, "read_owner", fake.read_owner)
+    monkeypatch.setattr(owner_stale, "judge", fake.judge)
     return fake
 
 
@@ -1625,6 +1680,93 @@ def test_audit_never_arms(lock: FakeLock, gh: FakeGitHub, monkeypatch: pytest.Mo
     result = agent_audit.backstop(REPO, now=_NOW)
     assert _backstop_kinds(result) == [("invariant-breach", "PR #21"), ("draft-pr", "PR #23")]
     assert gh.writes == []
+
+
+# --- the repo's own ownership (epic vergil-project/.github#1818, spec §5.6) ---------------
+
+
+def test_audit_reports_stale_ownership(lock: FakeLock, owner: FakeOwner) -> None:
+    owner.hold()
+    owner.staleness = owner_stale.Staleness(stale=True, reason="task closed")
+    result = agent_audit.backstop(REPO, now=_NOW)
+    assert _backstop_kinds(result) == [("stale-ownership", "the repo ownership")]
+    detail = result.findings[0].detail
+    assert result.findings[0].branch == "develop"
+    assert f"{REPO}#5361" in detail
+    assert f"{REPO}#1818" in detail
+    assert "task closed" in detail
+    assert "only a human breaks it" in detail
+
+
+def test_audit_reports_unreadable_ownership(
+    lock: FakeLock, owner: FakeOwner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("an unreadable ownership is not judged, nor deleted")
+
+    monkeypatch.setattr(owner_stale, "judge", forbidden)
+    owner.state = OwnerState(sha=_OWNER_SHA, record=None, error="the record is not JSON")
+    result = agent_audit.backstop(REPO, now=_NOW)
+    assert _backstop_kinds(result) == [("unreadable-ownership", "the repo ownership")]
+    detail = result.findings[0].detail
+    assert "the record is not JSON" in detail
+    assert _OWNER_SHA[:12] in detail
+    assert "the audit never deletes it" in detail
+
+
+@pytest.mark.parametrize(
+    ("failure", "prefix"),
+    [
+        ("read", "cannot read the repo ownership: "),
+        ("judge", "cannot judge whether the ownership is stale: "),
+    ],
+)
+def test_audit_ownership_failure_is_a_read_failure(
+    lock: FakeLock, owner: FakeOwner, failure: str, prefix: str
+) -> None:
+    if failure == "read":
+        owner.state = OwnerReadError("reading refs/vergil/repo-owner failed: HTTP 502")
+    else:
+        owner.hold()
+        owner.staleness = owner_stale.IssueReadError(f"could not read the state of {REPO}#5361")
+    result = agent_audit.backstop(REPO, now=_NOW)
+    assert _backstop_kinds(result) == [("read-failure", "the repo ownership")]
+    assert result.findings[0].detail.startswith(prefix)
+
+
+def test_audit_live_ownership_is_no_finding(lock: FakeLock, owner: FakeOwner) -> None:
+    owner.hold()
+    assert _backstop_kinds(agent_audit.backstop(REPO, now=_NOW)) == []
+
+
+def test_audit_never_writes_owner_refs(
+    lock: FakeLock, owner: FakeOwner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    take, delete, gather = MagicMock(), MagicMock(), MagicMock()
+    monkeypatch.setattr(owner_refs, "take_owner", take)
+    monkeypatch.setattr(owner_refs, "delete_owner", delete)
+    monkeypatch.setattr(owner_status, "gather", gather)
+    monkeypatch.setattr(owner_clones, "main_clone", gather)
+    monkeypatch.setattr(owner_clones, "fleet_repos", gather)
+    owner.hold()
+    owner.staleness = owner_stale.Staleness(stale=True, reason="epic closed")
+    result = agent_audit.backstop(REPO, now=_NOW)
+    assert _backstop_kinds(result) == [("stale-ownership", "the repo ownership")]
+    take.assert_not_called()
+    delete.assert_not_called()
+    gather.assert_not_called()
+
+
+def test_cli_reports_stale_ownership(
+    origin: Origin, cli: Path, gh: FakeGitHub, owner: FakeOwner, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _mark(gh, origin)
+    owner.hold()
+    owner.staleness = owner_stale.Staleness(stale=True, reason="task closed")
+    assert vrg_agent_audit.main(["--repo", REPO]) == 1
+    out = capsys.readouterr().out
+    assert "stale-ownership: o/r develop: the repo ownership: " in out
+    assert "o/r backstop: 1 finding(s); 0 outsider PR(s)" in out
 
 
 def test_audit_agent_reclaimed_human_pr_not_breach(
