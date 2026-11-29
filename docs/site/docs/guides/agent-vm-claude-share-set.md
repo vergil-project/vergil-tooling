@@ -21,9 +21,12 @@ projection](#cloud-vms-read-only-memory-projection).
 | `sessions/` | **not shared** (VM-local) | n/a | Disposable per-VM roster; sharing breaks atomic writes (EXDEV). |
 | `plugins/` | **not shared** (VM-local) | n/a | Installed/refreshed in-VM from GitHub marketplaces. |
 
-`copy_claude_config` additionally copies `CLAUDE.md` and `settings.json`
-into each VM on every start, rebuild and session, on cloud create, and on
-every `vrg-vm update`. The host `settings.json` is required on every one of
+`copy_claude_config` additionally copies `CLAUDE.md`, `statusline.sh` and
+`settings.json` into each VM on every start, rebuild and session, on cloud
+create, and on every `vrg-vm update`. The guest `statusline.sh` (the script
+the host `settings.json` points its status line at) is written with mode 755
+so Claude Code can run it, and it is removed from the guest when the host has
+none. The host `settings.json` is required on every one of
 these paths: each command checks it before touching any VM and refuses,
 naming the file, when it is missing or is not valid settings, rather than
 leaving an earlier guest copy in place. It is the single source of the guest

@@ -841,10 +841,12 @@ class TestCopyClaudeConfig:
         transport = _transport()
         copy_claude_config(transport, claude_dir)
 
-        assert transport.run.call_count == 1
+        assert transport.run.call_count == 2
         mkdir_call = transport.run.call_args_list[0]
         assert "mkdir" in " ".join(str(a) for a in mkdir_call[0])
         assert ".claude" in " ".join(str(a) for a in mkdir_call[0])
+        # The host has no statusline.sh, so any guest copy is removed.
+        assert transport.run.call_args_list[1][0][-1] == "rm -f ~/.claude/statusline.sh"
 
         assert transport.pipe.call_count == 2
         md_call = transport.pipe.call_args_list[0]
@@ -915,7 +917,7 @@ class TestCopyClaudeConfig:
         assert sorted(p.name for p in guest.iterdir()) == ["CLAUDE.md", "settings.json"]
 
     @pytest.mark.parametrize("failing", ["cat", "chmod", "mv"])
-    @pytest.mark.parametrize("filename", ["CLAUDE.md", "settings.json"])
+    @pytest.mark.parametrize("filename", ["CLAUDE.md", "statusline.sh", "settings.json"])
     def test_failed_write_leaves_the_original_and_no_temp_file(
         self, failing: str, filename: str, tmp_path: Path
     ) -> None:
@@ -926,7 +928,7 @@ class TestCopyClaudeConfig:
         claude_dir.mkdir(parents=True)
         # The host always has a valid settings.json (it is required, #3988).
         (claude_dir / "settings.json").write_text('{"new": true}\n')
-        if filename == "CLAUDE.md":
+        if filename != "settings.json":
             (claude_dir / filename).write_text("new content that never lands\n")
         home = tmp_path / "guest"
         guest = home / ".claude"
@@ -955,7 +957,11 @@ class TestCopyClaudeConfig:
         # A guest CLAUDE.md the host does not have is removed; settings.json is
         # still copied.
         cmds = [c.args[-1] for c in transport.run.call_args_list]
-        assert cmds == ["mkdir -p ~/.claude", "rm -f ~/.claude/CLAUDE.md"]
+        assert cmds == [
+            "mkdir -p ~/.claude",
+            "rm -f ~/.claude/CLAUDE.md",
+            "rm -f ~/.claude/statusline.sh",
+        ]
         piped = [c.args[0] for c in transport.pipe.call_args_list]
         assert len(piped) == 1
         assert "~/.claude/settings.json" in piped[0]
@@ -1056,6 +1062,99 @@ class TestCopyClaudeConfig:
 
         assert (guest / "CLAUDE.md").read_text() == "# old prefs\n"
         assert (guest / "settings.json").read_text() == '{"old": true}\n'
+
+    def test_copies_statusline_with_mode_755(self, tmp_path: Path) -> None:
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+        (claude_dir / "settings.json").write_text("{}\n")
+        (claude_dir / "statusline.sh").write_text("#!/bin/bash\necho status\n")
+
+        transport = _transport()
+        copy_claude_config(transport, claude_dir)
+
+        # The script is piped with the exact atomic write at mode 755, after
+        # CLAUDE.md-or-removal and before settings.json, which references it.
+        piped = [c.args for c in transport.pipe.call_args_list]
+        cmds = [cmd for cmd, _ in piped]
+        statusline_cmd = atomic_write_cmd("~/.claude/statusline.sh", 0o755)
+        assert statusline_cmd == (
+            'tmp=$(mktemp ~/.claude/.statusline.sh.XXXXXX) && { cat > "$tmp"'
+            ' && chmod 755 "$tmp"'
+            ' && mv -f "$tmp" ~/.claude/statusline.sh || { rm -f "$tmp"; false; }; }'
+        )
+        assert piped[cmds.index(statusline_cmd)][1] == "#!/bin/bash\necho status\n"
+        assert cmds.index(statusline_cmd) < cmds.index(
+            atomic_write_cmd("~/.claude/settings.json", 0o644)
+        )
+        # The host has the script, so no guest copy is removed.
+        run_cmds = [c.args[-1] for c in transport.run.call_args_list]
+        assert "rm -f ~/.claude/statusline.sh" not in run_cmds
+
+    def test_missing_host_statusline_removes_the_guest_copy(self, tmp_path: Path) -> None:
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+        (claude_dir / "settings.json").write_text("{}\n")
+
+        transport = _transport()
+        copy_claude_config(transport, claude_dir)
+
+        run_cmds = [c.args[-1] for c in transport.run.call_args_list]
+        assert "rm -f ~/.claude/statusline.sh" in run_cmds
+        piped = [c.args[0] for c in transport.pipe.call_args_list]
+        assert not any("statusline.sh" in cmd for cmd in piped)
+
+    def test_real_shell_copies_statusline_executable_and_identical(self, tmp_path: Path) -> None:
+        # The real commands in bash: the guest gets an executable statusline.sh
+        # byte-identical to the host's, replacing an older copy.
+        claude_dir = tmp_path / "host" / ".claude"
+        claude_dir.mkdir(parents=True)
+        (claude_dir / "settings.json").write_text('{"new": true}\n')
+        script = b"#!/bin/bash\nprintf 'status\\n'\n"
+        (claude_dir / "statusline.sh").write_bytes(script)
+        home = tmp_path / "guest"
+        guest = home / ".claude"
+        guest.mkdir(parents=True)
+        (guest / "statusline.sh").write_text("old\n")
+        (guest / "statusline.sh").chmod(0o600)
+
+        copy_claude_config(shell_transport(home), claude_dir)
+
+        copied = guest / "statusline.sh"
+        assert copied.read_bytes() == script
+        assert copied.stat().st_mode & 0o777 == 0o755
+        assert sorted(p.name for p in guest.iterdir()) == ["settings.json", "statusline.sh"]
+
+    def test_real_shell_removes_the_guest_statusline_when_host_has_none(
+        self, tmp_path: Path
+    ) -> None:
+        claude_dir = tmp_path / "host" / ".claude"
+        claude_dir.mkdir(parents=True)
+        (claude_dir / "settings.json").write_text("{}\n")
+        home = tmp_path / "guest"
+        guest = home / ".claude"
+        guest.mkdir(parents=True)
+        (guest / "statusline.sh").write_text("stale\n")
+
+        copy_claude_config(shell_transport(home), claude_dir)
+
+        assert sorted(p.name for p in guest.iterdir()) == ["settings.json"]
+
+    @pytest.mark.parametrize("bad", ["invalid_utf8", "directory"])
+    def test_unreadable_host_statusline_is_a_named_error(self, bad: str, tmp_path: Path) -> None:
+        claude_dir = tmp_path / ".claude"
+        claude_dir.mkdir()
+        (claude_dir / "settings.json").write_text("{}\n")
+        if bad == "invalid_utf8":
+            (claude_dir / "statusline.sh").write_bytes(b"\xff\xfe not utf-8\n")
+        else:
+            (claude_dir / "statusline.sh").mkdir()
+
+        transport = _transport()
+        with pytest.raises(RuntimeError, match=r"cannot read the host .*statusline\.sh"):
+            copy_claude_config(transport, claude_dir)
+        # Read before anything is written, so the guest is untouched.
+        transport.run.assert_not_called()
+        transport.pipe.assert_not_called()
 
     def test_unreadable_host_file_is_a_named_error(self, tmp_path: Path) -> None:
         claude_dir = tmp_path / ".claude"

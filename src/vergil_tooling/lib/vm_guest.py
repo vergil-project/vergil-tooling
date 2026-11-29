@@ -586,6 +586,8 @@ def update_plugins(transport: Transport) -> None:
 # write it.
 _CLAUDE_MD_MODE = 0o444
 _SETTINGS_MODE = 0o644
+# The status line script must be executable, so Claude Code can run it.
+_STATUSLINE_MODE = 0o755
 
 
 def _read_host_file(source: Path) -> str:
@@ -597,7 +599,7 @@ def _read_host_file(source: Path) -> str:
 
 
 def copy_claude_config(transport: Transport, claude_dir: Path) -> None:
-    """Copy CLAUDE.md and settings.json from host into the VM.
+    """Copy CLAUDE.md, statusline.sh and settings.json from host into the VM.
 
     The sole owner of the guest ``~/.claude/CLAUDE.md`` file mode: the copy
     writes it read-only (mode 444), on Lima as well as cloud, so every path that
@@ -606,6 +608,11 @@ def copy_claude_config(transport: Transport, claude_dir: Path) -> None:
     the guest never keeps one the host does not have. The mode is a guard that
     makes an accidental write fail loudly; it is not a security boundary, since
     the guest user owns the file.
+
+    The guest ``~/.claude/statusline.sh`` is copied the same way, with mode 755
+    so Claude Code can run it, because the copied ``settings.json`` points its
+    status line at it. When the host has no ``statusline.sh``, any guest copy is
+    removed.
 
     Each file is written atomically (#3987): to a temp file in ``~/.claude``,
     given its final mode, then renamed into place (see
@@ -649,6 +656,8 @@ def copy_claude_config(transport: Transport, claude_dir: Path) -> None:
         raise RuntimeError(msg) from exc
     claude_md = claude_dir / "CLAUDE.md"
     claude_md_content = _read_host_file(claude_md) if claude_md.exists() else None
+    statusline = claude_dir / "statusline.sh"
+    statusline_content = _read_host_file(statusline) if statusline.exists() else None
 
     transport.run("bash", "-c", "mkdir -p ~/.claude")
     if claude_md_content is None:
@@ -656,6 +665,13 @@ def copy_claude_config(transport: Transport, claude_dir: Path) -> None:
         transport.run("bash", "-c", "rm -f ~/.claude/CLAUDE.md")
     else:
         transport.pipe(atomic_write_cmd("~/.claude/CLAUDE.md", _CLAUDE_MD_MODE), claude_md_content)
+    if statusline_content is None:
+        # The guest keeps no statusline.sh the host lacks.
+        transport.run("bash", "-c", "rm -f ~/.claude/statusline.sh")
+    else:
+        transport.pipe(
+            atomic_write_cmd("~/.claude/statusline.sh", _STATUSLINE_MODE), statusline_content
+        )
     transport.pipe(atomic_write_cmd("~/.claude/settings.json", _SETTINGS_MODE), settings_content)
 
 

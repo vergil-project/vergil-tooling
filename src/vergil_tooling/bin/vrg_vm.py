@@ -1349,7 +1349,7 @@ def _cs_bootstrap_volume(state: _CloudState) -> None:
 
 def _cs_link_claude(state: _CloudState) -> None:
     # Parity with the Lima path's _st_copy_config (#1825): seed the host's
-    # ~/.claude config (CLAUDE.md + settings.json) onto the cloud VM, THEN link
+    # ~/.claude config (CLAUDE.md + statusline.sh + settings.json) onto the cloud VM, THEN link
     # the durable history subdirs onto the persistent volume. settings.json
     # carries the operator's permissions.defaultMode; without this copy an
     # off-platform VM never receives it, so bypassPermissions is unreachable
@@ -1817,7 +1817,7 @@ def _update_over_transport(
     # before the refresh, so a running VM follows a changed marketplace ref
     # without a restart (epic vergil-project/.github#760, spec §6). Say so, so
     # the human sees that an update syncs the user config (#3835).
-    print("  Copying host Claude config (CLAUDE.md, settings.json)...")
+    print("  Copying host Claude config (CLAUDE.md, statusline.sh, settings.json)...")
     copy_claude_config(transport, Path.home() / ".claude")
     update_plugins(transport)
 
