@@ -459,9 +459,9 @@ def holds_lock_at(first: str | None, stages: Sequence[str], done: Collection[str
     lock when ``unlock`` is not done and *first* is before it: it adopts its
     own or re-takes it. One at ``unlock`` (not done) deletes what is left of
     its own in that stage. One with ``unlock`` done takes, adopts and reads
-    no lock, whatever stage is first undone: a release stopped at ``rearm``
-    after its ``unlock`` (the order before this one ran ``unlock`` first)
-    must resume without a lock.
+    no lock, whatever stage is first undone: a release an older run stopped
+    at ``rearm``, after that run had already run ``unlock`` (which came
+    before ``rearm`` then), must resume without a lock.
     """
     return (
         first is not None

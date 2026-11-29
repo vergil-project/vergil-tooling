@@ -310,7 +310,8 @@ def rearm(
     *holder_pass* is the lock's token, passed by the ``rearm`` stage, which
     runs before ``unlock`` while the lock is held: the one PR path refuses
     to arm for any caller but the holder then. With no pass the lock is
-    gone (the early-exit unlock path, abandon, or a resume past ``rearm``).
+    gone (the early-exit unlock path, abandon, or a resume with ``unlock``
+    done).
 
     A PR the one PR path refused or held is in the result, never a failure.
     A sweep that could not be made, or could not offer some PRs, raises
