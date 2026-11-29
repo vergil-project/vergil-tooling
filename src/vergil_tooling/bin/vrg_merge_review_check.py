@@ -29,7 +29,9 @@ total. On success it exits 0 and prints a JSON summary on stdout::
 security findings and ``fix_status`` maps each ID the request listed to its
 status (empty in a review). A summary carries ``count_normalised`` only when
 a coverage line's count was normalised (it read ``N+1``): ``"Diff read"``,
-``"Fix diff read"`` or ``"both"``. On any violation it prints ``ERROR: <rule>``
+``"Fix diff read"`` or ``"both"``. A summary carries ``leading_prose: true``
+only when the reply had prose before its result block, which was skipped. On
+any violation it prints ``ERROR: <rule>``
 on stderr, naming the rule broken but never the refused value, and exits 1.
 It reads only the two files, the capture record and the patch file, and
 writes nothing.
@@ -99,7 +101,8 @@ def summarize(result: Result) -> dict[str, object]:
     """The JSON summary printed for a result that passed.
 
     It carries ``count_normalised`` only when a coverage line's count was
-    normalised: ``"both"`` when both were, else the one that was.
+    normalised: ``"both"`` when both were, else the one that was. It carries
+    ``leading_prose`` (``true``) only when prose came before the result block.
     """
     counts = dict.fromkeys(KINDS, 0)
     for finding in result.findings:
@@ -114,6 +117,8 @@ def summarize(result: Result) -> dict[str, object]:
         summary["count_normalised"] = "both"
     elif result.normalised:
         summary["count_normalised"] = result.normalised[0]
+    if result.leading_prose:
+        summary["leading_prose"] = True
     return summary
 
 
