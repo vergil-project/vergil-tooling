@@ -35,7 +35,6 @@ from vergil_tooling.lib.process_errors import error_text, failure_detail, failur
 from vergil_tooling.lib.ref_refusal import ruleset_hint
 
 if TYPE_CHECKING:
-    from collections import Counter
     from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Sequence
 
 log = logging.getLogger(__name__)
@@ -1430,8 +1429,8 @@ def edit_pr_body(pr: str, *, body: str) -> None:
     if lines:
         named = ", ".join(sorted(lines.elements()))
         raise ClosingLineError(
-            f"The body for PR {pr} carries closing lines ({named}), but dependency-update PR "
-            "bodies carry none: linkage is set by 'vrg-submit-pr' "
+            f"The body for PR {pr} carries closing lines ({named}), but the PR bodies of "
+            "dependency updates never do: linkage comes from 'vrg-submit-pr' "
             "(epic vergil-project/.github#1672)."
         )
     with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
