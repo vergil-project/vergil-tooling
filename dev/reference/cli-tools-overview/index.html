@@ -24519,7 +24519,10 @@ are the checks
 <a href="#vrg-merge-review-request"><code>vrg-merge-review-request --ensure-dir</code></a> makes,
 through the same code. Before it creates or checks anything, it refuses
 unless the current clone's <code>origin</code> is the <code>--issue</code> repository, or the
-<code>--repo</code> repository for <code>hoshin</code>, naming both repositories. The caller runs it
+<code>--repo</code> repository for <code>hoshin</code>, naming both repositories. For
+<code>design-review</code> the repository is the docs repo, <code>&lt;owner&gt;/.github</code>, not the
+planning issue's own repository (which may be a member repo), and the refusal
+names the docs repo. The caller runs it
 before every write it makes there, and writes only to the path it prints.</p>
 <table>
 <thead>
@@ -24539,7 +24542,7 @@ before every write it makes there, and writes only to the path it prints.</p>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>Run in a clone (or worktree) of the <code>--issue</code> repository, or of the <code>--repo</code> repository for <code>hoshin</code></td>
+<td>Run in a clone (or worktree) of the <code>--issue</code> repository, or of the <code>--repo</code> repository for <code>hoshin</code>; for <code>design-review</code>, of the <code>--issue</code> owner's <code>.github</code> docs repo</td>
 </tr>
 <tr>
 <td>Failure mode</td>
