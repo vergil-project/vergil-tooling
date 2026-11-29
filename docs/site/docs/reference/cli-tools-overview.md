@@ -2340,15 +2340,19 @@ only ever appended. Two subcommands:
   the caller. Every commit is checked before any line is written, so a bad one
   writes nothing. A line already on the ledger is skipped with a note on
   stderr, so a re-run is safe. Each line written is printed on stdout.
-- `check --issue OWNER/NAME#N --base REF [--after-rebase]` is the run's gate.
-  The ledger must exist: a missing ledger is refused, and the message says the
-  run must not continue. Every commit of `REF..HEAD` must have its subject on
-  the ledger. Commits match by subject, never by SHA, because a rebase keeps
-  subjects and changes SHAs. A commit with no matching line is listed, with
-  its SHA and subject, as not in the ledger. With `--after-rebase`, every ledger
-  subject that is not a `fixup!` subject must also appear exactly once in the
-  range, and a missing or duplicated subject is refused. `check` creates
-  nothing, and on success it prints one line: how many commits it checked.
+- `check --issue OWNER/NAME#N [--issue OWNER/NAME#N ...] --base REF [--after-rebase]`
+  is the run's gate. Each named issue's ledger must exist: a missing ledger is
+  refused, and the message names that ledger and says the run must not continue.
+  Every commit of `REF..HEAD` must have its subject on the union of the named
+  ledgers, which is how a batch PR is checked in one call. Commits match by
+  subject, never by SHA, because a rebase keeps subjects and changes SHAs. A
+  commit with no matching line is listed, with its SHA and subject, as not in
+  the ledger. With `--after-rebase`, every subject of the union that is not a
+  `fixup!` subject must also appear exactly once in the range, and a missing or
+  duplicated subject is refused; a subject on two ledgers counts once. A repeated
+  `--issue` for the same issue is ignored. `check` creates nothing, and on
+  success it prints one line: how many commits it checked, and whether they were
+  checked against one ledger or the ledgers of several issues.
 
 A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
 because a ledger line has exactly three fields. Both subcommands run in a clone
@@ -2360,7 +2364,7 @@ file. The ledger is created mode 600.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_writer_ledger` (library: `lib/writer_ledger.py`, `lib/merge_review/state.py`) |
-| Args | `add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]`, or `check --issue OWNER/NAME#N --base REF [--after-rebase]` |
+| Args | `add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]`, or `check --issue OWNER/NAME#N [--issue OWNER/NAME#N ...] --base REF [--after-rebase]` |
 | Preconditions | Run in a clone (or worktree) of the issue's repository; every `--commit` is an ancestor of `HEAD` |
 | Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
 | Exit codes | 0 success, 1 a refusal or error, 2 bad arguments |
