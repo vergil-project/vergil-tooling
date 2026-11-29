@@ -201,20 +201,22 @@ outright (epic vergil-project/.github#1384).
 
 Every mode takes one path (epic vergil-project/.github#1218): one
 table of the selection (no confirmation prompt and no PR-body preview),
-then for each PR the push, `gh pr create`,
-the provenance check (a violation always fails that PR's submit), and GitHub
-auto-merge turned on, pinned to the pushed head (the one PR path works the method out from the PR: squash for a single-issue PR, rebase for a batch PR, a merge commit for a back-merge or a dependency-update PR; a PR that can
-already merge is merged directly). PRs open against `develop` only, and
-submit never rebases a branch. After the table the PRs open as a
-progress rollup, one stage per PR named after its branch, like
-`vrg-release`'s: each ends on one ✓/✗ line with its outcome, and the detail
-goes to `.vergil/vrg-submit-pr-<stamp>.log`. A PR whose arm GitHub refuses
-because the base branch moved through every retry is not a failed submit:
-it stays open with auto-merge off and the finalize watch re-arms it. A PR
-whose submit fails is named in the summary and the others go on. Then one `vrg-finalize-pr <pr>,<pr>,…`
-always watches every opened PR merge and settles `develop` once.
-`--finalize`, `--no-finalize`, `--install`, `--no-install` and `--yes` are
-removed and refused by name. See [vrg-submit-pr](dev/submit-pr.md).
+then for each PR the push, `gh pr create`, the provenance check (a violation
+always fails that PR's submit), and GitHub auto-merge turned on, pinned to
+the pushed head (the one PR path works the method out from the PR: squash
+for a single-issue PR, rebase for a batch PR, a merge commit for a back-merge
+or a dependency-update PR; a PR that can already merge is merged directly).
+PRs open against `develop` only, and submit never rebases a branch. After the
+table the PRs open as a progress rollup, one stage per PR named after its
+branch, like `vrg-release`'s: each ends on one ✓/✗ line with its outcome, and
+the detail goes to `.vergil/vrg-submit-pr-<stamp>.log`. A PR whose arm GitHub
+refuses because the base branch moved through every retry is not a failed
+submit: it stays open with auto-merge off and the finalize watch re-arms it. A
+PR whose submit fails is named in the summary and the others go on. Then one
+`vrg-finalize-pr <pr>,<pr>,…` always watches every opened PR merge and settles
+`develop` once. `--finalize`, `--no-finalize`, `--install`, `--no-install` and
+`--yes` are removed and refused by name. See
+[vrg-submit-pr](dev/submit-pr.md).
 
 **While a release holds the repository's lock**, no mode pushes or opens a PR:
 `vrg-submit-pr` exits 7, naming the lock's holder, version, stage and health,
