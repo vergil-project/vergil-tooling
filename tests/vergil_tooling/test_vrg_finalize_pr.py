@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
+import signal
 import subprocess
 from contextlib import contextmanager
 from dataclasses import replace
@@ -36,6 +38,7 @@ from vergil_tooling.bin.vrg_finalize_pr import (
     _prune_orphan_relay_refs,
     _report_cd_run,
     _resolve_open_prs,
+    _run_watched,
     _stage_advisory_sync,
     _stage_cd_check,
     _stage_close_refs,
@@ -73,6 +76,7 @@ from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.finalize_watch import FinalizeWatchError, Outcome, PRResult
 from vergil_tooling.lib.github import ClosingIssue, GitHubAPIError
 from vergil_tooling.lib.live_branches import RepoSetError
+from vergil_tooling.lib.progress import TerminatedBySignal
 from vergil_tooling.lib.release.gate import unreleased_refusal as _real_unreleased_refusal
 from vergil_tooling.lib.release_lock.model import LockRecord, RefReadError
 from vergil_tooling.lib.release_lock.refs import LockState
@@ -91,7 +95,6 @@ _PROJECTS = Path("/vergil/projects")
 _REAL_IS_MAIN_WORKTREE = git.is_main_worktree
 
 if TYPE_CHECKING:
-    import argparse
     from collections.abc import Callable, Generator, Iterator
 
     from tests.vergil_tooling.conftest import FakeApp
@@ -5719,3 +5722,19 @@ def test_release_guard_reads_the_lock_once_for_a_feature_then_a_release_worktree
     assert release is True
     lock.assert_called_once_with("o/r")
     read.assert_called_once_with("o/r", lock=_NO_LOCK)
+
+
+@pytest.mark.parametrize(
+    ("signum", "code"),
+    [(signal.SIGTERM, 143), (signal.SIGHUP, 129)],
+)
+def test_watch_stopped_by_signal_exits_128_plus_signum(
+    tmp_path: Path, signum: int, code: int
+) -> None:
+    args = argparse.Namespace(dry_run=False)
+    with patch(
+        "vergil_tooling.lib.progress.run_stage",
+        side_effect=TerminatedBySignal(signum),
+    ):
+        rc = _run_watched(args, tmp_path, ["https://github.com/o/r/pull/7"])
+    assert rc == code

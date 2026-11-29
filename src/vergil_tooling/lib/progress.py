@@ -849,26 +849,33 @@ def run_stage[T](
     ``warn``) and the text on its status line. An exception from *fn*,
     ``KeyboardInterrupt`` included, ends the stage ``failed`` (or
     ``interrupted``) and is raised again for the caller to handle.
+
+    While the stage runs, SIGTERM and SIGHUP (on the main thread) stop it as
+    Ctrl-C does, as a :class:`TerminatedBySignal`, the same handler
+    :func:`run_pipeline` installs: the stage line and the log record the stop
+    with its signal, and the caller maps the exception to
+    :func:`interrupt_exit_code` (128 + the signal number).
     """
     global _session  # noqa: PLW0603
     renderer = _make_renderer(args.output_format or detect_format(), sys.stdout, args.output_window)
     session = _Session(renderer=renderer, log=log)
     _session = session
-    renderer.start_stage(name)
-    log.write(f"=== {name}: started ===")
-    start = time.monotonic()
+    previous_signals = _swap_stage_signals(_raise_terminated)
     try:
+        renderer.start_stage(name)
+        log.write(f"=== {name}: started ===")
+        start = time.monotonic()
         try:
             with (
                 contextlib.redirect_stdout(_EmitWriter()),
                 contextlib.redirect_stderr(_EmitWriter()),
             ):
                 value = fn()
-        except KeyboardInterrupt:
-            log.write(f"=== {name}: interrupted ===")
-            renderer.end_stage(
-                StageResult(name, "interrupted", time.monotonic() - start, "interrupted")
-            )
+        except KeyboardInterrupt as exc:
+            reason = interrupt_text(exc)
+            suffix = "" if reason == "interrupted" else f" ({reason})"
+            log.write(f"=== {name}: interrupted{suffix} ===")
+            renderer.end_stage(StageResult(name, "interrupted", time.monotonic() - start, reason))
             raise
         except Exception as exc:
             cause = f"{type(exc).__name__}: {exc}"
@@ -887,7 +894,10 @@ def run_stage[T](
         return value
     finally:
         _session = None
-        renderer.close()
+        try:
+            renderer.close()
+        finally:
+            _restore_stage_signals(previous_signals)
 
 
 def run_pipeline(

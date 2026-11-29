@@ -1331,6 +1331,41 @@ def test_run_stage_interrupt_is_shown_and_raised(
     assert "=== watch: interrupted ===" in log.path.read_text()
 
 
+@pytest.mark.parametrize(
+    ("signum", "signame", "code"),
+    [(signal.SIGTERM, "SIGTERM", 143), (signal.SIGHUP, "SIGHUP", 129)],
+)
+def test_run_stage_signal_is_shown_logged_and_raised(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    signum: int,
+    signame: str,
+    code: int,
+) -> None:
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    log = progress.RunLog("test-cmd", tmp_path)
+
+    def fn() -> None:
+        os.kill(os.getpid(), signum)
+
+    try:
+        with pytest.raises(progress.TerminatedBySignal) as info:
+            progress.run_stage(
+                "watch", fn, args=_stage_args(), log=log, describe=lambda _: ("ok", "")
+            )
+    finally:
+        log.close()
+    assert info.value.signum == signum
+    assert progress.interrupt_exit_code(info.value) == code
+    assert progress._session is None
+    # The stage line names the stop, and the log records it with its signal.
+    out = capsys.readouterr().out
+    assert re.search(rf"✗ watch  \d+\.\ds — terminated by {signame}\n", out)
+    assert f"=== watch: interrupted (terminated by {signame}) ===" in log.path.read_text()
+    # The stage handlers are gone once the stage has ended.
+    assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
 def test_run_stage_on_a_tty_ends_on_its_collapsed_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
