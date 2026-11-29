@@ -22,6 +22,8 @@ from vergil_tooling.lib import (
 from vergil_tooling.lib.epic_size import SizeRecord
 from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.queue_view import AdhocItem, QueueItem
+from vergil_tooling.lib.repo_owner.model import RepoOwnerError, RunIdentity
+from vergil_tooling.lib.repo_owner.status import RepoStatus
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -34,6 +36,13 @@ def dotgithub_exists() -> Iterator[MagicMock]:
     # The org-wide default probes <owner>/.github; it exists unless a test says not.
     with patch(f"{_MOD}.epics.github.repo_exists", return_value=True) as exists:
         yield exists
+
+
+@pytest.fixture(autouse=True)
+def no_owned_repos() -> Iterator[MagicMock]:
+    # The hoshin view's owned repos come from the fleet; no test reads it unless it says so.
+    with patch(f"{_MOD}.queue_view.owned_repos", return_value=[]) as owned:
+        yield owned
 
 
 _ITEM = QueueItem(
@@ -611,7 +620,10 @@ def test_vrg_queue_hoshin_json(
         "vergil-project/.github", stops=ANY, repo="vergil-project/docs", roots=[Path("/r")]
     )
     assert seen == ["vergil-project"]
-    assert json.loads(capsys.readouterr().out) == queue_view.adhoc_to_json([_HOSHIN_ITEM])
+    assert json.loads(capsys.readouterr().out) == {
+        "tasks": queue_view.adhoc_to_json([_HOSHIN_ITEM]),
+        "owned_repos": [],
+    }
 
 
 def test_vrg_queue_hoshin_text(
@@ -647,6 +659,114 @@ def test_vrg_queue_hoshin_read_failure_exits_1(capsys: pytest.CaptureFixture[str
         patch(f"{_MOD}.queue_view.hoshin_items", side_effect=exc),
     ):
         assert main(["hoshin"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"vrg-queue: hoshin queue for org in org/.github could not be read: {exc}\n"
+    )
+
+
+def _owned_row(**changes: Any) -> RepoStatus:
+    """An owned repo's row as ``repo_owner.status`` gives it: held, readable, open, 3 days old."""
+    row: dict[str, Any] = {
+        "repo": "vergil-project/docs",
+        "owned": True,
+        "epic": "vergil-project/.github#1818",
+        "task": "vergil-project/docs#7",
+        "group": ("vergil-project/docs",),
+        "run": RunIdentity(identity="human", host="mac.local", run_dir="/r", token="t"),
+        "taken_at": "2026-11-26T00:00:00Z",
+        "age_secs": 259200,
+        "stale": False,
+        "stale_reason": "task and epic open",
+        "error": "",
+    }
+    row.update(changes)
+    return RepoStatus(**row)
+
+
+def test_hoshin_json_owned_repos(capsys: pytest.CaptureFixture[str]) -> None:
+    owned = [_owned_row(stale=True, stale_reason="task closed", age_secs=7200)]
+    with (
+        patch(f"{_MOD}.queue_view.hoshin_items", return_value=[_HOSHIN_ITEM]),
+        patch(f"{_MOD}.queue_view.owned_repos", return_value=owned) as found,
+    ):
+        rc = main(["hoshin", "--json", "--repo", "vergil-project/docs", "--root", "/r"])
+    assert rc == 0
+    found.assert_called_once_with("vergil-project/docs", [Path("/r")], now=ANY)
+    assert json.loads(capsys.readouterr().out) == {
+        "tasks": queue_view.adhoc_to_json([_HOSHIN_ITEM]),
+        "owned_repos": [
+            {
+                "repo": "vergil-project/docs",
+                "epic": "vergil-project/.github#1818",
+                "task": "vergil-project/docs#7",
+                "age_secs": 7200,
+                "stale": True,
+                "stale_reason": "task closed",
+                "error": "",
+            }
+        ],
+    }
+
+
+def test_hoshin_flags_stale(capsys: pytest.CaptureFixture[str]) -> None:
+    owned = [
+        _owned_row(stale=True, stale_reason="task closed", age_secs=7200),
+        _owned_row(repo="org/fresh"),
+        _owned_row(repo="org/unknown", stale=None, stale_reason="", error="no state"),
+        _owned_row(
+            repo="org/held",
+            epic="",
+            task="",
+            group=(),
+            run=None,
+            age_secs=None,
+            stale=False,
+            stale_reason="unreadable",
+            error="not JSON",
+        ),
+        _owned_row(
+            repo="org/broken",
+            owned=None,
+            epic="",
+            task="",
+            group=(),
+            run=None,
+            age_secs=None,
+            stale=None,
+            stale_reason="",
+            error="HTTP 502",
+        ),
+    ]
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/tool"),
+        patch(f"{_MOD}.queue_view.hoshin_items", return_value=[_HOSHIN_ITEM]),
+        patch(f"{_MOD}.queue_view.owned_repos", return_value=owned),
+    ):
+        assert main(["hoshin"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2:] == [
+        "owned repos: 5",
+        "! vergil-project/docs: owned by vergil-project/.github#1818 for vergil-project/docs#7, "
+        "age 2h, stale: yes (task closed)",
+        "  org/fresh: owned by vergil-project/.github#1818 for vergil-project/docs#7, "
+        "age 3d, stale: no (task and epic open)",
+        "! org/unknown: owned by vergil-project/.github#1818 for vergil-project/docs#7, "
+        "age 3d, stale: unknown (no state)",
+        "! org/held: held, unreadable: not JSON",
+        "! org/broken: error: HTTP 502",
+    ]
+
+
+def test_vrg_queue_hoshin_owned_failure_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
+    exc = RepoOwnerError("cannot check for org/.github, the org's home: HTTP 500")
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/tool"),
+        patch(f"{_MOD}.queue_view.hoshin_items", return_value=[_HOSHIN_ITEM]),
+        patch(f"{_MOD}.queue_view.owned_repos", side_effect=exc),
+    ):
+        assert main(["hoshin", "--json"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (
