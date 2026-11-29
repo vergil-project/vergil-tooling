@@ -413,6 +413,7 @@ def _provision_monitor(
     heartbeat_secs: float = _HEARTBEAT_SECS,
 ) -> None:
     """Tail serial logs and emit a periodic heartbeat until *stop* is set."""
+    progress._block_stage_signals_here()  # noqa: SLF001 - the shared helper, as the pump threads use
     offsets: dict[Path, int] = {}
     budget = _parse_duration_secs(timeout)
     started = time.monotonic()

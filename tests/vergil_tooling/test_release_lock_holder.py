@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import signal
 import threading
 import time
 from typing import TYPE_CHECKING, Any, cast
@@ -275,6 +276,26 @@ def test_takeover_of_an_unreadable_lock(origin: Origin, owners: list[LockOwner])
     owners.append(owner)
     assert owner.record.holder_host == "linux"
     assert _on_origin(origin).token == owner.token
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+def test_heartbeat_thread_blocks_the_stop_signals(
+    monkeypatch: pytest.MonkeyPatch, owners: list[LockOwner]
+) -> None:
+    # The heartbeat's write runs on its thread, so the mask read there is the one
+    # that thread has for its whole life.
+    masks: list[frozenset[int]] = []
+
+    def fake_cas(self: LockOwner, rec: LockRecord) -> None:
+        masks.append(frozenset(signal.pthread_sigmask(signal.SIG_BLOCK, set())))
+        self._stop.set()
+
+    monkeypatch.setattr(LockOwner, "_cas", fake_cas)
+    owner = LockOwner("owner/repo", _record(), "sha")
+    owners.append(owner)
+    owner.start_heartbeat()
+    _wait_for(lambda: bool(masks))
+    assert {int(signal.SIGTERM), int(signal.SIGHUP)} <= masks[0]
 
 
 def test_start_heartbeat_twice_is_refused(origin: Origin, owners: list[LockOwner]) -> None:

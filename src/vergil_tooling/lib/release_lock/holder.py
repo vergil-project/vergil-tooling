@@ -33,6 +33,7 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from vergil_tooling.lib import progress
 from vergil_tooling.lib.release.context import ReleaseError
 from vergil_tooling.lib.release_lock import history, refs
 from vergil_tooling.lib.release_lock.model import (
@@ -344,6 +345,7 @@ class LockOwner:
             self._thread = None
 
     def _beat(self) -> None:
+        progress._block_stage_signals_here()  # noqa: SLF001 - the shared helper, as the pump threads use
         while not self._stop.wait(HEARTBEAT_INTERVAL_SECS):
             with self._write_lock:
                 if self._stop.is_set():  # stopped, or lost by an update, while it waited

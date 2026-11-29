@@ -167,7 +167,8 @@ def _block_stage_signals_here() -> None:
     A thread that does not block them can be the one the kernel hands a
     process-directed SIGTERM or SIGHUP to, and the Python handler then runs on
     the main thread at once, even inside :func:`defer_stop_signals`. The
-    subprocess runner's pump threads call this first, so they never take one.
+    subprocess runner's pump threads call this first, as do the lima monitor,
+    the cloud-init tail and the release-lock heartbeat, so they never take one.
     Where ``signal.pthread_sigmask`` is absent this does nothing.
     """
     if not hasattr(signal, "pthread_sigmask"):
@@ -184,7 +185,8 @@ def defer_stop_signals() -> Generator[None]:
     block has exited, so the write is never cut short. The mask is per thread.
     A process-directed signal goes to any thread that does not block it, so the
     block holds it only while every other thread in the process blocks the
-    stage signals too: the subprocess runner's pump threads do
+    stage signals too: the subprocess runner's pump threads, the lima monitor,
+    the cloud-init tail and the release-lock heartbeat do
     (:func:`_block_stage_signals_here`), but any other thread that is alive and
     does not block them can take the signal, and the Python handler then
     raises inside the block. Where ``signal.pthread_sigmask`` is absent this is
