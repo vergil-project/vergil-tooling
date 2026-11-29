@@ -19312,9 +19312,12 @@ projection</a>.</p>
 </tr>
 </tbody>
 </table>
-<p><code>copy_claude_config</code> additionally copies <code>CLAUDE.md</code> and <code>settings.json</code>
-into each VM on every start, rebuild and session, on cloud create, and on
-every <code>vrg-vm update</code>. The host <code>settings.json</code> is required on every one of
+<p><code>copy_claude_config</code> additionally copies <code>CLAUDE.md</code>, <code>statusline.sh</code> and
+<code>settings.json</code> into each VM on every start, rebuild and session, on cloud
+create, and on every <code>vrg-vm update</code>. The guest <code>statusline.sh</code> (the script
+the host <code>settings.json</code> points its status line at) is written with mode 755
+so Claude Code can run it, and it is removed from the guest when the host has
+none. The host <code>settings.json</code> is required on every one of
 these paths: each command checks it before touching any VM and refuses,
 naming the file, when it is missing or is not valid settings, rather than
 leaving an earlier guest copy in place. It is the single source of the guest
