@@ -47,7 +47,7 @@ most one fix and check.
 
 ### In a batch
 
-When a task is one issue of a batch (several small issues on one branch,
+When a task is one issue of a batch (several issues on one branch,
 handed off as one PR, epic
 [vergil-project/.github#1019](https://github.com/vergil-project/.github/issues/1019)),
 each issue still gets its own merge review, with `--issue` that issue: its
