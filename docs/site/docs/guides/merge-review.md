@@ -160,7 +160,9 @@ schemas and the result check. In short:
   reviewer, stores the reply and checks it.
 - **The reviewer reads and reports.** Its reply opens with one
   `merge-review-result` fenced block holding a JSON object, followed by prose
-  for the human. The block copies the request's `request_id`, a fresh random
+  for the human. The check tolerates prose the reviewer puts before that
+  block: it skips the prose, never reads it as part of the result, and
+  records `leading_prose: true` in the summary. The block copies the request's `request_id`, a fresh random
   value per request, which ties the result to the request it answers. It
   closes with a `Diff read: through line <n>` line (and, in a check, a
   `Fix diff read: through line <n>` line before it), where `<n>` is the last
@@ -172,7 +174,9 @@ schemas and the result check. In short:
   dropped `Diff read: <read> of <total> lines` form is no longer accepted: it
   fails rule 11, whatever its numbers. When a count
   was accepted as one more, the check's summary names it in
-  `count_normalised` (`"Diff read"`, `"Fix diff read"` or `"both"`).
+  `count_normalised` (`"Diff read"`, `"Fix diff read"` or `"both"`). It also
+  carries `leading_prose: true`, and only then, when prose came before the
+  block.
 - **The caller acts only on a checked result.** The result check refuses a
   reply whose coverage line reads less than the whole diff (rule 11), so a
   partial read cannot pass. A result that fails the
