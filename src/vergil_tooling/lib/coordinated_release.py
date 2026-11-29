@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 #: A task's ``Coordinated release:`` line, its whole content: the coordinated release task's ref.
 LINE = re.compile(r"^Coordinated release: ([\w.-]+/[\w.-]+#[1-9][0-9]*)$")
-_PREFIX = "Coordinated release:"
+PREFIX = "Coordinated release:"
 
 
 class GroupError(Exception):
@@ -67,14 +67,14 @@ def line_in(body: str, ref: str) -> str | None:
     absent.
     """
     lines = [issue_body.line_content(line) for line in issue_body.split_lines(body)]
-    found = [line for line in lines if line.startswith(_PREFIX)]
+    found = [line for line in lines if line.startswith(PREFIX)]
     if not found:
         return None
     if len(found) > 1:
-        msg = f"{ref} has {len(found)} '{_PREFIX}' lines; exactly one is allowed"
+        msg = f"{ref} has {len(found)} '{PREFIX}' lines; exactly one is allowed"
         raise GroupError(msg)
     if LINE.match(found[0]) is None:
-        msg = f"{ref} has a malformed '{_PREFIX}' line: {found[0]!r}"
+        msg = f"{ref} has a malformed '{PREFIX}' line: {found[0]!r}"
         raise GroupError(msg)
     return found[0]
 
@@ -94,7 +94,7 @@ def line_of(ref: str) -> str | None:
     return line_in(body, task.slug)
 
 
-def _target(line: str) -> str:
+def target_of(line: str) -> str:
     match = LINE.match(line)
     if match is None:  # pragma: no cover - line_in only returns a matching line
         msg = f"not a Coordinated release line: {line!r}"
@@ -127,7 +127,7 @@ def find_group(epic: str, task: str) -> Group:
     members: dict[str, str] = {}
     for child in epic_audit.epic_children(primary):
         line = line_of(child.ref.slug)
-        if line is not None and _target(line).casefold() == coordinated.slug.casefold():
+        if line is not None and target_of(line).casefold() == coordinated.slug.casefold():
             members[child.ref.slug.casefold()] = child.ref.slug
     return _group(coordinated.slug, sorted(members.values()))
 

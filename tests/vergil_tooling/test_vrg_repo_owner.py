@@ -6,12 +6,14 @@ Driven through :func:`vergil_tooling.bin.vrg_repo_owner.main`, against local bar
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import socket
 import stat
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,9 +29,17 @@ from tests.vergil_tooling.repo_owner_stubs import (
     record,
 )
 from vergil_tooling.bin import vrg_repo_owner
-from vergil_tooling.lib import git, github, identity_mode
+from vergil_tooling.lib import (
+    coordinated_release,
+    epics,
+    git,
+    github,
+    identity_mode,
+    issue_body,
+    trust,
+)
 from vergil_tooling.lib.repo_owner import refs, run, stale, status, take
-from vergil_tooling.lib.repo_owner.model import RunIdentity
+from vergil_tooling.lib.repo_owner.model import OwnerRecord, RunIdentity
 
 _STATUS_KEYS = {
     "repo",
@@ -536,3 +546,241 @@ def test_give_up_and_handoff_fail_without_run_json_and_create_nothing(
     assert vrg_repo_owner.main(_handoff(mine, ALPHA, check=True)) == 1
     assert sorted(entry.name for entry in run_dir.iterdir()) == before
     assert refs.read_owner(ALPHA).sha is not None
+
+
+# The group and member commands (spec §5.4): the coordinated release task is _GROUP,
+# filed under _PRIMARY; _MEMBER is its member in org/tooling, whose line is _LINE.
+_PRIMARY = "org/.github#1000"
+_GROUP = "org/.github#900"
+_OTHER = "org/.github#901"
+_MEMBER = "org/tooling#10"
+_OTHER_MEMBER = "org/other#20"
+_LINE = f"Coordinated release: {_GROUP}"
+
+
+def _ref(slug: str) -> epics.IssueRef:
+    return epics.parse_issue_ref(slug, default_repo="")
+
+
+def _group(
+    task: str = _GROUP, members: tuple[str, ...] = (_MEMBER,)
+) -> coordinated_release.Group:
+    by_repo: dict[str, tuple[str, ...]] = {}
+    for member in members:
+        repo = member.rsplit("#", 1)[0]
+        by_repo[repo] = (*by_repo.get(repo, ()), member)
+    return coordinated_release.Group(
+        task=task,
+        members=tuple(sorted(members)),
+        repos=tuple(sorted(by_repo)),
+        by_repo=by_repo,
+    )
+
+
+def _held(task: str) -> refs.OwnerState:
+    """The ownership of org/tooling, taken for *task* by a run."""
+    record = OwnerRecord(
+        epic=_PRIMARY,
+        task=task,
+        group=("org/tooling",),
+        run=RunIdentity("someone", "host", "/run", "token"),
+        taken_at="2026-11-29T00:00:00+00:00",
+    )
+    return refs.OwnerState(sha="abc123", record=record, error="")
+
+
+@pytest.fixture
+def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The bodies, owners and groups the group and member commands read, stubbed.
+
+    A test sets ``bodies`` (by ref), ``owners`` (by repo) and ``groups`` (by coordinated
+    release task); ``writes`` collects each body the member command writes.
+    """
+    env = SimpleNamespace(bodies={}, owners={}, groups={}, writes=[])
+
+    def read_body(owner: str, repo: str, number: int, *, authors: object = None) -> str:
+        return env.bodies[f"{owner}/{repo}#{number}"]
+
+    def write_body(owner: str, repo: str, number: int, body: str) -> None:
+        env.bodies[f"{owner}/{repo}#{number}"] = body
+        env.writes.append(body)
+
+    def read_owner(repo: str) -> refs.OwnerState:
+        return env.owners.get(repo, refs.OwnerState(sha=None, record=None, error=""))
+
+    monkeypatch.setattr(github, "target_org", lambda _org: contextlib.nullcontext())
+    monkeypatch.setattr(issue_body, "read_body", read_body)
+    monkeypatch.setattr(issue_body, "write_body", write_body)
+    monkeypatch.setattr(epics, "task_epic", lambda _task: SimpleNamespace(epic=_ref(_PRIMARY)))
+    monkeypatch.setattr(coordinated_release, "find_group", lambda _epic, task: env.groups[task])
+    monkeypatch.setattr(coordinated_release, "check_group", lambda _group: None)
+    monkeypatch.setattr(refs, "read_owner", read_owner)
+    return env
+
+
+def test_member_set_writes_line(members: SimpleNamespace) -> None:
+    members.bodies[_MEMBER] = "Intro\n"
+    members.groups[_GROUP] = _group()
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 0
+    assert members.writes == [f"Intro\n\n{_LINE}\n"]
+
+
+def test_member_clear_removes_line(members: SimpleNamespace) -> None:
+    members.bodies[_MEMBER] = f"Intro\n\n{_LINE}\n"
+    members.groups[_GROUP] = _group()
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--clear"])
+    assert rc == 0
+    assert members.writes == ["Intro\n"]
+
+
+def test_member_same_line_no_write(members: SimpleNamespace) -> None:
+    # Already carrying the requested line: exit 0, no write, and no group is read.
+    members.bodies[_MEMBER] = f"Intro\n\n{_LINE}\n"
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 0
+    assert members.writes == []
+
+
+def test_member_refused_once_group_taken(
+    members: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.bodies[_MEMBER] = "Intro\n"
+    members.groups[_GROUP] = _group()
+    members.owners["org/tooling"] = _held(_GROUP)
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 3
+    assert members.writes == []
+    err = capsys.readouterr().err
+    assert "org/tooling" in err
+    assert _GROUP in err
+
+
+def test_member_clear_refused_once_old_group_taken(
+    members: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The line being removed names a group that is taken: the refusal holds for it too.
+    members.bodies[_MEMBER] = f"Intro\n\n{_LINE}\n"
+    members.groups[_GROUP] = _group()
+    members.owners["org/tooling"] = _held(_GROUP)
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--clear"])
+    assert rc == 3
+    assert members.writes == []
+    assert _GROUP in capsys.readouterr().err
+
+
+def test_member_refused_on_unreadable_owner(
+    members: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.bodies[_MEMBER] = "Intro\n"
+    members.groups[_GROUP] = _group()
+    members.owners["org/tooling"] = refs.OwnerState(
+        sha="abc123", record=None, error="refs/vergil/repo-owner is unreadable"
+    )
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 3
+    assert members.writes == []
+    assert "org/tooling" in capsys.readouterr().err
+
+
+def test_member_untrusted_body_exits_1(
+    members: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def untrusted(owner: str, repo: str, number: int, *, authors: object = None) -> str:
+        item = trust.Skipped(
+            repo=f"{owner}/{repo}",
+            number=number,
+            kind="issue",
+            login="someone",
+            at="",
+            field="body",
+            cause=trust.UNTRUSTED,
+        )
+        raise trust.UntrustedContentError(item, "the body's author holds no role")
+
+    monkeypatch.setattr(issue_body, "read_body", untrusted)
+    with pytest.raises(SystemExit) as caught:
+        vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert caught.value.code == 1
+    assert members.writes == []
+
+
+def test_member_json_reports_the_action(
+    members: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.bodies[_MEMBER] = "Intro\n"
+    members.groups[_GROUP] = _group()
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP, "--json"])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "task": _MEMBER,
+        "action": "set",
+        "line": _LINE,
+    }
+
+
+def test_group_cli_prints_members_repos_and_lines(
+    members: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.groups[_GROUP] = _group(members=(_MEMBER, _OTHER_MEMBER))
+    monkeypatch.setattr(coordinated_release, "line_of", lambda _ref: _LINE)
+    rc = vrg_repo_owner.main(["group", "--epic", _PRIMARY, "--task", _GROUP])
+    assert rc == 0
+    out = capsys.readouterr().out.splitlines()
+    assert f"group {_GROUP}" in out
+    assert f"member {_MEMBER}: {_LINE}" in out
+    assert f"member {_OTHER_MEMBER}: {_LINE}" in out
+    assert f"repo org/tooling: {_MEMBER}" in out
+    assert f"repo org/other: {_OTHER_MEMBER}" in out
+
+
+def test_group_cli_json_lists_the_group(
+    members: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.groups[_GROUP] = _group(members=(_MEMBER,))
+    monkeypatch.setattr(coordinated_release, "line_of", lambda _ref: _LINE)
+    rc = vrg_repo_owner.main(["group", "--epic", _PRIMARY, "--task", _GROUP, "--json"])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "task": _GROUP,
+        "members": [{"ref": _MEMBER, "line": _LINE}],
+        "repos": ["org/tooling"],
+        "by_repo": {"org/tooling": [_MEMBER]},
+    }
+
+
+def test_group_cli_group_error_exits_1_naming_repo(
+    members: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.groups[_GROUP] = _group(members=(_MEMBER, _OTHER_MEMBER))
+
+    def refused(_group: object) -> None:
+        raise coordinated_release.GroupError("org/tooling: 2 tasks are not one release group")
+
+    monkeypatch.setattr(coordinated_release, "check_group", refused)
+    rc = vrg_repo_owner.main(["group", "--epic", _PRIMARY, "--task", _GROUP])
+    assert rc == 1
+    assert "org/tooling" in capsys.readouterr().err
+
+
+def test_group_cli_untrusted_line_exits_1(
+    members: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    members.groups[_GROUP] = _group()
+
+    def untrusted(ref: str) -> str:
+        item = trust.Skipped(
+            repo="org/tooling",
+            number=10,
+            kind="issue",
+            login="someone",
+            at="",
+            field="body",
+            cause=trust.UNTRUSTED,
+        )
+        raise trust.UntrustedContentError(item, "the body's author holds no role")
+
+    monkeypatch.setattr(coordinated_release, "line_of", untrusted)
+    with pytest.raises(SystemExit) as caught:
+        vrg_repo_owner.main(["group", "--epic", _PRIMARY, "--task", _GROUP])
+    assert caught.value.code == 1
