@@ -279,25 +279,48 @@ def test_list_advisories_projects_ids_states_package_and_tracking(
             "affected": "tool",
             "submission": False,
             "tracking": ["Tracking issue: org/.github#10", "Tracking issue: org/tool#12"],
+            "created_at": "2026-03-04T05:06:07Z",
+            "closed_at": None,
         },
         {"ghsa_id": OTHER, "state": "triage", "affected": None, "submission": False},
-        {"ghsa_id": "GHSA-1111-2222-3333", "state": "closed", "submission": True},
+        {
+            "ghsa_id": "GHSA-1111-2222-3333",
+            "state": "closed",
+            "submission": True,
+            "created_at": "2026-01-02T00:00:00Z",
+            "closed_at": "2026-02-03T04:05:06Z",
+        },
     ]
     read = MagicMock(return_value=rows)
     monkeypatch.setattr(github, "read_json_paginated", read)
     result = list_advisories(HOME)
     assert result == [
-        Advisory(GHSA, "draft", "tool", (A, C), external=False),
+        Advisory(GHSA, "draft", "tool", (A, C), external=False, created_at="2026-03-04T05:06:07Z"),
         Advisory(OTHER, "triage", None, (), external=True),
-        Advisory("GHSA-1111-2222-3333", "closed", None, (), external=True),
+        Advisory(
+            "GHSA-1111-2222-3333",
+            "closed",
+            None,
+            (),
+            external=True,
+            created_at="2026-01-02T00:00:00Z",
+            closed_at="2026-02-03T04:05:06Z",
+        ),
     ]
     assert read.call_args.args == ("repos/org/.github/security-advisories",)
     jq = read.call_args.kwargs["jq"]
-    # The projection names only IDs, states, the package, submission and
-    # tracking lines; the text fields are never selected.
+    # The projection names only IDs, states, the package, submission, the
+    # timestamps and tracking lines; the text fields are never selected.
     assert "summary" not in jq
     assert "description // " in jq
-    assert "{ghsa_id, state," in jq
+    assert "{ghsa_id, state, created_at, closed_at," in jq
+
+
+def test_list_advisories_rejects_a_non_text_timestamp(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [{"ghsa_id": GHSA, "state": "draft", "created_at": 1234}]
+    monkeypatch.setattr(github, "read_json_paginated", MagicMock(return_value=rows))
+    with pytest.raises(ValueError, match="non-text created_at"):
+        list_advisories(HOME)
 
 
 def test_list_advisories_projection_against_jq() -> None:
@@ -318,6 +341,8 @@ def test_list_advisories_projection_against_jq() -> None:
             f"Moved to: fix/.github {OTHER} {SECRET}\nMoved from: {OTHER}x\n",
             "vulnerabilities": [{"package": {"ecosystem": "other", "name": "tool"}}],
             "submission": None,
+            "created_at": "2026-03-04T05:06:07Z",
+            "closed_at": None,
         },
         {
             "ghsa_id": OTHER,
@@ -326,6 +351,7 @@ def test_list_advisories_projection_against_jq() -> None:
             "description": None,
             "vulnerabilities": None,
             "submission": {"accepted": False},
+            "created_at": "2026-05-06T07:08:09Z",
         },
     ]
     out = subprocess.run(  # noqa: S603
@@ -342,9 +368,13 @@ def test_list_advisories_projection_against_jq() -> None:
     assert len(rows[0]["tracking"]) == 2
     assert rows[0]["moved_from"] == [f"Moved from: {OTHER}"]
     assert rows[0]["moved_to"] == [f"Moved to: fix/.github {OTHER} "]
+    assert rows[0]["created_at"] == "2026-03-04T05:06:07Z"
+    assert rows[0]["closed_at"] is None
     assert rows[1] == {
         "ghsa_id": OTHER,
         "state": "triage",
+        "created_at": "2026-05-06T07:08:09Z",
+        "closed_at": None,
         "affected": None,
         "submission": True,
         "tracking": [],

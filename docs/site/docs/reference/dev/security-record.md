@@ -17,7 +17,8 @@ it. For the policy, neutral wording and the severity mapping, see
 vrg-security-record create --repo OWNER/NAME --title TEXT --body-file FILE
                            --details-file FILE --severity {critical,high,medium,low}
                            [--summary TEXT] [--issue OWNER/REPO#N] [--resume GHSA-ID]
-vrg-security-record list [--repo OWNER/NAME] [--state {draft,closed,all}] [--details]
+vrg-security-record list [--repo OWNER/NAME] [--state {draft,closed,all}] [--since YYYY-MM-DD]
+                        [--details | --json]
 vrg-security-record show (GHSA-ID | OWNER/REPO#N)
 vrg-security-record retarget GHSA-ID --from 'OWNER/REPO#N' --to 'OWNER/REPO#N' [--to 'OWNER/REPO#N' ...]
                              [--drop 'OWNER/REPO#N' ...]
@@ -30,13 +31,15 @@ vrg-security-record note GHSA-ID --file FILE
 
 An advisory's summary and description reach stdout only through `show`
 and `list --details`, both meant for an interactive terminal. Every other
-line, and every error message, names only GHSA IDs, issue refs, labels
-and states. A failed GitHub call is reported with its exit status, command
-and stderr; its response body is dropped, because for an advisory call it
-may hold the advisory text.
+line, and every error message, names only GHSA IDs, issue refs, labels,
+states and dates (`list`'s `opened` and `closed` days, and `--json`'s
+fields, which are the same). A failed GitHub call is reported with its exit
+status, command and stderr; its response body is dropped, because for an
+advisory call it may hold the advisory text.
 
 `list --details` is refused under GitHub Actions (`GITHUB_ACTIONS` is `true`),
-so advisory text can never reach a public Actions log. `sync`,
+so advisory text can never reach a public Actions log. It is also
+refused with `--json`, which prints no text at all. `sync`,
 `close` and `note` print no advisory text at all. `close` does not print its
 `--reason` either: the reason goes only into the public comments it
 posts. `note` never prints its note, which goes only into the private
@@ -156,22 +159,27 @@ Lists the records in the org's `.github`, one line per advisory, sorted
 by GHSA ID:
 
 ```text
-GHSA-xxxx-xxxx-xxxx  draft  vergil-tooling  tracks: vergil-project/.github#123
-GHSA-yyyy-yyyy-yyyy  triage  (no affected repo)  tracks: (no tracking issue)  [external report]
+GHSA-xxxx-xxxx-xxxx  draft  vergil-tooling  tracks: vergil-project/.github#123  opened: 2026-03-04
+GHSA-yyyy-yyyy-yyyy  triage  (no affected repo)  tracks: (no tracking issue)  opened: 2026-05-06  [external report]
+GHSA-zzzz-zzzz-zzzz  closed  vergil-tooling  tracks: vergil-project/.github#99  opened: 2026-01-02  closed: 2026-02-03
 ```
 
 Each line has the GHSA ID, the advisory state, the affected repo (its
-package name) and the tracked issues. `[external report]` marks an
-advisory that came from private vulnerability reporting (the `triage`
-state or a submission).
+package name), the tracked issues, and the dates the advisory was opened
+and, once it is closed, closed (`YYYY-MM-DD`, UTC; a date is omitted when
+GitHub has none). `[external report]` marks an advisory that came from
+private vulnerability reporting (the `triage` state or a submission).
 
 | Flag | Meaning |
 |---|---|
 | `--repo OWNER/NAME` | Only advisories about this affected repo. Its owner selects the org. Without it, the org is taken from the current repo's `origin` remote. |
 | `--state STATE` | `draft`, `closed` or `all`. Default: `all`, which includes every state (also `triage`, `published` and `withdrawn`). |
-| `--details` | Also print each advisory's summary on an indented `summary:` line. Interactive use only; refused under GitHub Actions. |
+| `--since DATE` | Only advisories opened or closed on or after `DATE`, given as `YYYY-MM-DD`; any other value is an argparse error. Use it to see what was opened and closed over a window, for example `--since 2026-06-01`. |
+| `--json` | Print one JSON array, sorted by GHSA ID, instead of the lines: one object per advisory with `ghsa_id`, `state`, `affected`, `tracking` (a list of `owner/repo#N` refs), `external`, `opened` and `closed` (`YYYY-MM-DD` or `null`). Never advisory text. Combined with `--since` or `--state` it lists only the matches; with no match it prints `[]`. Refused with `--details`. |
+| `--details` | Also print each advisory's summary on an indented `summary:` line. Interactive use only; refused under GitHub Actions, and with `--json`. |
 
 With no match it prints `No security records in <org>/.github match.`
+(`--json` prints `[]` instead).
 
 ## show
 

@@ -16,8 +16,11 @@ neutral ``security``-labelled intake issue carrying only a pointer to it.
   issue is created, marked or linked. A body file, details file or summary
   holding a ``Moved from:`` or ``Moved to:`` line is refused before any
   GitHub call, with ``--resume`` too: only a move writes those lines.
-- ``list`` names advisories by GHSA ID, state, affected repo and tracked
-  issues; ``--details`` adds each summary and is refused under the sweep.
+- ``list`` names advisories by GHSA ID, state, affected repo, tracked issues
+  and the dates they were opened and closed; ``--since DATE`` keeps only those
+  opened or closed on or after DATE, and ``--json`` prints them as one JSON
+  array (IDs, refs, states and dates, never text). ``--details`` adds each
+  summary and is refused under the sweep and with ``--json``.
 - ``show`` prints one pair with its details, to the terminal only. Given an
   issue, it shows only the advisories its ``Security advisory:`` lines name
   that also track it (their ``Tracking issue:`` lines name it); any other is
@@ -57,12 +60,13 @@ names only GHSA IDs, issue refs, labels and states.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shlex
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -77,6 +81,8 @@ if TYPE_CHECKING:
 
 _PROG = "vrg-security-record"
 _GHSA_RE = re.compile(r"^GHSA(?:-[0-9a-z]{4}){3}$")
+_DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_TIMESTAMP_RE = re.compile(rf"{_DAY_RE.pattern}T.*", re.DOTALL)
 _SUMMARY_MAX = 1024
 _STATES = ("draft", "closed", "all")
 
@@ -407,6 +413,11 @@ def _link_if_unparented(intake: IssueRef, issue: IssueRef) -> None:
 
 
 def _list(args: argparse.Namespace) -> int:
+    if args.details and args.json:
+        raise _RefusedError(
+            "--json cannot be combined with --details: the JSON array holds IDs, refs, "
+            "states and dates only, and advisory text is never printed as JSON"
+        )
     if args.details and os.environ.get("GITHUB_ACTIONS") == "true":
         raise _RefusedError(
             "--details is refused under GitHub Actions (GITHUB_ACTIONS is true): "
@@ -421,6 +432,12 @@ def _list(args: argparse.Namespace) -> int:
         if args.repo:
             bare = args.repo.split("/", 1)[1]
             advisories = [a for a in advisories if a.affected == bare]
+        if args.since is not None:
+            advisories = [a for a in advisories if _opened_or_closed_since(a, args.since)]
+        if args.json:
+            rows = [_json_row(a) for a in sorted(advisories, key=lambda a: a.ghsa_id)]
+            print(json.dumps(rows, indent=2))
+            return 0
         if not advisories:
             print(f"No security records in {home} match.")
             return 0
@@ -432,12 +449,57 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _date_arg(text: str) -> str:
+    """A calendar date as ``YYYY-MM-DD``, for ``--since``; argparse reports anything else."""
+    if not _DAY_RE.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"must be a date as YYYY-MM-DD, got {text!r}")
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a calendar date: {text!r}") from None
+    return text
+
+
+def _day(timestamp: str | None) -> str | None:
+    """The ``YYYY-MM-DD`` date part of an ISO timestamp; None when there is none.
+
+    A value that is not an ISO timestamp fails loudly rather than being
+    guessed at.
+    """
+    if timestamp is None:
+        return None
+    if not _TIMESTAMP_RE.fullmatch(timestamp):
+        raise ValueError(f"not an ISO 8601 timestamp: {timestamp!r}")
+    return timestamp[:10]
+
+
+def _opened_or_closed_since(advisory: security_records.Advisory, since: str) -> bool:
+    """Whether *advisory* was opened or closed on or after the ``YYYY-MM-DD`` *since*."""
+    days = [day for day in (_day(advisory.created_at), _day(advisory.closed_at)) if day]
+    return any(day >= since for day in days)
+
+
+def _json_row(advisory: security_records.Advisory) -> dict[str, Any]:
+    """One advisory as the ``--json`` object: IDs, refs, states and dates, never text."""
+    return {
+        "ghsa_id": advisory.ghsa_id,
+        "state": advisory.state,
+        "affected": advisory.affected,
+        "tracking": [ref.slug for ref in advisory.tracking],
+        "external": advisory.external,
+        "opened": _day(advisory.created_at),
+        "closed": _day(advisory.closed_at),
+    }
+
+
 def _record_line(advisory: security_records.Advisory) -> str:
-    """One advisory as IDs, state and refs only (the output rule)."""
+    """One advisory as IDs, state, refs and dates only (the output rule)."""
     tracking = ", ".join(ref.slug for ref in advisory.tracking) or "(no tracking issue)"
+    opened, closed = _day(advisory.created_at), _day(advisory.closed_at)
+    dates = (f"  opened: {opened}" if opened else "") + (f"  closed: {closed}" if closed else "")
     origin = "  [external report]" if advisory.external else ""
     affected = advisory.affected or "(no affected repo)"
-    return f"{advisory.ghsa_id}  {advisory.state}  {affected}  tracks: {tracking}{origin}"
+    return f"{advisory.ghsa_id}  {advisory.state}  {affected}  tracks: {tracking}{dates}{origin}"
 
 
 def _tracking_only(
@@ -628,11 +690,27 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     create.add_argument("--resume", help="Finish the pair of this existing advisory (GHSA ID)")
 
-    lister = sub.add_parser("list", help="List security records (IDs and states)")
+    lister = sub.add_parser(
+        "list", help="List security records (IDs, states, refs and opened/closed dates)"
+    )
     lister.add_argument("--repo", help="Only records about this affected repo, owner/name")
     lister.add_argument("--state", choices=_STATES, default="all", help="Advisory state")
     lister.add_argument(
         "--details", action="store_true", help="Also print each summary (interactive only)"
+    )
+    lister.add_argument(
+        "--since",
+        type=_date_arg,
+        metavar="DATE",
+        help="Only records opened or closed on or after DATE (YYYY-MM-DD, UTC)",
+    )
+    lister.add_argument(
+        "--json",
+        action="store_true",
+        help=(
+            "Print one JSON array of {ghsa_id, state, affected, tracking, external, "
+            "opened, closed} (dates as YYYY-MM-DD); never advisory text; not with --details"
+        ),
     )
 
     show = sub.add_parser("show", help="Show a pair, or every pair an issue names, with details")
