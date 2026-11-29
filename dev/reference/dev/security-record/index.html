@@ -19354,23 +19354,26 @@ it. For the policy, neutral wording and the severity mapping, see
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>vrg-security-record create --repo OWNER/NAME --title TEXT --body-file FILE
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>                           --details-file FILE --severity {critical,high,medium,low}
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>                           [--summary TEXT] [--issue OWNER/REPO#N] [--resume GHSA-ID]
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>vrg-security-record list [--repo OWNER/NAME] [--state {draft,closed,all}] [--details]
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>vrg-security-record show (GHSA-ID | OWNER/REPO#N)
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>vrg-security-record retarget GHSA-ID --from 'OWNER/REPO#N' --to 'OWNER/REPO#N' [--to 'OWNER/REPO#N' ...]
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>                             [--drop 'OWNER/REPO#N' ...]
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>vrg-security-record sync [--dry-run]
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>vrg-security-record close GHSA-ID --reason TEXT
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>vrg-security-record note GHSA-ID --file FILE
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>vrg-security-record list [--repo OWNER/NAME] [--state {draft,closed,all}] [--since YYYY-MM-DD]
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>                        [--details | --json]
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>vrg-security-record show (GHSA-ID | OWNER/REPO#N)
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>vrg-security-record retarget GHSA-ID --from 'OWNER/REPO#N' --to 'OWNER/REPO#N' [--to 'OWNER/REPO#N' ...]
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>                             [--drop 'OWNER/REPO#N' ...]
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>vrg-security-record sync [--dry-run]
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>vrg-security-record close GHSA-ID --reason TEXT
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>vrg-security-record note GHSA-ID --file FILE
 </code></pre></div>
 <h2 id="output-rule">Output rule<a class="headerlink" href="#output-rule" title="Permanent link">&para;</a></h2>
 <p>An advisory's summary and description reach stdout only through <code>show</code>
 and <code>list --details</code>, both meant for an interactive terminal. Every other
-line, and every error message, names only GHSA IDs, issue refs, labels
-and states. A failed GitHub call is reported with its exit status, command
-and stderr; its response body is dropped, because for an advisory call it
-may hold the advisory text.</p>
+line, and every error message, names only GHSA IDs, issue refs, labels,
+states and dates (<code>list</code>'s <code>opened</code> and <code>closed</code> days, and <code>--json</code>'s
+fields, which are the same). A failed GitHub call is reported with its exit
+status, command and stderr; its response body is dropped, because for an
+advisory call it may hold the advisory text.</p>
 <p><code>list --details</code> is refused under GitHub Actions (<code>GITHUB_ACTIONS</code> is <code>true</code>),
-so advisory text can never reach a public Actions log. <code>sync</code>,
+so advisory text can never reach a public Actions log. It is also
+refused with <code>--json</code>, which prints no text at all. <code>sync</code>,
 <code>close</code> and <code>note</code> print no advisory text at all. <code>close</code> does not print its
 <code>--reason</code> either: the reason goes only into the public comments it
 posts. <code>note</code> never prints its note, which goes only into the private
@@ -19512,13 +19515,15 @@ steps run. Move an advisory that is already paired with <code>retarget</code>.</
 <h2 id="list">list<a class="headerlink" href="#list" title="Permanent link">&para;</a></h2>
 <p>Lists the records in the org's <code>.github</code>, one line per advisory, sorted
 by GHSA ID:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>GHSA-xxxx-xxxx-xxxx  draft  vergil-tooling  tracks: vergil-project/.github#123
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>GHSA-yyyy-yyyy-yyyy  triage  (no affected repo)  tracks: (no tracking issue)  [external report]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>GHSA-xxxx-xxxx-xxxx  draft  vergil-tooling  tracks: vergil-project/.github#123  opened: 2026-03-04
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>GHSA-yyyy-yyyy-yyyy  triage  (no affected repo)  tracks: (no tracking issue)  opened: 2026-05-06  [external report]
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>GHSA-zzzz-zzzz-zzzz  closed  vergil-tooling  tracks: vergil-project/.github#99  opened: 2026-01-02  closed: 2026-02-03
 </code></pre></div>
 <p>Each line has the GHSA ID, the advisory state, the affected repo (its
-package name) and the tracked issues. <code>[external report]</code> marks an
-advisory that came from private vulnerability reporting (the <code>triage</code>
-state or a submission).</p>
+package name), the tracked issues, and the dates the advisory was opened
+and, once it is closed, closed (<code>YYYY-MM-DD</code>, UTC; a date is omitted when
+GitHub has none). <code>[external report]</code> marks an advisory that came from
+private vulnerability reporting (the <code>triage</code> state or a submission).</p>
 <table>
 <thead>
 <tr>
@@ -19536,12 +19541,21 @@ state or a submission).</p>
 <td><code>draft</code>, <code>closed</code> or <code>all</code>. Default: <code>all</code>, which includes every state (also <code>triage</code>, <code>published</code> and <code>withdrawn</code>).</td>
 </tr>
 <tr>
+<td><code>--since DATE</code></td>
+<td>Only advisories opened or closed on or after <code>DATE</code>, given as <code>YYYY-MM-DD</code>; any other value is an argparse error. Use it to see what was opened and closed over a window, for example <code>--since 2026-06-01</code>.</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td>Print one JSON array, sorted by GHSA ID, instead of the lines: one object per advisory with <code>ghsa_id</code>, <code>state</code>, <code>affected</code>, <code>tracking</code> (a list of <code>owner/repo#N</code> refs), <code>external</code>, <code>opened</code> and <code>closed</code> (<code>YYYY-MM-DD</code> or <code>null</code>). Never advisory text. Combined with <code>--since</code> or <code>--state</code> it lists only the matches; with no match it prints <code>[]</code>. Refused with <code>--details</code>.</td>
+</tr>
+<tr>
 <td><code>--details</code></td>
-<td>Also print each advisory's summary on an indented <code>summary:</code> line. Interactive use only; refused under GitHub Actions.</td>
+<td>Also print each advisory's summary on an indented <code>summary:</code> line. Interactive use only; refused under GitHub Actions, and with <code>--json</code>.</td>
 </tr>
 </tbody>
 </table>
-<p>With no match it prints <code>No security records in &lt;org&gt;/.github match.</code></p>
+<p>With no match it prints <code>No security records in &lt;org&gt;/.github match.</code>
+(<code>--json</code> prints <code>[]</code> instead).</p>
 <h2 id="show">show<a class="headerlink" href="#show" title="Permanent link">&para;</a></h2>
 <p>Prints pairs with their details, to the terminal: for each, the <code>list</code>
 line, then <code>summary:</code> and <code>description:</code> with the advisory's text.</p>
