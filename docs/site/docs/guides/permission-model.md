@@ -301,11 +301,11 @@ is `Closes` (and its variants) and the autoclose family `Fixes` and
 `Resolves`, plain or in `- <label>:` form. Prose edits pass, and so do
 edits on any other base and title-only edits.
 
-The same check covers the body edits the dependency-update tooling makes
-(`vrg-update-deps` through `github.edit_pr_body`): it reads the PR's base
-and body first and refuses a closing-line change into `develop` before
-`gh pr edit` runs. The update PR's body is built so it never carries a
-closing line, so the check passes for those edits.
+The dependency-update tooling's body edits (`vrg-update-deps` through
+`github.edit_pr_body`) do not go through `vrg-gh`. Its PR bodies carry no
+closing line, and `edit_pr_body` enforces that at its boundary: it
+refuses a body with any closing line before `gh pr edit` runs, and does
+not read the PR.
 
 The wrapper reads the current base and body with `gh pr view` on the
 same target and `--repo`. The lookup fails closed: a read that fails, a

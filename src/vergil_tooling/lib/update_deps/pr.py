@@ -58,7 +58,7 @@ def _escape_closing_lines(body: str) -> str:
 
     Failure output and change summaries are quoted into the body, and a quoted
     line such as ``Closes #5`` would count as a closing line, which the guard in
-    :func:`github.edit_pr_body` keeps from changing. The ``#`` is written as
+    :func:`github.edit_pr_body` refuses. The ``#`` is written as
     ``\\#``, which no linkage pattern matches, so the body carries no closing line
     of its own.
     """
