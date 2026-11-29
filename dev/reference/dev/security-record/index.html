@@ -19309,8 +19309,8 @@ line, and every error message, names only GHSA IDs, issue refs, labels
 and states. A failed GitHub call is reported with its exit status, command
 and stderr; its response body is dropped, because for an advisory call it
 may hold the advisory text.</p>
-<p><code>list --details</code> is refused when <code>VRG_EPIC_SWEEP</code> is set, so advisory
-text can never reach the scheduled sweep's public Actions logs. <code>sync</code>,
+<p><code>list --details</code> is refused under GitHub Actions (<code>GITHUB_ACTIONS</code> is <code>true</code>),
+so advisory text can never reach a public Actions log. <code>sync</code>,
 <code>close</code> and <code>note</code> print no advisory text at all. <code>close</code> does not print its
 <code>--reason</code> either: the reason goes only into the public comments it
 posts. <code>note</code> never prints its note, which goes only into the private
@@ -19477,7 +19477,7 @@ state or a submission).</p>
 </tr>
 <tr>
 <td><code>--details</code></td>
-<td>Also print each advisory's summary on an indented <code>summary:</code> line. Interactive use only; refused when <code>VRG_EPIC_SWEEP</code> is set.</td>
+<td>Also print each advisory's summary on an indented <code>summary:</code> line. Interactive use only; refused under GitHub Actions.</td>
 </tr>
 </tbody>
 </table>

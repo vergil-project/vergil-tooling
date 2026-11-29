@@ -20891,7 +20891,8 @@ org's <code>.github</code>.</p>
 </ul>
 <h4 id="the-orphan-pass-auto-heal">The orphan pass (auto-heal)<a class="headerlink" href="#the-orphan-pass-auto-heal" title="Permanent link">&para;</a></h4>
 <p><code>vrg-epic-audit --close</code> — run daily by the scheduled <code>ops-epic-sweep</code> workflow
-with <code>VRG_EPIC_SWEEP=1</code>, or by a human — follows its drift closes and drains
+as the verified automation identity, or by a human outside GitHub Actions —
+follows its drift closes and drains
 with an org-wide <strong>orphan pass</strong>, in order:</p>
 <ol>
 <li><strong>Nativize</strong> body-only <code>Parent:</code> links into native sub-issue links, so every
