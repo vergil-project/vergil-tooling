@@ -1514,6 +1514,8 @@
       
         
       
+        
+      
     
     
     
@@ -1566,6 +1568,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.359/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.359
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19275,7 +19305,7 @@ removed.</p>
 <p>The loop has exactly one iteration before the human: one review, then at
 most one fix and check.</p>
 <h3 id="in-a-batch">In a batch<a class="headerlink" href="#in-a-batch" title="Permanent link">&para;</a></h3>
-<p>When a task is one issue of a batch (several small issues on one branch,
+<p>When a task is one issue of a batch (several issues on one branch,
 handed off as one PR, epic
 <a href="https://github.com/vergil-project/.github/issues/1019">vergil-project/.github#1019</a>),
 each issue still gets its own merge review, with <code>--issue</code> that issue: its
@@ -19398,9 +19428,9 @@ schemas and the result check. In short:</p>
   A diff over 2000 lines comes in numbered parts, <code>diff_parts</code>, that it reads
   in full. The check counts the diff's lines itself and accepts <code>&lt;n&gt;</code> equal
   to that count, or one more when the patch ends in a newline, since <code>Read</code>
-  shows one phantom line past such a patch. Older replies that close with
-  <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code> are still accepted for one release:
-  the check judges <code>&lt;read&gt;</code> the same way and ignores <code>&lt;total&gt;</code>. When a count
+  shows one phantom line past such a patch. A reply that closes with the
+  dropped <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code> form is no longer accepted: it
+  fails rule 11, whatever its numbers. When a count
   was accepted as one more, the check's summary names it in
   <code>count_normalised</code> (<code>"Diff read"</code>, <code>"Fix diff read"</code> or <code>"both"</code>).</li>
 <li><strong>The caller acts only on a checked result.</strong> The result check refuses a
