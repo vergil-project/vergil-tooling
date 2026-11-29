@@ -1323,3 +1323,61 @@ def test_coordinated_release_scaffold_sections_and_release_order() -> None:
 def test_coordinated_release_body_file_unknown_section_refused() -> None:
     with pytest.raises(ValueError, match="unknown section '## Human-run steps'"):
         _parse_operational_sections("## Intro\n\nx\n\n## Human-run steps\n\ny\n", kind=_KIND)
+
+
+def test_coordinated_task_blocked_by_lined_task_refused(
+    dep_kind: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A member's Coordinated release: line is the link to the group, so a
+    # coordinated release task blocked by a lined task is refused, nothing created.
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(
+            "vergil_tooling.lib.coordinated_release.line_of",
+            return_value="Coordinated release: org/repo#9",
+        ) as mock_line,
+        patch(f"{_MOD}.github.create_issue") as mock_create,
+    ):
+        rc = main(
+            [
+                "--epic",
+                "adhoc",
+                "--kind",
+                _KIND,
+                "--title",
+                "Release",
+                "--blocked-by",
+                "org/repo#5",
+            ]
+        )
+    assert rc == 1
+    mock_line.assert_called_once_with("org/repo#5")
+    mock_create.assert_not_called()
+    err = capsys.readouterr().err
+    assert "org/repo#5" in err
+    assert "Coordinated release: org/repo#9" in err
+
+
+def test_coordinated_task_blocked_by_unlined_task_accepted(dep_kind: MagicMock) -> None:
+    # A task outside the group (a deployment, say) carries no line and is a valid block.
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch("vergil_tooling.lib.coordinated_release.line_of", return_value=None),
+        patch(f"{_MOD}.github.create_issue", return_value=_URL) as mock_create,
+    ):
+        rc = main(
+            [
+                "--epic",
+                "adhoc",
+                "--kind",
+                _KIND,
+                "--title",
+                "Release",
+                "--blocked-by",
+                "org/repo#5",
+            ]
+        )
+    assert rc == 0
+    mock_create.assert_called_once()

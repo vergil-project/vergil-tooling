@@ -30,7 +30,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-from vergil_tooling.lib import epic_chain, epics, github
+from vergil_tooling.lib import coordinated_release, epic_chain, epics, github
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.labels import ensure_labels_or_report
 from vergil_tooling.lib.process_errors import error_text
@@ -181,6 +181,25 @@ def main(argv: list[str] | None = None) -> int:
                     message = epics.non_task_refusal_message("--blocked-by", dep.slug, kind)
                     print(f"vrg-issue-create: {message}", file=sys.stderr)
                     return 1
+
+            # A coordinated release task is never blocked by a member of its group:
+            # the members' Coordinated release: lines are that link (epic
+            # vergil-project/.github#1818, spec §5.4). Checked before the create.
+            if args.kind == "coordinated-release":
+                for dep in deps:
+                    try:
+                        line = coordinated_release.line_of(dep.slug)
+                    except coordinated_release.GroupError as exc:
+                        print(f"vrg-issue-create: --blocked-by {dep.slug}: {exc}", file=sys.stderr)
+                        return 1
+                    if line is not None:
+                        print(
+                            f"vrg-issue-create: refusing --blocked-by {dep.slug}: it carries "
+                            f"'{line}', so it is a member of a coordinated group; a coordinated "
+                            "release task is not blocked by its own group's tasks",
+                            file=sys.stderr,
+                        )
+                        return 1
 
             # Ensure every applied label exists in the target repo first: gh
             # refuses a label the repo lacks ('validation' not found) (#3373).
