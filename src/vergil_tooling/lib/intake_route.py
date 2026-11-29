@@ -64,7 +64,16 @@ routes each container allows:
 - **planning** — reparent onto the planning epic of the same queue home,
   from intake, deferred or ad hoc (an ad-hoc task found too big for one PR,
   #4598, refused while an open PR would close it), or an unparented issue.
-  It also takes a **follow-on brainstorm** out of a development epic
+  The planning epic lives in the org's ``.github`` repo, and a PR closes only
+  the issues in its own repo, so a member-repo item is first moved into that
+  repo (#4995): the one-off machinery transfers it, settles its parent under
+  the planning epic and retargets its advisories, or recreates it when GitHub
+  refuses the transfer (a sized item is refused instead: a recreate copies no
+  comments, so its sizing record would be lost), and the route's result is the
+  moved ref. Its labels are
+  ensured in ``.github`` before the transfer, so the transfer keeps them, and
+  a recreate keeps its ``epic-size:*`` label. An item already in ``.github`` is
+  only linked. It also takes a **follow-on brainstorm** out of a development epic
   (#4296): an item whose title starts ``Follow-on brainstorm:`` and whose
   native parent is a development epic. A brainstorm never gates its epic's work, so moving it
   suspends nothing. The parent is replaced in one call, then the hand-off is
@@ -94,11 +103,12 @@ retarget moves the advisory ``--from`` the routed item and keeps every other
 issue it tracks, so a route never stops tracking another issue; a one-off
 reads those issues before it moves anything. A split
 of an item naming several advisories is refused before any change, since which
-advisory goes to which task cannot be inferred. The planning route leaves the
-advisories alone. The advisory lines a split or a move reads come only from a
-body the trust layer trusts: an untrusted body is a stop before any write
-(:class:`~vergil_tooling.lib.trust.UntrustedContentError`), and a recreate
-copies that same trusted body, read before the move.
+advisory goes to which task cannot be inferred. A planning move of a member-repo
+item retargets its advisories as a one-off transfer does, and a planning item
+already in ``.github`` leaves them alone. The advisory lines a split or a move
+reads come only from a body the trust layer trusts: an untrusted body is a stop
+before any write (:class:`~vergil_tooling.lib.trust.UntrustedContentError`), and
+a recreate copies that same trusted body, read before the move.
 
 An item under the hoshin epic, an ops issue under the operations epic, a
 task in a development epic, an epic, and an unparented issue are refused
@@ -384,25 +394,42 @@ def _route(ref: IssueRef, action: RouteAction, today: date) -> RouteResult:
         if kind == epics.ADHOC.key:
             _guard_open_closing_pr(ref, "routing to planning")
         planning = epics.ensure_planning_epic(_repo_of(ref))
-        _link(planning, ref)
+        result = _into_planning(ref, planning, parent)
+        final = result.final
         if kind == _DEVELOPMENT:
             # _check_eligible only returns it for a parented item.
             try:
-                _record_brainstorm_handoff(ref, cast("IssueRef", parent), planning)
+                _record_brainstorm_handoff(final, cast("IssueRef", parent), planning)
             except RuntimeError as exc:
                 if action.sizing is None:
                     raise
                 raise RuntimeError(
-                    f"{exc}; then size it with: {_size_command(ref, action.sizing)}"
+                    f"{exc}; then size it with: {_size_command(final, action.sizing)}"
                 ) from exc
         if action.sizing is not None:
-            _size_in_planning(ref, action.sizing, planning, today)
-        return RouteResult(final=ref, moved_by="none")
+            _size_in_planning(final, action.sizing, planning, today)
+        return result
     if isinstance(action, ToIntake):
         intake = epics.ensure_intake_epic(_repo_of(ref))
         _link(intake, ref)
         return RouteResult(final=ref, moved_by="none")
     return _one_off(ref, action, parent, kind, today)
+
+
+def _into_planning(ref: IssueRef, planning: IssueRef, old_parent: IssueRef | None) -> RouteResult:
+    """Put *ref* under the planning epic *planning*, moving it into that epic's repo first.
+
+    The planning epic lives in the org's ``.github`` repo, and a PR closes only
+    the issues in its own repo, so a member-repo item is moved there (#4995):
+    the one-off machinery transfers it, settles its parent under *planning*,
+    and retargets its advisories, or recreates it when GitHub refuses the
+    transfer. An item already in that repo is only linked, as it always was.
+    """
+    home = _repo_of(planning)
+    if home.lower() == _repo_of(ref).lower():
+        _link(planning, ref)
+        return RouteResult(final=ref, moved_by="none")
+    return _move_to(ref, planning, home, old_parent, planning=True)
 
 
 def _refuse_outsider_opened(ref: IssueRef) -> None:
@@ -920,6 +947,25 @@ def _move_one_off(ref: IssueRef, action: OneOff, old_parent: IssueRef | None) ->
         # The link refuses a closed epic before it writes (closed is closed).
         _link_and_check(ref, epic, ref, old_parent)
         return RouteResult(final=ref, moved_by="none")
+    return _move_to(ref, epic, dest, old_parent)
+
+
+def _move_to(
+    ref: IssueRef,
+    epic: IssueRef,
+    dest: str,
+    old_parent: IssueRef | None,
+    *,
+    planning: bool = False,
+) -> RouteResult:
+    """Move *ref* into repo *dest* and link it under *epic*, recreating it if GitHub refuses.
+
+    The one-off and planning routes share this (:func:`_move_one_off`,
+    :func:`_into_planning`). A *planning* move first ensures the item's labels
+    exist in *dest*, since a transfer keeps only the labels the target has, and
+    a recreate keeps the item's ``epic-size:*`` label: a planning item stays an
+    epic candidate, unlike a one-off's.
+    """
     # Read before the move: a transfer drops labels the target repo lacks, and
     # a recreate copies this trusted body.
     body, ghsas = _item_security(ref)
@@ -927,15 +973,21 @@ def _move_one_off(ref: IssueRef, action: OneOff, old_parent: IssueRef | None) ->
     # Closed is closed (.github#1609): a closed target is refused before the
     # first write, so the item is never moved out from under its queue.
     epics.require_open_epic(epic)
+    if planning:
+        _carry_labels(ref, dest)
     unlinked = _unlink_before_transfer(ref, old_parent)
     try:
-        output = github.read_output("issue", "transfer", str(ref.number), dest, "--repo", source)
+        output = github.read_output(
+            "issue", "transfer", str(ref.number), dest, "--repo", _repo_of(ref)
+        )
     except github.MissingGitHubTokenError:
         raise
     except subprocess.CalledProcessError as exc:
         if unlinked is not None:
             _relink_after_failed_transfer(ref, unlinked, dest, exc)
-        new = _recreate(ref, dest, exc, tracked, body)
+        if planning:
+            _refuse_sized_recreate(ref, dest, exc)
+        new = _recreate(ref, dest, exc, tracked, body, keep_size=planning)
         # A recreated issue has no parent to carry over: link it, then check.
         _link_and_check(ref, epic, new, None)
         return RouteResult(final=new, moved_by="recreate")
@@ -961,6 +1013,49 @@ def _move_one_off(ref: IssueRef, action: OneOff, old_parent: IssueRef | None) ->
             pending = _transfer_recovery(ghsas[index:], ref, targets)
             raise RuntimeError(f"{ref.slug} moved to {final.slug}, but {pending}") from exc
     return RouteResult(final=final, moved_by="transfer")
+
+
+def _carry_labels(ref: IssueRef, dest: str) -> None:
+    """Ensure in *dest* the registry labels *ref* carries, so its transfer keeps them.
+
+    GitHub drops each label the target repo lacks when it transfers an issue,
+    so they are created there first, as a recreate creates them. A label outside
+    the registry cannot be created, so the transfer drops it: that is reported
+    on stderr. Nothing has moved yet, so a failure here changes nothing.
+    """
+    names = sorted(_label_names(_view(ref, "labels")))
+    registry = {entry["name"] for entry in load_labels()["labels"]}
+    kept = [name for name in names if name not in RETIRED_LABELS]
+    carried = [name for name in kept if name in registry]
+    uncarried = [name for name in kept if name not in registry]
+    if carried:
+        ensure_labels(dest, carried)
+    if uncarried:
+        print(
+            f"intake-route: label(s) the transfer of {ref.slug} may drop, as {dest} lacks them "
+            f"(not in the label registry): {', '.join(uncarried)}",
+            file=sys.stderr,
+        )
+
+
+def _refuse_sized_recreate(ref: IssueRef, dest: str, exc: subprocess.CalledProcessError) -> None:
+    """Refuse a planning move's recreate of a sized *ref*: a copy would lose its sizing record.
+
+    A recreate copies no comments, so the dated sizing comment would stay
+    behind with nothing in *dest* to carry it. Only labels are read here;
+    nothing is created or closed, and the refusal names the item.
+    """
+    sized = sorted(
+        name for name in _label_names(_view(ref, "labels")) if name.startswith(LABEL_PREFIX)
+    )
+    if not sized:
+        return
+    detail = " ".join(error_text(exc).split())
+    raise RouteRefusedError(
+        f"cannot move {ref.slug} to {dest}: the transfer was refused ({detail}), and recreating "
+        f"it would lose its sizing comment record, as comments are not copied; it carries "
+        f"{', '.join(sized)}. Nothing was created or closed; {ref.slug} stays where it was"
+    )
 
 
 def _unlink_before_transfer(ref: IssueRef, old_parent: IssueRef | None) -> IssueRef | None:
@@ -1524,6 +1619,8 @@ def _recreate(
     exc: subprocess.CalledProcessError,
     tracked: _Tracked | None,
     body: str,
+    *,
+    keep_size: bool = False,
 ) -> IssueRef:
     """Copy *ref* into *dest* with a link back, then close the original with a pointer.
 
@@ -1532,7 +1629,8 @@ def _recreate(
     Every advisory a security item names (*tracked*, in body order) is
     retargeted from *ref* to the copy, keeping every other issue it tracks,
     before the original closes; if any retarget fails the original stays open
-    and the route stops, naming every advisory not yet retargeted.
+    and the route stops, naming every advisory not yet retargeted. *keep_size*
+    (a planning move) carries the ``epic-size:*`` labels too.
     """
     source = _repo_of(ref)
     raw: Any = github.read_json(
@@ -1541,9 +1639,14 @@ def _recreate(
     names = [str(label.get("name", "")) for label in raw.get("labels") or []]
     registry = {entry["name"] for entry in load_labels()["labels"]}
     # A routed one-off is never an epic-create session underway, nor an epic
-    # candidate: in-progress and every epic-size:* label stay behind.
+    # candidate: in-progress and every epic-size:* label stay behind. A planning
+    # item is an epic candidate, so its size stays with it.
     dropped = {*RETIRED_LABELS, epics.PLANNING_IN_PROGRESS_LABEL}
-    kept = [name for name in names if name not in dropped and not name.startswith(LABEL_PREFIX)]
+    kept = [
+        name
+        for name in names
+        if name not in dropped and (keep_size or not name.startswith(LABEL_PREFIX))
+    ]
     carried = [name for name in kept if name in registry]
     uncarried = [name for name in kept if name not in registry]
     if carried:
