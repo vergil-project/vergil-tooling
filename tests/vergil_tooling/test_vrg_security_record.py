@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -860,6 +861,179 @@ def test_list_undetectable_org_is_refused(
     env.detect_org.return_value = None
     assert main(["list"]) == 1
     assert "could not determine the GitHub org" in capsys.readouterr().err
+
+
+# --- list: dates, --since and --json -----------------------------------------
+
+OPENED_IN = "2026-06-10T08:00:00Z"
+CLOSED_IN = "2026-07-01T09:30:00Z"
+# Dated before the window of the --since tests below, so only its closed date can match.
+EARLY_OPEN = "2025-01-01T00:00:00Z"
+EARLY_CLOSE = "2025-02-01T00:00:00Z"
+THIRD = "GHSA-3333-4444-5555"
+FOURTH = "GHSA-6666-7777-8888"
+
+_DATED = [
+    Advisory(GHSA, "draft", "tool", (ISSUE,), external=False, created_at=OPENED_IN),
+    Advisory(
+        OTHER,
+        "closed",
+        None,
+        (),
+        external=True,
+        created_at=EARLY_OPEN,
+        closed_at=CLOSED_IN,
+    ),
+    Advisory(
+        THIRD,
+        "closed",
+        "tool",
+        (EXISTING,),
+        external=False,
+        created_at=EARLY_OPEN,
+        closed_at=EARLY_CLOSE,
+    ),
+    Advisory(FOURTH, "draft", "tool", (), external=False),
+]
+
+
+def test_list_prints_opened_and_closed_dates(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = _DATED[:2]
+    assert main(["list"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        f"{GHSA}  draft  tool  tracks: {ISSUE.slug}  opened: 2026-06-10",
+        f"{OTHER}  closed  (no affected repo)  tracks: (no tracking issue)"
+        "  opened: 2025-01-01  closed: 2026-07-01  [external report]",
+    ]
+
+
+def test_list_omits_dates_that_are_none(env: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+    env.list_advisories.return_value = [_DATED[3]]
+    assert main(["list"]) == 0
+    assert capsys.readouterr().out == f"{FOURTH}  draft  tool  tracks: (no tracking issue)\n"
+
+
+def test_list_since_keeps_opened_or_closed_in_window(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = _DATED
+    assert main(["list", "--since", "2026-06-01"]) == 0
+    out = capsys.readouterr().out
+    # GHSA was opened in the window, OTHER only closed in it; THIRD (opened and
+    # closed before) and FOURTH (no dates) are left out.
+    assert GHSA in out
+    assert OTHER in out
+    assert THIRD not in out
+    assert FOURTH not in out
+
+
+def test_list_since_matches_on_the_opened_date(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = [_DATED[0]]
+    assert main(["list", "--since", "2026-06-10"]) == 0
+    assert GHSA in capsys.readouterr().out
+    assert main(["list", "--since", "2026-06-11"]) == 0
+    assert "No security records in org/.github match." in capsys.readouterr().out
+
+
+def test_list_since_keeps_a_record_closed_in_window(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = [_DATED[1]]
+    assert main(["list", "--since", "2026-07-01"]) == 0
+    assert OTHER in capsys.readouterr().out
+    assert main(["list", "--since", "2026-07-02"]) == 0
+    assert "No security records in org/.github match." in capsys.readouterr().out
+
+
+def test_list_since_without_match_prints_the_prose_message(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = _DATED
+    assert main(["list", "--since", "2030-01-01"]) == 0
+    assert capsys.readouterr().out == "No security records in org/.github match.\n"
+
+
+@pytest.mark.parametrize("bad", ["2026-13-01", "2026-02-30", "2026-6-1", "yesterday", ""])
+def test_list_since_rejects_an_invalid_date(
+    env: MagicMock, capsys: pytest.CaptureFixture[str], bad: str
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["list", "--since", bad])
+    assert excinfo.value.code == 2
+    assert "argument --since" in capsys.readouterr().err
+    env.list_advisories.assert_not_called()
+
+
+def test_list_json_prints_one_array_sorted_by_ghsa(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = _DATED[:3]
+    assert main(["list", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert SECRET not in out
+    rows = json.loads(out)
+    assert [row["ghsa_id"] for row in rows] == sorted([GHSA, OTHER, THIRD])
+    by_id = {row["ghsa_id"]: row for row in rows}
+    assert by_id[GHSA] == {
+        "ghsa_id": GHSA,
+        "state": "draft",
+        "affected": "tool",
+        "tracking": [ISSUE.slug],
+        "external": False,
+        "opened": "2026-06-10",
+        "closed": None,
+    }
+    assert by_id[OTHER] == {
+        "ghsa_id": OTHER,
+        "state": "closed",
+        "affected": None,
+        "tracking": [],
+        "external": True,
+        "opened": "2025-01-01",
+        "closed": "2026-07-01",
+    }
+    assert by_id[THIRD]["tracking"] == [EXISTING.slug]
+    env.read_text.assert_not_called()
+
+
+def test_list_json_empty_is_an_empty_array(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = _DATED
+    assert main(["list", "--json", "--since", "2030-01-01"]) == 0
+    assert capsys.readouterr().out == "[]\n"
+
+
+def test_list_json_honours_state_and_since(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = _DATED
+    assert main(["list", "--json", "--state", "closed", "--since", "2026-06-01"]) == 0
+    assert [row["ghsa_id"] for row in json.loads(capsys.readouterr().out)] == [OTHER]
+
+
+def test_day_takes_the_date_part_and_fails_on_anything_else() -> None:
+    assert vrg_security_record._day("2026-03-04T05:06:07Z") == "2026-03-04"
+    assert vrg_security_record._day(None) is None
+    with pytest.raises(ValueError, match="not an ISO 8601 timestamp"):
+        vrg_security_record._day("March 4th")
+
+
+def test_list_json_with_details_is_refused(
+    env: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.list_advisories.return_value = _DATED
+    assert main(["list", "--json", "--details"]) == 1
+    err = capsys.readouterr().err
+    assert "--json cannot be combined with --details" in err
+    assert SECRET not in err
+    env.detect_org.assert_not_called()
+    env.read_text.assert_not_called()
 
 
 # --- show -------------------------------------------------------------------
