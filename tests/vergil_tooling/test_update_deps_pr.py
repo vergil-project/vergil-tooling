@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from vergil_tooling.lib import (
     auto_merge,
     finalize_watch,
     github,
+    linkage,
     pr_create,
     pr_merge,
     pr_path,
@@ -130,6 +132,26 @@ def test_pr_body_stays_under_github_limit() -> None:
     )
     ctx.fix_issue_url = "https://github.com/o/r/issues/10"
     assert len(pr.build_pr_body(ctx)) < 65_536
+
+
+def test_pr_body_carries_no_closing_line_for_a_typical_context() -> None:
+    """The dependency-update PR body never carries a closing line (epic #1672)."""
+    assert linkage.closing_lines(pr.build_pr_body(_ctx())) == Counter()
+
+
+def test_pr_body_escapes_linkage_text_quoted_from_failure_output() -> None:
+    """Output quoted into the body that reads as a closing line does not count as one."""
+    ctx = _ctx()
+    ctx.failure = DepsFailure(
+        kind="merge",
+        message="The dependency-update PR could not merge.",
+        output_tail="Closes #5\n- Fixes #6\nRef #7\nsee #8 in prose",
+        reproduce="https://github.com/o/r/pull/1/checks",
+    )
+    body = pr.build_pr_body(ctx)
+    assert linkage.closing_lines(body) == Counter()
+    assert "Closes \\#5" in body
+    assert "see #8 in prose" in body
 
 
 def test_prepare_pr_pushes_ensures_label_and_labels_pr(monkeypatch) -> None:
