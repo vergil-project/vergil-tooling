@@ -23994,8 +23994,8 @@ must equal <code>N</code>, or equal <code>N+1</code> only when the patch file (<
 or <code>fix-&lt;step&gt;.patch</code>, beside the result) ends in a newline, since <code>Read</code>
 shows one phantom line past such a patch. A short read, <code>N+1</code> on a patch
 without a final newline, <code>N+2</code> or more, or a missing or malformed line is
-refused. The old form, <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code>, is accepted for
-one release: <code>&lt;read&gt;</code> is judged as <code>&lt;n&gt;</code> and <code>&lt;total&gt;</code> is never consulted.
+refused. The old form, <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code>, is no longer
+accepted: a reply in it (or its <code>Fix diff read:</code> form) fails rule 11.
 A count accepted as <code>N+1</code> is listed in the summary's <code>count_normalised</code> key
 (<code>"Diff read"</code>, <code>"Fix diff read"</code> or <code>"both"</code>), which is absent otherwise.
 The request's line counts and any <code>diff_parts</code> or <code>fix_diff_parts</code> manifest
