@@ -132,6 +132,11 @@ def test_line_of_refuses_a_repeated_or_malformed_line(bodies: dict[str, str]) ->
         cr.line_of(B)
 
 
+def test_line_of_refuses_a_ref_it_cannot_parse() -> None:
+    with pytest.raises(cr.GroupError, match="not-a-ref"):
+        cr.line_of("not-a-ref")
+
+
 def test_untrusted_line_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     def untrusted(owner: str, repo: str, number: int, *, authors: object = None) -> str:
         raise trust.UntrustedContentError(

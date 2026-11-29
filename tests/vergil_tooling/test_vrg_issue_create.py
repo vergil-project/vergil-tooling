@@ -21,6 +21,7 @@ from vergil_tooling.bin.vrg_issue_create import (
     parse_args,
 )
 from vergil_tooling.lib import epic_chain, epics, github, labels, queue_view
+from vergil_tooling.lib.coordinated_release import GroupError
 from vergil_tooling.lib.pr_workflow import batch_rules
 
 if TYPE_CHECKING:
@@ -1357,6 +1358,36 @@ def test_coordinated_task_blocked_by_lined_task_refused(
     err = capsys.readouterr().err
     assert "org/repo#5" in err
     assert "Coordinated release: org/repo#9" in err
+
+
+def test_coordinated_task_blocked_by_malformed_line_refused(
+    dep_kind: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A dependency whose line cannot be read as one line is refused, never taken as unlined.
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(
+            "vergil_tooling.lib.coordinated_release.line_of",
+            side_effect=GroupError("org/repo#5 has 2 'Coordinated release:' lines"),
+        ),
+        patch(f"{_MOD}.github.create_issue") as mock_create,
+    ):
+        rc = main(
+            [
+                "--epic",
+                "adhoc",
+                "--kind",
+                _KIND,
+                "--title",
+                "Release",
+                "--blocked-by",
+                "org/repo#5",
+            ]
+        )
+    assert rc == 1
+    mock_create.assert_not_called()
+    assert "2 'Coordinated release:' lines" in capsys.readouterr().err
 
 
 def test_coordinated_task_blocked_by_unlined_task_accepted(dep_kind: MagicMock) -> None:
