@@ -811,9 +811,7 @@ def test_rearm_then_unlock_run_after_records_before_close(tmp_path: Path) -> Non
     assert ("update", {"stage": "rearm"}) in owner.events
     assert ("update", {"stage": "unlock"}) in owner.events
     assert owner.events[-1] == ("release",)
-    assert owner.events.index(("update", {"stage": "rearm"})) < owner.events.index(
-        ("release",)
-    )
+    assert owner.events.index(("update", {"stage": "rearm"})) < owner.events.index(("release",))
 
 
 def test_stray_check_runs_before_the_sweep_in_the_rearm_stage() -> None:
@@ -834,7 +832,7 @@ def test_stray_check_runs_before_the_sweep_in_the_rearm_stage() -> None:
 
 
 def test_rearm_without_a_lock_offers_with_no_pass() -> None:
-    """A run with no lock owner (a resume of a release whose ``unlock`` is done) offers with no pass."""
+    """A run with no lock owner, as a resume with ``unlock`` done, offers with no pass."""
     ctx = _ctx()
     ctx.lock = None
     with (
@@ -848,7 +846,7 @@ def test_rearm_without_a_lock_offers_with_no_pass() -> None:
 def test_resume_with_unlock_done_and_rearm_undone_runs_the_sweep_with_no_pass(
     tmp_path: Path,
 ) -> None:
-    """An older run stopped at rearm after its unlock: no lock is held, and the sweep has no pass."""
+    """An older run stopped at rearm after its unlock: no lock is held, no pass is used."""
     rc, ctx, mocks = _run_tail(tmp_path, names=("rearm",), no_lock=True, done=("unlock",))
     assert rc == 0
     assert ctx.lock is None
