@@ -21161,7 +21161,7 @@ planning and deferred reviews' decisions. From intake:</p>
 <tr>
 <td>To planning</td>
 <td><code>vrg-intake-route &lt;ref&gt; planning [--tasks N [--confidence high\|med\|low] --reason TEXT]</code></td>
-<td>Reparent from the intake epic to the planning epic of the same queue home, and with <code>--tasks</code> and <code>--reason</code> record its <a href="#epic-size">epic size</a> in the same step.</td>
+<td>Reparent from the intake epic to the planning epic of the same queue home, and with <code>--tasks</code> and <code>--reason</code> record its <a href="#epic-size">epic size</a> in the same step. An item in a member repo is first moved into the org's <code>.github</code> repo, where the planning epic lives, so the docs PR can close it (the move is a transfer, or a recreate when GitHub refuses it; an item carrying an <code>epic-size:*</code> label is refused instead, since a recreate copies no comments and would lose its sizing record).</td>
 </tr>
 </tbody>
 </table>
@@ -21324,7 +21324,10 @@ for the planning item to the PR body, so merging the spec and plan also closes
 the planning item. Nothing has to come back to close it later. The tool finds
 the item from the epic body's <code>Planning:</code> line, and treats the PR's issue as
 the docs task only when the item's latest trusted <code>Docs task:</code> marker names
-it. It adds the line only when the item is in the PR's own repo, is open, is
+it. Routing an item to planning moves a member-repo item into <code>.github</code> first,
+so the item is in the docs PR's repo. An item routed before that change still
+sits in its member repo, and the PR cannot close it; it is closed by hand. The
+tool adds the line only when the item is in the PR's own repo, is open, is
 under the planning epic, and is not held under the planning view's hold rule
 above (an advisory that tracks it, or one it names that cannot be read).
 Otherwise it prints
