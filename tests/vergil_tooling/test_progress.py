@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import re
+import signal
 import subprocess
 import sys
+import threading
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -18,6 +21,7 @@ from vergil_tooling.lib import progress
 from vergil_tooling.lib.progress import PipelineError, Stage, StageResult
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 _MOD = "vergil_tooling.lib.progress"
@@ -765,6 +769,53 @@ def test_pipeline_interrupt_exits_130(tmp_path: Path, capsys: pytest.CaptureFixt
     out = capsys.readouterr().out
     assert "slow — interrupted" in out
     assert "full log →" in out
+
+
+def _signal_self(signum: int) -> Callable[[object], None]:
+    return lambda ctx: os.kill(os.getpid(), signum)
+
+
+@pytest.mark.parametrize(
+    ("signum", "signame", "code"),
+    [(signal.SIGTERM, "SIGTERM", 143), (signal.SIGHUP, "SIGHUP", 129)],
+)
+def test_pipeline_signal_exits_128_plus_signum(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    signum: int,
+    signame: str,
+    code: int,
+) -> None:
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    calls: list[str] = []
+    stages = [
+        Stage("slow", _signal_self(signum), mode="fail_defer"),
+        Stage("after", lambda ctx: calls.append("after"), mode="fail_defer"),
+    ]
+    assert _pipeline(tmp_path, stages, _args()) == code
+    assert calls == []
+    out = capsys.readouterr().out
+    assert f"slow — terminated by {signame}" in out
+    assert "full log →" in out
+    logs = list((tmp_path / ".vergil").glob("test-cmd-*.log"))
+    assert len(logs) == 1
+    assert f"=== slow: interrupted (terminated by {signame}) ===" in logs[0].read_text()
+    # The stage handlers are gone once the run has finished.
+    assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
+def test_pipeline_installs_no_signal_handler_off_main_thread(tmp_path: Path) -> None:
+    seen: list[object] = []
+    stages = [
+        Stage("one", lambda ctx: seen.append(signal.getsignal(signal.SIGTERM)), mode="fail_fast")
+    ]
+    before = signal.getsignal(signal.SIGTERM)
+    codes: list[int] = []
+    worker = threading.Thread(target=lambda: codes.append(_pipeline(tmp_path, stages, _args())))
+    worker.start()
+    worker.join()
+    assert codes == [0]
+    assert seen == [before]
 
 
 def test_pipeline_traceback_in_log(tmp_path: Path) -> None:
