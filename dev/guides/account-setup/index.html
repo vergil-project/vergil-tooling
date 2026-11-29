@@ -19617,8 +19617,8 @@ permissions exactly as documented.</p>
        from the installation's settings page) before the new grant takes
        effect.</p>
 <p>!!! note "Actions, Checks and Commit statuses are for reading CI"
-       <code>vrg-pr-await</code> and pr-watch read a PR's check runs, commit
-       statuses and workflow runs. On a <strong>private</strong> repo, an App
+       <code>pr-repair</code>, through <code>vrg-pr-await</code>, reads a PR's check runs,
+       commit statuses and workflow runs. On a <strong>private</strong> repo, an App
        without these grants gets HTTP 403 "Resource not accessible by
        integration". On a public repo the reads succeed anyway, which
        hides a missing grant. All three are read-only and grant no

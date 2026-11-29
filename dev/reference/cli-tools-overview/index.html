@@ -21582,7 +21582,7 @@ commits, commit rewrites and pushes, and <code>vrg-git</code> refuses its local 
 (<code>reset</code>, <code>clean</code>, a pathspec <code>checkout</code>, <code>rebase -i --autosquash</code>), because a task is exactly one PR and more work is a new
 follow-up issue (epic #146). The freeze lasts until <code>vrg-submit-pr</code> marks the
 state submitted; from then on the open PR's branch takes fixes, rebases and
-lease pushes again (the <code>pr-watch</code> skill). <code>report-ready</code> pushes the branch itself, to
+lease pushes again (the <code>pr-repair</code> skill). <code>report-ready</code> pushes the branch itself, to
 <code>origin/&lt;branch&gt;</code> with upstream set, <strong>before</strong> recording anything (#3602),
 so no separate push is needed; a branch already on origin at that commit is a
 no-op push. Any push failure fails <code>report-ready</code> with no local state and no
@@ -21689,7 +21689,7 @@ commit (issue, short SHA, <code>covered</code> or <code>UNCOVERED</code>, and th
 on a read failure (the failure is on stderr). Report-ready removes the markers,
 so after it the probe refuses with exit 1.</p>
 <p><code>batch-check --pr &lt;url&gt; [--head &lt;sha&gt;]</code> checks a submitted batch PR before a
-push to it, from a clone of the PR's repo (pr-watch runs it on the head it is
+push to it, from a clone of the PR's repo (pr-repair runs it on the head it is
 about to push). It reads the PR's base and head, and its body only through the
 trust layer: a body whose author or any editor is not a trusted author fails
 the check, batch PR or not, with a one-line error naming that identity by
@@ -21740,7 +21740,7 @@ otherwise.</p>
 <h3 id="vrg-pr-await">vrg-pr-await<a class="headerlink" href="#vrg-pr-await" title="Permanent link">&para;</a></h3>
 <p>Block until a pull request submitted with auto-merge on merges, or can no
 longer merge as it stands, then print the outcome as JSON. Used by the
-<code>pr-watch</code> skill. A PR that merged before the wait started counts as merged.
+<code>pr-repair</code> skill. A PR that merged before the wait started counts as merged.
 A new review or a new commit does not end the wait: a review after submit
 never holds the merge, and auto-merge stays pinned to the head submit pushed.</p>
 <p>It reads the release lock on every poll, as <code>vrg-finalize-pr</code>'s watch does

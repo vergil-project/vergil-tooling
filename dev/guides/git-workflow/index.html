@@ -19745,7 +19745,7 @@ commit; deliberately reopening the branch needs
 <code>vrg-pr-workflow unfreeze</code>. <code>vrg-git</code>'s local rewrites (<code>reset</code>,
 <code>clean</code>, a pathspec <code>checkout</code>, <code>rebase -i --autosquash</code>) are refused
 on a frozen branch too. The freeze lifts when the agent's own
-<code>vrg-submit-pr</code> opens the PR, so its <code>pr-watch</code> can then push
+<code>vrg-submit-pr</code> opens the PR, so its <code>pr-repair</code> can then push
 fixes and rebase the open PR, each new head through
 <code>vrg-submit-pr --push</code> (<code>vrg-git</code> refuses a plain push to an open
 PR's branch). See the tool's entry in the
@@ -19840,7 +19840,7 @@ group.</p>
 <p class="admonition-title">Review after a rewrite</p>
 <p>Any change to a batch commit makes that commit, and every later commit,
 due for a fresh <a href="../merge-review/">merge review</a> before handoff, and
-before <code>pr-watch</code> pushes a fix after submit. That covers a fold into the
+before <code>pr-repair</code> pushes a fix after submit. That covers a fold into the
 commit and a rebase that changes its patch. A batch commit's
 merge-review record covers that commit alone, with its <code>fixup!</code> commits
 folded in, from the commit's parent; no other issue's commit is in it.
@@ -19868,7 +19868,7 @@ of the <code>report-ready</code> title/summary/notes.</p>
 and <code>vrg-submit-pr</code>'s gate refuses a change no merge-review record (or
 merge-review exemption the human approved) covers. Once the PR's required
 checks pass, GitHub merges it, with no human step. A review comment
-after submit does not hold the merge; the agent's <code>pr-watch</code> handles it,
+after submit does not hold the merge; the agent's <code>pr-repair</code> handles it,
 and fixes a failing check or a conflict while the PR is open. To stop a
 merge, turn the PR's auto-merge off.</p>
 <h3 id="5-finalize-with-vrg-finalize-pr">5. Finalize with <code>vrg-finalize-pr</code><a class="headerlink" href="#5-finalize-with-vrg-finalize-pr" title="Permanent link">&para;</a></h3>
