@@ -1518,6 +1518,8 @@
       
         
       
+        
+      
     
     
     
@@ -1570,6 +1572,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.361/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.361
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -15732,6 +15762,8 @@
       
         
       
+        
+      
     
     
     
@@ -15876,6 +15908,34 @@
     
   
     vrg-release-record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/dev/plugin-loaded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-plugin-loaded
   
 
     
@@ -19476,17 +19536,18 @@ not a control: the credential the process holds is the boundary.</p>
 <td><code>automation</code></td>
 <td>The org automation App, <code>&lt;org&gt;-automation</code></td>
 <td>Only when <code>VRG_AUTOMATION_APP</code> is set and the token verifies as that App's installation token; no mode signal selects it</td>
-<td>A subset of the human's: <code>vrg-github-repo-config update</code>, which converges a repo and merges its own sync PR, and <code>vrg-upstream-refresh publish</code>, which opens a refresh PR on <code>automation/upstream-refresh/&lt;run-id&gt;</code> and merges it once CI passes</td>
+<td>A subset of the human's: <code>vrg-github-repo-config update</code>, which converges a repo and merges its own sync PR; <code>vrg-upstream-refresh publish</code>, which opens a refresh PR on <code>automation/upstream-refresh/&lt;run-id&gt;</code> and merges it once CI passes; and <code>vrg-epic-audit --close</code>, the scheduled sweep's drift closes and drains, which the verified automation identity (or a human outside GitHub Actions) alone may run</td>
 </tr>
 </tbody>
 </table>
 <p><strong>The automation invariant.</strong> The <code>automation</code> mode is used only for
 mechanized work, with no AI agent involved. Any work an AI agent does,
 automated or not, runs under the agent identities. In the fleet today
-two jobs set <code>VRG_AUTOMATION_APP</code>: the nightly <code>github-config</code> ops job
-(epic vergil-project/.github#1064) and the <code>publish</code> job of the
-scheduled upstream refresh (epic vergil-project/.github#1168). Every
-other job that mints an
+three jobs set <code>VRG_AUTOMATION_APP</code>: the nightly <code>github-config</code> ops job
+(epic vergil-project/.github#1064), the <code>publish</code> job of the
+scheduled upstream refresh (epic vergil-project/.github#1168), and the
+scheduled epic sweep (<code>ops-epic-sweep.yml</code>, which runs
+<code>vrg-epic-audit --close</code>). Every other job that mints an
 automation App token still resolves to <code>human</code>. A
 <code>VRG_AUTOMATION_APP</code> whose token does not verify, or an agent signal
 alongside a verified automation token, is an error, never a guess.</p>
@@ -19570,8 +19631,11 @@ workflow the user agent pushes on a feature branch runs without them.</p>
 <li>Commit and push to feature branches, workflow files included
   (<code>contents: write</code>, <code>workflows: write</code>)</li>
 <li>Create and comment on issues (<code>issues: write</code>)</li>
-<li>Read PR and CI status (<code>checks: read</code>, <code>statuses: read</code> and
-  <code>actions: read</code>)</li>
+<li>Read PR and CI status (<code>checks: read</code>, <code>statuses: read</code>)</li>
+<li>Rerun a failed job of a run on a PR in a managed repo (<code>actions:
+  write</code>, through <code>vrg-gh run rerun</code>: a run id with <code>--failed</code>, <code>--job
+  &lt;id&gt;</code> and <code>--repo &lt;owner/repo&gt;</code>, other flags refused); it cannot
+  cancel, delete or download a run</li>
 <li>Submit and finalize its own PRs into <code>develop</code> (<code>pull_requests:
   write</code>): it records the PR metadata with <code>vrg-pr-workflow
   report-ready</code>, then runs <code>vrg-submit-pr</code>, which opens the PR and

@@ -1518,6 +1518,8 @@
       
         
       
+        
+      
     
     
     
@@ -1570,6 +1572,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.361/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.361
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -15732,6 +15762,8 @@
       
         
       
+        
+      
     
     
     
@@ -15876,6 +15908,34 @@
     
   
     vrg-release-record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/dev/plugin-loaded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-plugin-loaded
   
 
     
@@ -19409,7 +19469,13 @@ into <code>report-ready</code>'s notes, and merge review never hands off with an
 still open.</p>
 <p><code>vrg-merge-review-close</code> posts the closing comment and adds its <strong>record
 line</strong>, right below the eligibility line (below the <code>Branch as reviewed:</code>
-line on a fix to an open PR):</p>
+line on a fix to an open PR). On a fix to an open PR it also sets that
+<code>Branch as reviewed:</code> line itself, from the run's own state files, so the
+closing comment's value does not depend on what the agent wrote: <code>yes</code> only
+when the run stopped for a human ruling and reached no other stop, ran no
+fix step, left its branch at the reviewed head and raised no security item;
+otherwise <code>no</code>. A body line that disagrees with the run's files is refused.
+A state file that cannot be read counts as not met.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Merge review record: head=&lt;sha&gt; fingerprint=&lt;hex&gt; outcome=&lt;eligible | not-eligible (&lt;reason&gt;)&gt;
 </code></pre></div>
 <p>It names the head the run judged, the
@@ -19450,7 +19516,9 @@ schemas and the result check. In short:</p>
   reviewer, stores the reply and checks it.</li>
 <li><strong>The reviewer reads and reports.</strong> Its reply opens with one
   <code>merge-review-result</code> fenced block holding a JSON object, followed by prose
-  for the human. The block copies the request's <code>request_id</code>, a fresh random
+  for the human. The check tolerates prose the reviewer puts before that
+  block: it skips the prose, never reads it as part of the result, and
+  records <code>leading_prose: true</code> in the summary. The block copies the request's <code>request_id</code>, a fresh random
   value per request, which ties the result to the request it answers. It
   closes with a <code>Diff read: through line &lt;n&gt;</code> line (and, in a check, a
   <code>Fix diff read: through line &lt;n&gt;</code> line before it), where <code>&lt;n&gt;</code> is the last
@@ -19462,7 +19530,9 @@ schemas and the result check. In short:</p>
   dropped <code>Diff read: &lt;read&gt; of &lt;total&gt; lines</code> form is no longer accepted: it
   fails rule 11, whatever its numbers. When a count
   was accepted as one more, the check's summary names it in
-  <code>count_normalised</code> (<code>"Diff read"</code>, <code>"Fix diff read"</code> or <code>"both"</code>).</li>
+  <code>count_normalised</code> (<code>"Diff read"</code>, <code>"Fix diff read"</code> or <code>"both"</code>). It also
+  carries <code>leading_prose: true</code>, and only then, when prose came before the
+  block.</li>
 <li><strong>The caller acts only on a checked result.</strong> The result check refuses a
   reply whose coverage line reads less than the whole diff (rule 11), so a
   partial read cannot pass. A result that fails the

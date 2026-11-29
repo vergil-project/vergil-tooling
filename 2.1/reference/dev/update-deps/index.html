@@ -11,7 +11,7 @@
       
       
       
-        <link rel="prev" href="../release-record/">
+        <link rel="prev" href="../plugin-loaded/">
       
       
         <link rel="next" href="../finalize-pr/">
@@ -1518,6 +1518,8 @@
       
         
       
+        
+      
     
     
     
@@ -1570,6 +1572,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../releases/v2.1.361/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.361
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -15745,6 +15775,8 @@
       
         
       
+        
+      
     
     
     
@@ -15892,6 +15924,34 @@
     
   
     vrg-release-record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin-loaded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-plugin-loaded
   
 
     
@@ -19458,7 +19518,7 @@ tries the deletion again.</p>
 </tr>
 <tr>
 <td><code>merge</code></td>
-<td>If validation passed, arms the PR through the one PR path: auto-merge with a merge commit, pinned to the pushed head (a PR that can already merge is merged at once). It then waits until GitHub merges it (see <a href="../release/#waiting-for-green">Waiting for green</a>). When a release holds the release lock, the path leaves the PR unarmed (held): the stage reports "<code>Dependency update &lt;PR&gt; is held for release &lt;v&gt;; the unlock sweep arms it</code>", records no failure, and returns without waiting. A PR the path refuses is recorded as a merge failure with the path's reason, without a wait</td>
+<td>If validation passed, arms the PR through the one PR path: auto-merge with a merge commit, pinned to the pushed head (a PR that can already merge is merged at once). It then waits until GitHub merges it (see <a href="../release/#waiting-for-green">Waiting for green</a>). When a release holds the release lock, the path leaves the PR unarmed (held): the stage reports "<code>Dependency update &lt;PR&gt; is held for release &lt;v&gt;; the release's re-arm sweep arms it</code>", records no failure, and returns without waiting. A PR the path refuses is recorded as a merge failure with the path's reason, without a wait</td>
 </tr>
 <tr>
 <td><code>fix-task</code></td>
@@ -19520,7 +19580,7 @@ duplicate.</p>
 </tr>
 <tr>
 <td>130</td>
-<td>Interrupted (Ctrl-C)</td>
+<td>Interrupted (Ctrl-C); 128 + the signal number when a stop signal ends the run: 143 for SIGTERM, 129 for SIGHUP</td>
 </tr>
 </tbody>
 </table>

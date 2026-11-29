@@ -1518,6 +1518,8 @@
       
         
       
+        
+      
     
     
     
@@ -1570,6 +1572,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.361/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.361
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -16095,6 +16125,8 @@
       
         
       
+        
+      
     
     
     
@@ -16242,6 +16274,34 @@
     
   
     vrg-release-record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/plugin-loaded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-plugin-loaded
   
 
     
@@ -19747,7 +19807,7 @@ order:</p>
    release holds the release lock, the path leaves the PR open and
    unarmed (held), which counts as success: <code>update</code> reports the PR,
    does not wait, and does not close or replace it, and the release's
-   unlock sweep arms it. A PR the path refuses to arm fails the run,
+   re-arm sweep arms it. A PR the path refuses to arm fails the run,
    naming the PR and the path's reason.
    An earlier run's sync PR is closed and its branch deleted first,
    whether or not there is new drift. With no change, no PR is opened.
@@ -19825,7 +19885,7 @@ reference).</p>
 within the run. When a running release holds the release lock, the PR
 is left open and unarmed (held), which counts as success: <code>update</code>
 reports the PR, does not wait, and does not close or replace it, and the
-release's unlock sweep arms it; the same if a release takes the lock
+release's re-arm sweep arms it; the same if a release takes the lock
 during the wait. Anything <code>update</code> cannot converge, fix or audit gives a
 non-zero <a href="#update-exit-codes">exit code</a> and <strong>turns the scheduled run
 red</strong>, so a non-conforming repo cannot silently persist.</p>

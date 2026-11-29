@@ -1518,6 +1518,8 @@
       
         
       
+        
+      
     
     
     
@@ -1570,6 +1572,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../releases/v2.1.361/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.361
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -15745,6 +15775,8 @@
       
         
       
+        
+      
     
     
     
@@ -16027,6 +16059,34 @@
     
   
     vrg-release-record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin-loaded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-plugin-loaded
   
 
     
@@ -19303,7 +19363,7 @@ run <code>/reload-plugins</code>, or restart, in every running Claude Code sessi
 <tr>
 <td><code>--resume [X.Y.Z]</code></td>
 <td>No</td>
-<td>Resume an interrupted release from its open tracking issue. Name the version when more than one release is in flight. Cannot be combined with <code>minor</code>/<code>major</code>. Before <code>unlock</code> it adopts its own broken or stale <a href="../../../guides/releasing/#resuming-and-superseding-under-the-lock">release lock</a> or re-takes an absent one, and refuses a live one or another release's.</td>
+<td>Resume an interrupted release from its open tracking issue. Name the version when more than one release is in flight. Cannot be combined with <code>minor</code>/<code>major</code>. While <code>unlock</code> is not done, and before it, it adopts its own broken or stale <a href="../../../guides/releasing/#resuming-and-superseding-under-the-lock">release lock</a> or re-takes an absent one, and refuses a live one or another release's.</td>
 </tr>
 <tr>
 <td><code>--supersede X.Y.Z</code></td>
@@ -19537,7 +19597,7 @@ failed checks as its likely cause (issue #4294).</p>
 </tr>
 <tr>
 <td>130</td>
-<td>Interrupted (Ctrl-C)</td>
+<td>Interrupted (Ctrl-C); 128 + the signal number when a stop signal ends the run: 143 for SIGTERM, 129 for SIGHUP</td>
 </tr>
 </tbody>
 </table>

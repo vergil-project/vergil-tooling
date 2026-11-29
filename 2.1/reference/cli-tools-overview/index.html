@@ -1518,6 +1518,8 @@
       
         
       
+        
+      
     
     
     
@@ -1570,6 +1572,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.361/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.361
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -15430,10 +15460,32 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-repo-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-repo-owner
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-release-record" class="md-nav__link">
     <span class="md-ellipsis">
       
         vrg-release-record
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-plugin-loaded" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-plugin-loaded
       
     </span>
   </a>
@@ -16865,6 +16917,8 @@
       
         
       
+        
+      
     
     
     
@@ -17012,6 +17066,34 @@
     
   
     vrg-release-record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/plugin-loaded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-plugin-loaded
   
 
     
@@ -20225,10 +20307,32 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-repo-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-repo-owner
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-release-record" class="md-nav__link">
     <span class="md-ellipsis">
       
         vrg-release-record
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-plugin-loaded" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-plugin-loaded
       
     </span>
   </a>
@@ -21470,6 +21574,10 @@ and says to re-run with <code>--wait-for-release</code>, which waits for the loc
 A push-mode wait rebases onto a moved <code>origin/develop</code> and pushes once. This
 reverses the epic's stance that CI keeps running on PRs throughout a release,
 for submit. See <a href="../dev/submit-pr/#the-release-lock">The release lock</a>.</p>
+<p>When it is launched from a linked worktree and the run removes that worktree,
+its last stderr line is <code>vrg-submit-pr: removed &lt;dir&gt;, the directory you
+launched from; run: cd &lt;main clone&gt;</code>, telling you to move the shell back to
+the main clone.</p>
 <table>
 <thead>
 <tr>
@@ -21526,7 +21634,7 @@ commits, commit rewrites and pushes, and <code>vrg-git</code> refuses its local 
 (<code>reset</code>, <code>clean</code>, a pathspec <code>checkout</code>, <code>rebase -i --autosquash</code>), because a task is exactly one PR and more work is a new
 follow-up issue (epic #146). The freeze lasts until <code>vrg-submit-pr</code> marks the
 state submitted; from then on the open PR's branch takes fixes, rebases and
-lease pushes again (the <code>pr-watch</code> skill). <code>report-ready</code> pushes the branch itself, to
+lease pushes again (the <code>pr-repair</code> skill). <code>report-ready</code> pushes the branch itself, to
 <code>origin/&lt;branch&gt;</code> with upstream set, <strong>before</strong> recording anything (#3602),
 so no separate push is needed; a branch already on origin at that commit is a
 no-op push. Any push failure fails <code>report-ready</code> with no local state and no
@@ -21633,7 +21741,7 @@ commit (issue, short SHA, <code>covered</code> or <code>UNCOVERED</code>, and th
 on a read failure (the failure is on stderr). Report-ready removes the markers,
 so after it the probe refuses with exit 1.</p>
 <p><code>batch-check --pr &lt;url&gt; [--head &lt;sha&gt;]</code> checks a submitted batch PR before a
-push to it, from a clone of the PR's repo (pr-watch runs it on the head it is
+push to it, from a clone of the PR's repo (pr-repair runs it on the head it is
 about to push). It reads the PR's base and head, and its body only through the
 trust layer: a body whose author or any editor is not a trusted author fails
 the check, batch PR or not, with a one-line error naming that identity by
@@ -21684,7 +21792,7 @@ otherwise.</p>
 <h3 id="vrg-pr-await">vrg-pr-await<a class="headerlink" href="#vrg-pr-await" title="Permanent link">&para;</a></h3>
 <p>Block until a pull request submitted with auto-merge on merges, or can no
 longer merge as it stands, then print the outcome as JSON. Used by the
-<code>pr-watch</code> skill. A PR that merged before the wait started counts as merged.
+<code>pr-repair</code> skill. A PR that merged before the wait started counts as merged.
 A new review or a new commit does not end the wait: a review after submit
 never holds the merge, and auto-merge stays pinned to the head submit pushed.</p>
 <p>It reads the release lock on every poll, as <code>vrg-finalize-pr</code>'s watch does
@@ -21960,7 +22068,7 @@ and the <a href="../../guides/releasing/">Releasing guide</a>.</p>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success, 1 any failure or refusal, 2 usage error (such as <code>--supersede</code> with <code>--resume</code>), 130 interrupted</td>
+<td>0 success, 1 any failure or refusal, 2 usage error (such as <code>--supersede</code> with <code>--resume</code>), 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP)</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -22114,6 +22222,60 @@ as one object: <code>repo</code>, <code>action</code> (<code>break</code>), <cod
 </tr>
 </tbody>
 </table>
+<h3 id="vrg-repo-owner">vrg-repo-owner<a class="headerlink" href="#vrg-repo-owner" title="Permanent link">&para;</a></h3>
+<p>Take, give up, hand off and read the ownership of repos for a coordinated
+release (epic vergil-project/.github#1818). The ownership of each repo is the
+ref <code>refs/vergil/repo-owner</code> on its origin, with its history in
+<code>refs/vergil/repo-owner-history</code>; nothing else records it. <code>take</code> takes every
+repo of a coordinated group for one release task, all or nothing, in sorted
+order: a repo held by anything else gives back the repos this run took, and
+every hold is reported at once, each with its epic, task and run. A take
+resolves each repo's main clone under the roots first, so a missing clone
+takes nothing. <code>--wait</code> retries every five minutes while the only holds are by
+other tasks. <code>give-up</code> gives up what the run holds for the task, refusing any
+record bound to another run or task. <code>handoff</code> records the run's hand-off of
+the repos in <code>handoff.json</code>, bound to the run identity in <code>run.json</code>, and
+<code>--check</code> verifies it. <code>take</code> creates <code>run.json</code> in its <code>--run-dir</code> with a fresh
+token when it is absent, and reads it when present; a run directory whose levels
+fail the state checks is refused, never repaired. <code>give-up</code> and <code>handoff</code>
+read the identity and fail when <code>run.json</code> is absent. <code>status</code> is a read-only listing that needs no run identity and takes no <code>--run-dir</code>. <code>status</code> prints each repo's owner, age and staleness:
+with no <code>--repo</code> it covers the fleet's repos under the roots, and with
+<code>--repo</code> it reads those alone, needing no clone. Every take and give-up is
+recorded in the history with its actor.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_repo_owner</code> (<code>lib/repo_owner/</code>: <code>run.py</code>, <code>clones.py</code>, <code>take.py</code>, <code>stale.py</code>, <code>status.py</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>take --epic &lt;ref&gt; --task &lt;ref&gt; --run-dir &lt;path&gt; --repo &lt;owner&gt;/&lt;repo&gt;</code> (repeatable), with <code>--root DIR</code> (repeatable), <code>--wait</code> and <code>--json</code>; <code>give-up --task &lt;ref&gt; --run-dir &lt;path&gt;</code> with <code>--repo</code> (repeatable; default: the repos <code>taken.json</code> lists); <code>handoff --run-dir &lt;path&gt; --repo &lt;owner&gt;/&lt;repo&gt;</code> (repeatable), with <code>--check</code>; <code>status</code> with <code>--repo</code> (repeatable), or <code>--root</code> and <code>--json</code> with no <code>--repo</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>gh</code> authenticated and <code>git</code> able to read the origins over HTTPS; <code>take</code> and status without <code>--repo</code> also need the repos' main clones under the roots (default: the platform's repo roots)</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A ref that cannot be read or parsed is held and reported, never read as free: <code>take</code> reports it as <code>unreadable</code> and <code>status</code> as an error for that repo. A failed give-back names each repo still held. A failed read prints <code>vrg-repo-owner:</code> on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td><code>take</code>: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. <code>give-up</code> and <code>handoff</code>: 0, or 1 naming what is still held or differs. <code>status</code>: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). 2 usage error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
 <h3 id="vrg-release-record">vrg-release-record<a class="headerlink" href="#vrg-release-record" title="Permanent link">&para;</a></h3>
 <p>Read a task's <code>Released:</code> record, which <code>vrg-release</code> posts, as release
 evidence. <code>check</code> reads every comment on the task and uses the newest record
@@ -22155,6 +22317,51 @@ confirms a blocked-by task's release with it. See the
 <tr>
 <td>Exit codes</td>
 <td>0 <code>pass</code>, 3 <code>fail</code>, 4 <code>none</code> (no counting record), 1 an error, 2 a usage error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-plugin-loaded">vrg-plugin-loaded<a class="headerlink" href="#vrg-plugin-loaded" title="Permanent link">&para;</a></h3>
+<p>Check that the plugin release carrying the given tasks is loaded in every
+running Claude Code session, read-only and deterministically. It runs the
+<a href="#vrg-release-record"><code>vrg-release-record</code></a> check on each task (every task must
+pass), then requires an install of the plugin (<code>--plugin</code>, default <code>vergil</code>) in
+<code>~/.claude/plugins/installed_plugins.json</code> at that release version or later
+whose <code>gitCommitSha</code> carries the release tag's commit, then reads each session
+transcript under <code>~/.claude/projects/*/*.jsonl</code> active since that install that
+uses the plugin and requires each to have started or reloaded
+(<code>/reload-plugins</code>) after it. It prints JSON with <code>--json</code> and names every
+failed check. See the <a href="../dev/plugin-loaded/">vrg-plugin-loaded reference</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_plugin_loaded</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>--task OWNER/REPO#N</code> (repeatable, one repo), <code>--plugin NAME</code>, <code>--claude-dir DIR</code>, <code>--json</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>gh</code> authenticated and the trusted-authors configuration (for the release check); read access to the task's repo for <code>git ls-remote</code> and <code>git fetch</code>; a Claude Code directory with <code>plugins/installed_plugins.json</code></td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A failed read, or a missing or malformed <code>installed_plugins.json</code>, <code>projects</code> directory or transcript, is an error on stderr, never a pass</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 all checks pass, 3 a check failed, 1 an error, 2 a usage error</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -22406,7 +22613,7 @@ the <a href="../dependency-update-config/">dependency-update reference</a>.</p>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success or no-op, 1 failure or refusal, 130 interrupted</td>
+<td>0 success or no-op, 1 failure or refusal, 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP)</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -22610,7 +22817,13 @@ before an issue is created, so a refusal (a closed epic, the nesting limit)
 creates nothing. An issue found or
 created that is not linked in the operations epic's chain is linked. After a
 create it waits until the lookup lists the new issue, so the next run finds
-it. It <strong>never closes an issue</strong>. Every read goes through the trust layer:
+it. It then looks again: when a concurrent run opened an older open ops issue
+for the same key first, the report is posted as a comment on that older issue
+and the run's own new issue is closed as not planned, naming the older one
+(<code>Duplicate of #N</code>). This is the one case in which it closes an issue, and it
+never closes one it did not create. The check narrows a race between runs
+without closing it: a re-check that does not yet list the older issue leaves
+both open for a human to close. Every read goes through the trust layer:
 only issues, and report comments, written by the automation App count, so
 an outsider's issue with the same title or an outsider's
 <code>ops-report: recovered</code> comment is ignored. An open ops issue the App
@@ -23196,11 +23409,11 @@ entered and left only through <code>vrg-intake-route</code>, so this refuses it.
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Every refusal (a closed target epic among them) runs before any write and is reported on stderr; a failed move is reported in one line and leaves the task where it was</td>
+<td>Every refusal (a closed target epic among them) runs before any write and is reported on stderr; a failed move is reported in one line and leaves the task where it was; a failed <code>gh</code> call made before the write (resolving the repo or the epic, reading the task's parent) is reported on stderr as <code>vrg-epic-move: a gh call failed:</code> with the failed command and its stderr, not a traceback</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 moved or already there, 1 error</td>
+<td>0 moved or already there, 1 error (a refusal, a failed move, or a failed <code>gh</code> call)</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -23219,9 +23432,12 @@ epic's close relies on, is a stop before any write. It reads through the
 epic's <a href="../../standards/github-issues/#chained-epics">chain</a>: the epic is the
 head of the chain the task is linked in, it closes only when every item
 across the chain is closed, and it then closes the head first, then each
-continuation. Before judging it adopts each orphaned continuation of the
-head, and it refuses to close the epic while one it cannot adopt exists. A
-continuation closing rolls nothing up. A closed child of a standing epic
+continuation, printing one line per container it closes as it closes it:
+<code>closed epic &lt;slug&gt;</code> for the head, then one
+<code>closed continuation &lt;slug&gt; of epic &lt;head slug&gt;</code> for each continuation.
+Before judging it adopts each orphaned continuation of the head, and it
+refuses to close the epic while one it cannot adopt exists. A continuation
+closing rolls nothing up. A closed child of a standing epic
 moves into its close-quarter archive, unless its repo is archived: a
 read-only child is left where it is and reported, and the run succeeds. Any
 other failure to move it is an error. Run by the <code>epic-rollup</code> workflow on
@@ -24153,10 +24369,17 @@ when the count is over 2000 lines.</p>
 its machine-readable record line (epic vergil-project/.github#1384):
 <code>Merge review record: head=&lt;sha&gt; fingerprint=&lt;hex&gt; outcome=&lt;outcome&gt;</code>.
 <code>--body-file</code> holds the closing comment as the merge-review skill writes
-it: the eligibility line for <code>--outcome</code> first, then, on a fix to an open
-PR, the <code>Branch as reviewed:</code> line, then the closing state of every item.
-Every line is kept, and the record line goes right below the eligibility
-line (or the branch line). The command computes the head and the
+it: the eligibility line for <code>--outcome</code> first, then the closing state of
+every item. Every line is kept, and the record line goes right below the
+eligibility line. On a fix to an open PR (the run's merge-review directory
+holds <code>open-pr.json</code>) the command also sets the <code>Branch as reviewed:</code> line
+right below the eligibility line, its value computed from the run's own
+state files: <code>yes</code> only when the run stopped for a human ruling, reached no
+other stop, ran no fix step, kept its branch at the reviewed head and raised
+no security item; otherwise <code>no</code>. A body line that disagrees is refused, and
+a body with no line gets the computed one. A state file that cannot be read
+counts as not met, and is named on stderr. A run before report-ready has no
+such line, and a body line there is refused. The command computes the head and the
 <a href="https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/lib/change_fingerprint.py">change fingerprint</a>
 itself; it takes neither as an argument. For an issue of a batch before
 handoff (it has a batch marker), the change is that issue's own, from the
@@ -24397,7 +24620,8 @@ requires, and print its absolute path. <code>--kind</code> is one of:</p>
   optional <code>--round ID</code>, a <code>S</code>, <code>P</code> or <code>A</code> then digits (<code>S1</code>, <code>P12</code>, <code>A3</code>).
   Without <code>--round</code> it checks and prints the planning issue's directory alone,
   <code>build/.vergil-state/design-review/&lt;M&gt;/</code>, before any round exists (the
-  design-review seal step can use it there). With <code>--round ID</code> it checks
+  design-review seal step uses it there, as <code>vrg-state-dir --kind
+  design-review --issue &lt;owner/name#M&gt; --ensure</code>). With <code>--round ID</code> it checks
   <code>build/.vergil-state/design-review/&lt;M&gt;/&lt;ID&gt;/</code>. The tool is idempotent: an
   existing directory is accepted and its contents are left untouched. Whether
   a round may pre-exist is the caller's decision under doctrine §1.5, not the
@@ -24419,7 +24643,10 @@ are the checks
 <a href="#vrg-merge-review-request"><code>vrg-merge-review-request --ensure-dir</code></a> makes,
 through the same code. Before it creates or checks anything, it refuses
 unless the current clone's <code>origin</code> is the <code>--issue</code> repository, or the
-<code>--repo</code> repository for <code>hoshin</code>, naming both repositories. The caller runs it
+<code>--repo</code> repository for <code>hoshin</code>, naming both repositories. For
+<code>design-review</code> the repository is the docs repo, <code>&lt;owner&gt;/.github</code>, not the
+planning issue's own repository (which may be a member repo), and the refusal
+names the docs repo. The caller runs it
 before every write it makes there, and writes only to the path it prints.</p>
 <table>
 <thead>
@@ -24439,7 +24666,7 @@ before every write it makes there, and writes only to the path it prints.</p>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>Run in a clone (or worktree) of the <code>--issue</code> repository, or of the <code>--repo</code> repository for <code>hoshin</code></td>
+<td>Run in a clone (or worktree) of the <code>--issue</code> repository, or of the <code>--repo</code> repository for <code>hoshin</code>; for <code>design-review</code>, of the <code>--issue</code> owner's <code>.github</code> docs repo</td>
 </tr>
 <tr>
 <td>Failure mode</td>
@@ -24528,15 +24755,19 @@ only ever appended. Two subcommands:</p>
   the caller. Every commit is checked before any line is written, so a bad one
   writes nothing. A line already on the ledger is skipped with a note on
   stderr, so a re-run is safe. Each line written is printed on stdout.</li>
-<li><code>check --issue OWNER/NAME#N --base REF [--after-rebase]</code> is the run's gate.
-  The ledger must exist: a missing ledger is refused, and the message says the
-  run must not continue. Every commit of <code>REF..HEAD</code> must have its subject on
-  the ledger. Commits match by subject, never by SHA, because a rebase keeps
-  subjects and changes SHAs. A commit with no matching line is listed, with
-  its SHA and subject, as not in the ledger. With <code>--after-rebase</code>, every ledger
-  subject that is not a <code>fixup!</code> subject must also appear exactly once in the
-  range, and a missing or duplicated subject is refused. <code>check</code> creates
-  nothing, and on success it prints one line: how many commits it checked.</li>
+<li><code>check --issue OWNER/NAME#N [--issue OWNER/NAME#N ...] --base REF [--after-rebase]</code>
+  is the run's gate. Each named issue's ledger must exist: a missing ledger is
+  refused, and the message names that ledger and says the run must not continue.
+  Every commit of <code>REF..HEAD</code> must have its subject on the union of the named
+  ledgers, which is how a batch PR is checked in one call. Commits match by
+  subject, never by SHA, because a rebase keeps subjects and changes SHAs. A
+  commit with no matching line is listed, with its SHA and subject, as not in
+  the ledger. With <code>--after-rebase</code>, every subject of the union that is not a
+  <code>fixup!</code> subject must also appear exactly once in the range, and a missing or
+  duplicated subject is refused; a subject on two ledgers counts once. A repeated
+  <code>--issue</code> for the same issue is ignored. <code>check</code> creates nothing, and on
+  success it prints one line: how many commits it checked, and whether they were
+  checked against one ledger or the ledgers of several issues.</li>
 </ul>
 <p>A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
 because a ledger line has exactly three fields. Both subcommands run in a clone
@@ -24558,7 +24789,7 @@ file. The ledger is created mode 600.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]</code>, or <code>check --issue OWNER/NAME#N --base REF [--after-rebase]</code></td>
+<td><code>add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]</code>, or <code>check --issue OWNER/NAME#N [--issue OWNER/NAME#N ...] --base REF [--after-rebase]</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
