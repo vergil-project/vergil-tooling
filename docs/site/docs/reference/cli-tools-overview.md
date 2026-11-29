@@ -2264,6 +2264,83 @@ before every write it makes there, and writes only to the path it prints.
 | Exit codes | 0 the path was printed, 1 a refusal or error, 2 bad arguments |
 | Status | Active |
 
+### vrg-non-review-item
+
+Assign and post the `N0.<i>` IDs of non-review items on a task issue, as
+doctrine §1.7 requires. A non-review item is a finding the run leaves for the
+human on the issue, not a security item. Two subcommands:
+
+- `next-id --issue OWNER/NAME#N` prints the ID the next item would get: one
+  more than the highest `N0.<i>` token in the bodies of the issue's trusted
+  comments, or `N0.1` when there is none. A token counts only as a whole
+  token. The issue body and an untrusted comment are not counted, and an
+  `N0.S<i>` security token never counts. It is read-only.
+- `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]` posts
+  one comment, headed `Awaiting a ruling`, with each file's item as
+  `- N0.<i>: <first line>` and its continuation lines indented by two spaces.
+  Each file holds one item's text with no ID in it. The IDs run on from the
+  next ID, in file order. The posted comment's ID goes to stdout and the
+  assigned IDs to stderr.
+
+A `post` is refused, with nothing posted, when an item file is unreadable or
+empty, when an item starts with an `N0.` ID (the tool assigns the ID), when any
+item holds an `N0.S<i>` security token (security items are never posted here;
+their details stay in the terminal and only a count is posted), when a text is
+not plain text, and when the issue has an open ruling exchange (the open request
+is named). At least one `--item-file` is required, so an item is never posted
+without an ID. `post` runs only in the `user` identity mode, as the derived
+agent login, and posts exactly once. `next-id` needs neither.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_non_review_item` (library: `lib/non_review_items.py`, `lib/rulings/`) |
+| Args | `next-id --issue OWNER/NAME#N`, or `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]` |
+| Preconditions | Trusted authors are configured with exactly one human login; `post` runs in the `user` identity mode, with the derived agent login on the trusted authors' `agents` list; GitHub is reachable to read the issue's comments |
+| Failure mode | `vrg-non-review-item: <reason>` on stderr; a refusal posts nothing |
+| Exit codes | 0 success, 1 a refusal or error, 2 bad arguments (including no `--item-file`) |
+| Status | Active |
+
+### vrg-writer-ledger
+
+Record the writer's commits in the `issue-implement` ledger, and check that
+every commit of a run is on it, so that a run cannot go on without the
+writer's record. The ledger is `build/.vergil-state/issue-implement/<N>/writer-commits`
+in the main clone. Each line is one commit, tab separated: its kind, its full
+SHA and its subject. The kind is `writer`, `security-fix` or `rebase`. Lines are
+only ever appended. Two subcommands:
+
+- `add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA
+  [--commit SHA ...]` appends one line per commit. Each commit must resolve and
+  be an ancestor of `HEAD`, and its subject is read from git, never typed by
+  the caller. Every commit is checked before any line is written, so a bad one
+  writes nothing. A line already on the ledger is skipped with a note on
+  stderr, so a re-run is safe. Each line written is printed on stdout.
+- `check --issue OWNER/NAME#N --base REF [--after-rebase]` is the run's gate.
+  The ledger must exist: a missing ledger is refused, and the message says the
+  run must not continue. Every commit of `REF..HEAD` must have its subject on
+  the ledger. Commits match by subject, never by SHA, because a rebase keeps
+  subjects and changes SHAs. A commit with no matching line is listed, with
+  its SHA and subject, as not in the ledger. With `--after-rebase`, every ledger
+  subject that is not a `fixup!` subject must also appear exactly once in the
+  range, and a missing or duplicated subject is refused. `check` creates
+  nothing, and on success it prints one line: how many commits it checked.
+
+A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
+because a ledger line has exactly three fields. Both subcommands run in a clone
+(or worktree) of the issue's repository, as `vrg-state-dir` does. Each checks
+the directory level by level, refusing a symlink, a non-directory or a mode
+other than 700, and refuses a ledger file that is a symlink or not a regular
+file. The ledger is created mode 600.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_writer_ledger` (library: `lib/writer_ledger.py`, `lib/merge_review/state.py`) |
+| Args | `add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]`, or `check --issue OWNER/NAME#N --base REF [--after-rebase]` |
+| Preconditions | Run in a clone (or worktree) of the issue's repository; every `--commit` is an ancestor of `HEAD` |
+| Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
+| Exit codes | 0 success, 1 a refusal or error, 2 bad arguments |
+| Status | Active |
+
 ### vrg-epic-audit
 
 Report epic/task drift and invariant violations for an org, as Markdown on
