@@ -2071,10 +2071,17 @@ Posts merge review's closing comment on the task issue, as the agent, with
 its machine-readable record line (epic vergil-project/.github#1384):
 `Merge review record: head=<sha> fingerprint=<hex> outcome=<outcome>`.
 `--body-file` holds the closing comment as the merge-review skill writes
-it: the eligibility line for `--outcome` first, then, on a fix to an open
-PR, the `Branch as reviewed:` line, then the closing state of every item.
-Every line is kept, and the record line goes right below the eligibility
-line (or the branch line). The command computes the head and the
+it: the eligibility line for `--outcome` first, then the closing state of
+every item. Every line is kept, and the record line goes right below the
+eligibility line. On a fix to an open PR (the run's merge-review directory
+holds `open-pr.json`) the command also sets the `Branch as reviewed:` line
+right below the eligibility line, its value computed from the run's own
+state files: `yes` only when the run stopped for a human ruling, reached no
+other stop, ran no fix step, kept its branch at the reviewed head and raised
+no security item; otherwise `no`. A body line that disagrees is refused, and
+a body with no line gets the computed one. A state file that cannot be read
+counts as not met, and is named on stderr. A run before report-ready has no
+such line, and a body line there is refused. The command computes the head and the
 [change fingerprint](https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/lib/change_fingerprint.py)
 itself; it takes neither as an argument. For an issue of a batch before
 handoff (it has a batch marker), the change is that issue's own, from the

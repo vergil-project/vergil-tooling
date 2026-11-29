@@ -10,9 +10,17 @@ vergil-project/.github#1384, spec §4.6).
 (<reason>)``; stopped, waiting, fatal and error are refused, since such a run
 did not complete. ``--body-file`` holds the closing comment as the
 merge-review skill writes it: the eligibility line for that outcome first,
-then, on a fix to an open PR, the ``Branch as reviewed:`` line, then the
-closing state of every item. Every line is kept, and the record line goes
-right below the eligibility line (below the branch line, when there is one).
+then the closing state of every item. Every line is kept, and the record line
+goes right below the eligibility line.
+
+On a fix to an open PR (the run's merge-review dir holds ``open-pr.json``)
+the closing comment also carries the ``Branch as reviewed:`` line, right
+below the eligibility line. Its value is computed here from the run's own
+state files (:func:`~vergil_tooling.lib.merge_review.record.branch_as_reviewed`),
+never taken from the body: a body line that disagrees is refused, and a body
+with no line gets the computed one. A run before report-ready has no such line.
+A state file that cannot be read counts as not met, so the value is ``no``,
+and the file is named on stderr.
 
 The head and the change fingerprint are computed here, never given: the
 worktree's ``HEAD`` and its change since the merge base with
@@ -117,9 +125,20 @@ def _close(issue_ref: str, outcome: str, body_file: Path) -> int:
     if git.working_tree_status() != "":
         msg = "the worktree is not clean: commit or remove every change before closing"
         raise record.RecordError(msg)
-    covered = record.covered_change(git.repo_root(), number, main_root=git.main_worktree_root())
+    main_root = git.main_worktree_root()
+    covered = record.covered_change(git.repo_root(), number, main_root=main_root)
+    branch = record.branch_as_reviewed(main_root, number, covered.head, record.accepted_risk(body))
+    for name in branch.unreadable:
+        print(
+            f"{_PROG}: {name} cannot be read: its fact counts as not met,"
+            " so Branch as reviewed is no",
+            file=sys.stderr,
+        )
     text = record.closing_body(
-        body, outcome, record.render_record(covered.head, covered.fingerprint, outcome)
+        body,
+        outcome,
+        record.render_record(covered.head, covered.fingerprint, outcome),
+        branch.value,
     )
     with github.target_org(repo.split("/", 1)[0]):
         stream = comments.read_stream(repo, number, authors)
