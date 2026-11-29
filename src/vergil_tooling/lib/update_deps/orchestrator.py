@@ -190,7 +190,7 @@ def finalize_stage(state: UpdateDepsState) -> None:
     elif not ctx.any_changes:
         print("No updates found — removing worktree.")
     elif ctx.held:
-        print(f"Dependency update {ctx.pr_url} is {ctx.held}; the unlock sweep arms it.")
+        print(f"Dependency update {ctx.pr_url} is {ctx.held}; the release's re-arm sweep arms it.")
     else:
         print(f"Dependency update merged: {ctx.pr_url}")
     pr.cleanup_worktree(ctx)

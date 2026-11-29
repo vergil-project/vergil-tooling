@@ -536,7 +536,7 @@ def test_arm_and_wait_held_returns_without_waiting(monkeypatch, capsys) -> None:
     assert ctx.merged is False
     assert ctx.held == "held for release 2.1.244"
     out = capsys.readouterr().out
-    assert f"{_PR_URL}: held for release 2.1.244; the unlock sweep arms it" in out
+    assert f"{_PR_URL}: held for release 2.1.244; the release's re-arm sweep arms it" in out
 
 
 def test_deps_pr_path_error_raises(monkeypatch) -> None:

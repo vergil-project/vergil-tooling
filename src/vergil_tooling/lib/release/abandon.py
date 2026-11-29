@@ -14,9 +14,11 @@ abandoned and a fresh ``vrg-release`` cuts again with the PR included.
    worktree removal is (spec §5.8);
 3. closes the tracking issue as not planned, with an ``abandoned`` comment
    naming the reason;
-4. only then runs the full unlock path: the lock is deleted, then the
-   re-arm sweep offers every disarmed PR to the one PR path, and what it
-   left unarmed is listed on the tracking issue.
+4. only then runs the unlock path: the re-arm sweep offers every disarmed
+   PR to the one PR path while the lock is still held, with the lock's token
+   as the holder's pass, and only then the lock is deleted. What the sweep
+   left unarmed is listed on the tracking issue. A failed sweep keeps the
+   lock held, as the ``rearm`` stage does.
 
 Every step raises :class:`ReleaseError` when it fails, naming what is left.
 Up to the tracking issue's close, the release is still open, its lock still
@@ -145,9 +147,9 @@ def _close_tracking_issue(ctx: ReleaseContext, reason: str) -> None:
             f"**Release {ctx.version} abandoned.** {reason}.",
             "",
             "Nothing was tagged or published. The release PR is closed, and the release"
-            " branch and its worktree are removed. The release lock is released next and"
-            " the disarmed PRs re-armed. Run a fresh `vrg-release` to cut again: the new"
-            " release includes what merged.",
+            " branch and its worktree are removed. The disarmed PRs are re-armed next, and"
+            " then the release lock is released. Run a fresh `vrg-release` to cut again:"
+            " the new release includes what merged.",
         ]
     )
     number = str(ctx.issue_number)
@@ -173,11 +175,13 @@ def _close_tracking_issue(ctx: ReleaseContext, reason: str) -> None:
 
 
 def abandon_release(ctx: ReleaseContext, *, reason: str) -> None:
-    """Abandon the release on *reason*: undo what ``prepare`` made, then unlock.
+    """Abandon the release on *reason*: undo what ``prepare`` made, re-arm, then release the lock.
 
-    See the module docstring for the order. Refuses, changing nothing, when
-    the release PR is already merged. Any failure raises
-    :class:`ReleaseError`.
+    See the module docstring for the order: the re-arm sweep runs with the
+    lock's token as the holder's pass, while the lock is still held, and the
+    lock is released after it. Refuses, changing nothing, when the release PR
+    is already merged. Any failure raises :class:`ReleaseError`; a failed
+    sweep leaves the lock held, and the error names ``vrg-release-lock break``.
     """
     print(f"Abandoning release {ctx.version}: {reason}")
     _close_release_pr(ctx, reason)
@@ -193,21 +197,25 @@ def abandon_release(ctx: ReleaseContext, *, reason: str) -> None:
     ctx.worktree_path = None
     _close_tracking_issue(ctx, reason)
     # The tracking issue is closed, so --resume can no longer find the release.
-    release_lock(
-        ctx,
-        phase=_PHASE,
-        remedy=(
-            "The release is abandoned and its tracking issue closed. Check the lock with"
-            " `vrg-release-lock status`; if it is still held, remove it with"
-            ' `vrg-release-lock break --reason "<why>"`, which also re-arms the PRs.'
-        ),
-    )
+    # The sweep runs first, while the lock is still held, with its token as the
+    # holder's pass; a failed sweep leaves the lock held, for the break below.
     result = rearm(
         ctx,
         phase=_PHASE,
         remedy=(
-            "The release is abandoned and its lock released: turn auto-merge back on for"
-            " each such PR (an agent's watch re-arms its own PR once the lock is gone)."
+            "The release is abandoned and its tracking issue closed, and the release lock is"
+            " still held, since the sweep failed before it was released. Remove the lock with"
+            ' `vrg-release-lock break --reason "<why>"`, which also re-arms the PRs.'
+        ),
+        holder_pass=ctx.lock.token if ctx.lock is not None else None,
+    )
+    release_lock(
+        ctx,
+        phase=_PHASE,
+        remedy=(
+            "The release is abandoned, its tracking issue closed, and the PRs re-armed. Check"
+            " the lock with `vrg-release-lock status`; if it is still held, remove it with"
+            ' `vrg-release-lock break --reason "<why>"`, which also re-arms the PRs.'
         ),
     )
     comment_phase_complete(ctx, "abandon", "\n".join(f"- {line}" for line in rearm_lines(result)))
