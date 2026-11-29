@@ -677,6 +677,34 @@ as one object: `repo`, `action` (`break`), `old_sha`, `tracking_issue`,
 | Exit codes | 0 the lock was read (held or not, stale or not) or broken and re-armed, 1 a failed read, a refusal or a failed break, 2 usage error |
 | Status | Active |
 
+### vrg-repo-owner
+
+Take, give up, hand off and read the ownership of repos for a coordinated
+release (epic vergil-project/.github#1818). The ownership of each repo is the
+ref `refs/vergil/repo-owner` on its origin, with its history in
+`refs/vergil/repo-owner-history`; nothing else records it. `take` takes every
+repo of a coordinated group for one release task, all or nothing, in sorted
+order: a repo held by anything else gives back the repos this run took, and
+every hold is reported at once, each with its epic, task and run. A take
+resolves each repo's main clone under the roots first, so a missing clone
+takes nothing. `--wait` retries every five minutes while the only holds are by
+other tasks. `give-up` gives up what the run holds for the task, refusing any
+record bound to another run or task. `handoff` records the run's hand-off of
+the repos in `handoff.json`, bound to the run identity in `run.json`, and
+`--check` verifies it. `status` prints each repo's owner, age and staleness:
+with no `--repo` it covers the fleet's repos under the roots, and with
+`--repo` it reads those alone, needing no clone. Every take and give-up is
+recorded in the history with its actor.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_repo_owner` (`lib/repo_owner/`: `run.py`, `clones.py`, `take.py`, `stale.py`, `status.py`) |
+| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo` |
+| Preconditions | `gh` authenticated and `git` able to read the origins over HTTPS; `take` and status without `--repo` also need the repos' main clones under the roots (default: the platform's repo roots) |
+| Failure mode | A ref that cannot be read or parsed is held and reported, never read as free: `take` reports it as `unreadable` and `status` as an error for that repo. A failed give-back names each repo still held. A failed read prints `vrg-repo-owner:` on stderr |
+| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). 2 usage error |
+| Status | Active |
+
 ### vrg-release-record
 
 Read a task's `Released:` record, which `vrg-release` posts, as release
