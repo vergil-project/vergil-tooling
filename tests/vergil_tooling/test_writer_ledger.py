@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from vergil_tooling.bin import vrg_writer_ledger
-from vergil_tooling.lib import git
+from vergil_tooling.lib import git, writer_ledger
 from vergil_tooling.lib.merge_review.state import ensure_task_dir
+from vergil_tooling.lib.writer_ledger import LedgerError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 Cap = pytest.CaptureFixture[str]
 
 ISSUE = "acme/widget#42"
+SECOND_ISSUE = "acme/widget#7"
 ISSUE_REPO_URL = "https://github.com/acme/widget.git"
 ZERO_SHA = "0" * 40
 
@@ -68,17 +70,22 @@ def _run(argv: list[str], capsys: Cap) -> tuple[int, str, str]:
     return code, captured.out, captured.err
 
 
-def _add(sha: str, kind: str = "writer") -> list[str]:
-    return ["add", "--issue", ISSUE, "--kind", kind, "--commit", sha]
+def _add(sha: str, kind: str = "writer", issue: str = ISSUE) -> list[str]:
+    return ["add", "--issue", issue, "--kind", kind, "--commit", sha]
 
 
-def _check_argv(base: str, *, after_rebase: bool = False) -> list[str]:
-    argv = ["check", "--issue", ISSUE, "--base", base]
+def _check_argv(
+    base: str, *, after_rebase: bool = False, issues: tuple[str, ...] = (ISSUE,)
+) -> list[str]:
+    argv = ["check"]
+    for issue in issues:
+        argv += ["--issue", issue]
+    argv += ["--base", base]
     return [*argv, "--after-rebase"] if after_rebase else argv
 
 
-def _ledger(repo: Path) -> Path:
-    return repo / "build" / ".vergil-state" / "issue-implement" / "42" / "writer-commits"
+def _ledger(repo: Path, number: int = 42) -> Path:
+    return repo / "build" / ".vergil-state" / "issue-implement" / str(number) / "writer-commits"
 
 
 def _state_dir(repo: Path) -> Path:
@@ -89,10 +96,10 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.lstat().st_mode)
 
 
-def _write_ledger(repo: Path, text: str | bytes) -> Path:
+def _write_ledger(repo: Path, text: str | bytes, number: int = 42) -> Path:
     """Create the task's directory and write *text* as its ledger."""
-    ensure_task_dir(repo, "issue-implement", 42)
-    path = _ledger(repo)
+    ensure_task_dir(repo, "issue-implement", number)
+    path = _ledger(repo, number)
     if isinstance(text, bytes):
         path.write_bytes(text)
     else:
@@ -319,6 +326,26 @@ def test_add_refuses_a_bad_issue_reference(repo: Path, capsys: Cap) -> None:
     assert "--issue must be owner/name#N" in err
 
 
+def test_add_refuses_a_repeated_issue_with_a_usage_error(repo: Path, capsys: Cap) -> None:
+    sha = _commit(repo, "feat: repeated issue")
+    argv = [
+        "add",
+        "--issue",
+        ISSUE,
+        "--issue",
+        "acme/widget#2",
+        "--kind",
+        "writer",
+        "--commit",
+        sha,
+    ]
+    with pytest.raises(SystemExit) as caught:
+        vrg_writer_ledger.main(argv)
+    assert caught.value.code == 2
+    assert capsys.readouterr().out == ""
+    assert not _ledger(repo).exists()
+
+
 def test_add_refuses_a_commit_argument_that_is_an_option(repo: Path, capsys: Cap) -> None:
     code, out, err = _run(["add", "--issue", ISSUE, "--kind", "writer", "--commit=-x"], capsys)
     assert (code, out) == (1, "")
@@ -331,6 +358,7 @@ def test_add_refuses_a_commit_argument_that_is_an_option(repo: Path, capsys: Cap
         ["add", "--issue", ISSUE, "--kind", "writer"],
         ["add", "--issue", ISSUE, "--kind", "bogus", "--commit", "HEAD"],
         ["check", "--issue", ISSUE],
+        ["check", "--base", "HEAD"],
         ["bogus"],
     ],
 )
@@ -541,3 +569,130 @@ def test_check_outside_a_git_clone_is_refused(
     code, out, err = _run(_check_argv("HEAD"), capsys)
     assert (code, out) == (1, "")
     assert "ERROR: cannot read the push URL of the 'origin' remote" in err
+
+
+# --- check: several issues, the union of their ledgers ----------------------------
+
+
+def test_check_one_issue_repeated_is_the_single_issue_line(repo: Path, capsys: Cap) -> None:
+    base = _head(repo)
+    sha = _commit(repo, "feat: repeated issue")
+    _run(_add(sha), capsys)
+    code, out, err = _run(_check_argv(base, issues=(ISSUE, ISSUE)), capsys)
+    assert (code, err) == (0, "")
+    assert out == f"OK: 1 commit(s) in {base}..HEAD, every one in the ledger\n"
+
+
+def test_check_several_issues_passes_when_commits_are_split_across_ledgers(
+    repo: Path, capsys: Cap
+) -> None:
+    base = _head(repo)
+    first = _commit(repo, "feat: on the first issue")
+    second = _commit(repo, "feat: on the second issue")
+    _run(_add(first), capsys)
+    _run(_add(second, issue=SECOND_ISSUE), capsys)
+    code, out, err = _run(_check_argv(base, issues=(ISSUE, SECOND_ISSUE)), capsys)
+    assert (code, err) == (0, "")
+    assert out == f"OK: 2 commit(s) in {base}..HEAD, every one in the ledgers of 2 issues\n"
+
+
+def test_check_several_issues_refuses_a_missing_ledger_naming_it(repo: Path, capsys: Cap) -> None:
+    base = _head(repo)
+    sha = _commit(repo, "feat: only on the second issue")
+    _run(_add(sha, issue=SECOND_ISSUE), capsys)
+    code, out, err = _run(_check_argv(base, issues=(SECOND_ISSUE, ISSUE)), capsys)
+    assert (code, out) == (1, "")
+    assert f"the writer-commits ledger {_ledger(repo)} is missing" in err
+    assert "the run must not continue" in err
+
+
+def test_check_several_issues_refuses_an_unaccounted_commit(repo: Path, capsys: Cap) -> None:
+    base = _head(repo)
+    recorded = _commit(repo, "feat: recorded on the first issue")
+    _run(_add(recorded), capsys)
+    second = _commit(repo, "feat: recorded on the second issue")
+    _run(_add(second, issue=SECOND_ISSUE), capsys)
+    unrecorded = _commit(repo, "feat: on neither ledger")
+    code, out, err = _run(_check_argv(base, issues=(ISSUE, SECOND_ISSUE)), capsys)
+    assert (code, out) == (1, "")
+    assert (
+        f"{unrecorded} feat: on neither ledger: not in the ledger:"
+        " the driver wrote it outside the writer"
+    ) in err
+    assert recorded not in err
+    assert second not in err
+
+
+def test_check_several_issues_after_rebase_passes_with_one_subject_each(
+    repo: Path, capsys: Cap
+) -> None:
+    base = _head(repo)
+    first = _commit(repo, "feat: a")
+    second = _commit(repo, "feat: b")
+    _run(_add(first), capsys)
+    _run(_add(second, issue=SECOND_ISSUE), capsys)
+    argv = _check_argv(base, after_rebase=True, issues=(ISSUE, SECOND_ISSUE))
+    code, out, err = _run(argv, capsys)
+    assert (code, err) == (0, "")
+    assert out == (
+        f"OK: 2 commit(s) in {base}..HEAD, every one in the ledgers of 2 issues,"
+        " and every ledger subject is in the range once (after the rebase)\n"
+    )
+
+
+def test_check_several_issues_after_rebase_refuses_a_subject_missing_from_one_ledger(
+    repo: Path, capsys: Cap
+) -> None:
+    base = _head(repo)
+    sha = _commit(repo, "feat: kept")
+    _run(_add(sha), capsys)
+    _write_ledger(repo, f"writer\t{ZERO_SHA}\tfeat: dropped by the rebase\n", number=7)
+    issues = (ISSUE, SECOND_ISSUE)
+    plain_code, _out, plain_err = _run(_check_argv(base, issues=issues), capsys)
+    assert (plain_code, plain_err) == (0, "")
+    code, out, err = _run(_check_argv(base, after_rebase=True, issues=issues), capsys)
+    assert (code, out) == (1, "")
+    assert "ledger subject 'feat: dropped by the rebase' is missing" in err
+
+
+def test_check_several_issues_after_rebase_counts_a_subject_on_two_ledgers_once(
+    repo: Path, capsys: Cap
+) -> None:
+    base = _head(repo)
+    sha = _commit(repo, "feat: shared")
+    _run(_add(sha), capsys)
+    _write_ledger(repo, f"writer\t{ZERO_SHA}\tfeat: shared\n", number=7)
+    argv = _check_argv(base, after_rebase=True, issues=(ISSUE, SECOND_ISSUE))
+    code, _out, err = _run(argv, capsys)
+    assert (code, err) == (0, "")
+
+
+def test_check_several_issues_after_rebase_refuses_a_subject_duplicated_across_ledgers(
+    repo: Path, capsys: Cap
+) -> None:
+    base = _head(repo)
+    first = _commit(repo, "feat: doubled across issues")
+    second = _commit(repo, "feat: doubled across issues")
+    _run(_add(first), capsys)
+    _run(_add(second, issue=SECOND_ISSUE), capsys)
+    issues = (ISSUE, SECOND_ISSUE)
+    plain_code, _out, plain_err = _run(_check_argv(base, issues=issues), capsys)
+    assert (plain_code, plain_err) == (0, "")
+    code, out, err = _run(_check_argv(base, after_rebase=True, issues=issues), capsys)
+    assert (code, out) == (1, "")
+    assert "ledger subject 'feat: doubled across issues' appears 2 times" in err
+
+
+def test_check_with_no_issue_is_refused(repo: Path) -> None:
+    with pytest.raises(LedgerError, match="check needs at least one issue"):
+        writer_ledger.check(repo, [], _head(repo), after_rebase=False)
+
+
+def test_check_several_issues_refuses_an_issue_from_another_repository(
+    repo: Path, capsys: Cap
+) -> None:
+    base = _head(repo)
+    _commit(repo, "feat: wrong repo issue")
+    code, out, err = _run(_check_argv(base, issues=(ISSUE, "acme/other#7")), capsys)
+    assert (code, out) == (1, "")
+    assert "run vrg-writer-ledger in a clone of acme/other" in err
