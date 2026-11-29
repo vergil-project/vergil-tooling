@@ -280,6 +280,78 @@ def test_rejection_with_foreign_value_is_mismatch(
     assert origin.sha(refs.LOCK_REF) == foreign
 
 
+#: git's stderr for a push a ``--force-with-lease`` refused because the ref was not as leased.
+_STALE_INFO = (
+    " ! [rejected]        refs/vergil/release-lock -> refs/vergil/release-lock (stale info)\n"
+    "error: failed to push some refs to 'origin'\n"
+)
+
+
+def test_a_lost_create_race_that_clears_before_the_reread_returns_false(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Another holder has the lock when our create-only push is refused as stale; it releases
+    # the lock before write_ref re-reads, so the re-read finds the ref absent.
+    holder = origin.commit(refs.LOCK_FILE, to_json(_record(token="other")))
+    origin.set_ref(refs.LOCK_REF, holder)
+    flaky = FlakyPush(
+        monkeypatch,
+        apply=False,
+        meanwhile=lambda: origin.git("update-ref", "-d", refs.LOCK_REF),
+        stderr=_STALE_INFO,
+    )
+    assert refs.take_lock(REPO, _record()) is None
+    assert flaky.pushes == 1  # not transient, so not retried
+    assert origin.sha(refs.LOCK_REF) is None
+
+
+def test_a_lost_update_race_with_the_ref_still_at_expected_returns_false(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    taken = refs.take_lock(REPO, _record())
+    assert taken is not None
+    flaky = FlakyPush(monkeypatch, apply=False, stderr=_STALE_INFO)
+    assert refs.update_lock(REPO, _record(stage="cut"), expected=taken) is None
+    assert flaky.pushes == 1
+    assert origin.sha(refs.LOCK_REF) == taken
+
+
+def test_a_ref_someone_else_still_holds_returns_false(origin: Origin) -> None:
+    holder = origin.commit(refs.LOCK_FILE, to_json(_record(token="other")))
+    origin.set_ref(refs.LOCK_REF, holder)
+    assert refs.take_lock(REPO, _record()) is None
+    assert origin.sha(refs.LOCK_REF) == holder
+
+
+def test_a_non_lease_push_failure_with_the_ref_unchanged_raises(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A 502 is retried until the budget is spent, then reconciled: the ref is absent, so it raises.
+    FlakyPush(monkeypatch, apply=False, failures=retry.MAX_RETRIES + 1)
+    with pytest.raises(RefWriteError, match="502 Bad Gateway"):
+        refs.take_lock(REPO, _record())
+    assert origin.sha(refs.LOCK_REF) is None
+
+
+@pytest.mark.parametrize(
+    ("stderr", "lease_refused"),
+    [
+        (_STALE_INFO, True),
+        ("! [rejected]        main -> main (stale info)", True),
+        (" ! [rejected]        main -> main (non-fast-forward)\n", False),
+        ("remote: 502 Bad Gateway\n", False),
+        ("error: (stale info) mentioned in prose\n", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_only_git_lease_rejection_counts_as_lease_refused(
+    stderr: str | None, lease_refused: bool
+) -> None:
+    exc = subprocess.CalledProcessError(1, ["git", "push"], stderr=stderr)
+    assert transport._lease_rejected(exc) is lease_refused
+
+
 def test_writes_keep_stdout_clean(origin: Origin, capsys: pytest.CaptureFixture[str]) -> None:
     del origin
     taken = refs.take_lock(REPO, _record())

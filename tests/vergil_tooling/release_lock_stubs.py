@@ -99,9 +99,12 @@ def make_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
 
 
 class FlakyPush:
-    """Fail the first push with a transient error, after *apply*ing it or not.
+    """Fail the first *failures* pushes with *stderr*, after *apply*ing each or not.
 
-    *meanwhile*, when given, runs before the failure is reported: another
+    The default *stderr* is a transient 502, which ``lib.git`` retries. A git
+    lease rejection (``(stale info)``) is not transient, so it is not retried.
+
+    *meanwhile*, when given, runs before each failure is reported: another
     writer's change landing in the gap. ``lib.git`` retries the push, and the
     retry meets whatever the ref then holds.
     """
@@ -112,9 +115,13 @@ class FlakyPush:
         *,
         apply: bool = True,
         meanwhile: Callable[[], object] | None = None,
+        failures: int = 1,
+        stderr: str = "remote: 502 Bad Gateway\n",
     ) -> None:
         self.apply = apply
         self.meanwhile = meanwhile
+        self.failures = failures
+        self.stderr = stderr
         self.failed = 0
         self.pushes = 0
         monkeypatch.setattr(subprocess, "run", self._run)
@@ -123,13 +130,11 @@ class FlakyPush:
     def _run(self, cmd: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(cmd, (list, tuple)) and "push" in cmd:
             self.pushes += 1
-            if not self.failed:
+            if self.failed < self.failures:
                 self.failed += 1
                 if self.apply:
                     _REAL_RUN(cmd, *args, **kwargs)
                 if self.meanwhile is not None:
                     self.meanwhile()
-                raise subprocess.CalledProcessError(
-                    128, cmd, output="", stderr="remote: 502 Bad Gateway\n"
-                )
+                raise subprocess.CalledProcessError(128, cmd, output="", stderr=self.stderr)
         return _REAL_RUN(cmd, *args, **kwargs)
