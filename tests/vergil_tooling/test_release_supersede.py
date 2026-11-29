@@ -899,7 +899,7 @@ class _Takeover:
             self.comments.append((number, body))
 
         def rearm(repo: str, *, holder_pass: str | None = None) -> sweeps.RearmResult:
-            log(("rearm",))
+            log(("rearm", holder_pass))
             return sweeps.RearmResult(armed=[], merged=[], held=[], refused=[])
 
         enter = stack.enter_context
@@ -968,7 +968,9 @@ def test_supersede_takeover_exit_before_tracking_issue_runs_unlock_path(
 ) -> None:
     takeover.run()
     takeover.guard.unlock(RuntimeError("boom"))
-    assert takeover.names()[-2:] == ["release", "rearm"]
+    # The re-arm sweep runs under the taken-over lock, with its token, before the release.
+    assert takeover.names()[-2:] == ["rearm", "release"]
+    assert takeover.events[-2] == ("rearm", takeover.owner.token)
 
 
 def test_supersede_takeover_then_preflight_failure_leaves_no_false_lock_claim(
@@ -996,7 +998,7 @@ def test_supersede_takeover_then_preflight_failure_leaves_no_false_lock_claim(
     ):
         preflight(version_override=None, repo_root=_ROOT, stages=list(_TRACKED), supersede=_OLD)
     # The takeover commented, then the early exit released the lock and re-armed.
-    assert takeover.names() == ["takeover", "history", "comment", "release", "rearm"]
+    assert takeover.names() == ["takeover", "history", "comment", "rearm", "release"]
     [(number, body)] = takeover.comments
     assert number == 40
     lowered = body.lower()

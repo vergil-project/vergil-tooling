@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -16,7 +16,10 @@ from vergil_tooling.lib.release_lock.holder import LockLost
 from vergil_tooling.lib.release_lock.model import RefReadError, RefWriteError
 from vergil_tooling.lib.release_lock.refs import LockState
 
-_MOD = "vergil_tooling.lib.release.lock_guard"
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_MOD ="vergil_tooling.lib.release.lock_guard"
 _URL = "https://github.com/owner/repo/pull/"
 
 

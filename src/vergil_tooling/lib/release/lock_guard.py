@@ -91,7 +91,7 @@ class UnlockGuard:
         return self._owner is not None and not self._owner.record.tracking_issue
 
     def unlock(self, cause: BaseException) -> None:
-        """Run the unlock path for an exit on *cause*: re-arm while the lock is held, then release it.
+        """Run the unlock path for an exit on *cause*: re-arm under the lock, then release it.
 
         The guard is spent whatever the outcome, so the path runs at most
         once. When the disarm sweep had started, the re-arm sweep runs first,
