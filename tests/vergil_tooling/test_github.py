@@ -1136,7 +1136,7 @@ def test_run_tolerating_injects_gh_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _http_ok(body: str) -> str:
-    """The stdout of ``gh api graphql -i`` for a 200 answer: status line, headers, blank line, *body*."""
+    """The stdout of ``gh api graphql -i`` for a 200 answer: status, headers, blank line, *body*."""
     return f"HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{body}"
 
 
