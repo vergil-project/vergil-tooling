@@ -154,9 +154,9 @@ def _failure(repo: str, cause: BaseException, what: str) -> ReleaseError:
 
 # --- the unlock path of a release that has its tracking issue ------------------
 #
-# The ``unlock`` and ``rearm`` stages (spec §5.3 step 2 of epic
-# vergil-project/.github#1664), and the abandon step of a stray merge, which
-# ends with both.
+# The ``rearm`` and ``unlock`` stages, in that order (spec §5.3 step 2 of
+# epic vergil-project/.github#1664), and the abandon step of a stray merge,
+# which ends with both (the lock first, then the sweep, with no pass).
 
 _BREAK = 'vrg-release-lock break --reason "<why>"'
 
@@ -298,8 +298,19 @@ def rearm_lines(result: sweeps.RearmResult) -> list[str]:
     return lines
 
 
-def rearm(ctx: ReleaseContext, *, phase: str, remedy: str) -> sweeps.RearmResult:
-    """Run the re-arm sweep with no holder's pass: the lock is gone.
+def rearm(
+    ctx: ReleaseContext,
+    *,
+    phase: str,
+    remedy: str,
+    holder_pass: str | None = None,
+) -> sweeps.RearmResult:
+    """Run the re-arm sweep: with *holder_pass* while the lock is held, else with none.
+
+    *holder_pass* is the lock's token, passed by the ``rearm`` stage, which
+    runs before ``unlock`` while the lock is held: the one PR path refuses
+    to arm for any caller but the holder then. With no pass the lock is
+    gone (the early-exit unlock path, abandon, or a resume past ``rearm``).
 
     A PR the one PR path refused or held is in the result, never a failure.
     A sweep that could not be made, or could not offer some PRs, raises
@@ -307,7 +318,12 @@ def rearm(ctx: ReleaseContext, *, phase: str, remedy: str) -> sweeps.RearmResult
     """
     command = f"re-arm sweep on {ctx.repo}"
     try:
-        result = sweeps.rearm_all(ctx.repo)
+        # With no pass the call is the one the early exits and abandon make.
+        result = (
+            sweeps.rearm_all(ctx.repo)
+            if holder_pass is None
+            else sweeps.rearm_all(ctx.repo, holder_pass=holder_pass)
+        )
     except sweeps.RearmSweepError as exc:
         raise ReleaseError(
             phase=phase,

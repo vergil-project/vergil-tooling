@@ -29,7 +29,7 @@ from vergil_tooling.lib.release_lock.refs import LOCK_REF
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from datetime import datetime
 
     from vergil_tooling.lib.release.context import ReleaseContext
@@ -53,8 +53,10 @@ BRANCH_STAGES = ("prepare", "merge-release", "back-merge-bump", "teardown-worktr
 # The stages that run on every run and are never recorded done.
 ALWAYS_RUN = ("audit", "preflight", "publish-status")
 # The stage that deletes the release lock (spec §5.3 step 2 of epic
-# vergil-project/.github#1664). A resume before it holds the lock; one at it
-# deletes what is left of its own; one past it reads no lock.
+# vergil-project/.github#1664), after the re-arm sweep (``rearm``), which runs
+# under the lock. A resume whose ``unlock`` is undone and that starts before
+# it holds the lock; one at it deletes what is left of its own; one with
+# ``unlock`` done reads no lock.
 UNLOCK_STAGE = "unlock"
 # The stage before which a resume that re-takes the lock checks for stray merges.
 MERGE_STAGE = "merge-release"
@@ -450,14 +452,22 @@ def verify_facts(ctx: ReleaseContext, current: StateBlock) -> None:
 # --- the release lock on a resume (spec §5.3 and §5.6 of epic vergil-project/.github#1664) ---
 
 
-def holds_lock_at(first: str | None, stages: Sequence[str]) -> bool:
-    """Whether a resume whose first undone stage is *first* runs before ``unlock``.
+def holds_lock_at(first: str | None, stages: Sequence[str], done: Collection[str]) -> bool:
+    """Whether a resume whose first undone stage is *first* holds the release lock.
 
-    Such a resume holds the release lock: it adopts its own or re-takes it.
-    One at ``unlock`` deletes what is left of its own in that stage, and one
-    past it (or with nothing left) takes, adopts and reads no lock.
+    *done* is the stages the state block records done. A resume holds the
+    lock when ``unlock`` is not done and *first* is before it: it adopts its
+    own or re-takes it. One at ``unlock`` (not done) deletes what is left of
+    its own in that stage. One with ``unlock`` done takes, adopts and reads
+    no lock, whatever stage is first undone: a release stopped at ``rearm``
+    after its ``unlock`` (the order before this one ran ``unlock`` first)
+    must resume without a lock.
     """
-    return first is not None and stages.index(first) < stages.index(UNLOCK_STAGE)
+    return (
+        first is not None
+        and UNLOCK_STAGE not in done
+        and stages.index(first) < stages.index(UNLOCK_STAGE)
+    )
 
 
 def describe_holder(rec: LockRecord) -> str:

@@ -82,6 +82,14 @@ def test_rearm_returns_the_sweep_result(capsys: pytest.CaptureFixture[str]) -> N
     assert f"Re-armed 1 PR(s): {_URL}1" in capsys.readouterr().out
 
 
+def test_rearm_passes_the_holders_pass_to_the_sweep() -> None:
+    """While the lock is held (the rearm stage, before unlock) the sweep carries its token."""
+    result = sweeps.RearmResult(armed=[], merged=[], held=[], refused=[])
+    with patch(_MOD + ".sweeps.rearm_all", return_value=result) as m_rearm:
+        rearm(_ctx(None), phase="rearm", remedy="resume", holder_pass="held-token")
+    m_rearm.assert_called_once_with("owner/repo", holder_pass="held-token")
+
+
 def test_rearm_that_could_not_offer_some_prs_names_them_and_the_rest() -> None:
     rest = sweeps.RearmResult(armed=[f"{_URL}1"], merged=[], held=[f"{_URL}2"], refused=[])
     failure = sweeps.RearmSweepError(rest, [(f"{_URL}3", "reading the PR failed")])
