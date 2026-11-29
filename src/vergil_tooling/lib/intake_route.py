@@ -985,7 +985,8 @@ def _move_to(
     except subprocess.CalledProcessError as exc:
         if unlinked is not None:
             _relink_after_failed_transfer(ref, unlinked, dest, exc)
-        _refuse_sized_recreate(ref, dest, exc)
+        if planning:
+            _refuse_sized_recreate(ref, dest, exc)
         new = _recreate(ref, dest, exc, tracked, body, keep_size=planning)
         # A recreated issue has no parent to carry over: link it, then check.
         _link_and_check(ref, epic, new, None)
@@ -1038,7 +1039,7 @@ def _carry_labels(ref: IssueRef, dest: str) -> None:
 
 
 def _refuse_sized_recreate(ref: IssueRef, dest: str, exc: subprocess.CalledProcessError) -> None:
-    """Refuse the recreate fallback for a sized *ref*: a copy would lose its sizing record.
+    """Refuse a planning move's recreate of a sized *ref*: a copy would lose its sizing record.
 
     A recreate copies no comments, so the dated sizing comment would stay
     behind with nothing in *dest* to carry it. Only labels are read here;
