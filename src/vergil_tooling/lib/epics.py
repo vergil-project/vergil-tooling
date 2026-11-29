@@ -2450,6 +2450,12 @@ def apply_standing_drain(kind: StandingKind, home: str, name: str, plan: DrainPl
     index lags issue creation, so ensuring per child let same-quarter children each
     create their own archive before the first became visible (duplicate archives,
     #2698). Caching per (quarter, segment) closes that race.
+
+    A child whose repo is archived is read-only, so it is left where it is and
+    reported, and the drain goes on (#5309, as :func:`drain_standing_child`, #5212).
+    It is checked before any archive is created for it, and a read-only refusal at
+    the move itself (a repo archived since the check) is reported the same way.
+    Any other failure to move a child fails the drain.
     """
     # SIBLING RE-PARENT SITE: drain_standing_child() (called from rollup()) moves
     # single closed children into these same archives — ad-hoc, intake, and
@@ -2461,6 +2467,9 @@ def apply_standing_drain(kind: StandingKind, home: str, name: str, plan: DrainPl
     # other. See drain_standing_child().
     by_quarter: dict[str, list[IssueRef]] = {}
     for child, quarter in plan.moves:
+        if github.repo_is_archived(child.owner, child.repo):
+            _report_left_in_archived_repo(child)
+            continue
         by_quarter.setdefault(quarter, []).append(child)
     for quarter, children in by_quarter.items():
         head_segment, head_ref = _standing_archive_head(kind, home, name, quarter)
@@ -2476,7 +2485,14 @@ def apply_standing_drain(kind: StandingKind, home: str, name: str, plan: DrainPl
                 cache[segment] = archive
             if archive == plan.live:
                 continue  # defensive: never re-parent into the live epic
-            _reparent_child(archive, child)
+            try:
+                _reparent_child(archive, child)
+            except github.GitHubAPIError as exc:
+                # The repo was archived after the check above. Only that refusal
+                # is reported: every other failure to move the child fails the drain.
+                if not github.is_archived_repo_refusal(exc):
+                    raise
+                _report_left_in_archived_repo(child)
     for archive in plan.close:
         github.run(
             "issue", "close", str(archive.number), "--repo", f"{archive.owner}/{archive.repo}"

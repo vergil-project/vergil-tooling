@@ -3764,6 +3764,97 @@ def test_apply_standing_drain_intake_fills_then_rolls() -> None:
     assert mock_run.call_args.args == ("issue", "close", "400", "--repo", "org/.github")
 
 
+def test_apply_standing_drain_leaves_an_archived_repo_child_in_place(
+    archived_repos: set[tuple[str, str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A closed child in an archived repo is reported and left under the live
+    # epic; the other child moves and the past archive still closes (#5309).
+    archived_repos.add(("org", "old"))
+    live = IssueRef("org", ".github", 9)
+    arch = IssueRef("org", ".github", 501)
+    stuck = IssueRef("org", "old", 1)
+    moved = IssueRef("org", "tool", 2)
+    plan = epics.DrainPlan(live=live, moves=[(stuck, "2026-Q4"), (moved, "2026-Q4")], close=[])
+    with (
+        patch("vergil_tooling.lib.epics._standing_archive_head", return_value=(1, arch)),
+        patch("vergil_tooling.lib.epics._archive_child_count", return_value=0),
+        patch("vergil_tooling.lib.epics._reparent_child") as mock_reparent,
+    ):
+        epics.apply_standing_drain(epics.INTAKE, "org/.github", "org", plan)
+    mock_reparent.assert_called_once_with(arch, moved)
+    assert "left org/old#1 in place: its repo org/old is archived" in capsys.readouterr().out
+
+
+def test_apply_standing_drain_reports_a_child_archived_during_the_move(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The repo is archived between the check and the move: GitHub's read-only
+    # refusal is reported, and the drain goes on with the other child.
+    live = IssueRef("org", ".github", 9)
+    arch = IssueRef("org", ".github", 501)
+    first = IssueRef("org", "tool", 1)
+    second = IssueRef("org", "tool", 2)
+    plan = epics.DrainPlan(live=live, moves=[(first, "2026-Q4"), (second, "2026-Q4")], close=[])
+    with (
+        patch("vergil_tooling.lib.epics._standing_archive_head", return_value=(1, arch)),
+        patch("vergil_tooling.lib.epics._archive_child_count", return_value=0),
+        patch(
+            "vergil_tooling.lib.epics._reparent_child",
+            side_effect=[_ARCHIVED_REFUSAL, None],
+        ) as mock_reparent,
+    ):
+        epics.apply_standing_drain(epics.INTAKE, "org/.github", "org", plan)
+    assert [c.args for c in mock_reparent.call_args_list] == [(arch, first), (arch, second)]
+    assert "left org/tool#1 in place" in capsys.readouterr().out
+
+
+def test_apply_standing_drain_fails_on_any_other_failure_to_move_a_child() -> None:
+    live = IssueRef("org", ".github", 9)
+    arch = IssueRef("org", ".github", 501)
+    plan = epics.DrainPlan(live=live, moves=[(IssueRef("org", "tool", 1), "2026-Q4")], close=[])
+    other = github.GitHubAPIError(
+        1, ["gh", "api", "graphql"], stderr="gh: Sub issue may only have one parent"
+    )
+    with (
+        patch("vergil_tooling.lib.epics._standing_archive_head", return_value=(1, arch)),
+        patch("vergil_tooling.lib.epics._archive_child_count", return_value=0),
+        patch("vergil_tooling.lib.epics._reparent_child", side_effect=other),
+        pytest.raises(github.GitHubAPIError, match="Sub issue may only have one parent"),
+    ):
+        epics.apply_standing_drain(epics.INTAKE, "org/.github", "org", plan)
+
+
+def test_drain_standing_org_sweep_goes_on_past_an_archived_repo_child(
+    archived_repos: set[tuple[str, str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The scheduled sweep: an archived-repo child in the intake epic is left in
+    # place and reported, and the planning kind still drains (#5309).
+    archived_repos.add(("org", "old"))
+    live_intake = IssueRef("org", ".github", 9)
+    live_planning = IssueRef("org", ".github", 10)
+    arch = IssueRef("org", ".github", 501)
+    intake_plan = epics.DrainPlan(
+        live=live_intake, moves=[(IssueRef("org", "old", 1), "2026-Q3")], close=[]
+    )
+    planning_child = IssueRef("org", "tool", 2)
+    planning_plan = epics.DrainPlan(
+        live=live_planning, moves=[(planning_child, "2026-Q3")], close=[]
+    )
+    plans = {epics.INTAKE: intake_plan, epics.PLANNING: planning_plan}
+    with (
+        patch(
+            "vergil_tooling.lib.epics.plan_standing_drain",
+            side_effect=lambda kind, *_a, **_k: plans.get(kind),
+        ),
+        patch("vergil_tooling.lib.epics._standing_archive_head", return_value=(1, arch)),
+        patch("vergil_tooling.lib.epics._archive_child_count", return_value=0),
+        patch("vergil_tooling.lib.epics._reparent_child") as mock_reparent,
+    ):
+        epics.drain_standing_org("org", apply=True, now=Q4_NOW)
+    mock_reparent.assert_called_once_with(arch, planning_child)
+    assert "left org/old#1 in place" in capsys.readouterr().out
+
+
 def test_drain_standing_org_covers_only_dotgithub() -> None:
     # Every queue and the hoshin epic live in <org>/.github: no repo is listed.
     seen: list[tuple[str, str, str]] = []
