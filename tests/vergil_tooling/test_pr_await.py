@@ -541,7 +541,7 @@ def test_conflict_once_it_settles(fake: FakeGitHub, capsys: pytest.CaptureFixtur
 
 
 def test_a_conflict_that_clears_before_it_settles_keeps_waiting(fake: FakeGitHub) -> None:
-    """Just after pr-watch pushes a fix GitHub may still report the conflict the
+    """Just after pr-repair pushes a fix GitHub may still report the conflict the
     push resolved; a status that clears within the settle time never ends the
     wait (#5036)."""
     dirty = pr_state(mergeStateStatus="DIRTY")

@@ -1,7 +1,7 @@
 """Block until a pull request merges, or cannot merge, and print the outcome as JSON.
 
 ``vrg-pr-await <PR>`` waits for a PR submitted with auto-merge on (epic
-vergil-project/.github#1218) to merge. It is what ``pr-watch`` blocks on. The
+vergil-project/.github#1218) to merge. It is what ``pr-repair`` waits on after a fix. The
 judging lives in :mod:`vergil_tooling.lib.pr_await`; this command maps its
 outcome to an exit status, so no caller has to look the PR up again to tell a
 merge from a failure:
@@ -17,7 +17,7 @@ merge from a failure:
   names the path's reason), ``closed``, ``orphaned_check``
   (``orphaned_checks`` names them) or ``timed_out``
   (``$VRG_FINALIZE_DEADLINE`` passed with the PR still pending). The same
-  reason is printed on stderr. The agent running pr-watch deals with it.
+  reason is printed on stderr. The agent running pr-repair deals with it.
 - **2, any other error.** Bad arguments, a malformed ``$VRG_FINALIZE_DEADLINE``
   or ``$VRG_ORPHAN_GRACE`` (checked before any waiting), a GitHub API or
   permission failure, a PR state that cannot be read, a release lock read,

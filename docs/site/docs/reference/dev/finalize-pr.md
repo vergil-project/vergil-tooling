@@ -657,7 +657,7 @@ entry per issue. Finalize watches a batch PR like any other.
 
 A batch PR's checks after submit are `vrg-pr-workflow batch-check --pr`'s
 (see the [CLI Tools Overview](../cli-tools-overview.md#vrg-pr-workflow)),
-which `pr-watch` runs before every push to an open batch PR. Never update
+which `pr-repair` runs before every push to an open batch PR. Never update
 a batch PR by merging `develop` into it (GitHub's update-branch button):
 the merge commit breaks the one-commit-per-issue invariant. Since
 `develop` does not require a branch to be up to date, a batch PR never

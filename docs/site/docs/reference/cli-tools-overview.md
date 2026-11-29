@@ -263,7 +263,7 @@ commits, commit rewrites and pushes, and `vrg-git` refuses its local rewrites
 (`reset`, `clean`, a pathspec `checkout`, `rebase -i --autosquash`), because a task is exactly one PR and more work is a new
 follow-up issue (epic #146). The freeze lasts until `vrg-submit-pr` marks the
 state submitted; from then on the open PR's branch takes fixes, rebases and
-lease pushes again (the `pr-watch` skill). `report-ready` pushes the branch itself, to
+lease pushes again (the `pr-repair` skill). `report-ready` pushes the branch itself, to
 `origin/<branch>` with upstream set, **before** recording anything (#3602),
 so no separate push is needed; a branch already on origin at that commit is a
 no-op push. Any push failure fails `report-ready` with no local state and no
@@ -374,7 +374,7 @@ on a read failure (the failure is on stderr). Report-ready removes the markers,
 so after it the probe refuses with exit 1.
 
 `batch-check --pr <url> [--head <sha>]` checks a submitted batch PR before a
-push to it, from a clone of the PR's repo (pr-watch runs it on the head it is
+push to it, from a clone of the PR's repo (pr-repair runs it on the head it is
 about to push). It reads the PR's base and head, and its body only through the
 trust layer: a body whose author or any editor is not a trusted author fails
 the check, batch PR or not, with a one-line error naming that identity by
@@ -402,7 +402,7 @@ otherwise.
 
 Block until a pull request submitted with auto-merge on merges, or can no
 longer merge as it stands, then print the outcome as JSON. Used by the
-`pr-watch` skill. A PR that merged before the wait started counts as merged.
+`pr-repair` skill. A PR that merged before the wait started counts as merged.
 A new review or a new commit does not end the wait: a review after submit
 never holds the merge, and auto-merge stays pinned to the head submit pushed.
 
