@@ -48,15 +48,16 @@ not a control: the credential the process holds is the boundary.
 | `human` | The human's own `gh` login | The fall-through when no other signal is present | Everything, including submitting and merging PRs |
 | `user` | `<username>-vergil-user` | `VRG_IDENTITY_MODE`, the mode file, or the provisioned App key or ID in an agent VM | Submits and finalizes its own PRs into `develop` in template mode, after `vrg-pr-workflow report-ready` and the merge-review gate; refused the CLI and relay branch modes and `--release` |
 | `audit` | `<username>-vergil-audit` | As for `user` | Dormant (see the note below) |
-| `automation` | The org automation App, `<org>-automation` | Only when `VRG_AUTOMATION_APP` is set and the token verifies as that App's installation token; no mode signal selects it | A subset of the human's: `vrg-github-repo-config update`, which converges a repo and merges its own sync PR, and `vrg-upstream-refresh publish`, which opens a refresh PR on `automation/upstream-refresh/<run-id>` and merges it once CI passes |
+| `automation` | The org automation App, `<org>-automation` | Only when `VRG_AUTOMATION_APP` is set and the token verifies as that App's installation token; no mode signal selects it | A subset of the human's: `vrg-github-repo-config update`, which converges a repo and merges its own sync PR; `vrg-upstream-refresh publish`, which opens a refresh PR on `automation/upstream-refresh/<run-id>` and merges it once CI passes; and `vrg-epic-audit --close`, the scheduled sweep's drift closes and drains, which the verified automation identity (or a human outside GitHub Actions) alone may run |
 
 **The automation invariant.** The `automation` mode is used only for
 mechanized work, with no AI agent involved. Any work an AI agent does,
 automated or not, runs under the agent identities. In the fleet today
-two jobs set `VRG_AUTOMATION_APP`: the nightly `github-config` ops job
-(epic vergil-project/.github#1064) and the `publish` job of the
-scheduled upstream refresh (epic vergil-project/.github#1168). Every
-other job that mints an
+three jobs set `VRG_AUTOMATION_APP`: the nightly `github-config` ops job
+(epic vergil-project/.github#1064), the `publish` job of the
+scheduled upstream refresh (epic vergil-project/.github#1168), and the
+scheduled epic sweep (`ops-epic-sweep.yml`, which runs
+`vrg-epic-audit --close`). Every other job that mints an
 automation App token still resolves to `human`. A
 `VRG_AUTOMATION_APP` whose token does not verify, or an agent signal
 alongside a verified automation token, is an error, never a guess.
