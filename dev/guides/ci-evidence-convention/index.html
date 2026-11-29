@@ -19492,7 +19492,10 @@ every repository.</p>
 <ul>
 <li><strong>Artifact name:</strong> <code>ci-evidence-&lt;gate&gt;</code> — for example <code>ci-evidence-security</code>,
   <code>ci-evidence-test</code>, <code>ci-evidence-audit</code>, <code>ci-evidence-quality</code>,
-  <code>ci-evidence-package</code>.</li>
+  <code>ci-evidence-package</code>. A re-run overwrites a same-named artifact, so the gate
+  also uploads a per-attempt copy, <code>ci-evidence-&lt;gate&gt;-attempt-&lt;n&gt;</code>, where <code>&lt;n&gt;</code>
+  is the attempt that ran the gate's <code>&lt;gate&gt; / evidence</code> job; the harvest reads
+  that copy first (see <a href="#why-the-provenance-anchor-is-the-release-pr-not-the-released-commit">the release's CI run</a>).</li>
 <li><strong>Contents:</strong> the gate's full report files (SARIF, coverage XML, JUnit
   XML, audit/license JSON, SBOM, …), plus an <code>evidence.json</code> fragment at the
   artifact root describing what the gate ran and found.</li>
@@ -20128,8 +20131,12 @@ reads only what that earlier attempt produced:</p>
   the commit's latest check runs.</li>
 <li><strong>Scanner checks:</strong> the <code>CodeQL</code>, <code>Semgrep OSS</code> and <code>Trivy</code> checks are the
   newest that started between the attempt's first job and the next attempt.</li>
-<li><strong>Artifacts:</strong> only an evidence artifact created in that same window is
-  used.</li>
+<li><strong>Artifacts:</strong> each gate's evidence is its per-attempt copy,
+  <code>ci-evidence-&lt;gate&gt;-attempt-&lt;n&gt;</code>, where <code>&lt;n&gt;</code> is the attempt that ran the
+  gate's <code>&lt;gate&gt; / evidence</code> job (for a job carried over from an earlier
+  attempt, that earlier attempt). A run from before the per-attempt upload has
+  no such copy, and the harvest then reads the plain <code>ci-evidence-&lt;gate&gt;</code>
+  artifact, using only one created in that same window.</li>
 </ul>
 <p>If a required check or an evidence artifact cannot be tied to the attempt,
 the harvest fails and names it. The manifest's CI run URL names the attempt.</p>
