@@ -1623,7 +1623,9 @@ def test_close_chain_head_first(
         ("close", C3, "completed"),
     ]
     assert capsys.readouterr().out == (
-        f"closed 2 continuations of epic {HEAD.slug}: {C2.slug}, {C3.slug}\n"
+        f"closed epic {HEAD.slug}\n"
+        f"closed continuation {C2.slug} of epic {HEAD.slug}\n"
+        f"closed continuation {C3.slug} of epic {HEAD.slug}\n"
     )
 
 
@@ -1637,7 +1639,7 @@ def test_close_chain_skips_already_closed(
 
     assert epic_chain.close_chain(HEAD) == [C3]
     assert graph.events == [("close", C3, "completed")]
-    assert capsys.readouterr().out == f"closed 1 continuation of epic {HEAD.slug}: {C3.slug}\n"
+    assert capsys.readouterr().out == f"closed continuation {C3.slug} of epic {HEAD.slug}\n"
 
     graph.clear_log()
     assert epic_chain.close_chain(HEAD) == []
@@ -1645,11 +1647,11 @@ def test_close_chain_skips_already_closed(
     assert capsys.readouterr().out == ""
 
 
-def test_close_chain_of_a_lone_head_prints_nothing(
+def test_close_chain_of_a_lone_head_prints_its_line(
     graph: FakeSubIssueGraph, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert epic_chain.close_chain(HEAD) == [HEAD]
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().out == f"closed epic {HEAD.slug}\n"
 
 
 # -- the writers' messages ----------------------------------------------------------

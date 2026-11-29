@@ -1442,9 +1442,12 @@ epic's close relies on, is a stop before any write. It reads through the
 epic's [chain](../standards/github-issues.md#chained-epics): the epic is the
 head of the chain the task is linked in, it closes only when every item
 across the chain is closed, and it then closes the head first, then each
-continuation. Before judging it adopts each orphaned continuation of the
-head, and it refuses to close the epic while one it cannot adopt exists. A
-continuation closing rolls nothing up. A closed child of a standing epic
+continuation, printing one line per container it closes as it closes it:
+`closed epic <slug>` for the head, then one
+`closed continuation <slug> of epic <head slug>` for each continuation.
+Before judging it adopts each orphaned continuation of the head, and it
+refuses to close the epic while one it cannot adopt exists. A continuation
+closing rolls nothing up. A closed child of a standing epic
 moves into its close-quarter archive, unless its repo is archived: a
 read-only child is left where it is and reported, and the run succeeds. Any
 other failure to move it is an error. Run by the `epic-rollup` workflow on
