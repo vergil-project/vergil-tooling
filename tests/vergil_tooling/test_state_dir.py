@@ -17,6 +17,7 @@ Cap = pytest.CaptureFixture[str]
 
 ISSUE = "acme/widget#42"
 ISSUE_REPO_URL = "https://github.com/acme/widget.git"
+DOCS_REPO_URL = "https://github.com/acme/.github.git"
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -47,6 +48,13 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _git(path, "commit", "-q", "-m", "base")
     monkeypatch.chdir(path)
     return path
+
+
+@pytest.fixture
+def docs_origin(repo: Path) -> Path:
+    """The same clone with origin at acme/.github, the docs repo (a planning issue's epic home)."""
+    _git(repo, "remote", "set-url", "origin", DOCS_REPO_URL)
+    return repo
 
 
 def _run(argv: list[str], capsys: Cap) -> tuple[int, str, str]:
@@ -184,6 +192,7 @@ def test_ensure_refuses_a_bad_issue_ref(repo: Path, capsys: Cap, issue: str) -> 
 
 
 DESIGN_ARGS = ["--kind", "design-review", "--issue", ISSUE, "--round", "S1", "--ensure"]
+ROUNDLESS_DESIGN_ARGS = ["--kind", "design-review", "--issue", ISSUE, "--ensure"]
 HOSHIN_REPO = "acme/widget"
 HOSHIN_ARGS = [
     "--kind",
@@ -198,6 +207,7 @@ HOSHIN_ARGS = [
 ]
 
 
+@pytest.mark.usefixtures("docs_origin")
 def test_design_review_creates_levels_700_and_prints_the_round_path(
     repo: Path, capsys: Cap
 ) -> None:
@@ -213,6 +223,7 @@ def test_design_review_creates_levels_700_and_prints_the_round_path(
     assert list(directory.iterdir()) == []
 
 
+@pytest.mark.usefixtures("docs_origin")
 def test_design_review_accepts_an_existing_round_directory(repo: Path, capsys: Cap) -> None:
     _run(DESIGN_ARGS, capsys)
     directory = repo / "build" / ".vergil-state" / "design-review" / "42" / "S1"
@@ -223,15 +234,33 @@ def test_design_review_accepts_an_existing_round_directory(repo: Path, capsys: C
     assert (directory / "review.md").read_text() == "kept"
 
 
-def test_design_review_refuses_a_clone_of_another_repo(repo: Path, capsys: Cap) -> None:
+@pytest.mark.parametrize("argv", [DESIGN_ARGS, ROUNDLESS_DESIGN_ARGS], ids=["round", "roundless"])
+def test_design_review_refuses_a_clone_of_another_repo(
+    repo: Path, capsys: Cap, argv: list[str]
+) -> None:
     _git(repo, "remote", "set-url", "origin", "https://github.com/acme/other.git")
-    code, out, err = _run(DESIGN_ARGS, capsys)
+    code, out, err = _run(argv, capsys)
     assert code == 1
     assert out == ""
-    assert "pushes to acme/other, not the issue's repo acme/widget" in err
+    assert "pushes to acme/other, not the docs repo acme/.github" in err
+    assert "run vrg-state-dir in a clone of acme/.github" in err
     assert not (repo / "build").exists()
 
 
+@pytest.mark.parametrize("argv", [DESIGN_ARGS, ROUNDLESS_DESIGN_ARGS], ids=["round", "roundless"])
+def test_design_review_refuses_a_clone_of_the_member_repo(
+    repo: Path, capsys: Cap, argv: list[str]
+) -> None:
+    # origin is acme/widget, the planning issue's own repo: the docs repo is acme/.github.
+    code, out, err = _run(argv, capsys)
+    assert code == 1
+    assert out == ""
+    assert "pushes to acme/widget, not the docs repo acme/.github" in err
+    assert "run vrg-state-dir in a clone of acme/.github" in err
+    assert not (repo / "build").exists()
+
+
+@pytest.mark.usefixtures("docs_origin")
 def test_design_review_refuses_a_symlinked_round_level(
     repo: Path, tmp_path: Path, capsys: Cap
 ) -> None:
@@ -252,9 +281,7 @@ def test_design_review_refuses_a_symlinked_round_level(
     assert list(elsewhere.iterdir()) == []
 
 
-ROUNDLESS_DESIGN_ARGS = ["--kind", "design-review", "--issue", ISSUE, "--ensure"]
-
-
+@pytest.mark.usefixtures("docs_origin")
 def test_design_review_roundless_creates_levels_700_and_prints_the_issue_path(
     repo: Path, capsys: Cap
 ) -> None:
@@ -268,6 +295,7 @@ def test_design_review_roundless_creates_levels_700_and_prints_the_issue_path(
     assert list(issue_dir.iterdir()) == []
 
 
+@pytest.mark.usefixtures("docs_origin")
 def test_design_review_roundless_is_idempotent_and_leaves_contents_untouched(
     repo: Path, capsys: Cap
 ) -> None:
@@ -285,6 +313,7 @@ def test_design_review_roundless_is_idempotent_and_leaves_contents_untouched(
     assert sorted(p.name for p in issue_dir.iterdir()) == ["S1", "notes.md"]
 
 
+@pytest.mark.usefixtures("docs_origin")
 def test_design_review_roundless_refuses_a_symlinked_issue_level(
     repo: Path, tmp_path: Path, capsys: Cap
 ) -> None:
@@ -303,6 +332,7 @@ def test_design_review_roundless_refuses_a_symlinked_issue_level(
     assert list(elsewhere.iterdir()) == []
 
 
+@pytest.mark.usefixtures("docs_origin")
 def test_design_review_roundless_refuses_a_wrong_mode_issue_dir(repo: Path, capsys: Cap) -> None:
     _run(ROUNDLESS_DESIGN_ARGS, capsys)
     issue_dir = repo / "build" / ".vergil-state" / "design-review" / "42"
@@ -314,15 +344,7 @@ def test_design_review_roundless_refuses_a_wrong_mode_issue_dir(repo: Path, caps
     assert list(issue_dir.iterdir()) == []
 
 
-def test_design_review_roundless_refuses_a_clone_of_another_repo(repo: Path, capsys: Cap) -> None:
-    _git(repo, "remote", "set-url", "origin", "https://github.com/acme/other.git")
-    code, out, err = _run(ROUNDLESS_DESIGN_ARGS, capsys)
-    assert code == 1
-    assert out == ""
-    assert "pushes to acme/other, not the issue's repo acme/widget" in err
-    assert not (repo / "build").exists()
-
-
+@pytest.mark.usefixtures("docs_origin")
 def test_design_review_later_run_with_round_still_works(repo: Path, capsys: Cap) -> None:
     _run(ROUNDLESS_DESIGN_ARGS, capsys)
     issue_dir = repo / "build" / ".vergil-state" / "design-review" / "42"
@@ -331,6 +353,41 @@ def test_design_review_later_run_with_round_still_works(repo: Path, capsys: Cap)
     directory = issue_dir / "S1"
     assert out == f"{directory}\n"
     assert [_mode(level) for level in (issue_dir, directory)] == [0o700] * 2
+
+
+@pytest.mark.usefixtures("docs_origin")
+@pytest.mark.parametrize("argv", [DESIGN_ARGS, ROUNDLESS_DESIGN_ARGS], ids=["round", "roundless"])
+def test_design_review_member_repo_planning_issue_from_the_docs_clone(
+    repo: Path, capsys: Cap, argv: list[str]
+) -> None:
+    # The planning issue is acme/widget#42; its directory is in the docs repo's clone, acme/.github.
+    code, out, err = _run(argv, capsys)
+    assert (code, err) == (0, "")
+    state = repo / "build" / ".vergil-state"
+    issue_dir = state / "design-review" / "42"
+    levels = [state, state / "design-review", issue_dir]
+    if "--round" in argv:
+        directory = issue_dir / "S1"
+        levels.append(directory)
+    else:
+        directory = issue_dir
+    assert out == f"{directory}\n"
+    assert [_mode(level) for level in levels] == [0o700] * len(levels)
+
+
+@pytest.mark.usefixtures("docs_origin")
+@pytest.mark.parametrize("argv", [DESIGN_ARGS, ROUNDLESS_DESIGN_ARGS], ids=["round", "roundless"])
+def test_design_review_planning_issue_in_the_docs_repo_is_unchanged(
+    repo: Path, capsys: Cap, argv: list[str]
+) -> None:
+    # A planning issue in acme/.github, run from its own clone, is the same case as before.
+    own_argv = ["acme/.github#42" if arg == ISSUE else arg for arg in argv]
+    code, out, err = _run(own_argv, capsys)
+    assert (code, err) == (0, "")
+    issue_dir = repo / "build" / ".vergil-state" / "design-review" / "42"
+    directory = issue_dir / "S1" if "--round" in argv else issue_dir
+    assert out == f"{directory}\n"
+    assert _mode(directory) == 0o700
 
 
 @pytest.mark.parametrize(("date", "mode"), [("2028-02-29", "end"), ("2026-11-28", "start")])
