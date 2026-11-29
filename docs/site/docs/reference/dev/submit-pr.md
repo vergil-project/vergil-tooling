@@ -188,9 +188,11 @@ whose submit failed is left out of that list and named after finalize's
 report. A PR that opened but failed a later step (recording the
 submission, the provenance check or turning auto-merge on) is named by
 its URL, with the head it opened at and the step that failed, so the
-caller knows it is open without auto-merge. When no PR has auto-merge
-on, finalize is not run at all; the summary then names any PR left open
-without auto-merge, or says no PR was opened.
+caller knows it is open without auto-merge. Finalize is not run at all
+only when no PR's submit succeeded (none reached finalize's list); the
+summary then names any PR that opened but failed a later step and was left
+open without auto-merge, or says no PR was opened. A PR that merged at once
+has no auto-merge on, yet it is still finalized.
 `$VRG_FINALIZE_DEADLINE` is checked before any PR opens, so a malformed
 value refuses the run with nothing done.
 
