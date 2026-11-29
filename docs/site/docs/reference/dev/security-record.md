@@ -676,5 +676,5 @@ These commands read or move records as part of their own work:
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Refused (a duplicate, bad refs, an unreadable file, `--details` under the sweep, a `retarget`, `close` or `note` the checks refuse, a `create` onto an advisory already paired), a partial pair, a failed retarget, close or note, a broken pair or a failed parent read found by `sync` (not `--dry-run`), an untrusted issue body found by `sync` (with `--dry-run` too), a trust-layer read failure, a GitHub API failure, or an authentication failure |
+| 1 | Refused (a duplicate, bad refs, an unreadable file, `--details` under GitHub Actions, a `retarget`, `close` or `note` the checks refuse, a `create` onto an advisory already paired), a partial pair, a failed retarget, close or note, a broken pair or a failed parent read found by `sync` (not `--dry-run`), an untrusted issue body found by `sync` (with `--dry-run` too), a trust-layer read failure, a GitHub API failure, or an authentication failure |
 | 2 | Invalid arguments |

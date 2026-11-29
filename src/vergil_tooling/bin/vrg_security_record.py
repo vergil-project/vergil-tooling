@@ -20,7 +20,7 @@ neutral ``security``-labelled intake issue carrying only a pointer to it.
   and the dates they were opened and closed; ``--since DATE`` keeps only those
   opened or closed on or after DATE, and ``--json`` prints them as one JSON
   array (IDs, refs, states and dates, never text). ``--details`` adds each
-  summary and is refused under the sweep and with ``--json``.
+  summary and is refused under GitHub Actions and with ``--json``.
 - ``show`` prints one pair with its details, to the terminal only. Given an
   issue, it shows only the advisories its ``Security advisory:`` lines name
   that also track it (their ``Tracking issue:`` lines name it); any other is
