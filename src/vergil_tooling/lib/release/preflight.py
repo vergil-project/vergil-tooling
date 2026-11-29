@@ -41,7 +41,7 @@ from vergil_tooling.lib.pending_release import (
     gather_release_contents,
 )
 from vergil_tooling.lib.process_errors import command_text, error_text
-from vergil_tooling.lib.release import state
+from vergil_tooling.lib.release import ownership, state
 from vergil_tooling.lib.release.abandon import ReleaseAbandoned, abandon_release
 from vergil_tooling.lib.release.context import ReleaseContext, ReleaseError
 from vergil_tooling.lib.release.lock_guard import UnlockGuard, holder_identity
@@ -143,6 +143,8 @@ def preflight(
     allow_pending_deps: bool = False,
     stages: Sequence[str] = (),
     supersede: str | None = None,
+    epic: str | None = None,
+    task: str | None = None,
     guard: UnlockGuard | None = None,
 ) -> ReleaseContext:
     """Run all preflight checks and return an initialized ReleaseContext.
@@ -181,6 +183,12 @@ def preflight(
     release's list. When it is untagged, the main-ahead check accepts the
     release commit it left on ``main``, and the release takes its next patch,
     ``X.Y.(Z+1)``, unless *version_override* bumps ``minor`` or ``major``.
+
+    A fresh start checks the repo's ownership before it takes the release
+    lock, and again once merges are disarmed (:func:`ownership.check`, spec
+    §5.3 of epic vergil-project/.github#1818). *epic* and *task*, given
+    together, name the epic and coordinated release task that own the repo;
+    with neither the repo must be unowned. A resume does not check again.
     """
     _check_host_prerequisites()
     repo = check_gh_auth()
@@ -206,7 +214,9 @@ def preflight(
     else:
         release_version = current_version
 
-    # The one-release check first: a refusal here locks and disarms nothing.
+    # The ownership check first: a refusal here locks and disarms nothing.
+    ownership.check(repo, epic=epic, task=task)
+    # The one-release check next: a refusal here locks and disarms nothing.
     # The lock gives the atomic exclusion; this check stays as the second
     # guard, for a release past its unlock whose tracking issue is still open
     # (spec §5.3 step 1.2 of epic vergil-project/.github#1664).
@@ -233,6 +243,9 @@ def preflight(
             lock = takeover.owner
         else:
             lock = _lock_and_quiesce(repo, release_version, guard)
+        # Merges are disarmed now, so the ownership cannot change under this
+        # run. A refusal here unlocks through the guard below.
+        ownership.check(repo, epic=epic, task=task)
         _check_branch_and_tree(repo_root)
         deps_gate = _merge_deps_outcomes(
             deps_gate, _check_pending_deps(repo, allow=allow_pending_deps)
@@ -271,6 +284,8 @@ def preflight(
         cleared_deps_prs=deps_gate.cleared,
         undeleted_deps_branches=deps_gate.undeleted,
         superseded=superseded,
+        epic=epic,
+        task=task,
         lock=lock,
         lock_takeover="" if takeover is None else takeover.note,
         reload_plugins=reload_plugins,
