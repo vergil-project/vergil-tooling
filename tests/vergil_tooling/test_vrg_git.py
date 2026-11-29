@@ -1547,6 +1547,61 @@ def test_arming_ref_write_refused(
     assert open_prs.lookups == []
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["push", "origin", ":refs/vergil/repo-owner"],
+        ["push", "origin", "+:refs/vergil/repo-owner"],
+        ["push", "--delete", "origin", "refs/vergil/repo-owner"],
+        ["push", "origin", ":refs/vergil/repo-owner-history"],
+        ["push", "origin", "HEAD:refs/vergil/repo-owner"],
+        ["push", "origin", "HEAD:refs/vergil/repo-owner-history"],
+        ["push", "--force-with-lease=refs/vergil/repo-owner:", "origin", "feature/1-a"],
+    ],
+)
+def test_repo_owner_ref_push_refused(
+    open_prs: _OpenPRs, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    err = _refused(argv, open_prs, capsys)
+    assert "refs/vergil/repo-owner" in err
+    assert "only by the tooling" in err
+    assert open_prs.lookups == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["push", "origin", ":refs/vergil/*"],
+        ["push", "origin", ":refs/vergil/repo-owner*"],
+    ],
+)
+def test_repo_owner_wildcard_push_refused(
+    open_prs: _OpenPRs, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    # The refspec parser refuses a wildcard it cannot judge, so the push is refused.
+    err = _refused(argv, open_prs, capsys)
+    assert "is refused" in err
+    assert open_prs.lookups == []
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [
+        ("refs/vergil/repo-owner", True),
+        ("refs/vergil/repo-owner-history", True),
+        ("refs/vergil/repo-owner*", True),
+        ("refs/vergil/*", True),
+        ("refs/*", True),
+        ("*", True),
+        ("refs/vergil/release-lock*", False),
+        ("refs/heads/*", False),
+        ("feature/1-a", False),
+    ],
+)
+def test_owner_refusal_judges_a_glob_by_its_head(name: str, refused: bool) -> None:
+    assert (vrg_git._owner_refusal([name]) is not None) is refused
+
+
 def test_lock_ref_refused_to_a_local_target_too(
     open_prs: _OpenPRs, capsys: pytest.CaptureFixture[str]
 ) -> None:

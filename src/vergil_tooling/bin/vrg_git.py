@@ -1428,6 +1428,11 @@ def _check_frozen_push(args: list[str]) -> str | None:
 #: tooling, through ``lib.git``; a push to one through vrg-git is always refused.
 _RELEASE_LOCK_PREFIX = "refs/vergil/release-lock"
 
+#: Every ref under this prefix (the repo ownership record and its history, spec §5.1 of epic
+#: vergil-project/.github#1818) is written only by the ownership tool, through ``lib.git``; a
+#: push to one through vrg-git is always refused, a delete included.
+_REPO_OWNER_PREFIX = "refs/vergil/repo-owner"
+
 # Push options that take no value and never push a ref no refspec names.
 _PUSH_PLAIN_FLAGS = frozenset(
     {
@@ -1630,6 +1635,31 @@ def _lock_refusal(names: list[str]) -> str | None:
     return None
 
 
+def _could_name_owner_ref(ref: str) -> bool:
+    """Whether *ref* may be, or may glob to, a ref under ``refs/vergil/repo-owner``.
+
+    A wildcard is judged by its literal head: ``:refs/vergil/*`` deletes every ref under
+    ``refs/vergil/``, the ownership refs among them, so its head is a prefix of the owner ref.
+    """
+    if ref.startswith(_REPO_OWNER_PREFIX):
+        return True
+    if "*" in ref:
+        return _REPO_OWNER_PREFIX.startswith(ref.split("*", 1)[0])
+    return False
+
+
+def _owner_refusal(names: list[str]) -> str | None:
+    """Refuse when any of *names* may be a ref under ``refs/vergil/repo-owner``."""
+    for name in names:
+        if any(_could_name_owner_ref(ref) for ref in _ref_candidates(name)):
+            return (
+                f"vrg-git: the push to {name} is refused: refs under {_REPO_OWNER_PREFIX} "
+                "(the repo ownership record and its history) are written only by the "
+                "tooling, never by a push through vrg-git. There is no bypass."
+            )
+    return None
+
+
 def _git_read(*args: str, ok: tuple[int, ...] = (0,)) -> str:
     """Stripped stdout of a local ``git *args`` read.
 
@@ -1791,9 +1821,13 @@ def _check_push_destinations(args: list[str]) -> str | None:
     if isinstance(spec, str):
         return f"vrg-git: the push is refused: {spec}."
     named = [dst if dst is not None else src for src, dst in spec.refspecs]
-    lock = _lock_refusal(named + [lease for lease in spec.leases if lease])
+    written = named + [lease for lease in spec.leases if lease]
+    lock = _lock_refusal(written)
     if lock is not None:
         return lock
+    owner = _owner_refusal(written)
+    if owner is not None:
+        return owner
     return _check_open_pr_push(spec)
 
 
@@ -1807,6 +1841,9 @@ def _check_open_pr_push(spec: _PushArgs) -> str | None:
         lock = _lock_refusal(dests)
         if lock is not None:
             return lock
+        owner = _owner_refusal(dests)
+        if owner is not None:
+            return owner
         branches: set[str] = set()
         for dst in dests:
             branches |= _branch_candidates(dst)
