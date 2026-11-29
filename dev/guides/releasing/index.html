@@ -20440,7 +20440,7 @@ stages not recorded done.</p>
 <tr>
 <td><code>preflight</code></td>
 <td>fail-fast</td>
-<td>Checks the host prerequisites, <code>gh</code> auth and <code>vergil.toml</code>. A <a href="#resuming-a-release">resume</a> runs only these checks. A fresh start then checks that the root checkout is a clean <code>develop</code>, <a href="#the-develop-sync">brings it up to <code>origin/develop</code></a>, runs the <a href="#the-maindevelop-divergence-check">main/develop divergence check</a>, checks the version is not tagged, checks that <a href="#one-release-at-a-time">no other release is open</a>, runs the <a href="#the-package-re-publish-check">package re-publish check</a>, runs the <a href="#the-dependency-update-gate">dependency-update gate</a>, and last runs the <a href="#the-develop-cd-gate">develop-CD gate</a>. It then takes the <a href="#the-release-lock">release lock</a>, quiesces <code>develop</code> and judges the dependency-update gate again before the cut. Creates the <code>release/&lt;version&gt;</code> managed worktree, or adopts one an <a href="#an-interrupted-release">interrupted run</a> left with nothing on it. On a fresh start it then reads the release's <a href="#release-tracking-artifacts">contents</a>, pinned to the commit the branch is cut from, and prints them: the pending-release table and, under it, the <a href="#the-issue-list">issue list</a>. A resume before <code>unlock</code> adopts or re-takes its own lock (see <a href="#resuming-and-superseding-under-the-lock">Resuming and superseding under the lock</a>)</td>
+<td>Checks the host prerequisites, <code>gh</code> auth and <code>vergil.toml</code>. A <a href="#resuming-a-release">resume</a> runs only these checks. A fresh start then checks that the root checkout is a clean <code>develop</code>, <a href="#the-develop-sync">brings it up to <code>origin/develop</code></a>, runs the <a href="#the-maindevelop-divergence-check">main/develop divergence check</a>, checks the version is not tagged, checks that <a href="#one-release-at-a-time">no other release is open</a>, runs the <a href="#the-package-re-publish-check">package re-publish check</a>, runs the <a href="#the-dependency-update-gate">dependency-update gate</a>, and last runs the <a href="#the-develop-cd-gate">develop-CD gate</a>. It then takes the <a href="#the-release-lock">release lock</a>, quiesces <code>develop</code> and judges the dependency-update gate again before the cut. Creates the <code>release/&lt;version&gt;</code> managed worktree, or adopts one an <a href="#an-interrupted-release">interrupted run</a> left with nothing on it. On a fresh start it then reads the release's <a href="#release-tracking-artifacts">contents</a>, pinned to the commit the branch is cut from, and prints them: the pending-release table and, under it, the <a href="#the-issue-list">issue list</a>. A resume whose <code>unlock</code> is not done, and that starts before it, adopts or re-takes its own lock (see <a href="#resuming-and-superseding-under-the-lock">Resuming and superseding under the lock</a>)</td>
 </tr>
 <tr>
 <td><code>prepare</code></td>
@@ -20508,14 +20508,14 @@ stages not recorded done.</p>
 <td>Posts a <a href="#released-records"><code>Released:</code> record</a> on every issue in the <a href="#the-issue-list">issue list</a> that has none yet, once no stage before it has failed. It fails naming each issue whose record it could not post; a resume posts only the missing ones</td>
 </tr>
 <tr>
-<td><code>unlock</code></td>
-<td>deferred</td>
-<td>Checks again for a <a href="#stray-merges">stray merge</a>, which it reports and records without failing, then deletes the <a href="#the-release-lock">release lock</a> by compare-and-swap. A resume at <code>unlock</code> deletes what is left of its own release's lock; none held means the stage is done</td>
-</tr>
-<tr>
 <td><code>rearm</code></td>
 <td>deferred</td>
-<td>Offers every open, non-draft PR into <code>develop</code> with auto-merge off back to the one PR path, listing on the tracking issue any PR the path refused or held. A PR whose base branch kept moving gets a bounded second pass; one still moved is listed with the <code>vrg-finalize-pr</code> command that re-arms it by hand. Idempotent: a re-run offers only the PRs still unarmed</td>
+<td>Checks for a <a href="#stray-merges">stray merge</a>, which it reports and records without failing, then offers every open, non-draft PR into <code>develop</code> with auto-merge off back to the one PR path, with the <a href="#the-release-lock">release lock</a> held and its token as the holder's pass. It lists on the tracking issue any PR the path refused or held. A PR whose base branch kept moving gets a bounded second pass; one still moved is listed with the <code>vrg-finalize-pr</code> command that re-arms it by hand. Idempotent: a re-run offers only the PRs still unarmed</td>
+</tr>
+<tr>
+<td><code>unlock</code></td>
+<td>deferred</td>
+<td>Deletes the <a href="#the-release-lock">release lock</a> by compare-and-swap against the holder's last write, once <code>rearm</code> has run. A resume at <code>unlock</code> deletes what is left of its own release's lock; none held means the stage is done</td>
 </tr>
 <tr>
 <td><code>close-tracking</code></td>
@@ -20537,7 +20537,7 @@ optional:</p>
   <code>confirm-develop</code>. <code>cd-publish</code> delivers the jobs the confirm stages
   record, so it waits for <code>confirm-develop</code> to succeed and record its own.</li>
 <li><code>install</code> needs those and <code>promote</code>.</li>
-<li><code>release-records</code>, <code>unlock</code>, <code>rearm</code> and <code>close-tracking</code> need every stage before them.</li>
+<li><code>release-records</code>, <code>rearm</code>, <code>unlock</code> and <code>close-tracking</code> need every stage before them. A failed <code>rearm</code> therefore holds <code>unlock</code> back, and the lock stays held.</li>
 <li>Nothing holds back <code>package-index</code> or <code>update-deps</code>, and the failure of
   <code>cd-publish</code>, <code>package-index</code> or <code>update-deps</code> holds back none of
   <code>promote</code>, <code>finalize</code> and <code>install</code>.</li>
@@ -20649,7 +20649,7 @@ and <code>publish-status</code> run on every run and are never recorded done.</p
 <li><strong>Checks.</strong> <code>preflight</code> runs only its host, <code>gh</code> auth and config
   checks. The fresh-start checks, the develop sync among them, do not
   run: the release passed them when it started.</li>
-<li><strong>The lock.</strong> A resume whose first undone stage is before <code>unlock</code> holds the <a href="#the-release-lock">release lock</a> again: it adopts its own broken or stale lock, re-takes an absent one and quiesces again, and refuses a live one or another release's. At <code>unlock</code> it deletes its own release's lock. See <a href="#resuming-and-superseding-under-the-lock">Resuming and superseding under the lock</a>.</li>
+<li><strong>The lock.</strong> A resume whose <code>unlock</code> is not done, and whose first undone stage is before <code>unlock</code> (<code>rearm</code> included), holds the <a href="#the-release-lock">release lock</a> again: it adopts its own broken or stale lock, re-takes an absent one and quiesces again, and refuses a live one or another release's. At <code>unlock</code> it deletes its own release's lock. A resume with <code>unlock</code> done reads no lock. See <a href="#resuming-and-superseding-under-the-lock">Resuming and superseding under the lock</a>.</li>
 <li><strong>Facts are checked, not trusted.</strong> Before any stage runs, the resume
   confirms what the state block records against GitHub and git: the
   release PR is merged once <code>merge-release</code> is done, and the back-merge
@@ -21410,9 +21410,12 @@ that cannot be read or parsed counts as held, never as absent.</p>
 else, and its stage comment states the lock the release holds: the holder and
 host, the version, the lock's commit sha and when it was taken. Every exit
 after the lock is taken and before the tracking issue exists, a refusal or a
-failure, runs the full unlock path: the lock is deleted, then, if the disarm
-had started, every disarmed PR is offered back to the one PR path. A PR is
-never left disarmed with no lock held.</p>
+failure, runs the unlock path: if the disarm had started, every disarmed PR is
+offered back to the one PR path first, while the lock is still held, with the
+lock's token as the holder's pass; then the lock is deleted, whatever the
+sweep did. A PR is never left disarmed with no lock held. A failed sweep and a
+failed delete are both reported, and the lock is released even when the sweep
+failed.</p>
 <h4 id="holding-it-and-the-stages-that-end-it">Holding it, and the stages that end it<a class="headerlink" href="#holding-it-and-the-stages-that-end-it" title="Permanent link">&para;</a></h4>
 <p>The lock's <code>stage</code> follows the release, and its <code>health</code> turns <code>broken</code> at the
 first recorded failure, a deferred failure included. A broken release keeps
@@ -21421,19 +21424,31 @@ the lock: <code>develop</code> stays frozen until the release is finished with
 broken release is a stop-the-line event, and unlocking early would let
 <code>develop</code> move under stages that still work against it.</p>
 <p>Two tracked stages end the lock, after <code>release-records</code> and before
-<code>close-tracking</code>, so the tracking issue stays open until both succeed:</p>
+<code>close-tracking</code>, so the tracking issue stays open until both succeed. They run
+in this order, <code>rearm</code> first:</p>
 <ul>
-<li><code>unlock</code> deletes the lock, by compare-and-swap against the holder's last
-  write.</li>
 <li><code>rearm</code> offers every open, non-draft PR into <code>develop</code> with auto-merge off
-  back to the one PR path, which turns it on again. A PR the path refuses or
-  holds is listed on the tracking issue and is not a failure. The sweep is
-  idempotent: a re-run offers only the PRs still unarmed.</li>
+  back to the one PR path, which turns it on again. It runs while the lock is
+  still held, and passes the lock's token as the holder's pass: while the lock
+  is held the path holds every arm but the holder's. A PR the path refuses or holds is
+  listed on the tracking issue and is not a failure. The sweep is idempotent: a
+  re-run offers only the PRs still unarmed.</li>
+<li><code>unlock</code> deletes the lock, by compare-and-swap against the holder's last
+  write, once <code>rearm</code> is done.</li>
 </ul>
+<p>Why <code>rearm</code> comes first: a submit waiting on the release (<code>vrg-submit-pr
+--wait-for-release</code>) can arm its PR only once the lock is gone. With <code>unlock</code>
+first, that submit could arm a PR at the moment the lock went, and the sweep's
+own write of the same PR's arming ref would collide with it and count as a
+failure, though the PR ended up armed. With <code>rearm</code> first, the waiting submit
+cannot arm until the sweep is done, so the sweep and the submit never race for
+the arming ref.</p>
 <p>Both stages need every stage before them, as <code>release-records</code> and
-<code>close-tracking</code> do (see <a href="#the-hold-rule">the hold rule</a>). The stages from
-<code>unlock</code> on do not depend on the lock: a release that breaks at <code>rearm</code>, or
-later, stays visible through its open tracking issue, and <code>--resume</code> finishes it
+<code>close-tracking</code> do (see <a href="#the-hold-rule">the hold rule</a>). A failed <code>rearm</code>
+holds <code>unlock</code> back, so the lock stays held and <code>develop</code> stays frozen until
+<code>--resume</code> finishes the release. The stages from <code>close-tracking</code> on do not
+depend on the lock: once <code>unlock</code> has released it, a release that breaks later
+stays visible through its open tracking issue, and <code>--resume</code> finishes it
 without looking for a lock.</p>
 <h4 id="stray-merges">Stray merges<a class="headerlink" href="#stray-merges" title="Permanent link">&para;</a></h4>
 <p>A PR merged into <code>develop</code> after the cut, other than the release's own
@@ -21444,16 +21459,20 @@ an arm that slipped past the quiesce. The release looks for one twice:</p>
   is a hard error that <strong>abandons</strong> the release. The abandon step closes the
   release PR into <code>main</code>, removes the <code>release/&lt;version&gt;</code> branch (locally and on
   <code>origin</code>) and the release worktree, closes the tracking issue as not planned
-  with an <code>abandoned</code> comment naming the PR, and only then runs the full unlock
-  path. The run exits 1, naming the PR; run a fresh <code>vrg-release</code>, whose cut
-  includes it. An interrupted abandon is repeated by <code>--resume</code>, which skips the
+  with an <code>abandoned</code> comment naming the PR, and then runs the unlock path: the
+  re-arm sweep offers the disarmed PRs back to the one PR path while the lock is
+  still held, and only then the lock is deleted. A failed sweep keeps the lock
+  held, and the run names <code>vrg-release-lock break</code>, which also re-arms. The run
+  exits 1, naming the PR; run a fresh <code>vrg-release</code>, whose cut includes it. An interrupted abandon is repeated by <code>--resume</code>, which skips the
   steps already done.</li>
-<li><strong>Before <code>unlock</code></strong>, a stray merge is reported and recorded in the <code>unlock</code>
-  stage's comment on the tracking issue, and the release goes on. The release
-  is right for what it cut, and the PR goes into the next release.</li>
+<li><strong>Before <code>unlock</code></strong>, in the <code>rearm</code> stage, a stray merge is reported and
+  recorded in that stage's comment on the tracking issue, and the release goes
+  on. The check runs first in <code>rearm</code>, before the sweep, so a PR the sweep
+  itself merges is not reported as a stray. The release is right for what it
+  cut, and the PR goes into the next release.</li>
 </ul>
 <h4 id="resuming-and-superseding-under-the-lock">Resuming and superseding under the lock<a class="headerlink" href="#resuming-and-superseding-under-the-lock" title="Permanent link">&para;</a></h4>
-<p><code>vrg-release --resume</code> at a stage before <code>unlock</code> holds the lock again. It
+<p><code>vrg-release --resume</code> at a stage before <code>unlock</code>, with <code>unlock</code> not done, holds the lock again. It
 reads the lock and judges it:</p>
 <ul>
 <li><strong>Its own lock</strong>, when it names this release's identity and tracking issue
@@ -21477,7 +21496,10 @@ reads the lock and judges it:</p>
 <p>A resume that stops after taking the lock marks it <code>broken</code> at <code>preflight</code>, so
 the next resume adopts it at once. A resume at <code>unlock</code> takes and adopts no lock:
 it deletes what is left of its own release's lock, finds none held and goes on,
-and refuses any other. A resume past <code>unlock</code> reads no lock.</p>
+and refuses any other. A resume with <code>unlock</code> done reads no lock, whatever stage
+is first undone. Its <code>rearm</code>, if that is undone (a release stopped there by an
+older run, whose <code>unlock</code> came first), offers its PRs with no holder's pass, and
+its stray-merge check runs once the lock is gone.</p>
 <p><code>vrg-release --supersede X.Y.Z</code> takes over the superseded release's lock rather
 than taking a new one, by compare-and-swap, so <code>develop</code> stays locked
 throughout and no re-arm sweep runs in between. It does so only when that lock
@@ -21643,7 +21665,7 @@ a comment when it completes or fails:</p>
   <code>--allow-pending-deps</code>.</li>
 <li>The <code>prepare</code> comment also states the <a href="#the-release-lock">release lock</a> the release holds: the holder and host, the version, the lock's commit sha and when it was taken. A superseding release's <code>prepare</code> comment carries the same line, and a <code>lock-takeover</code> comment records the takeover on both tracking issues.</li>
 <li>A resume that holds the lock again posts a <code>lock-resumed</code> comment saying whether it adopted its own lock, with the lock's prior health, or re-took it.</li>
-<li>The <code>unlock</code> comment says the lock is released and names any <a href="#stray-merges">stray merge</a>, and the <code>rearm</code> comment lists the PRs it re-armed, merged, left held or saw refused. A release abandoned on a stray merge closes its tracking issue as not planned, with an <code>abandoned</code> comment naming the reason.</li>
+<li>The <code>rearm</code> comment names any <a href="#stray-merges">stray merge</a> and lists the PRs it re-armed, merged, left held or saw refused; the <code>unlock</code> comment says the lock is released. A release abandoned on a stray merge closes its tracking issue as not planned, with an <code>abandoned</code> comment naming the reason.</li>
 <li>Later comments record the merge, the tag and GitHub Release, the CD
   runs, the back-merge PR and next version, and the promotion.</li>
 <li>The <code>update-deps</code> comment carries the held-back table and either the

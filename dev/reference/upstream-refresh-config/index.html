@@ -19694,7 +19694,7 @@ prepare worked in. In order, it:</p>
    pushed commit, and the run does not wait. A PR that the path leaves
    open and unarmed because a running release holds the release lock
    (held) is success, with no wait: the run names the PR, and the
-   release's unlock sweep arms it.</li>
+   release's re-arm sweep arms it.</li>
 </ol>
 <p>The PR's commit is parented on the recorded commit, so the patch lands
 on exactly the tree the hook ran against. <code>develop</code> does not require a
@@ -19737,7 +19737,7 @@ lists the changed files and the hook's notes.</p>
 </tr>
 <tr>
 <td>Held</td>
-<td>A change: the PR was opened and a running release holds the release lock, so the one PR path left it open and unarmed; the PR is named and the release's unlock sweep arms it. It is not closed or replaced, and the run does not wait</td>
+<td>A change: the PR was opened and a running release holds the release lock, so the one PR path left it open and unarmed; the PR is named and the release's re-arm sweep arms it. It is not closed or replaced, and the run does not wait</td>
 <td>0</td>
 </tr>
 <tr>
