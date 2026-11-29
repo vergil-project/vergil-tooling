@@ -90,10 +90,11 @@ which worktree it will operate in.
      absolute path. This is already required by those tools, but the
      value must be the worktree path, not the main tree's path.
    - **For Bash commands that touch files** (`grep`, `cat`, `pytest
-     tests/foo.py`, etc.): `cd` into the worktree first, or use
-     absolute paths. Relative paths resolve against the Bash
-     invocation's CWD — if the agent never `cd`-ed, that's the
-     project root, not the worktree.
+     tests/foo.py`, etc.): keep the shell in the main clone and reach
+     the worktree only through a subshell `(cd <worktree> && ...)`,
+     `vrg-git -C <worktree> ...`, or absolute paths. A bare relative
+     path resolves against the shell's CWD, the project root, not the
+     worktree.
 3. **The main worktree is read-only.** All edits flow through a
    worktree on a feature branch. This is the logical endpoint of the
    standing "no direct commits to develop" policy — if direct commits
@@ -311,7 +312,7 @@ to need tooling in practice.
 
 | Failure | Trigger | Mitigation |
 |---------|---------|------------|
-| Agent runs git at the project root, not in its worktree | Agent forgets to `cd`; commits land on main tree's current branch | Prompt contract + CLAUDE.md convention; git hook that refuses commits from outside `.worktrees/*` (shared backstop with rule 3) |
+| Agent runs git at the project root, not in its worktree | Agent runs git without `vrg-git -C <worktree>` or a worktree path; commits land on main tree's current branch | Prompt contract + CLAUDE.md convention; git hook that refuses commits from outside `.worktrees/*` (shared backstop with rule 3) |
 | Edit at the main tree root | Rule 3 ignored, or a human edit slipped in | Standing "no direct commits to develop" policy forbids this at the commit level; same git hook catches it |
 | Memory silo from starting session in the wrong directory | Session started inside `.worktrees/<name>/` instead of the root | Documentation + muscle memory; a `claude` wrapper script could refuse to launch unless CWD is a project root |
 | Agent writes to a sibling worktree or the main tree (intentional or mis-prompted) | Prompt contract ignored or misread | Git hook (same backstop) catches any such write that actually gets committed; see [Trust model](#trust-model) for the limits of isolation |
@@ -327,8 +328,8 @@ What the convention buys, and what it does not:
   worktree's branch state. This is the guarantee that prevents the
   2026-04-22 collision.
 - **Accidental-path-resolution isolation (structural, via rule 2).**
-  Agents using absolute worktree paths and `cd`-ed Bash cannot
-  accidentally write to the wrong tree.
+  Agents using absolute worktree paths, `vrg-git -C`, or subshell
+  `cd`s cannot accidentally write to the wrong tree.
 - **Filesystem sandbox (not provided).** Nothing prevents an agent
   from writing outside its worktree if its prompt is misread or
   ignored. The `Write` tool does not check that its target is within
@@ -404,8 +405,9 @@ cascade, then canonicalize):
 5. **Agent-facing feedback memory (per-repo, where the repo permits
    it)** — capture the rule "when told to work on issue N, your
    worktree is `.worktrees/issue-N-<slug>/`; do git ops there, use
-   absolute paths or cd for Bash" as a feedback memory, so agents
-   onboard without re-reading CLAUDE.md each session. See
+   absolute paths, `vrg-git -C`, or a subshell `cd` for Bash" as a
+   feedback memory, so agents onboard without re-reading CLAUDE.md
+   each session. See
    [Adjacent work surfaced during pushback](#adjacent-work-surfaced-during-pushback)
    — this depends on lifting the MEMORY.md ban in repos where it
    still exists.
