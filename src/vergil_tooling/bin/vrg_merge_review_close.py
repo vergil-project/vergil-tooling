@@ -25,7 +25,8 @@ and the file is named on stderr.
 The head and the change fingerprint are computed here, never given: the
 worktree's ``HEAD`` and its change since the merge base with
 ``origin/develop``, or, for an issue of a batch before handoff (it has a
-batch marker), that issue's own change since the previous issue's commit.
+batch marker), that issue's own commit with its ``fixup!`` commits folded in,
+from that commit's parent.
 The worktree must be clean, and the clone's ``origin`` the ``--issue``
 repository.
 

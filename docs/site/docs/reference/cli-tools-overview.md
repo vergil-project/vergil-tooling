@@ -226,6 +226,11 @@ A push-mode wait rebases onto a moved `origin/develop` and pushes once. This
 reverses the epic's stance that CI keeps running on PRs throughout a release,
 for submit. See [The release lock](dev/submit-pr.md#the-release-lock).
 
+When it is launched from a linked worktree and the run removes that worktree,
+its last stderr line is `vrg-submit-pr: removed <dir>, the directory you
+launched from; run: cd <main clone>`, telling you to move the shell back to
+the main clone.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_submit_pr` |
@@ -2261,7 +2266,8 @@ requires, and print its absolute path. `--kind` is one of:
   optional `--round ID`, a `S`, `P` or `A` then digits (`S1`, `P12`, `A3`).
   Without `--round` it checks and prints the planning issue's directory alone,
   `build/.vergil-state/design-review/<M>/`, before any round exists (the
-  design-review seal step can use it there). With `--round ID` it checks
+  design-review seal step uses it there, as `vrg-state-dir --kind
+  design-review --issue <owner/name#M> --ensure`). With `--round ID` it checks
   `build/.vergil-state/design-review/<M>/<ID>/`. The tool is idempotent: an
   existing directory is accepted and its contents are left untouched. Whether
   a round may pre-exist is the caller's decision under doctrine §1.5, not the

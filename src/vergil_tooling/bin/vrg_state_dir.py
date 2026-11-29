@@ -9,7 +9,8 @@ options each takes:
 - ``design-review`` takes ``--issue owner/name#M``, the planning issue, and
   an optional ``--round ID``, a ``S``, ``P`` or ``A`` then digits. Without
   ``--round`` it checks and prints ``build/.vergil-state/design-review/<M>/``
-  alone (the seal step makes it before any round exists); with ``--round ID``
+  alone (the plugin's design-review seal step uses this tool to make it before
+  any round exists); with ``--round ID``
   it checks ``build/.vergil-state/design-review/<M>/<ID>/``. An existing
   directory is accepted and its contents are left untouched; whether a round
   may pre-exist is the caller's decision.
