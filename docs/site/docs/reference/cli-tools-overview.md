@@ -2277,14 +2277,17 @@ are the checks
 [`vrg-merge-review-request --ensure-dir`](#vrg-merge-review-request) makes,
 through the same code. Before it creates or checks anything, it refuses
 unless the current clone's `origin` is the `--issue` repository, or the
-`--repo` repository for `hoshin`, naming both repositories. The caller runs it
+`--repo` repository for `hoshin`, naming both repositories. For
+`design-review` the repository is the docs repo, `<owner>/.github`, not the
+planning issue's own repository (which may be a member repo), and the refusal
+names the docs repo. The caller runs it
 before every write it makes there, and writes only to the path it prints.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_state_dir` (library: `lib/merge_review/state.py`, `lib/build_dir.py`) |
 | Args | `--kind {operational,issue-implement,upstream-report,design-review,hoshin} --ensure`, with `--issue OWNER/NAME#N` (every kind but `hoshin`), `--round ID` (`design-review`, optional: without it the check is `design-review/<M>/` alone), or `--repo OWNER/NAME --date YYYY-MM-DD --mode {start,end}` (`hoshin`) |
-| Preconditions | Run in a clone (or worktree) of the `--issue` repository, or of the `--repo` repository for `hoshin` |
+| Preconditions | Run in a clone (or worktree) of the `--issue` repository, or of the `--repo` repository for `hoshin`; for `design-review`, of the `--issue` owner's `.github` docs repo |
 | Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
 | Exit codes | 0 the path was printed, 1 a refusal or error, 2 bad arguments |
 | Status | Active |
