@@ -21343,18 +21343,22 @@ may submit only in template mode (and its <code>--all</code>/<code>--select</cod
 outright (epic vergil-project/.github#1384).</p>
 <p>Every mode takes one path (epic vergil-project/.github#1218): one
 table of the selection (no confirmation prompt and no PR-body preview),
-then for each PR the push, <code>gh pr create</code>,
-the provenance check (a violation always fails that PR's submit), and GitHub
-auto-merge turned on, pinned to the pushed head (the one PR path works the method out from the PR: squash for a single-issue PR, rebase for a batch PR, a merge commit for a back-merge or a dependency-update PR; a PR that can
-already merge is merged directly). PRs open against <code>develop</code> only, and
-submit never rebases a branch. After the table the PRs open as a
-progress rollup, one stage per PR named after its branch, like
-<code>vrg-release</code>'s: each ends on one ✓/✗ line with its outcome, and the detail
-goes to <code>.vergil/vrg-submit-pr-&lt;stamp&gt;.log</code>. A PR whose submit fails is
-named in the summary and the others go on. Then one <code>vrg-finalize-pr &lt;pr&gt;,&lt;pr&gt;,…</code>
-always watches every opened PR merge and settles <code>develop</code> once.
-<code>--finalize</code>, <code>--no-finalize</code>, <code>--install</code>, <code>--no-install</code> and <code>--yes</code> are
-removed and refused by name. See <a href="../dev/submit-pr/">vrg-submit-pr</a>.</p>
+then for each PR the push, <code>gh pr create</code>, the provenance check (a violation
+always fails that PR's submit), and GitHub auto-merge turned on, pinned to
+the pushed head (the one PR path works the method out from the PR: squash
+for a single-issue PR, rebase for a batch PR, a merge commit for a back-merge
+or a dependency-update PR; a PR that can already merge is merged directly).
+PRs open against <code>develop</code> only, and submit never rebases a branch. After the
+table the PRs open as a progress rollup, one stage per PR named after its
+branch, like <code>vrg-release</code>'s: each ends on one ✓/✗ line with its outcome, and
+the detail goes to <code>.vergil/vrg-submit-pr-&lt;stamp&gt;.log</code>. A PR whose arm GitHub
+refuses because the base branch moved through every retry is not a failed
+submit: it stays open with auto-merge off and the finalize watch re-arms it. A
+PR whose submit fails is named in the summary and the others go on. Then one
+<code>vrg-finalize-pr &lt;pr&gt;,&lt;pr&gt;,…</code> always watches every opened PR merge and settles
+<code>develop</code> once. <code>--finalize</code>, <code>--no-finalize</code>, <code>--install</code>, <code>--no-install</code> and
+<code>--yes</code> are removed and refused by name. See
+<a href="../dev/submit-pr/">vrg-submit-pr</a>.</p>
 <p><strong>While a release holds the repository's lock</strong>, no mode pushes or opens a PR:
 <code>vrg-submit-pr</code> exits 7, naming the lock's holder, version, stage and health,
 and says to re-run with <code>--wait-for-release</code>, which waits for the lock to clear
@@ -21585,7 +21589,12 @@ a PR a release holds is reported as held on stderr, naming the release,
 its version, its stage and its health, and the wait goes on, every five
 minutes while the release is broken or the lock unreadable, reclaiming a
 stale lock. With no lock held, an unarmed PR is re-armed through the one
-PR path. A PR behind <code>develop</code> with no lock held is brought up to date
+PR path. A re-arm refused only because the base branch moved (another PR
+merged into <code>develop</code> while the path tried) does not end the wait: it is
+reported on stderr as <code>re-arm refused because the base branch moved; ...
+(attempt k/5)</code> and the PR is re-armed on the next poll, as <code>vrg-finalize-pr</code>'s
+watch does; five such refusals in a row stop the wait with an error. A PR
+behind <code>develop</code> with no lock held is brought up to date
 first when a release made it stale (its head does not contain the tag of
 the latest completed release, the highest <code>v*</code> tag in <code>develop</code>), whether or not this run saw it held,
 once per PR head (a PR already judged at its head is not judged again until
