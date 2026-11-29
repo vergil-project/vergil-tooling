@@ -35,8 +35,8 @@ and states. A failed GitHub call is reported with its exit status, command
 and stderr; its response body is dropped, because for an advisory call it
 may hold the advisory text.
 
-`list --details` is refused when `VRG_EPIC_SWEEP` is set, so advisory
-text can never reach the scheduled sweep's public Actions logs. `sync`,
+`list --details` is refused under GitHub Actions (`GITHUB_ACTIONS` is `true`),
+so advisory text can never reach a public Actions log. `sync`,
 `close` and `note` print no advisory text at all. `close` does not print its
 `--reason` either: the reason goes only into the public comments it
 posts. `note` never prints its note, which goes only into the private
@@ -169,7 +169,7 @@ state or a submission).
 |---|---|
 | `--repo OWNER/NAME` | Only advisories about this affected repo. Its owner selects the org. Without it, the org is taken from the current repo's `origin` remote. |
 | `--state STATE` | `draft`, `closed` or `all`. Default: `all`, which includes every state (also `triage`, `published` and `withdrawn`). |
-| `--details` | Also print each advisory's summary on an indented `summary:` line. Interactive use only; refused when `VRG_EPIC_SWEEP` is set. |
+| `--details` | Also print each advisory's summary on an indented `summary:` line. Interactive use only; refused under GitHub Actions. |
 
 With no match it prints `No security records in <org>/.github match.`
 

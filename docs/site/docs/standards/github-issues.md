@@ -840,7 +840,8 @@ org's `.github`.
 #### The orphan pass (auto-heal)
 
 `vrg-epic-audit --close` — run daily by the scheduled `ops-epic-sweep` workflow
-with `VRG_EPIC_SWEEP=1`, or by a human — follows its drift closes and drains
+as the verified automation identity, or by a human outside GitHub Actions —
+follows its drift closes and drains
 with an org-wide **orphan pass**, in order:
 
 1. **Nativize** body-only `Parent:` links into native sub-issue links, so every
