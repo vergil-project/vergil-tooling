@@ -121,7 +121,7 @@ class TerminatedBySignal(KeyboardInterrupt):
 
 
 def interrupt_text(exc: KeyboardInterrupt) -> str:
-    """The reason an interrupted stage is shown with: ``terminated by SIGTERM`` or ``interrupted``."""
+    """The reason an interrupted stage shows: ``terminated by SIGTERM``, or ``interrupted``."""
     if isinstance(exc, TerminatedBySignal):
         return f"terminated by {exc.signame}"
     return "interrupted"
@@ -139,12 +139,12 @@ def _raise_terminated(signum: int, _frame: object) -> None:
 
 
 # The signals a pipeline turns into TerminatedBySignal; SIGHUP only where it exists.
-_STAGE_SIGNALS: list[int] = [signal.SIGTERM] + (
+_STAGE_SIGNALS: list[signal.Signals] = [signal.SIGTERM] + (
     [signal.SIGHUP] if hasattr(signal, "SIGHUP") else []
 )
 
 
-def _swap_stage_signals(handler: Any) -> dict[int, Any]:
+def _swap_stage_signals(handler: Any) -> dict[signal.Signals, Any]:
     """Install *handler* for the stage signals and return the handlers it replaced.
 
     Only the main thread may install signal handlers, so off it this does
@@ -155,9 +155,9 @@ def _swap_stage_signals(handler: Any) -> dict[int, Any]:
     return {signum: signal.signal(signum, handler) for signum in _STAGE_SIGNALS}
 
 
-def _restore_stage_signals(previous: dict[int, Any]) -> None:
+def _restore_stage_signals(previous: dict[signal.Signals, Any]) -> None:
     for signum, handler in previous.items():
-        # signal.signal returns None for a handler not set from Python; SIG_DFL is the nearest restore.
+        # signal.signal gives None for a handler set outside Python: restore SIG_DFL.
         signal.signal(signum, signal.SIG_DFL if handler is None else handler)
 
 
