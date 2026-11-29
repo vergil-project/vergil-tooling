@@ -23,9 +23,9 @@ rules: :func:`ensure_task_dir` makes the same checks down to any such kind's
 
 Two kinds are shaped otherwise, and each has its own function that makes the
 same level checks (through :func:`_ensure_levels`): :func:`ensure_design_review_dir`
-checks ``design-review/<M>/<round>/``, where ``<M>`` is the planning issue and
-``<round>`` a review round, and :func:`ensure_hoshin_dir` checks
-``hoshin/<date>-<mode>/``. Their inputs are validated here too, before anything
+checks ``design-review/<M>/``, or ``design-review/<M>/<round>/`` when given a
+round, where ``<M>`` is the planning issue and ``<round>`` a review round, and
+:func:`ensure_hoshin_dir` checks ``hoshin/<date>-<mode>/``. Their inputs are validated here too, before anything
 is created, by :func:`check_round_id`, :func:`check_hoshin_date` and
 :func:`check_hoshin_mode`.
 """
@@ -109,17 +109,23 @@ def ensure_task_dir(main_clone: Path, kind: str, issue: int) -> Path:
     return _ensure_levels(main_clone, (kind, str(issue)))
 
 
-def ensure_design_review_dir(main_clone: Path, issue: int, round_id: str) -> Path:
-    """Check (creating where absent) every level down to ``design-review/<M>/<round>``.
+def ensure_design_review_dir(main_clone: Path, issue: int, round_id: str | None = None) -> Path:
+    """Check (creating where absent) every level down to ``design-review/<M>/[<round>]``.
 
     The checks of :func:`ensure_private_dir`, on ``.vergil-state``, then
-    ``design-review``, the planning issue's directory ``<M>`` and the round's
-    directory, which it returns. An existing private round directory is
-    accepted; whether a round may pre-exist is the caller's decision. Raises
+    ``design-review`` and the planning issue's directory ``<M>``. When
+    *round_id* is ``None`` the walk stops at ``<M>``, which it returns; no
+    round is validated or created, as the caller seals ``<M>`` before any
+    round exists. Otherwise the walk goes on to the round's directory, after
+    :func:`check_round_id` accepts *round_id*, and returns that directory. An
+    existing directory is accepted and its contents are left untouched;
+    whether a round may pre-exist is the caller's decision. Raises
     :class:`StateDirError` for a non-positive *issue* or a *round_id* that
     fails :func:`check_round_id`, before anything is created.
     """
     _check_issue(issue)
+    if round_id is None:
+        return _ensure_levels(main_clone, ("design-review", str(issue)))
     check_round_id(round_id)
     return _ensure_levels(main_clone, ("design-review", str(issue), round_id))
 

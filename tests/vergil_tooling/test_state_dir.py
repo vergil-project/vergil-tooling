@@ -252,6 +252,89 @@ def test_design_review_refuses_a_symlinked_round_level(
     assert list(elsewhere.iterdir()) == []
 
 
+ROUNDLESS_DESIGN_ARGS = ["--kind", "design-review", "--issue", ISSUE, "--ensure"]
+
+
+def test_design_review_roundless_creates_levels_700_and_prints_the_issue_path(
+    repo: Path, capsys: Cap
+) -> None:
+    code, out, err = _run(ROUNDLESS_DESIGN_ARGS, capsys)
+    assert (code, err) == (0, "")
+    state = repo / "build" / ".vergil-state"
+    issue_dir = state / "design-review" / "42"
+    assert out == f"{issue_dir}\n"
+    levels = [state, state / "design-review", issue_dir]
+    assert [_mode(level) for level in levels] == [0o700] * 3
+    assert list(issue_dir.iterdir()) == []
+
+
+def test_design_review_roundless_is_idempotent_and_leaves_contents_untouched(
+    repo: Path, capsys: Cap
+) -> None:
+    _run(ROUNDLESS_DESIGN_ARGS, capsys)
+    issue_dir = repo / "build" / ".vergil-state" / "design-review" / "42"
+    (issue_dir / "notes.md").write_text("kept")
+    round_dir = issue_dir / "S1"
+    round_dir.mkdir(mode=0o700)
+    (round_dir / "review.md").write_text("kept too")
+    code, out, err = _run(ROUNDLESS_DESIGN_ARGS, capsys)
+    assert (code, err) == (0, "")
+    assert out == f"{issue_dir}\n"
+    assert (issue_dir / "notes.md").read_text() == "kept"
+    assert (round_dir / "review.md").read_text() == "kept too"
+    assert sorted(p.name for p in issue_dir.iterdir()) == ["S1", "notes.md"]
+
+
+def test_design_review_roundless_refuses_a_symlinked_issue_level(
+    repo: Path, tmp_path: Path, capsys: Cap
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    state = repo / "build" / ".vergil-state"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    design = state / "design-review"
+    design.mkdir(mode=0o700)
+    (design / "42").symlink_to(elsewhere)
+    code, out, err = _run(ROUNDLESS_DESIGN_ARGS, capsys)
+    assert code == 1
+    assert out == ""
+    assert "42 is a symlink, not a directory" in err
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_design_review_roundless_refuses_a_wrong_mode_issue_dir(
+    repo: Path, capsys: Cap
+) -> None:
+    _run(ROUNDLESS_DESIGN_ARGS, capsys)
+    issue_dir = repo / "build" / ".vergil-state" / "design-review" / "42"
+    issue_dir.chmod(0o755)
+    code, out, err = _run(ROUNDLESS_DESIGN_ARGS, capsys)
+    assert code == 1
+    assert out == ""
+    assert "42 has mode 755, not 700" in err
+    assert list(issue_dir.iterdir()) == []
+
+
+def test_design_review_roundless_refuses_a_clone_of_another_repo(repo: Path, capsys: Cap) -> None:
+    _git(repo, "remote", "set-url", "origin", "https://github.com/acme/other.git")
+    code, out, err = _run(ROUNDLESS_DESIGN_ARGS, capsys)
+    assert code == 1
+    assert out == ""
+    assert "pushes to acme/other, not the issue's repo acme/widget" in err
+    assert not (repo / "build").exists()
+
+
+def test_design_review_later_run_with_round_still_works(repo: Path, capsys: Cap) -> None:
+    _run(ROUNDLESS_DESIGN_ARGS, capsys)
+    issue_dir = repo / "build" / ".vergil-state" / "design-review" / "42"
+    code, out, err = _run(DESIGN_ARGS, capsys)
+    assert (code, err) == (0, "")
+    directory = issue_dir / "S1"
+    assert out == f"{directory}\n"
+    assert [_mode(level) for level in (issue_dir, directory)] == [0o700] * 2
+
+
 @pytest.mark.parametrize(("date", "mode"), [("2028-02-29", "end"), ("2026-11-28", "start")])
 def test_hoshin_creates_levels_700_and_prints_the_path(
     repo: Path, capsys: Cap, date: str, mode: str
@@ -322,8 +405,7 @@ def test_hoshin_refuses_a_symlinked_date_mode_level(
         (["--kind", "operational", "--issue", ISSUE], "--ensure"),
         (["--issue", ISSUE, "--ensure"], "--kind"),
         (["--kind", "operational", "--ensure"], "--kind operational requires --issue"),
-        # design-review: --round is required, --issue too, and no hoshin option.
-        (["--kind", "design-review", "--issue", ISSUE, "--ensure"], "requires --round"),
+        # design-review: --issue is required, --round is optional, and no hoshin option.
         (["--kind", "design-review", "--round", "S1", "--ensure"], "requires --issue"),
         (["--kind", "design-review", "--round", "X1", "--issue", ISSUE, "--ensure"], "--round"),
         (["--kind", "design-review", "--round", "S", "--issue", ISSUE, "--ensure"], "--round"),
