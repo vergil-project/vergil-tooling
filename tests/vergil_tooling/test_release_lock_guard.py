@@ -19,7 +19,7 @@ from vergil_tooling.lib.release_lock.refs import LockState
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-_MOD ="vergil_tooling.lib.release.lock_guard"
+_MOD = "vergil_tooling.lib.release.lock_guard"
 _URL = "https://github.com/owner/repo/pull/"
 
 
