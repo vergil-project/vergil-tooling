@@ -24,8 +24,12 @@ staleness. With no ``--repo`` it covers the fleet's repos under the roots; with 
 those alone without a clone, and ``--root`` is refused. Exit 0 on a complete read, 1 if any repo
 could not be read (the rest are still printed).
 
-Every subcommand reads its run identity from ``--run-dir``'s ``run.json``; no clone is resolved
-except by ``take``. Any identity may run it.
+``take`` creates the run's identity in ``--run-dir`` when its ``run.json`` is absent, with a fresh
+token, and reads it when present; the run directory must be ``<main clone>/build/.vergil-state/
+operational/<N>``, and a level of it that fails the state checks is refused, never repaired.
+``give-up``, ``handoff`` and ``status`` read the identity that a take recorded and fail when no
+``run.json`` is there, creating nothing. No clone is resolved except by ``take``. Any identity may
+run it.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import in_flight, live_branches
+from vergil_tooling.lib.build_dir import BuildDirError
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.merge_review.state import StateDirError
 from vergil_tooling.lib.repo_owner import clones, refs, run, stale, status, take
@@ -75,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         in_flight.InFlightError,
         live_branches.RepoSetError,
         StateDirError,
+        BuildDirError,
     ) as exc:
         print(f"vrg-repo-owner: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -189,7 +195,7 @@ def _hold_dict(hold: take.Held) -> tuple[dict[str, object], str]:
 
 
 def _take(args: argparse.Namespace) -> int:
-    run_ = run.current(args.run_dir)
+    run_ = run.load_or_create_in(args.run_dir)
     repos = sorted(set(args.repo), key=str.casefold)
     for repo in repos:
         clones.main_clone(repo, args.root)

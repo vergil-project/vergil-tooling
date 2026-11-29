@@ -10,9 +10,14 @@ the home repo's main clone, ``build/.vergil-state/operational/<N>/``.
   :func:`~vergil_tooling.lib.merge_review.state.ensure_task_dir`, so every level is a
   real directory, mode 700, and a level that fails is refused. It writes
   ``run.json`` (mode 600) with a fresh token exactly once; later calls read it back.
+- :func:`load_or_create_in` is the same, named by the run directory: ``vrg-repo-owner
+  take`` uses it, so a take creates the run's identity when ``run.json`` is absent,
+  and reads it when present. A run directory whose levels fail the same checks is
+  refused, never used or repaired.
 - :func:`current` reads the identity of an existing run directory. It re-checks
   every level the same way, creates nothing, and raises :class:`RunDirError` when a
-  level fails or ``run.json`` is absent or malformed.
+  level fails or ``run.json`` is absent or malformed. ``give-up`` and ``handoff``
+  read the identity with it, so they fail when no take has created ``run.json``.
 - :func:`write_handoff` and :func:`check_handoff` record and verify the run's
   hand-off of the releases in ``handoff.json``, bound to the run identity.
 """
@@ -22,6 +27,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import secrets
 import socket
 import stat
@@ -51,6 +57,7 @@ PRIVATE_MODE = 0o700
 
 _STATE_ROOT = ".vergil-state"
 _FIELDS = ("identity", "host", "run_dir", "token")
+_RUN_NUMBER = re.compile(r"[1-9][0-9]*")
 
 
 class RunDirError(RepoOwnerError):
@@ -64,6 +71,22 @@ class HandoffError(RepoOwnerError):
 def utc_now() -> str:
     """The current time as an ISO 8601 UTC string, to the second."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def load_or_create_in(run_dir: Path) -> RunIdentity:
+    """The identity of the run in *run_dir*, creating ``run.json`` there when absent.
+
+    *run_dir* must be the absolute path ``<main clone>/build/.vergil-state/operational/<N>``
+    with *N* a positive integer written without a leading zero, else :class:`RunDirError`
+    is raised before anything is created. The levels are then checked and made by
+    :func:`load_or_create`, which refuses a level that fails before writing below it.
+    """
+    _check_layout(run_dir)
+    identity = load_or_create(run_dir.parents[3], int(run_dir.name))
+    if identity.run_dir != str(run_dir):
+        msg = f"{run_dir} is not where its run identity is recorded ({identity.run_dir})"
+        raise RunDirError(msg)
+    return identity
 
 
 def load_or_create(main_clone: Path, task: int) -> RunIdentity:
@@ -95,8 +118,12 @@ def current(run_dir: Path) -> RunIdentity:
     return _read_run(run_dir)
 
 
-def _check_levels(run_dir: Path) -> None:
-    """Check build, .vergil-state, operational and *run_dir* as ``ensure_task_dir`` does."""
+def _check_layout(run_dir: Path) -> None:
+    """Raise :class:`RunDirError` unless *run_dir* is ``build/.vergil-state/operational/<N>``.
+
+    The path must be absolute, and its last component a positive integer written
+    without a leading zero. Only the path's text is judged; nothing is read or created.
+    """
     if not run_dir.is_absolute():
         msg = f"the run directory must be an absolute path, not {run_dir}"
         raise RunDirError(msg)
@@ -106,6 +133,17 @@ def _check_levels(run_dir: Path) -> None:
     if (operational.name, state_root.name, build.name) != (KIND, _STATE_ROOT, BUILD_DIR):
         msg = f"{run_dir} is not {BUILD_DIR}/{_STATE_ROOT}/{KIND}/<N> under a main clone"
         raise RunDirError(msg)
+    if _RUN_NUMBER.fullmatch(run_dir.name) is None:
+        msg = f"the run directory's name must be a task number, not {run_dir.name!r}"
+        raise RunDirError(msg)
+
+
+def _check_levels(run_dir: Path) -> None:
+    """Check build, .vergil-state, operational and *run_dir* as ``ensure_task_dir`` does."""
+    _check_layout(run_dir)
+    operational = run_dir.parent
+    state_root = operational.parent
+    build = state_root.parent
     _check_dir(build, private=False)
     _check_dir(state_root, private=True)
     _check_dir(operational, private=True)

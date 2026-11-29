@@ -7,11 +7,12 @@ Driven through :func:`vergil_tooling.bin.vrg_repo_owner.main`, against local bar
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import socket
+import stat
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
-
 import pytest
 
 from tests.vergil_tooling.repo_owner_stubs import (
@@ -28,9 +29,7 @@ from tests.vergil_tooling.repo_owner_stubs import (
 from vergil_tooling.bin import vrg_repo_owner
 from vergil_tooling.lib import git, github, identity_mode
 from vergil_tooling.lib.repo_owner import refs, run, stale, status, take
-
-if TYPE_CHECKING:
-    from vergil_tooling.lib.repo_owner.model import RunIdentity
+from vergil_tooling.lib.repo_owner.model import RunIdentity
 
 _STATUS_KEYS = {
     "repo",
@@ -73,11 +72,31 @@ def _run(tmp_path: Path, name: str) -> RunIdentity:
     return run.load_or_create(home, 5354)
 
 
-def _take_args(run_: RunIdentity, roots: Path, repos: tuple[str, ...], *extra: str) -> list[str]:
-    args = ["take", "--epic", EPIC, "--task", TASK, "--run-dir", run_.run_dir]
+def _take_argv(run_dir: Path | str, roots: Path, repos: tuple[str, ...], *extra: str) -> list[str]:
+    args = ["take", "--epic", EPIC, "--task", TASK, "--run-dir", str(run_dir)]
     for repo in repos:
         args += ["--repo", repo]
     return [*args, "--root", str(roots), *extra]
+
+
+def _take_args(run_: RunIdentity, roots: Path, repos: tuple[str, ...], *extra: str) -> list[str]:
+    return _take_argv(run_.run_dir, roots, repos, *extra)
+
+
+def _home(tmp_path: Path, name: str) -> Path:
+    """A main clone's home directory under *tmp_path*, with no state made yet."""
+    home = tmp_path / name
+    home.mkdir(exist_ok=True)
+    return home
+
+
+def _run_dir(home: Path) -> Path:
+    """The run directory of task #5354 in the main clone at *home*, not yet made."""
+    return home / "build" / ".vergil-state" / "operational" / "5354"
+
+
+def _run_json(run_dir: Path) -> dict[str, str]:
+    return json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
 
 
 def test_take_cli_success_exit_0_json(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -364,3 +383,160 @@ def test_take_cli_wait_json_prints_only_the_result(tmp_path: Path, monkeypatch, 
     out = json.loads(capsys.readouterr().out)
     assert code == 0
     assert out["taken"] == [ALPHA, BETA]
+
+
+def test_take_creates_run_json_when_absent(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_origins(tmp_path, monkeypatch, GROUP)
+    roots = _roots(tmp_path, GROUP)
+    run_dir = _run_dir(_home(tmp_path, "r1"))
+    assert vrg_repo_owner.main(_take_argv(run_dir, roots, GROUP)) == 0
+    assert "taken: " in capsys.readouterr().out
+    data = _run_json(run_dir)
+    assert data == {
+        "identity": identity_mode.IdentityMode.HUMAN.value,
+        "host": socket.gethostname(),
+        "run_dir": str(run_dir),
+        "token": data["token"],
+    }
+    assert len(data["token"]) == 32
+    assert stat.S_IMODE((run_dir / "run.json").stat().st_mode) == 0o600
+    assert stat.S_IMODE(run_dir.stat().st_mode) == 0o700
+
+
+def test_take_reads_existing_run_json_and_keeps_its_token(
+    tmp_path: Path, monkeypatch
+) -> None:
+    origins = make_origins(tmp_path, monkeypatch, GROUP)
+    roots = _roots(tmp_path, GROUP)
+    run_dir = _run_dir(_home(tmp_path, "r1"))
+    assert vrg_repo_owner.main(_take_argv(run_dir, roots, (ALPHA,))) == 0
+    token = _run_json(run_dir)["token"]
+    assert vrg_repo_owner.main(_take_argv(run_dir, roots, (BETA,))) == 0
+    assert _run_json(run_dir)["token"] == token
+    state = refs.read_owner(BETA)
+    assert state.record is not None
+    assert state.record.run.token == token
+    assert origins[BETA].sha(refs.OWNER_REF) is not None
+
+
+def test_take_after_lost_run_directory_is_held_by_the_earlier_run(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_origins(tmp_path, monkeypatch, GROUP)
+    roots = _roots(tmp_path, GROUP)
+    earlier = _run(tmp_path, "r1")
+    take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=earlier)
+    shutil.rmtree(earlier.run_dir)
+    code = vrg_repo_owner.main(_take_args(earlier, roots, (ALPHA, BETA), "--json"))
+    out = json.loads(capsys.readouterr().out)
+    assert code == 4
+    assert [(hold["repo"], hold["held_by"]) for hold in out["held"]] == [(ALPHA, "run")]
+    assert _run_json(Path(earlier.run_dir))["token"] != earlier.token
+
+
+def test_take_refuses_a_symlinked_level_and_creates_nothing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_origins(tmp_path, monkeypatch, GROUP)
+    roots = _roots(tmp_path, GROUP)
+    home = _home(tmp_path, "r1")
+    state = home / "build" / ".vergil-state"
+    state.mkdir(parents=True, mode=0o700)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (state / "operational").symlink_to(elsewhere, target_is_directory=True)
+    assert vrg_repo_owner.main(_take_argv(_run_dir(home), roots, (ALPHA,))) == 1
+    assert "symlink" in capsys.readouterr().err
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_take_refuses_a_build_symlink_and_creates_nothing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_origins(tmp_path, monkeypatch, GROUP)
+    roots = _roots(tmp_path, GROUP)
+    home = _home(tmp_path, "r1")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (home / "build").symlink_to(elsewhere, target_is_directory=True)
+    assert vrg_repo_owner.main(_take_argv(_run_dir(home), roots, (ALPHA,))) == 1
+    assert "symlink" in capsys.readouterr().err
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_take_refuses_a_run_directory_with_mode_755_and_repairs_nothing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_origins(tmp_path, monkeypatch, GROUP)
+    roots = _roots(tmp_path, GROUP)
+    run_dir = _run_dir(_home(tmp_path, "r1"))
+    run_dir.parent.mkdir(parents=True, mode=0o700)
+    run_dir.mkdir(mode=0o700)
+    run_dir.chmod(0o755)
+    assert vrg_repo_owner.main(_take_argv(run_dir, roots, (ALPHA,))) == 1
+    assert "has mode 755" in capsys.readouterr().err
+    assert not (run_dir / "run.json").exists()
+    assert stat.S_IMODE(run_dir.stat().st_mode) == 0o755
+
+
+def test_take_refuses_a_run_directory_not_of_the_layout(
+    tmp_path: Path, monkeypatch
+) -> None:
+    make_origins(tmp_path, monkeypatch, GROUP)
+    roots = _roots(tmp_path, GROUP)
+    home = _home(tmp_path, "r1")
+    for run_dir in (
+        tmp_path / "elsewhere" / "5354",
+        home / "build" / "5354",
+        _run_dir(home).parent / "05354",
+        Path("build", ".vergil-state", "operational", "5354"),
+    ):
+        assert vrg_repo_owner.main(_take_argv(run_dir, roots, (ALPHA,))) == 1
+    assert not (tmp_path / "elsewhere").exists()
+    assert not (home / "build").exists()
+
+
+def test_take_refuses_a_run_json_that_is_not_a_regular_file(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_origins(tmp_path, monkeypatch, GROUP)
+    roots = _roots(tmp_path, GROUP)
+    run_dir = _run_dir(_home(tmp_path, "r1"))
+    assert vrg_repo_owner.main(_take_argv(run_dir, roots, (ALPHA,))) == 0
+    decoy = tmp_path / "decoy.json"
+    decoy.write_text("{}", encoding="utf-8")
+    (run_dir / "run.json").unlink()
+    (run_dir / "run.json").symlink_to(decoy)
+    assert vrg_repo_owner.main(_take_argv(run_dir, roots, (BETA,))) == 1
+    assert "not a regular file" in capsys.readouterr().err
+    assert decoy.read_text(encoding="utf-8") == "{}"
+
+
+def test_load_or_create_in_refuses_an_identity_naming_another_run_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
+    run_dir = _run_dir(_home(tmp_path, "r1"))
+    other = RunIdentity(
+        identity="human", host="host-a", run_dir=str(tmp_path / "elsewhere"), token="t"
+    )
+    monkeypatch.setattr(run, "load_or_create", lambda main_clone, task: other)
+    with pytest.raises(run.RunDirError, match="is not where its run identity is recorded"):
+        run.load_or_create_in(run_dir)
+
+
+def test_give_up_and_handoff_fail_without_run_json_and_create_nothing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_origins(tmp_path, monkeypatch, GROUP)
+    mine = _run(tmp_path, "r1")
+    take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=mine)
+    run_dir = Path(mine.run_dir)
+    (run_dir / "run.json").unlink()
+    before = sorted(os.listdir(run_dir))
+    give_up = ["give-up", "--task", TASK, "--run-dir", str(run_dir), "--repo", ALPHA]
+    assert vrg_repo_owner.main(give_up) == 1
+    assert "run.json" in capsys.readouterr().err
+    assert vrg_repo_owner.main(_handoff(mine, ALPHA)) == 1
+    assert vrg_repo_owner.main(_handoff(mine, ALPHA, check=True)) == 1
+    assert sorted(os.listdir(run_dir)) == before
+    assert refs.read_owner(ALPHA).sha is not None
