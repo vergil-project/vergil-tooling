@@ -195,9 +195,10 @@ def _check_task(ref: str, issue: epics.IssueRef, repo: str, authors: TrustedAuth
         f"the labels of {ref}", "not operational", lambda: epics.is_operational(issue)
     )
     if operational:
+        kinds = "/".join(sorted(epics.operational_labels()))
         raise BatchRuleError(
             "not operational",
-            f"{ref} is an operational task (validation/deployment), which is not PR-workable",
+            f"{ref} is an operational task ({kinds}), which is not PR-workable",
         )
 
     _check_deployment_blockers(ref, issue)

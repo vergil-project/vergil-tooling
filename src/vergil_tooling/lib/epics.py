@@ -2788,10 +2788,11 @@ def non_task_refusal_message(flag: str, ref: str, kind: str) -> str:
 
 # Labels marking a not-PR-workable *operational task* — one that is run and whose
 # acceptance is a recorded ``Outcome:`` comment, not a merged PR. Extended as new
-# operational kinds are added (e.g. ``deployment``). NOTE: ``retrospective`` is a
-# labelled kind but is deliberately NOT operational — its acceptance IS a merged
-# docs PR (publishing ``retrospective.md``), so PR tooling must accept it.
-_OPERATIONAL_LABELS: set[str] = {"validation", "deployment"}
+# operational kinds are added (e.g. ``deployment``, ``coordinated-release``). NOTE:
+# ``retrospective`` is a labelled kind but is deliberately NOT operational — its
+# acceptance IS a merged docs PR (publishing ``retrospective.md``), so PR tooling
+# must accept it.
+_OPERATIONAL_LABELS: set[str] = {"validation", "deployment", "coordinated-release"}
 
 
 def is_operational(ref: IssueRef) -> bool:

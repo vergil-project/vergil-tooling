@@ -70,8 +70,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     # Build the issue body/labels. A scaffolded kind stamps its label + template
-    # body; an operational kind (validation/deployment) also renders its
-    # Blocked-by reflinks, while retrospective is a plain PR-workable task that
+    # body; an operational kind also renders its Blocked-by reflinks, while
+    # retrospective is a plain PR-workable task that
     # merely carries a scaffold. A plain task passes the caller's body/labels
     # through unchanged.
     labels = list(args.label)
@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
             # retrospective is an ordinary PR-workable task and takes none.
             print(
                 f"vrg-issue-create: --blocked-by is only valid for an operational kind "
-                f"(validation/deployment), not --kind {args.kind}",
+                f"({_OPERATIONAL_KINDS_TEXT}), not --kind {args.kind}",
                 file=sys.stderr,
             )
             return 1
@@ -235,18 +235,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--body", default="", help="Issue body text")
     parser.add_argument(
         "--body-file",
-        help="Read the issue body from a file; for --kind validation/deployment the file "
-        "holds the scaffold's '## Intro', '## Preconditions', '## Procedure' and "
-        "'## Acceptance' sections (and, for deployment, an optional '## Human-run steps')",
+        help="Read the issue body from a file; for --kind "
+        f"{_OPERATIONAL_KINDS_TEXT} the file holds the scaffold's '## Intro', "
+        "'## Preconditions', '## Procedure' and '## Acceptance' sections (and, for "
+        "deployment, an optional '## Human-run steps'; for coordinated-release, an "
+        "optional '## Release order')",
     )
     parser.add_argument("--label", action="append", default=[], help="Label (repeatable)")
     parser.add_argument("--assignee", action="append", default=[], help="Assignee (repeatable)")
     parser.add_argument("--repo", help="Target repo owner/name (defaults to the current repo)")
     parser.add_argument(
         "--kind",
-        choices=("task", "validation", "deployment", "retrospective"),
+        choices=("task", *_OPERATIONAL_KINDS, "retrospective"),
         default="task",
-        help="Issue kind; validation/deployment stamp an operational "
+        help=f"Issue kind; {_OPERATIONAL_KINDS_TEXT} stamp an operational "
         "(not-PR-workable) label + scaffold, retrospective stamps a PR-workable "
         "epic-retrospective label + scaffold",
     )
@@ -266,14 +268,17 @@ def _issue_number_from_url(url: str) -> int:
 
 
 # The operational kinds — a not-PR-workable task run to completion and recorded
-# as a comment. Kept in sync with ``epics._OPERATIONAL_LABELS``. ``retrospective``
-# is deliberately NOT here: it is an ordinary PR-workable task whose docs PR
-# publishes ``retrospective.md``, so PR tooling must accept it.
-_OPERATIONAL_KINDS = ("validation", "deployment")
+# as a comment. Read from ``epics.operational_labels()``, so it cannot drift from
+# the label set. ``retrospective`` is deliberately NOT here: it is an ordinary
+# PR-workable task whose docs PR publishes ``retrospective.md``, so PR tooling
+# must accept it.
+_OPERATIONAL_KINDS = tuple(sorted(epics.operational_labels()))
+_OPERATIONAL_KINDS_TEXT = "/".join(_OPERATIONAL_KINDS)
 
 _SCAFFOLD_INTRO = {
     "validation": "Post-merge validation task.",
     "deployment": "Deployment task.",
+    "coordinated-release": "Coordinated release task.",
     "retrospective": "Epic retrospective task.",
 }
 
@@ -288,8 +293,9 @@ _SECTION_SLOTS = {
     "Procedure": "procedure",
     "Acceptance": "acceptance",
     "Human-run steps": "human_steps",
+    "Release order": "release_order",
 }
-_OPTIONAL_SECTIONS = frozenset({"Human-run steps"})
+_OPTIONAL_SECTIONS = frozenset({"Human-run steps", "Release order"})
 
 # Each operational slot's placeholder, rendered when no body file fills it, so
 # a scaffold built without --body-file is unchanged. ``intro`` falls back to
@@ -312,11 +318,24 @@ _SLOT_PLACEHOLDERS = {
         ),
         "acceptance": r"- \<how you know the change is deployed and usable\>",
     },
+    "coordinated-release": {
+        "preconditions": r"- \<precondition - what must hold before the window opens\>",
+        "procedure": (
+            r"- Run the `issue-coordinated-release` skill on this task; it reads the group"
+            r" with `vrg-repo-owner group`."
+        ),
+        "acceptance": r"- \<explicit pass/fail condition(s)\>",
+        # Optional: empty when no body file gives it, so the section is dropped.
+        "release_order": "",
+    },
 }
 
 # An optional slot is a whole scaffold section, framed by its own template
 # with a ``{steps}`` field; a body file without the section drops it entirely.
-_OPTIONAL_SLOT_FRAMES = {"human_steps": "deployment_human_steps.md"}
+_OPTIONAL_SLOT_FRAMES = {
+    "human_steps": "deployment_human_steps.md",
+    "release_order": "coordinated-release_release_order.md",
+}
 
 _HEADING = re.compile(r"^##[ \t]+(.+?)[ \t]*$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -418,11 +437,12 @@ def _render_scaffold_body(
     for slot, placeholder in _SLOT_PLACEHOLDERS.get(kind, {}).items():
         text = placeholder if sections is None else filled.get(slot)
         frame = _OPTIONAL_SLOT_FRAMES.get(slot)
-        if text is None:
-            if frame is None:
-                # _parse_operational_sections guarantees every required section.
-                msg = f"no text for required scaffold slot {slot!r} (--kind {kind})"
-                raise ValueError(msg)
+        if text is None and frame is None:
+            # _parse_operational_sections guarantees every required section.
+            msg = f"no text for required scaffold slot {slot!r} (--kind {kind})"
+            raise ValueError(msg)
+        if not text:
+            # An optional section the body file lacks, or one with no placeholder.
             slots[slot] = ""
         elif frame is None:
             slots[slot] = text

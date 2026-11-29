@@ -395,8 +395,9 @@ def _reject_operational_issue(issue_ref: str) -> None:
     except subprocess.CalledProcessError, OSError:
         return
     if is_operational:
+        kinds = "/".join(sorted(epics.operational_labels()))
         raise WorkflowError(
-            f"--issue ({issue_ref}) is an operational task (validation/deployment), which "
+            f"--issue ({issue_ref}) is an operational task ({kinds}), which "
             "is not PR-workable; record the Outcome as a comment (issue-validate / "
             "issue-deploy) instead of preparing a PR."
         )

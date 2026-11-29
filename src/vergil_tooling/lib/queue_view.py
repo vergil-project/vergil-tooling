@@ -177,7 +177,8 @@ PLANNING_SORTS: tuple[PlanningSort, ...] = ("age", "size", "tasks")
 UNSIZED_FILTER = "unsized"
 
 # The labels that give an ad-hoc task an operational kind; any other is a "task".
-_OPERATIONAL_KINDS = ("validation", "deployment")
+# Built from the one operational label set, so a new kind joins every list at once.
+_OPERATIONAL_KINDS = tuple(sorted(epics.operational_labels()))
 
 
 class QueueNotFoundError(LookupError):
