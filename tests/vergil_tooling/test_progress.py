@@ -892,6 +892,70 @@ def test_defer_stop_signals_is_a_plain_yield_without_pthread_sigmask(
     assert ran == ["block"]
 
 
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+def test_pump_thread_blocks_the_stage_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    # emit runs on the pump thread that reads the child's output, so the mask
+    # read there is the one a pump thread has for its whole life.
+    masks: list[frozenset[signal.Signals]] = []
+
+    def record_mask(_line: str) -> None:
+        masks.append(frozenset(signal.pthread_sigmask(signal.SIG_BLOCK, set())))
+
+    monkeypatch.setattr(progress, "emit", record_mask)
+    mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    assert progress.run((sys.executable, "-c", "print('out1')")) == 0
+    assert masks
+    for mask in masks:
+        assert set(progress._STAGE_SIGNALS) <= mask
+    # The calling thread's own mask is not changed by the pump threads.
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == mask_before
+
+
+# A fresh interpreter has no threads but the main one and the blocking worker, so
+# the kernel's only choices for a process-directed signal are the two of them.
+_PROCESS_DIRECTED_SCRIPT = """
+import os, signal, sys, threading
+from vergil_tooling.lib import progress
+
+signum = int(sys.argv[1])
+delivered = []
+signal.signal(signum, lambda sig, _frame: delivered.append(sig))
+ready = threading.Event()
+release = threading.Event()
+
+def other_thread():
+    progress._block_stage_signals_here()
+    ready.set()
+    release.wait()
+
+worker = threading.Thread(target=other_thread, daemon=True)
+worker.start()
+ready.wait()
+with progress.defer_stop_signals():
+    os.kill(os.getpid(), signum)
+    inside = list(delivered)
+after = list(delivered)
+release.set()
+worker.join()
+print(inside, after)
+"""
+
+
+@pytest.mark.skipif(not hasattr(signal, "pthread_sigmask"), reason="needs pthread_sigmask")
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_defer_stop_signals_holds_a_process_directed_signal(signum: int) -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", _PROCESS_DIRECTED_SCRIPT, str(signum)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    # Not delivered while the block runs, though the kernel offered it to the
+    # other thread; delivered once the block has ended.
+    assert done.stdout.strip() == f"[] [{int(signum)}]"
+
+
 def test_pipeline_installs_no_signal_handler_off_main_thread(tmp_path: Path) -> None:
     seen: list[object] = []
     stages = [

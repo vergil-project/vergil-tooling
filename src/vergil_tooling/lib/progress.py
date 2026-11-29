@@ -161,15 +161,34 @@ def _restore_stage_signals(previous: dict[signal.Signals, Any]) -> None:
         signal.signal(signum, signal.SIG_DFL if handler is None else handler)
 
 
+def _block_stage_signals_here() -> None:
+    """Block the stage signals in the calling thread for the rest of its life.
+
+    A thread that does not block them can be the one the kernel hands a
+    process-directed SIGTERM or SIGHUP to, and the Python handler then runs on
+    the main thread at once, even inside :func:`defer_stop_signals`. The
+    subprocess runner's pump threads call this first, so they never take one.
+    Where ``signal.pthread_sigmask`` is absent this does nothing.
+    """
+    if not hasattr(signal, "pthread_sigmask"):
+        return
+    signal.pthread_sigmask(signal.SIG_BLOCK, set(_STAGE_SIGNALS))
+
+
 @contextlib.contextmanager
 def defer_stop_signals() -> Generator[None]:
     """Hold the stage signals back until the block ends, then let any that came deliver.
 
     For a write that must finish whole: a SIGTERM or SIGHUP that reaches the
     calling thread inside the block stays pending and is raised only once the
-    block has exited, so the write is never cut short. The mask is per thread,
-    so a process-directed signal that another thread takes is not held. Where
-    ``signal.pthread_sigmask`` is absent this is a plain yield.
+    block has exited, so the write is never cut short. The mask is per thread.
+    A process-directed signal goes to any thread that does not block it, so the
+    block holds it only while every other thread in the process blocks the
+    stage signals too: the subprocess runner's pump threads do
+    (:func:`_block_stage_signals_here`), but any other thread that is alive and
+    does not block them can take the signal, and the Python handler then
+    raises inside the block. Where ``signal.pthread_sigmask`` is absent this is
+    a plain yield.
     """
     if not hasattr(signal, "pthread_sigmask"):
         yield
@@ -730,6 +749,7 @@ def run(
     transcript_errors: list[OSError] = []
 
     def _pump(stream: IO[str], name: str) -> None:
+        _block_stage_signals_here()
         for raw in stream:
             line = raw.rstrip("\n")
             captured[name].append(line)
