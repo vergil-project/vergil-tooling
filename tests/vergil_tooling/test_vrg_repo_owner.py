@@ -7,12 +7,12 @@ Driven through :func:`vergil_tooling.bin.vrg_repo_owner.main`, against local bar
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import socket
 import stat
 from datetime import datetime
 from pathlib import Path
+
 import pytest
 
 from tests.vergil_tooling.repo_owner_stubs import (
@@ -403,9 +403,7 @@ def test_take_creates_run_json_when_absent(tmp_path: Path, monkeypatch, capsys) 
     assert stat.S_IMODE(run_dir.stat().st_mode) == 0o700
 
 
-def test_take_reads_existing_run_json_and_keeps_its_token(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_take_reads_existing_run_json_and_keeps_its_token(tmp_path: Path, monkeypatch) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
     run_dir = _run_dir(_home(tmp_path, "r1"))
@@ -479,9 +477,7 @@ def test_take_refuses_a_run_directory_with_mode_755_and_repairs_nothing(
     assert stat.S_IMODE(run_dir.stat().st_mode) == 0o755
 
 
-def test_take_refuses_a_run_directory_not_of_the_layout(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_take_refuses_a_run_directory_not_of_the_layout(tmp_path: Path, monkeypatch) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
     home = _home(tmp_path, "r1")
@@ -532,11 +528,11 @@ def test_give_up_and_handoff_fail_without_run_json_and_create_nothing(
     take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=mine)
     run_dir = Path(mine.run_dir)
     (run_dir / "run.json").unlink()
-    before = sorted(os.listdir(run_dir))
+    before = sorted(entry.name for entry in run_dir.iterdir())
     give_up = ["give-up", "--task", TASK, "--run-dir", str(run_dir), "--repo", ALPHA]
     assert vrg_repo_owner.main(give_up) == 1
     assert "run.json" in capsys.readouterr().err
     assert vrg_repo_owner.main(_handoff(mine, ALPHA)) == 1
     assert vrg_repo_owner.main(_handoff(mine, ALPHA, check=True)) == 1
-    assert sorted(os.listdir(run_dir)) == before
+    assert sorted(entry.name for entry in run_dir.iterdir()) == before
     assert refs.read_owner(ALPHA).sha is not None
