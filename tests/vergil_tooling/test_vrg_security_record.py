@@ -841,16 +841,16 @@ def test_list_filters_by_state_and_repo(env: MagicMock, capsys: pytest.CaptureFi
     assert "No security records in org/.github match." in capsys.readouterr().out
 
 
-def test_list_details_refused_under_epic_sweep(
+def test_list_details_refused_under_github_actions(
     env: MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("VRG_EPIC_SWEEP", "1")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     env.list_advisories.return_value = _ADVISORIES
     assert main(["list", "--details"]) == 1
-    assert "--details is refused under the scheduled sweep" in capsys.readouterr().err
+    assert "--details is refused under GitHub Actions" in capsys.readouterr().err
     env.advisory_home.assert_not_called()
     env.read_text.assert_not_called()
-    # Without --details the sweep may still list.
+    # Without --details the job may still list.
     assert main(["list"]) == 0
 
 

@@ -19,6 +19,7 @@ from vergil_tooling.lib.identity_mode import (
     Resolution,
     Signal,
     SignalReading,
+    agent_indicated,
     any_agent_signal,
     current_mode,
     is_agent,
@@ -464,3 +465,66 @@ class TestAutomationMode:
         assert resolution.mode is IdentityMode.HUMAN
         assert resolution.resolved_by is Signal.DEFAULT
         gql.assert_not_called()
+
+
+class TestAgentIndicated:
+    """The shared fail-closed agent check: ``is_agent() or any_agent_signal()``."""
+
+    def test_no_signal_is_false(self) -> None:
+        assert agent_indicated() is False
+
+    @pytest.mark.parametrize("mode", ["user", "audit"])
+    def test_agent_env_mode_is_true(self, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+        monkeypatch.setenv("VRG_IDENTITY_MODE", mode)
+        assert agent_indicated() is True
+
+    @pytest.mark.parametrize("with_human", [False, True], ids=["alone", "with-human-mode"])
+    def test_mode_file_agent_is_true(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_human: bool
+    ) -> None:
+        _write_mode_file(tmp_path, "user\n")
+        if with_human:
+            monkeypatch.setenv("VRG_IDENTITY_MODE", "human")
+        assert agent_indicated() is True
+
+    @pytest.mark.parametrize("with_human", [False, True], ids=["alone", "with-human-mode"])
+    def test_app_pem_is_true(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_human: bool
+    ) -> None:
+        _write_app_key(tmp_path)
+        if with_human:
+            monkeypatch.setenv("VRG_IDENTITY_MODE", "human")
+        assert agent_indicated() is True
+
+    @pytest.mark.parametrize("with_human", [False, True], ids=["alone", "with-human-mode"])
+    def test_app_id_is_true(self, monkeypatch: pytest.MonkeyPatch, with_human: bool) -> None:
+        monkeypatch.setenv("VRG_APP_ID", "12345")
+        if with_human:
+            monkeypatch.setenv("VRG_IDENTITY_MODE", "human")
+        assert agent_indicated() is True
+
+    def test_verified_automation_without_agent_signal_is_false(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("VRG_AUTOMATION_APP", _SLUG)
+        with patch(_GRAPHQL, return_value=_viewer(f"{_SLUG}[bot]")):
+            assert agent_indicated() is False
+
+    def test_automation_failed_verification_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("VRG_AUTOMATION_APP", _SLUG)
+        with (
+            patch(_GRAPHQL, return_value=_viewer("vergil-project-user[bot]")),
+            pytest.raises(AutomationIdentityError, match="vergil-project-user"),
+        ):
+            agent_indicated()
+
+    def test_automation_with_agent_signal_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_app_key(tmp_path)
+        monkeypatch.setenv("VRG_AUTOMATION_APP", _SLUG)
+        with (
+            patch(_GRAPHQL, return_value=_viewer(f"{_SLUG}[bot]")),
+            pytest.raises(ContradictoryIdentityError, match="signals contradict"),
+        ):
+            agent_indicated()
