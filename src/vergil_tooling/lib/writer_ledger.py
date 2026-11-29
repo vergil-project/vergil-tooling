@@ -14,12 +14,13 @@ The subject is read from git by :func:`commit_entry`, never typed by the
 caller, and a subject that cannot sit in a tab-separated line (empty, or with
 a tab, CR or newline) is refused, so a line always has exactly three fields.
 
-:func:`check` is the run's gate. The ledger file must exist: a missing ledger
-means the writer's commit was never recorded, and the run must not go on.
-Every commit of ``<base>..HEAD`` must have its subject on the ledger. Commits
-are matched by subject, never by SHA, since a rebase rewrites SHAs but keeps
-subjects. With ``after_rebase``, every ledger subject that is not a
-``fixup!`` subject must also appear exactly once in the range.
+:func:`check` is the run's gate. Each named issue's ledger file must exist: a
+missing ledger means the writer's commit was never recorded, and the run must
+not go on. Every commit of ``<base>..HEAD`` must have its subject on the union
+of those ledgers (a batch PR names several issues). Commits are matched by
+subject, never by SHA, since a rebase rewrites SHAs but keeps subjects. With
+``after_rebase``, every union subject that is not a ``fixup!`` subject must
+also appear exactly once in the range.
 """
 
 from __future__ import annotations
@@ -233,13 +234,8 @@ def range_commits(base: str) -> list[tuple[str, str]]:
     return [(sha, _subject(sha)) for sha in shas]
 
 
-def check(main_root: Path, issue: int, base: str, *, after_rebase: bool) -> str:
-    """The run's gate: refuse unless every commit of ``base..HEAD`` is on the ledger.
-
-    Nothing is created: a task directory that does not exist, or a ledger file
-    that is absent, is the missing-ledger refusal. Returns the one-line OK
-    summary; raises :class:`LedgerError` naming every failure.
-    """
+def _read_entries(main_root: Path, issue: int) -> list[Entry]:
+    """The entries of *issue*'s ledger; refuse when that ledger is missing."""
     path = ledger_location(main_root, issue)
     if existing_issue_dir(main_root, issue) is None or not _check_ledger_file(path):
         msg = (
@@ -247,7 +243,26 @@ def check(main_root: Path, issue: int, base: str, *, after_rebase: bool) -> str:
             " recorded, so the run must not continue"
         )
         raise LedgerError(msg)
-    entries = parse_entries(_lines(_read_bytes(path), path))
+    return parse_entries(_lines(_read_bytes(path), path))
+
+
+def check(main_root: Path, issues: Sequence[int], base: str, *, after_rebase: bool) -> str:
+    """The run's gate: refuse unless every commit of ``base..HEAD`` is on the ledgers.
+
+    *issues* names one or more tasks. The commits are checked against the
+    union of their ledgers, and a missing ledger for any named issue is a
+    refusal. Each subject counts once in the union, however many ledgers hold
+    it. Nothing is created: a task directory that does not exist, or a ledger
+    file that is absent, is the missing-ledger refusal. Returns the one-line OK
+    summary; raises :class:`LedgerError` naming every failure.
+    """
+    unique = list(dict.fromkeys(issues))
+    if not unique:
+        msg = "check needs at least one issue"
+        raise LedgerError(msg)
+    entries: list[Entry] = []
+    for issue in unique:
+        entries.extend(_read_entries(main_root, issue))
     subjects = list(dict.fromkeys(entry.subject for entry in entries))
     commits = range_commits(base)
 
@@ -279,7 +294,8 @@ def check(main_root: Path, issue: int, base: str, *, after_rebase: bool) -> str:
         if problems:
             raise LedgerError("\n".join(problems))
 
+    where = "the ledger" if len(unique) == 1 else f"the ledgers of {len(unique)} issues"
     suffix = (
         ", and every ledger subject is in the range once (after the rebase)" if after_rebase else ""
     )
-    return f"OK: {len(commits)} commit(s) in {base}..HEAD, every one in the ledger{suffix}"
+    return f"OK: {len(commits)} commit(s) in {base}..HEAD, every one in {where}{suffix}"
