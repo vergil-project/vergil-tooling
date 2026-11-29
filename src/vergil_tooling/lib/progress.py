@@ -869,7 +869,9 @@ def run_pipeline(
 
     While the stages run, SIGTERM and SIGHUP (on the main thread) stop the
     running stage as Ctrl-C does, as a :class:`TerminatedBySignal`, so a run
-    killed by its caller still writes its summary and log.
+    killed by its caller still writes its summary and log. A signal that lands
+    between stages ends the run the same way, with the summary written and no
+    stage recorded as interrupted.
 
     Returns 0 on success, 1 if any fail_defer/fail_fast stage failed,
     130 on KeyboardInterrupt (Ctrl-C), and 128 + the signal number when a
@@ -955,6 +957,10 @@ def run_pipeline(
                     log.write(f"=== {stage.name}: ok ({done}) ===")
                 renderer.end_stage(result)
                 results.append(result)
+    except KeyboardInterrupt as exc:
+        # A stop signal that lands between stages, outside any stage's own try,
+        # ends the run like one within a stage: the summary still prints below.
+        interrupt_code = interrupt_exit_code(exc)
     finally:
         # A stop signal arriving while the summary is written is ignored, not
         # raised into it; the previous handlers come back after the summary.

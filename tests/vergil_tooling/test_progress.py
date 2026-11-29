@@ -804,6 +804,42 @@ def test_pipeline_signal_exits_128_plus_signum(
     assert {sig: signal.getsignal(sig) for sig in before} == before
 
 
+@pytest.mark.parametrize(
+    ("signum", "code"),
+    [(signal.SIGTERM, 143), (signal.SIGHUP, 129)],
+)
+def test_pipeline_signal_between_stages_still_summarizes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    signum: int,
+    code: int,
+) -> None:
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    calls: list[str] = []
+    stages = [
+        Stage("one", lambda ctx: calls.append("one"), mode="fail_defer"),
+        Stage("two", lambda ctx: calls.append("two"), mode="fail_defer"),
+    ]
+    # The signal lands in the renderer's start_stage for the second stage, which
+    # runs outside that stage's own try, between the two stages.
+    original_start_stage = progress.PlainRenderer.start_stage
+
+    def start_stage(self: progress.PlainRenderer, name: str) -> None:
+        if name == "two":
+            os.kill(os.getpid(), signum)
+        original_start_stage(self, name)
+
+    monkeypatch.setattr(progress.PlainRenderer, "start_stage", start_stage)
+    assert _pipeline(tmp_path, stages, _args()) == code
+    assert calls == ["one"]
+    out = capsys.readouterr().out
+    assert "✓ one" in out
+    assert "full log →" in out
+    # The stage handlers are gone once the run has finished.
+    assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
 def test_pipeline_installs_no_signal_handler_off_main_thread(tmp_path: Path) -> None:
     seen: list[object] = []
     stages = [
