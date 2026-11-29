@@ -14,6 +14,10 @@ bare ``#N`` are all read against it, never the cwd repo: ``#N`` is issue N in th
 target repo's epic home, ``<org>/.github``. A fully qualified ``owner/repo#N`` is taken as
 written (#3409, #3411).
 
+A planning item is created in the planning epic's home repo, ``<org>/.github``,
+not in ``--repo``, because the planning epic's docs PR can close only an item in
+its own repo (#5543). A note on stderr names both repos when that happens.
+
 If the issue is created but the link fails, the created issue's URL is reported
 so it is never a silent orphan; recover with ``vrg-epic-move``. The link goes
 through the chain layer (:mod:`~vergil_tooling.lib.epic_chain`), and its
@@ -155,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
                 # A standing epic created but not confirmed names the new epic.
                 print(f"vrg-issue-create: {exc}", file=sys.stderr)
                 return 1
-            if epics.queue_kind(epic) == epics.DEFERRED.key:
+            epic_kind = epics.queue_kind(epic)
+            if epic_kind == epics.DEFERRED.key:
                 print(
                     f"vrg-issue-create: refusing to create an issue under deferred epic "
                     f"{epic.slug}: {epics.DEFERRED_ROUTE_ONLY}",
@@ -176,9 +181,9 @@ def main(argv: list[str] | None = None) -> int:
             # waits on, never an epic or a standing epic's archive. Checked
             # before the issue is created; a failed label read propagates.
             for dep in deps:
-                kind = epics.non_task_kind(dep)
-                if kind is not None:
-                    message = epics.non_task_refusal_message("--blocked-by", dep.slug, kind)
+                dep_kind = epics.non_task_kind(dep)
+                if dep_kind is not None:
+                    message = epics.non_task_refusal_message("--blocked-by", dep.slug, dep_kind)
                     print(f"vrg-issue-create: {message}", file=sys.stderr)
                     return 1
 
@@ -200,6 +205,19 @@ def main(argv: list[str] | None = None) -> int:
                             file=sys.stderr,
                         )
                         return 1
+
+            # A planning item is born in the planning epic's home repo, the one
+            # its docs PR can close, never in a member repo (#5543). Every step
+            # below then uses that home.
+            home = f"{epic.owner}/{epic.repo}"
+            if epic_kind == epics.PLANNING.key and home.lower() != repo.lower():
+                print(
+                    f"vrg-issue-create: creating the issue in {home} instead of {repo}: "
+                    "a planning item lives in the planning epic's repo",
+                    file=sys.stderr,
+                )
+                repo = home
+                owner, name = epic.owner, epic.repo
 
             # Ensure every applied label exists in the target repo first: gh
             # refuses a label the repo lacks ('validation' not found) (#3373).
@@ -245,7 +263,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--epic",
         required=True,
         help="Epic ref: 'adhoc' (the target repo's ad-hoc epic), 'intake' or "
-        "'planning' (the target repo's intake or planning queue epic), 'hoshin' or "
+        "'planning' (the target repo's intake or planning queue epic; a planning item is "
+        "created in <org>/.github, its queue home), 'hoshin' or "
         "'operations' (the target org's hoshin or operations epic, in <org>/.github), "
         "#N (issue N in the "
         "target repo's epic home, <org>/.github), or owner/repo#N (taken as written)",
