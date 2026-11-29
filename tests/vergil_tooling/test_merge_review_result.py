@@ -1020,24 +1020,39 @@ def test_through_line_full_read_of_a_small_diff_accepted_with_trailing_space_and
     assert patch.calls == []
 
 
-def test_old_form_full_read_of_a_small_diff_accepted_with_trailing_space_and_cr() -> None:
-    line = f"Diff read: {DIFF_LINES} of {DIFF_LINES} lines \r"
-    assert parse_result(_reply(line), _request()).normalised == ()
+OLD_DIFF_MESSAGE = (
+    "rule 11 (coverage): the last non-empty line is in the old '<read> of <total> lines'"
+    " form, which is no longer accepted: it must read 'Diff read: through line <n>'"
+)
+OLD_FIX_MESSAGE = (
+    "rule 11 (coverage): the non-empty line before the last is in the old '<read> of"
+    " <total> lines' form, which is no longer accepted: it must read 'Fix diff read:"
+    " through line <n>'"
+)
 
 
-def test_old_form_total_is_never_consulted() -> None:
-    # The read, 2500, is judged against N = 2500; the stated 2600 total is ignored.
-    checked = parse_result(_reply(f"Diff read: {LARGE} of 2600 lines"), _large_review())
-    assert checked.normalised == ()
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"Diff read: {DIFF_LINES} of {DIFF_LINES} lines",
+        f"Diff read: {DIFF_LINES} of {DIFF_LINES} lines \r",
+        f"Diff read: {LARGE} of 2600 lines",
+        "Diff read: 80 of 80 lines",
+        "Diff read: 0 of 0 lines",
+    ],
+)
+def test_old_form_refused_whatever_its_numbers(line: str) -> None:
+    # The old form is refused by name, whatever its read or total, and before any count
+    # or patch is consulted.
+    patch = _Patch(ends=True)
+    message = _refused(_reply(line), _request(diff_lines=114), patch=patch)
+    assert message == OLD_DIFF_MESSAGE
+    assert patch.calls == []
 
 
-def test_old_form_80_of_80_on_a_114_line_diff_refused() -> None:
-    # A reply that stopped early and gave its own total: the total does not make it whole.
-    message = _refused(_reply("Diff read: 80 of 80 lines"), _request(diff_lines=114))
-    assert message == (
-        "rule 11 (coverage): the Diff read line reads through line 80, but the diff has"
-        " 114 lines: the whole diff was not read"
-    )
+def test_old_form_refused_on_a_large_diff() -> None:
+    message = _refused(_reply(f"Diff read: {LARGE} of 2600 lines"), _large_review())
+    assert message == OLD_DIFF_MESSAGE
 
 
 def test_through_line_stopped_early_refused() -> None:
@@ -1068,36 +1083,16 @@ def test_through_line_n_plus_one_normalised_on_a_newline_ended_patch() -> None:
     assert patch.calls == ["diff"]
 
 
-def test_old_form_368_of_368_normalised_on_a_newline_ended_patch() -> None:
-    # 368 is N+1 for a 367-line diff whose patch ends in a newline: the phantom line.
+def test_old_form_368_of_368_refused_even_as_n_plus_one() -> None:
+    # 368 would be the phantom line of a 367-line diff, but the old form is no longer read.
     patch = _Patch(ends=True)
-    checked = parse_result(
-        _reply("Diff read: 368 of 368 lines"),
-        _request(diff_lines=367),
-        patch_ends_with_newline=patch,
-    )
-    assert checked.normalised == ("Diff read",)
-    assert patch.calls == ["diff"]
-
-
-def test_old_form_368_of_368_refused_on_a_patch_without_a_final_newline() -> None:
     message = _refused(
         _reply("Diff read: 368 of 368 lines"),
         _request(diff_lines=367),
-        patch=_Patch(ends=False),
+        patch=patch,
     )
-    assert message == (
-        "rule 11 (coverage): the Diff read line reads through line 368, one past the 367"
-        " lines of the diff, and the diff does not end in a newline: its last line is 367"
-    )
-
-
-def test_old_form_368_of_368_refused_without_a_patch_check() -> None:
-    message = _refused(_reply("Diff read: 368 of 368 lines"), _request(diff_lines=367))
-    assert message == (
-        "rule 11 (coverage): the Diff read line reads through line 368, one past the 367"
-        " lines of the diff, and the diff cannot be checked: its last line is 367"
-    )
+    assert message == OLD_DIFF_MESSAGE
+    assert patch.calls == []
 
 
 def test_through_line_n_plus_one_refused_on_a_patch_without_a_final_newline() -> None:
@@ -1174,10 +1169,22 @@ def test_check_fix_line_n_plus_one_refused_without_a_patch_check() -> None:
     )
 
 
-def test_check_old_form_totals_are_never_consulted() -> None:
-    coverage = "Fix diff read: 4 of 9 lines\nDiff read: 10 of 2 lines"
-    checked = parse_result(_reply(coverage, "check"), _request("check"))
-    assert checked.normalised == ()
+def test_check_old_fix_form_refused_with_a_current_diff_line() -> None:
+    coverage = f"Fix diff read: {FIX_LINES} of 9 lines\nDiff read: through line {DIFF_LINES}"
+    message = _refused(_reply(coverage, "check"), _request("check"), patch=_Patch(ends=True))
+    assert message == OLD_FIX_MESSAGE
+
+
+def test_check_old_diff_form_refused_with_a_current_fix_line() -> None:
+    coverage = f"Fix diff read: through line {FIX_LINES}\nDiff read: {DIFF_LINES} of 2 lines"
+    message = _refused(_reply(coverage, "check"), _request("check"), patch=_Patch(ends=True))
+    assert message == OLD_DIFF_MESSAGE
+
+
+def test_check_old_forms_on_both_lines_refused_on_the_diff_line_first() -> None:
+    coverage = f"Fix diff read: {FIX_LINES} of {FIX_LINES} lines\nDiff read: 10 of 10 lines"
+    message = _refused(_reply(coverage, "check"), _request("check"))
+    assert message == OLD_DIFF_MESSAGE
 
 
 @pytest.mark.parametrize(
@@ -1189,7 +1196,7 @@ def test_check_old_form_totals_are_never_consulted() -> None:
         ),
         (
             "Fix diff read: 3 of 4 lines\nDiff read: through line 10",
-            "the Fix diff read line reads through line 3, but the diff has 4 lines",
+            "the non-empty line before the last is in the old '<read> of <total> lines' form",
         ),
         (
             "Fix diff read: through line 6\nDiff read: through line 10",
@@ -1277,8 +1284,8 @@ def test_check_diff_line_is_judged_before_the_fix_line() -> None:
     [
         ("Diff read: through line 2000", "reads through line 2000, but the diff has 2500"),
         ("Diff read: through line 0", "reads through line 0, but the diff has 2500"),
-        ("Diff read: 2000 of 2500 lines", "reads through line 2000, but the diff has 2500"),
-        ("Diff read: 2000 of 2000 lines", "reads through line 2000, but the diff has 2500"),
+        ("Diff read: 2000 of 2500 lines", "the last non-empty line is in the old"),
+        ("Diff read: 2000 of 2000 lines", "the last non-empty line is in the old"),
         ("Diff read: through line 2502", "reads through line 2502, past the 2500 lines"),
         ("", "the last non-empty line must read 'Diff read:"),
         ("Diff read: 2500 lines", "the last non-empty line must read 'Diff read:"),
@@ -1518,36 +1525,28 @@ def test_cli_phantom_line_normalised_on_a_newline_ended_patch(
     assert out["step"] == "review"
 
 
-def test_cli_old_form_368_of_368_normalised_against_367(
+def test_cli_old_form_refused_on_a_newline_ended_patch_it_would_have_matched(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     args = _files(tmp_path, _reply("Diff read: 368 of 368 lines"), _request(diff_lines=367))
     _write_patch(tmp_path, "diff-review.patch", b"\n" * 367)
-    assert vrg_merge_review_check.main(args) == 0
-    assert json.loads(capsys.readouterr().out)["count_normalised"] == "Diff read"
-
-
-def test_cli_old_form_368_of_368_refused_on_a_patch_without_a_final_newline(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    args = _files(tmp_path, _reply("Diff read: 368 of 368 lines"), _request(diff_lines=367))
-    _write_patch(tmp_path, "diff-review.patch", b"\n" * 366 + b"x")
     assert vrg_merge_review_check.main(args) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert captured.err.startswith(
-        "ERROR: rule 11 (coverage): the Diff read line reads through line 368, one past the 367"
-    )
+    assert captured.err == f"ERROR: {OLD_DIFF_MESSAGE}\n"
 
 
-def test_cli_old_form_80_of_80_on_a_114_line_diff_refused(
+def test_cli_old_form_refused_on_a_check_fix_line(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    args = _files(tmp_path, _reply("Diff read: 80 of 80 lines"), _request(diff_lines=114))
-    assert vrg_merge_review_check.main(args) == 1
-    assert capsys.readouterr().err.startswith(
-        "ERROR: rule 11 (coverage): the Diff read line reads through line 80, but the diff has 114"
+    coverage = (
+        f"Fix diff read: {FIX_LINES} of {FIX_LINES} lines\nDiff read: through line {DIFF_LINES}"
     )
+    args = _files(tmp_path, _reply(coverage, "check"), _request("check"))
+    assert vrg_merge_review_check.main(args) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"ERROR: {OLD_FIX_MESSAGE}\n"
 
 
 def test_cli_phantom_line_on_a_patch_without_a_final_newline_refused(
