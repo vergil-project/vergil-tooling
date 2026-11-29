@@ -26,7 +26,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -36,6 +35,7 @@ from vergil_tooling.lib.process_errors import error_text, failure_detail, failur
 from vergil_tooling.lib.ref_refusal import ruleset_hint
 
 if TYPE_CHECKING:
+    from collections import Counter
     from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Sequence
 
 log = logging.getLogger(__name__)
@@ -1411,7 +1411,10 @@ def create_issue(
 
 
 class ClosingLineError(RuntimeError):
-    """An edit would change a PR's closing lines into ``develop`` (epic vergil-project/.github#1672)."""
+    """An edit would change a PR's closing lines into ``develop``.
+
+    The rule is epic vergil-project/.github#1672.
+    """
 
 
 def _closing_line_change_message(pr: str, before: Counter[str], after: Counter[str]) -> str:

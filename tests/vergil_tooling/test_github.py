@@ -345,7 +345,9 @@ def test_edit_pr_body_passes_body_via_file() -> None:
         patch("vergil_tooling.lib.github.read_json", return_value=_DEVELOP_PR_VIEW),
         patch("vergil_tooling.lib.github.run", side_effect=fake_run),
     ):
-        github.edit_pr_body("https://github.com/pr/1", body="# Pull Request\n\nnew body\n\nRef #1\n")
+        github.edit_pr_body(
+            "https://github.com/pr/1", body="# Pull Request\n\nnew body\n\nRef #1\n"
+        )
     assert captured["body"] == "# Pull Request\n\nnew body\n\nRef #1\n"
 
 
