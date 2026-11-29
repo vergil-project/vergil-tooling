@@ -1223,7 +1223,7 @@ class GraphQLRateLimitError(GitHubAPIError):
 
 
 def _rate_limit_max_wait_secs() -> int:
-    """The total seconds a GraphQL call may wait out the rate limit, from ``$VRG_RATE_LIMIT_MAX_WAIT_SECS``."""
+    """The rate-limit wait bound in seconds: ``$VRG_RATE_LIMIT_MAX_WAIT_SECS``, else the default."""
     return _positive_secs_env(RATE_LIMIT_ENV, RATE_LIMIT_MAX_WAIT_SECS)
 
 
@@ -1246,7 +1246,9 @@ def _graphql_reset_epoch() -> float | None:
     except MissingGitHubTokenError:
         raise
     except subprocess.CalledProcessError as exc:
-        log.warning("cannot read the GraphQL rate-limit reset time (%s), backing off", error_text(exc))
+        log.warning(
+            "cannot read the GraphQL rate-limit reset time (%s), backing off", error_text(exc)
+        )
         return None
     try:
         return float(int(raw))
@@ -1255,8 +1257,8 @@ def _graphql_reset_epoch() -> float | None:
         return None
 
 
-def _graphql_output(args: list[str]) -> str:
-    """The stdout of a ``gh api graphql`` call, waiting out the GraphQL rate limit (#5449).
+def _wait_out_rate_limit(call: Callable[[], str]) -> str:
+    """The stdout of *call*, a ``gh api graphql`` run, waiting out the rate limit (#5449).
 
     A call refused for the rate limit is retried after GitHub's reset time plus a
     small margin, or after :func:`retry.compute_delay` backoff when that time
@@ -1270,7 +1272,7 @@ def _graphql_output(args: list[str]) -> str:
     waited = 0.0
     for attempt in range(retry.MAX_RETRIES + 1):
         try:
-            return read_output(*args)
+            return call()
         except subprocess.CalledProcessError as exc:
             if not retry.is_rate_limited(exc):
                 raise
@@ -1320,7 +1322,7 @@ def graphql(query: str, **variables: object) -> dict[str, object]:
     args = ["api", "graphql", "-f", f"query={query}"]
     for name, value in variables.items():
         args += ["-f" if isinstance(value, str) else "-F", f"{name}={value}"]
-    payload = json.loads(_graphql_output(args))
+    payload = json.loads(_wait_out_rate_limit(lambda: read_output(*args)))
     if isinstance(payload, dict) and payload.get("errors"):
         raise RuntimeError(f"GraphQL errors: {payload['errors']}")
     data = payload.get("data") if isinstance(payload, dict) else None

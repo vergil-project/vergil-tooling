@@ -1173,8 +1173,8 @@ def _rate_limit_error() -> github.GitHubAPIError:
     return github.GitHubAPIError(1, ["gh", "api", "graphql"], stderr=_RATE_LIMITED)
 
 
-def _gql_outcomes(outcomes: list[object], reset: str = str(_RESET_EPOCH)) -> Callable[..., str]:
-    """A ``read_output`` fake: the REST reset read answers *reset*, GraphQL calls take *outcomes* in turn."""
+def _gql_outcomes(outcomes: list[Any], reset: str = str(_RESET_EPOCH)) -> Callable[..., str]:
+    """A ``read_output`` fake: the reset read gives *reset*; GraphQL calls take *outcomes*."""
     remaining = iter(outcomes)
 
     def read(*args: str) -> str:
@@ -1205,7 +1205,12 @@ def test_graphql_waits_for_the_reported_reset_then_succeeds(rate_clock: list[flo
         assert github.graphql("query") == {"ok": 1}
     # 60s to the reset plus the margin, then one retry.
     assert rate_clock == [60 + github._RATE_LIMIT_MARGIN_SECS]
-    assert mock_read.call_args_list[1].args == ("api", "rate_limit", "--jq", ".resources.graphql.reset")
+    assert mock_read.call_args_list[1].args == (
+        "api",
+        "rate_limit",
+        "--jq",
+        ".resources.graphql.reset",
+    )
 
 
 def test_graphql_reset_beyond_the_bound_fails_loudly_with_the_reset_time(
@@ -1303,9 +1308,11 @@ def test_graphql_bad_wait_bound_fails_loudly(
 
 def test_graphql_other_errors_are_unchanged(rate_clock: list[float]) -> None:
     original = github.GitHubAPIError(1, ["gh"], stderr="HTTP 404: Not Found")
-    with patch("vergil_tooling.lib.github.read_output", side_effect=original) as mock_read:
-        with pytest.raises(github.GitHubAPIError) as caught:
-            github.graphql("query")
+    with (
+        patch("vergil_tooling.lib.github.read_output", side_effect=original) as mock_read,
+        pytest.raises(github.GitHubAPIError) as caught,
+    ):
+        github.graphql("query")
     assert caught.value is original
     assert mock_read.call_count == 1  # no reset read, no retry
     assert rate_clock == []
