@@ -33,6 +33,7 @@ the dev-tree override venv.
 | [vrg-release-group](cli-tools-overview.md#vrg-release-group) | List an epic's release groups; set or dissolve one |
 | [vrg-release-lock](cli-tools-overview.md#vrg-release-lock) | Print the release lock, whether it is stale, and the PRs it holds unarmed; break it (human only) |
 | [vrg-release-record](dev/release-record.md) | Check a task's `Released:` record against git and print a verdict |
+| [vrg-repo-owner](cli-tools-overview.md#vrg-repo-owner) | Take, give up, hand off and read repo ownership for a coordinated release |
 | [vrg-promote](cli-tools-overview.md#vrg-promote) | Move the rolling `vX.Y` tag to a release (human-only) |
 | [vrg-version](cli-tools-overview.md#vrg-version) | Print or bump the repo's version |
 | [vrg-update-deps](dev/update-deps.md) | Update dependencies within their declared bounds and merge the result |
