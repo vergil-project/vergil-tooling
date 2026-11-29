@@ -443,11 +443,11 @@ def _judged_body(ref: IssueRef) -> str:
     be read in full. Nothing falls back to an untrusted copy.
     """
     content = trust.read_bodies(f"{ref.owner}/{ref.repo}", [ref.number])[ref.number]
-    if content.body is None:
+    if content.skipped is not None:
         raise trust.UntrustedContentError(
-            cast("trust.Skipped", content.skipped), f"the {content.skipped.kind} body is untrusted"
+            content.skipped, f"the {content.skipped.kind} body is untrusted"
         )
-    return content.body
+    return cast("str", content.body)
 
 
 def _read_issue(ref: IssueRef) -> Any:
