@@ -10,7 +10,6 @@ import os
 import re
 import subprocess
 import sys
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -543,24 +542,6 @@ _PR_EDIT_BODY_FLAGS = ("--body", "-b", "--body-file", "-F")
 _PR_EDIT_INLINE_BODY_FLAGS = ("--body", "-b")
 
 
-def _closing_lines(body: str) -> Counter[str]:
-    """The multiset of a PR body's Ref lines and closing-keyword references.
-
-    Each line is ``"<Keyword> <ref>"``, with the keyword as the linkage parser
-    names it (``Ref``, or ``Closes`` for the close family) and ``Fixes`` or
-    ``Resolves`` for the autoclose family (:data:`linkage.AUTOCLOSE_RE`). Lines
-    count whether plain or in ``- <label>:`` form, and a keyword mid-line is
-    prose, so it does not count.
-    """
-    lines = [f"{keyword} {ref}" for keyword, ref in linkage.extract_tracking_refs(body)]
-    for match in linkage.AUTOCLOSE_RE.finditer(body):
-        keyword = "Fixes" if match[1].lower().startswith("fix") else "Resolves"
-        number = match[0].rsplit("#", 1)[1]
-        ref = f"{match[2]}#{number}" if match[2] else f"#{number}"
-        lines.append(f"{keyword} {ref}")
-    return Counter(lines)
-
-
 def _closing_line_refusal(args: list[str]) -> str | None:
     """Why a ``pr edit`` *args* must not run, or ``None`` when they may.
 
@@ -568,7 +549,7 @@ def _closing_line_refusal(args: list[str]) -> str | None:
     checked. An edit that sets the body (``--body``, ``-b``, ``--body-file`` or
     ``-F``) of a PR into ``develop``, or that moves it into ``develop`` with
     ``--base``, is refused when the multiset of its Ref lines and
-    closing-keyword references (:func:`_closing_lines`) differs from the
+    closing-keyword references (:func:`linkage.closing_lines`) differs from the
     current body's. The guard applies to every identity. An edit on any other
     base, or one that leaves the body alone (a title-only edit), passes without
     a body read, and ``--help`` is not gated.
@@ -637,8 +618,8 @@ def _closing_line_refusal(args: list[str]) -> str | None:
                 f"vrg-gh could not read the new body from {value!r}, so it does not "
                 f"edit the body: {exc}"
             )
-    before = _closing_lines(current)
-    after = _closing_lines(new_body)
+    before = linkage.closing_lines(current)
+    after = linkage.closing_lines(new_body)
     if before == after:
         return None
     removed = sorted((before - after).elements())
