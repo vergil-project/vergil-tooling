@@ -175,20 +175,24 @@ Your branch is:   feature/<N>-<slug>
 Your scratch is:  <absolute-path-to-this-agent's-scratch-directory>/
 
 Rules for this session:
-- Do all git operations from inside your worktree:
-    cd <absolute-worktree-path> && vrg-git <command>
+- Keep your shell's working directory in the main clone,
+  <absolute-path-to-project-root>. Reach the worktree only through
+  `vrg-git -C <worktree> <command>`, subshells `(cd <worktree> && ...)`,
+  or absolute paths.
 - For Read / Edit / Write tools, use the absolute worktree path.
-- For Bash commands that touch files, cd into the worktree first
-  or use absolute paths.
 - Do not edit files at the project root. The main worktree is
   read-only for source — all changes flow through your worktree on
   your feature branch. Ignored scratch in the main clone's build/
   is allowed (rule 3 of the worktree convention).
-- When you need to run validation, run it from inside your worktree
-  (vrg-container-run mounts the current directory).
+- Run validation in a subshell:
+  `(cd <worktree> && vrg-container-run -- vrg-validate)`.
 - Use only your scratch directory for temporary files; other agents
   run in parallel.
 ```
+
+The shell stays in the main clone so that finalize removing the
+worktree never leaves the shell in a deleted directory; see
+[Keep the shell in the main clone](https://github.com/vergil-project/vergil-claude-plugin/blob/develop/skills/issue-implement/SKILL.md#keep-the-shell-in-the-main-clone).
 
 All fields are required. The scratch directory belongs to one agent:
 no two agents running at the same time are given the same one, so
