@@ -76,8 +76,10 @@ def write_ref(where: Path, ref: str, *, new: str | None, expected: str | None) -
     """Set *ref* on ``origin`` to *new* (``None`` deletes it) if it is at *expected*.
 
     *expected* ``None`` is a create-only write: the ref must be absent. True
-    when the ref ends at *new*, False on a lease mismatch; a push that failed
-    with the ref unchanged, or a re-read that fails, raises :class:`RefWriteError`.
+    when the ref ends at *new*; False on a lease mismatch or a lost race (git
+    refused the lease and the ref still holds *expected*). A push that failed
+    otherwise with the ref unchanged, or a re-read that fails, raises
+    :class:`RefWriteError`.
     """
     return transport.write_ref(
         where,

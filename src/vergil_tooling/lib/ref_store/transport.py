@@ -18,7 +18,8 @@ lost then comes back as a lease rejection. So :func:`write_ref` reconciles
 every failed push by re-reading the ref before it reports: the write's own
 sha (or, for a delete, an absent ref) is a success, a value other than the
 expected one is a mismatch, and a ref still at the expected value means the
-push failed outright (the caller's write error).
+push failed outright (the caller's write error), unless git refused the
+push's lease (``(stale info)``): that is a lost race, reported as a mismatch.
 
 Each function that can fail takes the failure class it raises, so a store
 reports its own errors. This module defines none.
@@ -50,6 +51,10 @@ _IDENTITY = (("user.name", "vergil ref store"), ("user.email", "ref-store@vergil
 _REPO = re.compile(r"[\w.-]+/[\w.-]+")
 #: A full SHA-1 or SHA-256 object name that is not all zeros.
 _SHA = re.compile(r"(?!0+$)(?:[0-9a-f]{40}|[0-9a-f]{64})")
+#: git's line for a ref a ``--force-with-lease`` push refused because the ref was not as the lease
+#: expected (``! [rejected]  <src> -> <dst> (stale info)``). Anchored to the whole line, which is
+#: how git prints it on stderr; the leading space of git's ``!`` may be stripped from the text.
+_LEASE_REJECTED = re.compile(r"^\s*! \[rejected\]\s.*\(stale info\)\s*$", re.MULTILINE)
 
 
 def origin_url(repo: str) -> str:
@@ -155,9 +160,11 @@ def write_ref(
     """Set *ref* on ``origin`` to *new* (``None`` deletes it) if it is at *expected*.
 
     *expected* ``None`` is a create-only write: the ref must be absent. True
-    when the ref ends at *new*, False on a lease mismatch. A failed push is
-    reconciled by re-reading the ref (see the module docstring); a push that
-    failed with the ref unchanged, or a re-read that fails, raises *write_error*.
+    when the ref ends at *new*. False on a lease mismatch, and on a lost race:
+    a lease rejection (``(stale info)``) whose re-read still finds the ref at
+    *expected*. A failed push is reconciled by re-reading the ref (see the
+    module docstring); a push that failed otherwise with the ref unchanged, or
+    a re-read that fails, raises *write_error*.
     """
     if expected is not None and not _SHA.fullmatch(expected):
         # git reads an all-zero lease as "must be absent", so it is never let through.
@@ -169,6 +176,7 @@ def write_ref(
         git.read_output("-C", str(where), "push", "--no-verify", lease, "origin", refspec)
     except subprocess.CalledProcessError as exc:
         failure = error_text(exc)
+        lease_refused = _lease_rejected(exc)
     else:
         return True
     try:
@@ -179,6 +187,20 @@ def write_ref(
     if now == new:
         return True
     if now == expected:
+        if lease_refused:
+            # A lost race: git refused the lease, and the ref it compared against is still there.
+            return False
         msg = f"pushing {ref} failed: {failure}"
         raise write_error(msg)
     return False
+
+
+def _lease_rejected(exc: subprocess.CalledProcessError) -> bool:
+    """Whether git refused *exc*'s push because its lease was stale (``(stale info)``).
+
+    Only git's own rejection line counts. Any other failure, such as a 502, an
+    auth error or a network error, is not a lease rejection, and a stderr that
+    is not text is never taken for one.
+    """
+    stderr = exc.stderr
+    return isinstance(stderr, str) and _LEASE_REJECTED.search(stderr) is not None
