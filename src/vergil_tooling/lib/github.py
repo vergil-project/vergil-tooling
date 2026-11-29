@@ -1360,10 +1360,11 @@ def graphql(query: str, **variables: object) -> dict[str, object]:
     reset and is retried (see :func:`_wait_out_rate_limit`, #5449); a mutation is
     safe to retry there because the request is refused before it runs.
     """
-    args = ["api", "graphql", "-f", f"query={query}"]
+    # -i puts the response headers on stdout, so a refusal's Retry-After is readable (#5541).
+    args = ["api", "graphql", "-i", "-f", f"query={query}"]
     for name, value in variables.items():
         args += ["-f" if isinstance(value, str) else "-F", f"{name}={value}"]
-    payload = json.loads(_wait_out_rate_limit(lambda: read_output(*args)))
+    payload = json.loads(_graphql_body(_wait_out_rate_limit(lambda: read_output(*args))))
     if isinstance(payload, dict) and payload.get("errors"):
         raise RuntimeError(f"GraphQL errors: {payload['errors']}")
     data = payload.get("data") if isinstance(payload, dict) else None
