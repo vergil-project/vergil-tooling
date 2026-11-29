@@ -14,10 +14,11 @@ than by either stage:
 - The guard is **armed** from then until the lock records a tracking issue
   (:attr:`UnlockGuard.armed`).
 - :meth:`UnlockGuard.unlock` runs the unlock path when a stage exits while
-  it is armed: it releases the lock (a compare-and-swap delete against the
-  owner's last write), then, if the disarm sweep had started, the re-arm
-  sweep with no holder's pass. A failure in either is raised with the
-  error that caused the exit, never swallowed.
+  it is armed: if the disarm sweep had started, the re-arm sweep first,
+  while the lock is still held, with the lock's token as the holder's pass;
+  then the lock is released (a compare-and-swap delete against the owner's
+  last write), whatever the sweep did. A failure in either is raised with
+  the error that caused the exit, never swallowed.
 """
 
 from __future__ import annotations
@@ -90,14 +91,19 @@ class UnlockGuard:
         return self._owner is not None and not self._owner.record.tracking_issue
 
     def unlock(self, cause: BaseException) -> None:
-        """Run the unlock path for an exit on *cause*: release the lock, then re-arm if needed.
+        """Run the unlock path for an exit on *cause*: re-arm while the lock is held, then release it.
 
         The guard is spent whatever the outcome, so the path runs at most
-        once. The re-arm sweep runs only once the lock is released: a lock
-        still held, or lost to a break or a reclaim (whose own sweep
-        re-armed), is left for ``vrg-release-lock break``, which re-arms.
-        Raises :class:`ReleaseError` naming *cause* and every failure of the
-        path; returns quietly only when the whole path succeeded.
+        once. When the disarm sweep had started, the re-arm sweep runs first,
+        with the lock's token as the holder's pass: the one PR path refuses
+        to arm for any other caller while the lock is held, so no submit
+        waiting on the lock can act before the sweep is done. The lock is
+        then released whatever the sweep did, so a failed sweep never leaves
+        it held; a lock lost to a break or a reclaim is not this run's to
+        release, and its own break or reclaim has already re-armed. Raises
+        :class:`ReleaseError` naming *cause* and every failure of the path
+        (a failed sweep and a failed release are both named); returns quietly
+        only when the whole path succeeded.
         """
         owner = self._owner
         if owner is None:
@@ -105,39 +111,48 @@ class UnlockGuard:
         self._owner = None
         repo = self._repo
         disarmed = self._disarm_started
+        result: sweeps.RearmResult | None = None
+        sweep_error: Exception | None = None
+        if disarmed:
+            # Any failure is kept and named below, after the lock is released.
+            try:
+                result = sweeps.rearm_all(repo, holder_pass=owner.token)
+            except Exception as exc:
+                sweep_error = exc
+        if result is not None:
+            print(
+                f"Re-armed {len(result.armed)} PR(s) on {repo}"
+                + (f": {', '.join(result.armed)}" if result.armed else "")
+            )
+            for url, why in result.refused:
+                print(f"  Not re-armed (refused by the one PR path): {url}: {why}")
+            for url in result.held:
+                print(f"  Not re-armed (held): {url}")
         print(f"Releasing the release lock on {repo}: stopped before the tracking issue existed")
+        release_error: Exception | None = None
         try:
             owner.release()
         except Exception as exc:
-            raise _failure(
-                repo,
-                cause,
-                f"releasing the lock failed: {exc}. The lock may still be held: check it"
-                f" with `vrg-release-lock status`, and if it is, remove it with"
-                f' `vrg-release-lock break --reason "<why>"`, which also re-arms'
-                f" the PRs{' this run disarmed' if disarmed else ''}.",
-            ) from exc
-        print(f"Released the release lock on {repo}.")
-        if not disarmed:
+            release_error = exc
+        if release_error is None:
+            print(f"Released the release lock on {repo}.")
+        if sweep_error is None and release_error is None:
             return
-        try:
-            result = sweeps.rearm_all(repo)
-        except sweeps.SweepError as exc:
-            raise _failure(
-                repo,
-                cause,
-                f"the lock was released, but the re-arm sweep failed: {exc}. Every open PR"
-                " into develop it did not re-arm is still disarmed: turn auto-merge back"
-                " on for each.",
-            ) from exc
-        print(
-            f"Re-armed {len(result.armed)} PR(s) on {repo}"
-            + (f": {', '.join(result.armed)}" if result.armed else "")
-        )
-        for url, why in result.refused:
-            print(f"  Not re-armed (refused by the one PR path): {url}: {why}")
-        for url in result.held:
-            print(f"  Not re-armed (held): {url}")
+        what: list[str] = []
+        if sweep_error is not None:
+            what.append(
+                f"the re-arm sweep failed: {sweep_error}. Every open PR into develop it did"
+                " not re-arm is still disarmed: turn auto-merge back on for each."
+            )
+        if release_error is not None:
+            what.append(
+                f"releasing the lock failed: {release_error}. The lock may still be held: check"
+                " it with `vrg-release-lock status`, and if it is, remove it with"
+                f' `vrg-release-lock break --reason "<why>"`, which also re-arms'
+                f" the PRs{' this run disarmed' if disarmed else ''}."
+            )
+        cause_error = release_error if release_error is not None else sweep_error
+        raise _failure(repo, cause, " ".join(what)) from cause_error
 
 
 def _failure(repo: str, cause: BaseException, what: str) -> ReleaseError:
@@ -156,7 +171,8 @@ def _failure(repo: str, cause: BaseException, what: str) -> ReleaseError:
 #
 # The ``rearm`` and ``unlock`` stages, in that order (spec §5.3 step 2 of
 # epic vergil-project/.github#1664), and the abandon step of a stray merge,
-# which ends with both (the lock first, then the sweep, with no pass).
+# which ends with both in the same order: the sweep first, with the lock's
+# token as the holder's pass, then the lock.
 
 _BREAK = 'vrg-release-lock break --reason "<why>"'
 
@@ -307,11 +323,11 @@ def rearm(
 ) -> sweeps.RearmResult:
     """Run the re-arm sweep: with *holder_pass* while the lock is held, else with none.
 
-    *holder_pass* is the lock's token, passed by the ``rearm`` stage, which
-    runs before ``unlock`` while the lock is held: the one PR path refuses
-    to arm for any caller but the holder then. With no pass the lock is
-    gone (the early-exit unlock path, abandon, or a resume with ``unlock``
-    done).
+    *holder_pass* is the lock's token, passed by the ``rearm`` stage, the
+    early-exit unlock path and abandon, all of which run the sweep before
+    the lock is released: the one PR path refuses to arm for any caller but
+    the holder then. With no pass the lock is gone (a resume with ``unlock``
+    done, which has no lock to hold).
 
     A PR the one PR path refused or held is in the result, never a failure.
     A sweep that could not be made, or could not offer some PRs, raises
@@ -319,7 +335,7 @@ def rearm(
     """
     command = f"re-arm sweep on {ctx.repo}"
     try:
-        # With no pass the call is the one the early exits and abandon make.
+        # With no pass the lock is gone: the call is a resume's with unlock done.
         result = (
             sweeps.rearm_all(ctx.repo)
             if holder_pass is None

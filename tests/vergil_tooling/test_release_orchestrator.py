@@ -2044,7 +2044,8 @@ def test_exception_before_tracking_issue_runs_unlock_path(disarm: bool) -> None:
         _stage("preflight").fn(state)
     assert owner.events == [("release",)]
     if disarm:
-        m_rearm.assert_called_once_with("owner/repo")
+        # The sweep runs while the lock is held, so it carries the lock's token.
+        m_rearm.assert_called_once_with("owner/repo", holder_pass=owner.token)
     else:
         m_rearm.assert_not_called()
     assert not state.unlock_guard.armed
@@ -2081,8 +2082,9 @@ def test_interrupt_before_tracking_issue_runs_unlock_path_and_stays_an_interrupt
         pytest.raises(KeyboardInterrupt),
     ):
         _stage("preflight").fn(state)
+    # The sweep runs first, under the lock, even though the release then fails.
+    m_rearm.assert_called_once_with("owner/repo", holder_pass=owner.token)
     assert owner.events == [("release",)]
-    m_rearm.assert_not_called()
 
 
 def test_unlock_path_failure_is_raised_with_the_stage_error() -> None:
@@ -2128,7 +2130,7 @@ def test_create_tracking_issue_failure_runs_unlock_path() -> None:
         _stage("prepare").fn(state)
     names = [event[0] for event in owner.events]
     assert names[-1] == "release"
-    m_rearm.assert_called_once_with("owner/repo")
+    m_rearm.assert_called_once_with("owner/repo", holder_pass=owner.token)
 
 
 def test_unlock_guard_disarmed_once_tracking_issue_recorded() -> None:
@@ -2268,7 +2270,7 @@ def test_pipeline_failure_before_tracking_issue_unlocks(tmp_path: Path) -> None:
         )
     assert rc == 1
     assert owner.events[-1] == ("release",)
-    m_rearm.assert_called_once_with("owner/repo")
+    m_rearm.assert_called_once_with("owner/repo", holder_pass=owner.token)
     m_merge.assert_not_called()
 
 

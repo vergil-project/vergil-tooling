@@ -1187,9 +1187,12 @@ A fresh `vrg-release` runs this in `preflight`, before the cut:
 else, and its stage comment states the lock the release holds: the holder and
 host, the version, the lock's commit sha and when it was taken. Every exit
 after the lock is taken and before the tracking issue exists, a refusal or a
-failure, runs the full unlock path: the lock is deleted, then, if the disarm
-had started, every disarmed PR is offered back to the one PR path. A PR is
-never left disarmed with no lock held.
+failure, runs the unlock path: if the disarm had started, every disarmed PR is
+offered back to the one PR path first, while the lock is still held, with the
+lock's token as the holder's pass; then the lock is deleted, whatever the
+sweep did. A PR is never left disarmed with no lock held. A failed sweep and a
+failed delete are both reported, and the lock is released even when the sweep
+failed.
 
 #### Holding it, and the stages that end it
 
@@ -1239,9 +1242,11 @@ an arm that slipped past the quiesce. The release looks for one twice:
   is a hard error that **abandons** the release. The abandon step closes the
   release PR into `main`, removes the `release/<version>` branch (locally and on
   `origin`) and the release worktree, closes the tracking issue as not planned
-  with an `abandoned` comment naming the PR, and only then runs the full unlock
-  path. The run exits 1, naming the PR; run a fresh `vrg-release`, whose cut
-  includes it. An interrupted abandon is repeated by `--resume`, which skips the
+  with an `abandoned` comment naming the PR, and then runs the unlock path: the
+  re-arm sweep offers the disarmed PRs back to the one PR path while the lock is
+  still held, and only then the lock is deleted. A failed sweep keeps the lock
+  held, and the run names `vrg-release-lock break`, which also re-arms. The run
+  exits 1, naming the PR; run a fresh `vrg-release`, whose cut includes it. An interrupted abandon is repeated by `--resume`, which skips the
   steps already done.
 - **Before `unlock`**, in the `rearm` stage, a stray merge is reported and
   recorded in that stage's comment on the tracking issue, and the release goes

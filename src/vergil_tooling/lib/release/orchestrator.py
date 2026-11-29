@@ -347,8 +347,9 @@ def _guarded(fn: Callable[[ReleaseState], None]) -> Callable[[ReleaseState], Non
     The guard is armed from preflight's lock take until prepare records the
     tracking issue in the lock (:class:`UnlockGuard`). A stage that raises
     while it is armed, a refusal, a failure or an interrupt, first runs the
-    unlock path: the lock is released, then the PRs re-armed if the disarm
-    had started. The stage's own error is then raised again; a failure of
+    unlock path: the PRs are re-armed while the lock is still held, if the
+    disarm had started, and then the lock is released. The stage's own error
+    is then raised again; a failure of
     the path is raised instead, as a :class:`ReleaseError` naming both. An
     interrupt stays an interrupt: a failed unlock path is printed first.
     """
