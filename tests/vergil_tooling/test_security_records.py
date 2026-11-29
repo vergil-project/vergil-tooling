@@ -962,7 +962,27 @@ def test_retarget_first_run_reads_only_the_issues_it_knows(
     assert issues.bodies[D] == f"Stray.\n\n{advisory_line(HOME, GHSA)}"
     assert issues.comments[D] == []
     assert D not in issues.trust_reads
-    assert issues.body_reads == []
+    assert all(D not in refs for refs in issues.body_reads)
+
+
+def test_retarget_first_run_full_reads_only_the_source_once(issues: Issues) -> None:
+    """Vergil-tooling#5130: only the source's comments are read, once; bodies body-only."""
+    _dropping_a(issues)
+    retarget(HOME, GHSA, (C,), source=A)
+    _assert_moved_a_to_c(issues)
+    # The one full read is the comment dedup's on the source, in the unmark.
+    assert issues.trust_reads == [A]
+    # Every body the retarget judges is read body-only, the targets' and the source's.
+    body_read = {ref for refs in issues.body_reads for ref in refs}
+    assert {A, C} <= body_read
+
+
+def test_mark_issue_triggers_no_full_read(issues: Issues) -> None:
+    """Vergil-tooling#5130: a mark needs the body only, so it reads no comment."""
+    issues.add(C, "Neutral body.")
+    mark_issue(C, HOME, GHSA)
+    assert issues.trust_reads == []
+    assert issues.body_reads == [(C,)]
 
 
 def test_retarget_rerun_after_the_rewrite_unmarks_an_issue_still_naming_it(
@@ -980,8 +1000,9 @@ def test_retarget_rerun_after_the_rewrite_unmarks_an_issue_still_naming_it(
     assert issues.labels[D] == set()
     assert issues.bodies[D] == "Stray."
     assert issues.comments[D] == [MOVED]
-    # One batched body read per repo of the listing, each repo's issues at once.
-    assert issues.body_reads == [(A,), (C, D)]
+    # The listing reads each repo's security issues' bodies in one batch.
+    assert (A,) in issues.body_reads
+    assert (C, D) in issues.body_reads
 
 
 def test_retarget_rerun_listing_failure_names_its_step(issues: Issues) -> None:
@@ -3081,7 +3102,7 @@ def test_mark_issue_writes_back_the_trusted_body(issues: Issues) -> None:
     # The body appended to is the trust layer's copy; the REST read carries none.
     issues.add(C, "Trusted text.")
     mark_issue(C, HOME, GHSA)
-    assert issues.trust_reads == [C]
+    assert issues.body_reads == [(C,)]
     [(method, endpoint, body)] = [w for w in issues.writes if w[0] == "PATCH"]
     assert (method, endpoint) == ("PATCH", "repos/org/tool/issues/12")
     assert body == {"body": f"Trusted text.\n\n{advisory_line(HOME, GHSA)}"}
@@ -3168,7 +3189,7 @@ def test_retarget_rerun_refuses_an_untrusted_source_tie(issues: Issues) -> None:
 def test_retarget_trust_read_failure_fails_before_any_write(issues: Issues) -> None:
     issues.add(A, advisory_line(HOME, GHSA), {"security"})
     issues.add(C, "New task.")
-    issues.fail_on = "GRAPHQL org/tool#12"
+    issues.fail_on = "BODIES org/tool"
     with pytest.raises(RetargetError, match="reading org/tool#12 failed: cannot read who wrote"):
         retarget(HOME, GHSA, (C,), source=A)
     assert issues.writes == []
@@ -3190,7 +3211,7 @@ def test_move_never_reads_an_untracked_security_issue(move: Move) -> None:
     move.run()
     assert len(move.created) == 1
     assert B not in move.issues.trust_reads
-    assert move.issues.body_reads == []
+    assert all(B not in refs for refs in move.issues.body_reads)
     assert not [w for w in move.issues.writes if "/issues/11" in w[1]]
 
 
