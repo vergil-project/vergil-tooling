@@ -407,9 +407,9 @@ def _link_if_unparented(intake: IssueRef, issue: IssueRef) -> None:
 
 
 def _list(args: argparse.Namespace) -> int:
-    if args.details and os.environ.get("VRG_EPIC_SWEEP"):
+    if args.details and os.environ.get("GITHUB_ACTIONS") == "true":
         raise _RefusedError(
-            "--details is refused under the scheduled sweep (VRG_EPIC_SWEEP is set): "
+            "--details is refused under GitHub Actions (GITHUB_ACTIONS is true): "
             "advisory text must never reach a log"
         )
     org = _owner_of(args.repo) if args.repo else _detected_org()
