@@ -19601,8 +19601,11 @@ workflow the user agent pushes on a feature branch runs without them.</p>
 <li>Commit and push to feature branches, workflow files included
   (<code>contents: write</code>, <code>workflows: write</code>)</li>
 <li>Create and comment on issues (<code>issues: write</code>)</li>
-<li>Read PR and CI status (<code>checks: read</code>, <code>statuses: read</code> and
-  <code>actions: read</code>)</li>
+<li>Read PR and CI status (<code>checks: read</code>, <code>statuses: read</code>)</li>
+<li>Rerun a failed job of a run on a PR in a managed repo (<code>actions:
+  write</code>, through <code>vrg-gh run rerun</code>: a run id with <code>--failed</code>, <code>--job
+  &lt;id&gt;</code> and <code>--repo &lt;owner/repo&gt;</code>, other flags refused); it cannot
+  cancel, delete or download a run</li>
 <li>Submit and finalize its own PRs into <code>develop</code> (<code>pull_requests:
   write</code>): it records the PR metadata with <code>vrg-pr-workflow
   report-ready</code>, then runs <code>vrg-submit-pr</code>, which opens the PR and
