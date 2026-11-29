@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from vergil_tooling.lib import gh_version, retry
+from vergil_tooling.lib import gh_version, linkage, retry
 from vergil_tooling.lib.process_errors import error_text, failure_detail, failure_message
 from vergil_tooling.lib.ref_refusal import ruleset_hint
 
@@ -1409,8 +1409,30 @@ def create_issue(
     return read_output(*args)
 
 
+class ClosingLineError(RuntimeError):
+    """A body handed to :func:`edit_pr_body` carries closing lines.
+
+    The rule is epic vergil-project/.github#1672.
+    """
+
+
 def edit_pr_body(pr: str, *, body: str) -> None:
-    """Replace a PR's body, passing the text via a temp file."""
+    """Replace a dependency-update PR's body, passing the text via a temp file.
+
+    The only caller is the dependency-update tooling, whose PR bodies carry no
+    closing lines: linkage is set by ``vrg-submit-pr`` (epic
+    vergil-project/.github#1672). That is enforced at this boundary, so
+    :class:`ClosingLineError` is raised before ``gh`` runs when *body* carries a
+    ``Ref``, ``Closes``, ``Fixes`` or ``Resolves`` line. The PR itself is not read.
+    """
+    lines = linkage.closing_lines(body)
+    if lines:
+        named = ", ".join(sorted(lines.elements()))
+        raise ClosingLineError(
+            f"The body for PR {pr} carries closing lines ({named}), but the PR bodies of "
+            "dependency updates never do: linkage comes from 'vrg-submit-pr' "
+            "(epic vergil-project/.github#1672)."
+        )
     with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
         f.write(body)
         tmp_path = f.name

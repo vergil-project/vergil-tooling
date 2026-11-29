@@ -339,8 +339,8 @@ def test_edit_pr_body_passes_body_via_file() -> None:
         captured["body"] = Path(args[4]).read_text()
 
     with patch("vergil_tooling.lib.github.run", side_effect=fake_run):
-        github.edit_pr_body("https://github.com/pr/1", body="# Pull Request\n\nnew body")
-    assert captured["body"] == "# Pull Request\n\nnew body"
+        github.edit_pr_body("https://github.com/pr/1", body="# Pull Request\n\nnew body\n")
+    assert captured["body"] == "# Pull Request\n\nnew body\n"
 
 
 def test_edit_pr_body_cleans_up_temp_file() -> None:
@@ -350,8 +350,22 @@ def test_edit_pr_body_cleans_up_temp_file() -> None:
         paths.append(Path(args[4]))
 
     with patch("vergil_tooling.lib.github.run", side_effect=fake_run):
-        github.edit_pr_body("123", body="body")
+        github.edit_pr_body("123", body="# Pull Request\n\nno linkage\n")
     assert paths and not paths[0].exists()
+
+
+@pytest.mark.parametrize("line", ["Closes #1", "Ref owner/repo#2", "Fixes #3"])
+def test_edit_pr_body_refuses_a_body_with_closing_lines(line: str) -> None:
+    with (
+        patch("vergil_tooling.lib.github.run") as run,
+        patch("vergil_tooling.lib.github.read_json") as read,
+        pytest.raises(github.ClosingLineError, match="carries closing lines") as excinfo,
+    ):
+        github.edit_pr_body("123", body=f"# Pull Request\n\n{line}\n")
+    assert line in str(excinfo.value)
+    assert "vrg-submit-pr" in str(excinfo.value)
+    run.assert_not_called()
+    read.assert_not_called()
 
 
 def test_run_completed_true_when_status_completed(monkeypatch: pytest.MonkeyPatch) -> None:
