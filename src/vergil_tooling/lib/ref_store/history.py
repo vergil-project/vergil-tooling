@@ -38,13 +38,17 @@ class RefOps(Protocol):
     already given, as a store's own ref module exposes them.
     """
 
-    def scratch(self, repo: str, error: type[Exception]) -> AbstractContextManager[Path]: ...
+    def scratch(self, repo: str, error: type[Exception]) -> AbstractContextManager[Path]:
+        """A scratch repository whose origin is *repo*."""
 
-    def remote_sha(self, where: Path, ref: str) -> str | None: ...
+    def remote_sha(self, where: Path, ref: str) -> str | None:
+        """The sha *ref* has on origin, ``None`` when absent."""
 
-    def fetch(self, where: Path, ref: str) -> str: ...
+    def fetch(self, where: Path, ref: str) -> str:
+        """Fetch *ref* into the scratch repository; the sha fetched."""
 
-    def read_file(self, where: Path, sha: str, filename: str) -> str: ...
+    def read_file(self, where: Path, sha: str, filename: str) -> str:
+        """The text of *filename* in commit *sha*."""
 
     def build(
         self,
@@ -54,11 +58,11 @@ class RefOps(Protocol):
         message: str,
         *,
         parent: str | None = None,
-    ) -> str: ...
+    ) -> str:
+        """Build the one-file commit a write pushes; its sha."""
 
-    def write_ref(
-        self, where: Path, ref: str, *, new: str | None, expected: str | None
-    ) -> bool: ...
+    def write_ref(self, where: Path, ref: str, *, new: str | None, expected: str | None) -> bool:
+        """Set *ref* to *new* if it is at *expected*; False on a lease mismatch."""
 
 
 class _BoundTransport:

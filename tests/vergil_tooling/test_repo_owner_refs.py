@@ -6,6 +6,7 @@ Exercised against a local bare repository served as ``origin``; see
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
@@ -119,6 +120,19 @@ def test_applied_then_failed_push_reconciled_as_success(
         reason="",
     )
     assert [entry.action for entry in history.read_history(REPO)] == ["take"]
+
+
+def test_history_entry_with_a_wrong_typed_field_is_unreadable(origin: Origin) -> None:
+    entry = {
+        "action": "take",
+        "record": to_json(_record()),
+        "actor": "human",
+        "at": "2026-11-29T10:00:00Z",
+        "reason": ["not", "text"],
+    }
+    origin.set_ref(refs.HISTORY_REF, origin.commit(history.HISTORY_FILE, json.dumps(entry)))
+    with pytest.raises(OwnerReadError, match="wrong type"):
+        history.read_history(REPO)
 
 
 def test_owner_errors_not_release_lock_errors(

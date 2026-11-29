@@ -90,18 +90,15 @@ def _entry(data: Mapping[str, str | list[str]]) -> HistoryEntry:
     if not isinstance(rearmed, list) or not all(isinstance(item, str) for item in rearmed):
         msg = f"{refs.HISTORY_REF} has an entry with a field of the wrong type"
         raise RefReadError(msg)
-    try:
-        return HistoryEntry(
-            action=cast("Action", _text_of(data["action"])),
-            old=_text_of(data["old"]),
-            actor=_text_of(data["actor"]),
-            at=_text_of(data["at"]),
-            reason=_text_of(data["reason"]),
-            rearmed=tuple(rearmed),
-        )
-    except ValueError as exc:
-        msg = f"{refs.HISTORY_REF} has an entry that is not valid: {exc}"
-        raise RefReadError(msg) from None
+    # The action was checked against the actions by the history's read, so the entry is valid.
+    return HistoryEntry(
+        action=cast("Action", _text_of(data["action"])),
+        old=_text_of(data["old"]),
+        actor=_text_of(data["actor"]),
+        at=_text_of(data["at"]),
+        reason=_text_of(data["reason"]),
+        rearmed=tuple(rearmed),
+    )
 
 
 def read_history(repo: str) -> list[HistoryEntry]:

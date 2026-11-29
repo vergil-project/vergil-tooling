@@ -608,3 +608,12 @@ def test_release_lock_error_names_catch_moved_errors(
     with pytest.raises(ReleaseLockError) as scratch_failure, refs.scratch(REPO, RefWriteError):
         pass
     assert type(scratch_failure.value) is RefWriteError
+
+
+@pytest.mark.parametrize("field", ["reason", "rearmed"])
+def test_history_entry_with_a_wrong_typed_field_raises(origin: Origin, field: str) -> None:
+    data = json.loads(history.entry_json(_entry()))
+    data[field] = "not a list" if field == "rearmed" else ["not", "text"]
+    origin.set_ref(refs.HISTORY_REF, origin.commit(history.HISTORY_FILE, json.dumps(data)))
+    with pytest.raises(RefReadError, match="wrong type"):
+        history.read_history(REPO)

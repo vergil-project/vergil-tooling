@@ -15,6 +15,8 @@ from vergil_tooling.lib.repo_owner.model import (
     to_json,
 )
 
+_RUN = {"identity": "agent", "host": "mac.local", "run_dir": "/state/run", "token": "r1"}
+
 
 def _record(**changes: object) -> OwnerRecord:
     fields: dict[str, object] = {
@@ -59,6 +61,16 @@ def test_model_rejects_a_naive_timestamp() -> None:
         _record(taken_at="2026-11-29T10:00:00")
 
 
+def test_model_rejects_a_timestamp_that_is_not_iso() -> None:
+    with pytest.raises(ValueError, match="ISO 8601"):
+        _record(taken_at="yesterday")
+
+
+def test_model_rejects_an_empty_group() -> None:
+    with pytest.raises(ValueError, match="group is empty"):
+        _record(group=())
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -69,6 +81,8 @@ def test_model_rejects_a_naive_timestamp() -> None:
         json.dumps({**json.loads(to_json(_record())), "group": "org/repo"}),
         json.dumps({**json.loads(to_json(_record())), "run": {"identity": "agent"}}),
         json.dumps({**json.loads(to_json(_record())), "group": ["org/z", "org/a"]}),
+        json.dumps({**json.loads(to_json(_record())), "epic": 5}),
+        json.dumps({**json.loads(to_json(_record())), "run": {**_RUN, "host": 5}}),
     ],
 )
 def test_from_json_rejects_a_malformed_record(text: str) -> None:

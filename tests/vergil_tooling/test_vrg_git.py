@@ -1624,6 +1624,22 @@ def test_bare_push_resolving_to_a_lock_ref_refused(
     assert open_prs.lookups == []
 
 
+def test_bare_push_resolving_to_an_owner_ref_refused(
+    open_prs: _OpenPRs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A branch whose upstream is an ownership ref: the push goes to that ref, and is refused.
+    here = Path.cwd()
+    _git(here, "config", "--add", "remote.origin.fetch", "+refs/vergil/*:refs/remotes/origin/v/*")
+    _git(here, "update-ref", "refs/remotes/origin/v/repo-owner", "HEAD")
+    _git(here, "config", "push.default", "upstream")
+    _git(here, "config", "branch.feature/1-a.merge", "refs/vergil/repo-owner")
+
+    err = _refused(["push"], open_prs, capsys)
+    assert "refs/vergil/repo-owner" in err
+    assert "only by the tooling" in err
+    assert open_prs.lookups == []
+
+
 def test_bare_push_falls_back_to_its_upstream(open_prs: _OpenPRs) -> None:
     # push.default=simple cannot resolve a push to an upstream of another
     # name, so the push is judged by the upstream.
