@@ -605,7 +605,6 @@ def test_release_lock_error_names_catch_moved_errors(
                 call()
             assert type(caught.value) is error
     _fail_git(monkeypatch, "init")
-    with pytest.raises(ReleaseLockError) as scratch_failure:
-        with refs.scratch(REPO, RefWriteError):
-            pass
+    with pytest.raises(ReleaseLockError) as scratch_failure, refs.scratch(REPO, RefWriteError):
+        pass
     assert type(scratch_failure.value) is RefWriteError

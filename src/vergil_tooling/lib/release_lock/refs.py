@@ -69,9 +69,7 @@ def read_file(where: Path, sha: str, filename: str) -> str:
 
 def build(where: Path, text: str, filename: str, message: str, *, parent: str | None = None) -> str:
     """Build the one-file commit a write pushes; :class:`RefWriteError` when it cannot."""
-    return transport.build(
-        where, text, filename, message, write_error=RefWriteError, parent=parent
-    )
+    return transport.build(where, text, filename, message, write_error=RefWriteError, parent=parent)
 
 
 def write_ref(where: Path, ref: str, *, new: str | None, expected: str | None) -> bool:

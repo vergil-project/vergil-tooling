@@ -53,7 +53,7 @@ def _text(value: str | list[str]) -> str:
 
 
 def read_history(repo: str) -> list[HistoryEntry]:
-    """Every entry in *repo*'s ownership history, oldest first; :class:`OwnerReadError` if unreadable."""
+    """Every entry in *repo*'s ownership history, oldest first; raises OwnerReadError on failure."""
     return [
         HistoryEntry(
             action=cast("Action", data["action"]),

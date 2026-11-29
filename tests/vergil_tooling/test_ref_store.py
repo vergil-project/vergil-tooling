@@ -1,4 +1,4 @@
-"""The shared appended history of :mod:`vergil_tooling.lib.ref_store` (epic vergil-project/.github#1818).
+"""The shared appended history of :mod:`vergil_tooling.lib.ref_store` (epic .github#1818).
 
 Exercised against a local bare repository served as ``origin``; see
 :mod:`tests.vergil_tooling.release_lock_stubs`.

@@ -17,7 +17,7 @@ import dataclasses
 import json
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 #: How long a take that finds the repos held waits before it tries again, in
 #: seconds. The wait holds nothing between attempts (spec §5.5, step 2).
@@ -94,7 +94,9 @@ class OwnerRecord:
             if not _REPO.fullmatch(repo):
                 msg = f"group names {repo!r}, not an <owner>/<repo>"
                 raise ValueError(msg)
-        if any(earlier >= later for earlier, later in zip(self.group, self.group[1:], strict=False)):
+        if any(
+            earlier >= later for earlier, later in zip(self.group, self.group[1:], strict=False)
+        ):
             msg = f"group is not sorted, with no repo twice: {list(self.group)!r}"
             raise ValueError(msg)
         _require_utc("taken_at", self.taken_at)
@@ -127,9 +129,7 @@ def from_json(text: str) -> OwnerRecord:
         msg = "the ownership record is not a JSON object"
         raise OwnerParseError(msg)
     if set(data) != _FIELDS:
-        msg = (
-            f"the ownership record has fields {sorted(data)}, not {sorted(_FIELDS)}"
-        )
+        msg = f"the ownership record has fields {sorted(data)}, not {sorted(_FIELDS)}"
         raise OwnerParseError(msg)
     run = data["run"]
     group = data["group"]

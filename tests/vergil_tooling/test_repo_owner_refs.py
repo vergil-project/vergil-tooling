@@ -30,7 +30,7 @@ _TOKEN = "a" * 40
 _OTHER = "b" * 40
 
 
-def _record(epic: str = "org/repo#1818", token: str = "r1") -> OwnerRecord:
+def _record(epic: str = "org/repo#1818", token: str = "r1") -> OwnerRecord:  # noqa: S107
     return OwnerRecord(
         epic=epic,
         task="org/.github#5300",
@@ -121,7 +121,9 @@ def test_applied_then_failed_push_reconciled_as_success(
     assert [entry.action for entry in history.read_history(REPO)] == ["take"]
 
 
-def test_owner_errors_not_release_lock_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_owner_errors_not_release_lock_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origin(tmp_path, monkeypatch)
     missing = str(tmp_path / "no-such-origin.git")
     monkeypatch.setattr(transport, "origin_url", lambda repo: missing)

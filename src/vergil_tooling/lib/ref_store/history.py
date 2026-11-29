@@ -56,7 +56,9 @@ class RefOps(Protocol):
         parent: str | None = None,
     ) -> str: ...
 
-    def write_ref(self, where: Path, ref: str, *, new: str | None, expected: str | None) -> bool: ...
+    def write_ref(
+        self, where: Path, ref: str, *, new: str | None, expected: str | None
+    ) -> bool: ...
 
 
 class _BoundTransport:

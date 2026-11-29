@@ -14,7 +14,7 @@ import pytest
 from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, Origin, make_origin
 from vergil_tooling.lib import retry
 from vergil_tooling.lib.ref_store import transport
-from vergil_tooling.lib.release_lock import RefReadError, RefWriteError, arming, refs
+from vergil_tooling.lib.release_lock import RefReadError, RefWriteError, arming
 
 if TYPE_CHECKING:
     from pathlib import Path
