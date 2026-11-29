@@ -23293,11 +23293,11 @@ entered and left only through <code>vrg-intake-route</code>, so this refuses it.
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Every refusal (a closed target epic among them) runs before any write and is reported on stderr; a failed move is reported in one line and leaves the task where it was</td>
+<td>Every refusal (a closed target epic among them) runs before any write and is reported on stderr; a failed move is reported in one line and leaves the task where it was; a failed <code>gh</code> call made before the write (resolving the repo or the epic, reading the task's parent) is reported on stderr as <code>vrg-epic-move: a gh call failed:</code> with the failed command and its stderr, not a traceback</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 moved or already there, 1 error</td>
+<td>0 moved or already there, 1 error (a refusal, a failed move, or a failed <code>gh</code> call)</td>
 </tr>
 <tr>
 <td>Status</td>
