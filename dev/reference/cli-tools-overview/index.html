@@ -24643,15 +24643,19 @@ only ever appended. Two subcommands:</p>
   the caller. Every commit is checked before any line is written, so a bad one
   writes nothing. A line already on the ledger is skipped with a note on
   stderr, so a re-run is safe. Each line written is printed on stdout.</li>
-<li><code>check --issue OWNER/NAME#N --base REF [--after-rebase]</code> is the run's gate.
-  The ledger must exist: a missing ledger is refused, and the message says the
-  run must not continue. Every commit of <code>REF..HEAD</code> must have its subject on
-  the ledger. Commits match by subject, never by SHA, because a rebase keeps
-  subjects and changes SHAs. A commit with no matching line is listed, with
-  its SHA and subject, as not in the ledger. With <code>--after-rebase</code>, every ledger
-  subject that is not a <code>fixup!</code> subject must also appear exactly once in the
-  range, and a missing or duplicated subject is refused. <code>check</code> creates
-  nothing, and on success it prints one line: how many commits it checked.</li>
+<li><code>check --issue OWNER/NAME#N [--issue OWNER/NAME#N ...] --base REF [--after-rebase]</code>
+  is the run's gate. Each named issue's ledger must exist: a missing ledger is
+  refused, and the message names that ledger and says the run must not continue.
+  Every commit of <code>REF..HEAD</code> must have its subject on the union of the named
+  ledgers, which is how a batch PR is checked in one call. Commits match by
+  subject, never by SHA, because a rebase keeps subjects and changes SHAs. A
+  commit with no matching line is listed, with its SHA and subject, as not in
+  the ledger. With <code>--after-rebase</code>, every subject of the union that is not a
+  <code>fixup!</code> subject must also appear exactly once in the range, and a missing or
+  duplicated subject is refused; a subject on two ledgers counts once. A repeated
+  <code>--issue</code> for the same issue is ignored. <code>check</code> creates nothing, and on
+  success it prints one line: how many commits it checked, and whether they were
+  checked against one ledger or the ledgers of several issues.</li>
 </ul>
 <p>A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
 because a ledger line has exactly three fields. Both subcommands run in a clone
@@ -24673,7 +24677,7 @@ file. The ledger is created mode 600.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]</code>, or <code>check --issue OWNER/NAME#N --base REF [--after-rebase]</code></td>
+<td><code>add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]</code>, or <code>check --issue OWNER/NAME#N [--issue OWNER/NAME#N ...] --base REF [--after-rebase]</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
