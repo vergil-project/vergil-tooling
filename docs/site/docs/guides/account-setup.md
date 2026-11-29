@@ -110,8 +110,8 @@ permissions exactly as documented.
        effect.
 
    !!! note "Actions, Checks and Commit statuses are for reading CI"
-       `vrg-pr-await` and pr-watch read a PR's check runs, commit
-       statuses and workflow runs. On a **private** repo, an App
+       `pr-repair`, through `vrg-pr-await`, reads a PR's check runs,
+       commit statuses and workflow runs. On a **private** repo, an App
        without these grants gets HTTP 403 "Resource not accessible by
        integration". On a public repo the reads succeed anyway, which
        hides a missing grant. All three are read-only and grant no

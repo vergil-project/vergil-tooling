@@ -45,7 +45,7 @@ order:
    for :data:`finalize_watch.CONFLICT_SETTLE_SECS` on end: reason
    ``conflict``. Until then the wait goes on: GitHub recomputes a PR's
    mergeable status after a push, and may report the old conflict
-   meanwhile, so a conflict read just after pr-watch pushes a fix is not
+   meanwhile, so a conflict read just after pr-repair pushes a fix is not
    yet one (vergil-tooling#5036). A new head starts the count again, and
    any other merge state clears it. The rule is
    :class:`finalize_watch.ConflictSettle`, the one ``vrg-finalize-pr``

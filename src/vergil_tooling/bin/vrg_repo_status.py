@@ -373,7 +373,7 @@ def _status_notes(status: WorktreeStatus) -> list[str]:
 
     An open PR that cannot merge is named with its reason, and a merge state
     that could not be read with why. A rebase on a branch with an open PR is
-    the PR's own (pr-watch updating it), so the how-to-finish-a-rebase detail
+    the PR's own (pr-repair updating it), so the how-to-finish-a-rebase detail
     is shown only for a worktree with no open PR (#4678).
     """
     pr = status.pr_number
@@ -382,13 +382,13 @@ def _status_notes(status: WorktreeStatus) -> list[str]:
     if status.merge_reason is not None:
         note = f"PR #{pr} cannot merge ({status.merge_reason}): {status.merge_detail}"
         if rebasing:
-            note += "; pr-watch is resolving it (rebase in progress)"
+            note += "; pr-repair is resolving it (rebase in progress)"
         notes.append(note)
     elif status.merge_error is not None:
         notes.append(f"PR #{pr}: merge state unreadable: {status.merge_error}")
     if rebasing and pr is not None:
         if status.merge_reason is None:
-            notes.append(f"PR #{pr} is open; its branch is mid-rebase (pr-watch updating it)")
+            notes.append(f"PR #{pr} is open; its branch is mid-rebase (pr-repair updating it)")
     elif status.detail:
         notes.append(status.detail)
     return notes

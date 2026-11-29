@@ -239,7 +239,7 @@ A PR already open when a release takes the lock is left unarmed, and the merge w
     `vrg-pr-workflow unfreeze`. `vrg-git`'s local rewrites (`reset`,
     `clean`, a pathspec `checkout`, `rebase -i --autosquash`) are refused
     on a frozen branch too. The freeze lifts when the agent's own
-    `vrg-submit-pr` opens the PR, so its `pr-watch` can then push
+    `vrg-submit-pr` opens the PR, so its `pr-repair` can then push
     fixes and rebase the open PR, each new head through
     `vrg-submit-pr --push` (`vrg-git` refuses a plain push to an open
     PR's branch). See the tool's entry in the
@@ -327,7 +327,7 @@ A PR already open when a release takes the lock is left unarmed, and the merge w
 !!! note "Review after a rewrite"
     Any change to a batch commit makes that commit, and every later commit,
     due for a fresh [merge review](merge-review.md) before handoff, and
-    before `pr-watch` pushes a fix after submit. That covers a fold into the
+    before `pr-repair` pushes a fix after submit. That covers a fold into the
     commit and a rebase that changes its patch. A batch commit's
     merge-review record covers that commit alone, with its `fixup!` commits
     folded in, from the commit's parent; no other issue's commit is in it.
@@ -355,7 +355,7 @@ Review happens before submit, in the agent's [merge review](merge-review.md),
 and `vrg-submit-pr`'s gate refuses a change no merge-review record (or
 merge-review exemption the human approved) covers. Once the PR's required
 checks pass, GitHub merges it, with no human step. A review comment
-after submit does not hold the merge; the agent's `pr-watch` handles it,
+after submit does not hold the merge; the agent's `pr-repair` handles it,
 and fixes a failing check or a conflict while the PR is open. To stop a
 merge, turn the PR's auto-merge off.
 

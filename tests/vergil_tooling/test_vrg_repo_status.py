@@ -439,7 +439,7 @@ def test_open_pr_that_conflicts_while_its_branch_is_mid_rebase(
     assert row[2:4] == ["#4673", "rebasing, merge failed: conflict"]
     assert (
         f"  note: {_BRANCH_4529}: PR #4673 cannot merge (conflict): the PR has a merge "
-        "conflict with its base; pr-watch is resolving it (rebase in progress)\n"
+        "conflict with its base; pr-repair is resolving it (rebase in progress)\n"
     ) in out
     assert "vrg-git rebase --continue" not in out
 
@@ -466,7 +466,7 @@ def test_mid_rebase_with_an_open_pr_that_can_merge(capsys: pytest.CaptureFixture
     assert _dev_rows(out)[1][2:4] == ["#4673", "rebasing"]
     assert (
         f"  note: {_BRANCH_4529}: PR #4673 is open; its branch is mid-rebase "
-        "(pr-watch updating it)\n"
+        "(pr-repair updating it)\n"
     ) in out
     assert "vrg-git rebase --continue" not in out
     assert "cannot merge" not in out

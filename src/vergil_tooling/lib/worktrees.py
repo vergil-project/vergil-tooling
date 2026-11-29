@@ -637,7 +637,7 @@ def gather_detached_status(
     or ``DETACHED`` otherwise: the local state, never a PR lifecycle.
 
     The recovered branch's **open** PR is still looked up, so a submitted PR
-    whose branch is mid-rebase (pr-watch rebasing it onto a moved base) keeps
+    whose branch is mid-rebase (pr-repair rebasing it onto a moved base) keeps
     its PR number (vergil-tooling#4678); the lookup used to be skipped, which
     showed such a PR as ``-``. A failed lookup is added to ``detail``, never
     read as "no PR".
