@@ -773,7 +773,9 @@ def test_cli_requires_both_paths(capsys: pytest.CaptureFixture[str]) -> None:
     assert "--result" in capsys.readouterr().err
 
 
-def test_cli_leading_prose_is_summarised(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_leading_prose_is_summarised(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     args = _files(tmp_path, "Here is my review.\n" + _result())
     assert vrg_merge_review_check.main(args) == 0
     out = json.loads(capsys.readouterr().out)
