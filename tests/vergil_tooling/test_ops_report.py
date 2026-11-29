@@ -667,9 +667,7 @@ def test_report_closes_nothing_without_a_duplicate(gh: FakeGitHub, links: Links)
     assert gh.issues[100]["state"] == "OPEN"
 
 
-def _concurrent_run_opens(
-    gh: FakeGitHub, monkeypatch: pytest.MonkeyPatch, *numbers: int
-) -> None:
+def _concurrent_run_opens(gh: FakeGitHub, monkeypatch: pytest.MonkeyPatch, *numbers: int) -> None:
     """Have *numbers* appear as other runs' ops issues, right after this run creates its own."""
     create = gh.create_issue
 
@@ -736,11 +734,32 @@ def test_report_failed_duplicate_close_raises(
         real_run(*args)
 
     monkeypatch.setattr(github, "run", run_with_failing_close)
-    with pytest.raises(
-        ops_report.OpsReportError, match=f"closing its duplicate {REPO}#100 failed"
-    ):
+    with pytest.raises(ops_report.OpsReportError, match=f"closing its duplicate {REPO}#100 failed"):
         _report("failure")
     assert [number for number, _ in gh.comments] == [50]
+    assert gh.issues[100]["state"] == "OPEN"
+
+
+def test_report_failed_duplicate_check_names_created_issue(
+    gh: FakeGitHub, links: Links, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The create's visibility wait lists the new issue; the duplicate re-check, the
+    # next search after the create, is the one that fails.
+    real = gh.graphql
+    searches_after_create: list[str] = []
+
+    def fail_the_recheck(query: str, **variables: Any) -> dict[str, Any]:
+        if gh.created and query == trust._SEARCH_QUERIES["issue"]:
+            searches_after_create.append(query)
+            if len(searches_after_create) == 2:
+                raise github.GitHubAPIError(1, ["gh"], stderr="HTTP 502: bad gateway")
+        return real(query, **variables)
+
+    monkeypatch.setattr(github, "graphql", fail_the_recheck)
+    with pytest.raises(ops_report.OpsReportError, match=f"created {REPO}#100 but checking"):
+        _report("failure")
+    assert gh.comments == []
+    assert gh.closes == []
     assert gh.issues[100]["state"] == "OPEN"
 
 
