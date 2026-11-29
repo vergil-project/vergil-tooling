@@ -24,6 +24,9 @@ naming the command that finishes it (re-running the same ``size`` is safe).
 not at all (``--confidence`` needs ``--tasks``), and applies it once the item
 is in planning, printing the ``Sized`` line after ``Routed``; a bad sizing is
 refused before anything changes. Without it the item keeps any size it has.
+The planning epic lives in the org's ``.github`` repo, so a member-repo item is
+moved there first (transferred, or recreated when GitHub refuses the transfer);
+the ``Routed`` line then names the moved item.
 
 A bare ``#N`` item ref reads against the current repo; a bare ``--into`` ref
 reads against the item's repo. Which routes an item allows depends on the
@@ -194,9 +197,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     planning = routes.add_parser(
         "planning",
-        help="Reparent the item onto the planning epic (intake, deferred, ad-hoc or unparented "
-        "item, "
-        "or a follow-on brainstorm under a development epic), optionally sizing it",
+        help="Put the item under the planning epic (intake, deferred, ad-hoc or unparented "
+        "item, or a follow-on brainstorm under a development epic), moving a member-repo "
+        "item into the org's .github repo first, optionally sizing it",
     )
     _add_sizing_args(planning, required=False)
 
