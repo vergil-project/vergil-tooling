@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from vergil_tooling.bin import vrg_writer_ledger
-from vergil_tooling.lib import git
+from vergil_tooling.lib import git, writer_ledger
 from vergil_tooling.lib.merge_review.state import ensure_task_dir
+from vergil_tooling.lib.writer_ledger import LedgerError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -660,6 +661,11 @@ def test_check_several_issues_after_rebase_refuses_a_subject_duplicated_across_l
     code, out, err = _run(_check_argv(base, after_rebase=True, issues=issues), capsys)
     assert (code, out) == (1, "")
     assert "ledger subject 'feat: doubled across issues' appears 2 times" in err
+
+
+def test_check_with_no_issue_is_refused(repo: Path) -> None:
+    with pytest.raises(LedgerError, match="check needs at least one issue"):
+        writer_ledger.check(repo, [], _head(repo), after_rebase=False)
 
 
 def test_check_several_issues_refuses_an_issue_from_another_repository(
