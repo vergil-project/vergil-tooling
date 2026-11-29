@@ -13,6 +13,7 @@ import pytest
 
 from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, Origin, make_origin
 from vergil_tooling.lib import retry
+from vergil_tooling.lib.ref_store import transport
 from vergil_tooling.lib.release_lock import RefReadError, RefWriteError, arming, refs
 
 if TYPE_CHECKING:
@@ -114,7 +115,7 @@ def test_arming_transport_failure_raises(
     del origin
 
     missing = str(tmp_path / "no-such-origin.git")
-    monkeypatch.setattr(refs, "origin_url", lambda repo: missing)
+    monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
     monkeypatch.setattr(retry, "compute_delay", lambda attempt: 0.0)
     with pytest.raises(RefWriteError, match="release-lock-arming/7"):
         arming.create(REPO, 7)
