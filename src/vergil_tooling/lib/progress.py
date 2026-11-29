@@ -165,10 +165,11 @@ def _restore_stage_signals(previous: dict[signal.Signals, Any]) -> None:
 def defer_stop_signals() -> Generator[None]:
     """Hold the stage signals back until the block ends, then let any that came deliver.
 
-    For a write that must finish whole: a SIGTERM or SIGHUP inside the block
-    stays pending and is raised only once the block has exited, so the write is
-    never cut short. Where ``signal.pthread_sigmask`` is absent this is a plain
-    yield.
+    For a write that must finish whole: a SIGTERM or SIGHUP that reaches the
+    calling thread inside the block stays pending and is raised only once the
+    block has exited, so the write is never cut short. The mask is per thread,
+    so a process-directed signal that another thread takes is not held. Where
+    ``signal.pthread_sigmask`` is absent this is a plain yield.
     """
     if not hasattr(signal, "pthread_sigmask"):
         yield

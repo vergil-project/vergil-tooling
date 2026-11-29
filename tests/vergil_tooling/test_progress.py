@@ -848,7 +848,7 @@ def test_defer_stop_signals_holds_a_signal_until_the_block_ends(signum: int) -> 
     mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
     try:
         with progress.defer_stop_signals():
-            os.kill(os.getpid(), signum)
+            signal.pthread_kill(threading.get_ident(), signum)
             inside = list(delivered)
         after = list(delivered)
         mask_after = signal.pthread_sigmask(signal.SIG_BLOCK, set())

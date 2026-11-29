@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import signal
+import threading
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
@@ -60,7 +60,9 @@ def test_write_record_holds_a_stop_signal_until_the_record_is_written(
     real_atomic_write = validate_record.atomic_write
 
     def signal_during_write(path: Path, data: bytes) -> None:
-        os.kill(os.getpid(), signal.SIGTERM)
+        # Aimed at this thread: the mask is per thread, and a process-directed
+        # signal may be taken by another thread (pytest-xdist runs IO threads).
+        signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
         real_atomic_write(path, data)
         completed_at_write.append(list(delivered))
 
