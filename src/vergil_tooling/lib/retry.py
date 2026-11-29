@@ -156,6 +156,19 @@ def is_retryable_read(exc: subprocess.CalledProcessError) -> bool:
     return any(p in detail for p in _READ_RETRYABLE_PATTERNS)
 
 
+def is_rate_limited(exc: subprocess.CalledProcessError) -> bool:
+    """Return True if the error is GitHub refusing a call for exceeding a rate limit.
+
+    gh prints the GraphQL limit as "API rate limit already exceeded for user ID"
+    or "API rate limit exceeded for installation ID". The call is refused before
+    it runs, so :func:`github.graphql` waits for the limit to reset and retries
+    (#5449); this is deliberately not in :data:`_RETRYABLE_PATTERNS`, whose
+    backoff is far too short for a limit that resets on the hour.
+    """
+    detail = ((exc.stderr or "") + (exc.stdout or "")).lower()
+    return "rate limit" in detail
+
+
 class DeadlineExceededError(Exception):
     """A call inside a :func:`bounded` block ran past its bound, and was not retried."""
 

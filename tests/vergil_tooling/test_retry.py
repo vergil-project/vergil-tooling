@@ -339,6 +339,34 @@ class TestIsRetryableRead:
         assert retry.is_retryable_read(_api_error(stderr=stderr)) is False
 
 
+class TestIsRateLimited:
+    """The GraphQL rate-limit matcher behind the wait in ``github.graphql`` (#5449)."""
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "GraphQL: API rate limit already exceeded for user ID 42.",
+            "GraphQL: API rate limit exceeded for installation ID 7. (https://api.github.com/graphql)",
+        ],
+    )
+    def test_graphql_rate_limit_is_matched(self, stderr: str) -> None:
+        assert retry.is_rate_limited(_api_error(stderr=stderr)) is True
+
+    def test_rate_limit_in_stdout_is_matched(self) -> None:
+        assert retry.is_rate_limited(_api_error(stdout="API rate limit exceeded")) is True
+
+    @pytest.mark.parametrize(
+        "stderr", ["HTTP 502 Bad Gateway", "HTTP 404: Not Found", "HTTP 401: Bad credentials", ""]
+    )
+    def test_other_errors_are_not_rate_limits(self, stderr: str) -> None:
+        assert retry.is_rate_limited(_api_error(stderr=stderr)) is False
+
+    def test_rate_limit_is_not_a_shared_transient(self) -> None:
+        # Backoff of a few seconds cannot outlast an hourly reset, so it must not
+        # reach the generic retry, which would fail on its own after four tries.
+        assert retry.is_retryable(_api_error(stderr="API rate limit exceeded")) is False
+
+
 class _FakeClock:
     """Deterministic monotonic clock whose ``sleep`` advances time instantly."""
 
