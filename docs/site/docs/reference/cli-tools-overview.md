@@ -1640,7 +1640,7 @@ from a file to an advisory's description (append-only). Advisory text is printed
 | Source | `vergil_tooling.bin.vrg_security_record` (library: `lib/security_records.py`) |
 | Args | `create --repo --title --body-file --details-file --severity [--summary] [--issue] [--resume]`; `list [--repo] [--state draft\|closed\|all] [--details]`; `show GHSA-ID\|OWNER/REPO#N`; `retarget GHSA-ID --from REF --to REF [--to REF …] [--drop REF …]`; `sync [--dry-run]`; `close GHSA-ID --reason TEXT`; `note GHSA-ID --file FILE` |
 | Preconditions | The org's `.github` is public; Repository security advisories: Read and write on the identity's App (or a human `gh` login with access), in both orgs for a cross-org `retarget` |
-| Failure mode | A partial pair exits 1 naming what exists and the exact `--resume` command that finishes it; a duplicate draft or `--details` under `VRG_EPIC_SWEEP` is refused; `retarget` refuses, before any write, a `--from` the advisory does not track and dropping an open tracked issue, printing the command that would succeed, and `--to` refs spanning orgs, naming the two ways out; a cross-org `retarget` that fails partway is finished by the identical command; `create` refuses an advisory that already tracks another issue, and `create` and `note` refuse caller text holding a `Moved from:` or `Moved to:` line; `sync` exits 1 on a broken pair after syncing the rest |
+| Failure mode | A partial pair exits 1 naming what exists and the exact `--resume` command that finishes it; a duplicate draft is refused, and `--details` is refused under GitHub Actions; `retarget` refuses, before any write, a `--from` the advisory does not track and dropping an open tracked issue, printing the command that would succeed, and `--to` refs spanning orgs, naming the two ways out; a cross-org `retarget` that fails partway is finished by the identical command; `create` refuses an advisory that already tracks another issue, and `create` and `note` refuse caller text holding a `Moved from:` or `Moved to:` line; `sync` exits 1 on a broken pair after syncing the rest |
 | Exit codes | 0 success, 1 refused or error, 2 bad arguments |
 | Status | Active |
 
@@ -2264,6 +2264,83 @@ before every write it makes there, and writes only to the path it prints.
 | Exit codes | 0 the path was printed, 1 a refusal or error, 2 bad arguments |
 | Status | Active |
 
+### vrg-non-review-item
+
+Assign and post the `N0.<i>` IDs of non-review items on a task issue, as
+doctrine §1.7 requires. A non-review item is a finding the run leaves for the
+human on the issue, not a security item. Two subcommands:
+
+- `next-id --issue OWNER/NAME#N` prints the ID the next item would get: one
+  more than the highest `N0.<i>` token in the bodies of the issue's trusted
+  comments, or `N0.1` when there is none. A token counts only as a whole
+  token. The issue body and an untrusted comment are not counted, and an
+  `N0.S<i>` security token never counts. It is read-only.
+- `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]` posts
+  one comment, headed `Awaiting a ruling`, with each file's item as
+  `- N0.<i>: <first line>` and its continuation lines indented by two spaces.
+  Each file holds one item's text with no ID in it. The IDs run on from the
+  next ID, in file order. The posted comment's ID goes to stdout and the
+  assigned IDs to stderr.
+
+A `post` is refused, with nothing posted, when an item file is unreadable or
+empty, when an item starts with an `N0.` ID (the tool assigns the ID), when any
+item holds an `N0.S<i>` security token (security items are never posted here;
+their details stay in the terminal and only a count is posted), when a text is
+not plain text, and when the issue has an open ruling exchange (the open request
+is named). At least one `--item-file` is required, so an item is never posted
+without an ID. `post` runs only in the `user` identity mode, as the derived
+agent login, and posts exactly once. `next-id` needs neither.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_non_review_item` (library: `lib/non_review_items.py`, `lib/rulings/`) |
+| Args | `next-id --issue OWNER/NAME#N`, or `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]` |
+| Preconditions | Trusted authors are configured with exactly one human login; `post` runs in the `user` identity mode, with the derived agent login on the trusted authors' `agents` list; GitHub is reachable to read the issue's comments |
+| Failure mode | `vrg-non-review-item: <reason>` on stderr; a refusal posts nothing |
+| Exit codes | 0 success, 1 a refusal or error, 2 bad arguments (including no `--item-file`) |
+| Status | Active |
+
+### vrg-writer-ledger
+
+Record the writer's commits in the `issue-implement` ledger, and check that
+every commit of a run is on it, so that a run cannot go on without the
+writer's record. The ledger is `build/.vergil-state/issue-implement/<N>/writer-commits`
+in the main clone. Each line is one commit, tab separated: its kind, its full
+SHA and its subject. The kind is `writer`, `security-fix` or `rebase`. Lines are
+only ever appended. Two subcommands:
+
+- `add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA
+  [--commit SHA ...]` appends one line per commit. Each commit must resolve and
+  be an ancestor of `HEAD`, and its subject is read from git, never typed by
+  the caller. Every commit is checked before any line is written, so a bad one
+  writes nothing. A line already on the ledger is skipped with a note on
+  stderr, so a re-run is safe. Each line written is printed on stdout.
+- `check --issue OWNER/NAME#N --base REF [--after-rebase]` is the run's gate.
+  The ledger must exist: a missing ledger is refused, and the message says the
+  run must not continue. Every commit of `REF..HEAD` must have its subject on
+  the ledger. Commits match by subject, never by SHA, because a rebase keeps
+  subjects and changes SHAs. A commit with no matching line is listed, with
+  its SHA and subject, as not in the ledger. With `--after-rebase`, every ledger
+  subject that is not a `fixup!` subject must also appear exactly once in the
+  range, and a missing or duplicated subject is refused. `check` creates
+  nothing, and on success it prints one line: how many commits it checked.
+
+A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
+because a ledger line has exactly three fields. Both subcommands run in a clone
+(or worktree) of the issue's repository, as `vrg-state-dir` does. Each checks
+the directory level by level, refusing a symlink, a non-directory or a mode
+other than 700, and refuses a ledger file that is a symlink or not a regular
+file. The ledger is created mode 600.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_writer_ledger` (library: `lib/writer_ledger.py`, `lib/merge_review/state.py`) |
+| Args | `add --issue OWNER/NAME#N --kind {writer,security-fix,rebase} --commit SHA [--commit SHA ...]`, or `check --issue OWNER/NAME#N --base REF [--after-rebase]` |
+| Preconditions | Run in a clone (or worktree) of the issue's repository; every `--commit` is an ancestor of `HEAD` |
+| Failure mode | `ERROR: <reason>` on stderr, nothing on stdout |
+| Exit codes | 0 success, 1 a refusal or error, 2 bad arguments |
+| Status | Active |
+
 ### vrg-epic-audit
 
 Report epic/task drift and invariant violations for an org, as Markdown on
@@ -2497,16 +2574,19 @@ nor checks advisory/issue pairs. That is `vrg-security-record sync`, run by
 the human or the user agent (see
 [Security Records](../guides/security-records.md#managing-a-record-through-its-issue)).
 
-`--close` is a human action, or the scheduled `ops-epic-sweep` workflow,
-which sets `VRG_EPIC_SWEEP=1`. Other invariant violations stay report-only.
+`--close` is allowed only as the verified automation identity (the scheduled
+`ops-epic-sweep` workflow runs as it), or as a human outside GitHub Actions
+with no agent indicated. An agent is refused, and so is a human under GitHub
+Actions, which is why a workflow job passes the gate only as the verified
+automation identity. Other invariant violations stay report-only.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_epic_audit` (checks and passes: `lib/epic_audit.py`; security pass: `lib/security_records.py`; outsider report: `lib/outsider_report.py`) |
 | Args | `--window-days N` (positive; default 30), `--epic REF`, `--close`, `--untrusted --since ISO [--org ORG]` |
-| Preconditions | Run inside a repo in the target org; GitHub App credentials for that org; the Vergil configuration (under GitHub Actions, the delivered copy), with or without `--close`. `--close` needs a human identity or `VRG_EPIC_SWEEP=1`. The read-only report's security-records preview needs Repository security advisories: Read; `--close` needs no advisories access. `--untrusted` runs anywhere: it needs the Vergil configuration and App credentials for each listed org it reads |
-| Failure mode | `--close` in an agent session is refused before any network call; an org that cannot be detected, an org with no `.github` home, or a configuration that is missing or invalid exits 1, and an org with no stanza in it is reported and exits 0 unswept. An item stopped on untrusted content or a read failure leaves every other item and pass whole and exits 1 at the end, its stops on stderr, with or without `--close`. A full intake epic never stops the orphan pass: it rolls over into a continuation. An item the orphan pass cannot link because its epic is closed or at GitHub's nesting limit is named on stderr, the pass goes on, and the run exits 1. With `--close`, chain drift the sweep cannot heal is named on stderr, every other pass still runs, and the run exits 1. A failed security-records preview exits 1 after the rest of the report. A proxy whose `Primary:` link cannot be parsed or read is named on stderr and in the report, every other pass still runs, and the run then exits 1, with or without `--close`. Without `--close`, an operational task stopped on an untrusted or unreadable body leaves the rest of the report whole and exits 1 after it, its stops on stderr. With `--epic`, a ref that is not an epic, proxy link drift, a native blocked-by list that cannot be read in full, or an open child's body that is untrusted or unreadable exits 1. With `--untrusted`, an `--org` with no stanza, a configuration that is missing or invalid, a read failure, or a search past GitHub's 1,000-result cap exits 1 with nothing on stdout |
-| Exit codes | 0 success (the read-only report exits 0 even when it finds drift), 1 refused, a pass failed, an untrusted `security` issue body found by the security-records preview, or error, 2 bad arguments |
+| Preconditions | Run inside a repo in the target org; GitHub App credentials for that org; the Vergil configuration (under GitHub Actions, the delivered copy), with or without `--close`. `--close` needs either the verified automation identity (`VRG_AUTOMATION_APP` set to the org's automation App, with its token) or a human identity outside GitHub Actions with no agent indicated. The read-only report's security-records preview needs Repository security advisories: Read; `--close` needs no advisories access. `--untrusted` runs anywhere: it needs the Vergil configuration and App credentials for each listed org it reads |
+| Failure mode | `--close` is refused before any network work beyond the identity check, for an agent and for a human under GitHub Actions; an empty `VRG_AUTOMATION_APP`, or a token that fails verification or contradicts an agent signal, exits 1 with the identity error on stderr, never a refusal or a traceback (verification makes a network call when `VRG_AUTOMATION_APP` is set); an org that cannot be detected, an org with no `.github` home, or a configuration that is missing or invalid exits 1, and an org with no stanza in it is reported and exits 0 unswept. An item stopped on untrusted content or a read failure leaves every other item and pass whole and exits 1 at the end, its stops on stderr, with or without `--close`. A full intake epic never stops the orphan pass: it rolls over into a continuation. An item the orphan pass cannot link because its epic is closed or at GitHub's nesting limit is named on stderr, the pass goes on, and the run exits 1. With `--close`, chain drift the sweep cannot heal is named on stderr, every other pass still runs, and the run exits 1. A failed security-records preview exits 1 after the rest of the report. A proxy whose `Primary:` link cannot be parsed or read is named on stderr and in the report, every other pass still runs, and the run then exits 1, with or without `--close`. Without `--close`, an operational task stopped on an untrusted or unreadable body leaves the rest of the report whole and exits 1 after it, its stops on stderr. With `--epic`, a ref that is not an epic, proxy link drift, a native blocked-by list that cannot be read in full, or an open child's body that is untrusted or unreadable exits 1. With `--untrusted`, an `--org` with no stanza, a configuration that is missing or invalid, a read failure, or a search past GitHub's 1,000-result cap exits 1 with nothing on stdout |
+| Exit codes | 0 success (the read-only report exits 0 even when it finds drift), 1 refused, an identity error on `--close` (an empty `VRG_AUTOMATION_APP`, a failed verification, or contradictory signals; printed as `vrg-epic-audit: <message>`), a pass failed, an untrusted `security` issue body found by the security-records preview, or error, 2 bad arguments |
 | Status | Active |
 
 ### vrg-repo-status

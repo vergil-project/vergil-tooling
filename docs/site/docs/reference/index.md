@@ -45,6 +45,8 @@ the dev-tree override venv.
 | [vrg-merge-review-close](cli-tools-overview.md#vrg-merge-review-close) | Post merge review's closing comment with its record line: the head, the change fingerprint and the outcome |
 | [vrg-change-class](cli-tools-overview.md#vrg-change-class) | Print a branch's merge-review change class: `docs-only` or `code` |
 | [vrg-state-dir](cli-tools-overview.md#vrg-state-dir) | Create and check a skill's private state directory and print its path |
+| [vrg-writer-ledger](cli-tools-overview.md#vrg-writer-ledger) | Record the writer's commits in the `issue-implement` ledger, and check that every commit of a run is on it |
+| [vrg-non-review-item](cli-tools-overview.md#vrg-non-review-item) | Assign the next `N0.<i>` ID to a non-review item, and post the items, each with its ID |
 | [vrg-ensure-label](cli-tools-overview.md#vrg-ensure-label) | Ensure GitHub labels exist |
 | [vrg-github-repo-config](config-audit.md) | Audit/reconcile a repo against canonical config |
 | [vrg-dependabot-audit](dependabot-audit.md) | Fail on any open Dependabot alert |

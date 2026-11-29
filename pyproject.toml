@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vergil-tooling"
-version = "2.1.359"
+version = "2.1.360"
 description = "VERGIL — Validation Engine for Repository Governance, Integration & Lifecycle"
 requires-python = ">=3.15"
 license = "MIT"
@@ -57,6 +57,7 @@ vrg-merge-review-check = "vergil_tooling.bin.vrg_merge_review_check:main"
 vrg-merge-review-close = "vergil_tooling.bin.vrg_merge_review_close:main"
 vrg-change-class = "vergil_tooling.bin.vrg_change_class:main"
 vrg-merge-review-request = "vergil_tooling.bin.vrg_merge_review_request:main"
+vrg-non-review-item = "vergil_tooling.bin.vrg_non_review_item:main"
 vrg-npm-audit-gate = "vergil_tooling.bin.vrg_npm_audit_gate:main"
 vrg-npm-license-gate = "vergil_tooling.bin.vrg_npm_license_gate:main"
 vrg-ops-report = "vergil_tooling.bin.vrg_ops_report:main"
@@ -94,6 +95,7 @@ vrg-validate = "vergil_tooling.bin.vrg_validate:main"
 vrg-version = "vergil_tooling.bin.vrg_version:main"
 vrg-version-divergence = "vergil_tooling.bin.vrg_version_divergence:main"
 vrg-whoami = "vergil_tooling.bin.vrg_whoami:main"
+vrg-writer-ledger = "vergil_tooling.bin.vrg_writer_ledger:main"
 
 [dependency-groups]
 dev = ["ruff", "mypy", "ty", "pytest", "pytest-cov", "pytest-xdist", "pip-audit", "pip-licenses", "types-pyyaml", "defusedxml", "types-defusedxml"]

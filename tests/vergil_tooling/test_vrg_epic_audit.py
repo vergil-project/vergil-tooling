@@ -576,24 +576,25 @@ def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Read-only" in capsys.readouterr().out
 
 
+_AUTOMATION_SLUG = "vergil-project-automation"
+
+
 def test_close_refused_for_agent(capsys: pytest.CaptureFixture[str]) -> None:
     # Refusal happens before any network work, so nothing else needs mocking.
-    # Pin the sweep signal off so the refusal is deterministic regardless of env.
-    with (
-        patch(f"{_MOD}.identity_mode.is_human", return_value=False),
-        patch.dict("os.environ", {"VRG_EPIC_SWEEP": ""}),
-    ):
+    with patch(f"{_MOD}.identity_mode.is_human", return_value=False):
         rc = main(["--close"])
     assert rc == 1
-    assert "human action" in capsys.readouterr().err
+    assert "--close is allowed only as the verified automation identity" in (
+        capsys.readouterr().err
+    )
 
 
 def test_close_allowed_for_scheduled_sweep(capsys: pytest.CaptureFixture[str]) -> None:
-    """The scheduled sweep (VRG_EPIC_SWEEP=1) may --close even though it is not human."""
+    """The scheduled sweep runs as the verified automation identity, so it may --close."""
     close_drift = MagicMock(return_value=["o/r#1"])
     with (
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
         patch(f"{_MOD}.identity_mode.is_human", return_value=False),
-        patch.dict("os.environ", {"VRG_EPIC_SWEEP": "1"}),
         patch(f"{_MOD}.github.detect_org", return_value="vergil-project"),
         patch(f"{_MOD}.epic_audit.operational_pending", return_value=[]),
         patch(f"{_MOD}.epic_audit.closed_operational_without_success", return_value=[]),
@@ -607,6 +608,163 @@ def test_close_allowed_for_scheduled_sweep(capsys: pytest.CaptureFixture[str]) -
     assert rc == 0
     close_drift.assert_called_once_with(["T"], ["E"], org="vergil-project")
     assert "o/r#1" in capsys.readouterr().out
+
+
+def test_close_allowed_for_verified_automation(capsys: pytest.CaptureFixture[str]) -> None:
+    """The real sweep: the verified automation identity under Actions, the human half shut."""
+    close_drift = MagicMock(return_value=["o/r#1"])
+    with (
+        patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}),
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
+        patch(f"{_MOD}.identity_mode.is_human", return_value=False),
+        patch(f"{_MOD}.github.detect_org", return_value="vergil-project"),
+        patch(f"{_MOD}.epic_audit.operational_pending", return_value=[]),
+        patch(f"{_MOD}.epic_audit.closed_operational_without_success", return_value=[]),
+        patch(f"{_MOD}.epic_audit.task_drift", return_value=["T"]),
+        patch(f"{_MOD}.epic_audit.epic_drift", return_value=["E"]),
+        patch(f"{_MOD}.epic_audit.closed_epic_open_child", return_value=[]),
+        patch(f"{_MOD}.epic_audit.close_drift", close_drift),
+        patch(f"{_MOD}.epics.drain_adhoc_org", return_value=[]),
+    ):
+        rc = main(["--close"])
+    assert rc == 0
+    close_drift.assert_called_once_with(["T"], ["E"], org="vergil-project")
+    assert "o/r#1" in capsys.readouterr().out
+
+
+def test_close_allowed_for_human_off_actions(capsys: pytest.CaptureFixture[str]) -> None:
+    """A human on the host with no agent signal, GITHUB_ACTIONS unset: --close runs."""
+    close_drift = MagicMock(return_value=["o/r#1"])
+    with (
+        patch(f"{_MOD}.github.detect_org", return_value="vergil-project"),
+        patch(f"{_MOD}.epic_audit.operational_pending", return_value=[]),
+        patch(f"{_MOD}.epic_audit.closed_operational_without_success", return_value=[]),
+        patch(f"{_MOD}.epic_audit.task_drift", return_value=["T"]),
+        patch(f"{_MOD}.epic_audit.epic_drift", return_value=["E"]),
+        patch(f"{_MOD}.epic_audit.closed_epic_open_child", return_value=[]),
+        patch(f"{_MOD}.epic_audit.close_drift", close_drift),
+        patch(f"{_MOD}.epics.drain_adhoc_org", return_value=[]),
+    ):
+        rc = main(["--close"])
+    assert rc == 0
+    close_drift.assert_called_once_with(["T"], ["E"], org="vergil-project")
+    assert "o/r#1" in capsys.readouterr().out
+
+
+def test_close_refused_for_human_under_actions(capsys: pytest.CaptureFixture[str]) -> None:
+    """A human's --close is refused under GitHub Actions, the refusal naming both callers."""
+    detect_org = MagicMock(return_value="vergil-project")
+    with (
+        patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}),
+        patch(f"{_MOD}.github.detect_org", detect_org),
+    ):
+        rc = main(["--close"])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "verified automation identity" in err
+    assert "outside GitHub Actions" in err
+    detect_org.assert_not_called()
+
+
+def test_close_refused_when_agent_indicated(capsys: pytest.CaptureFixture[str]) -> None:
+    """A human mode signal cannot hide a provisioned App ID: the human half is refused."""
+    detect_org = MagicMock(return_value="vergil-project")
+    with (
+        patch.dict("os.environ", {"VRG_IDENTITY_MODE": "human", "VRG_APP_ID": "12345"}),
+        patch(f"{_MOD}.github.detect_org", detect_org),
+    ):
+        rc = main(["--close"])
+    assert rc == 1
+    assert "--close is allowed only as the verified automation identity" in (
+        capsys.readouterr().err
+    )
+    detect_org.assert_not_called()
+
+
+def test_close_ignores_retired_sweep_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    """VRG_EPIC_SWEEP is read by no code: a human under GitHub Actions is still refused."""
+    detect_org = MagicMock(return_value="vergil-project")
+    with (
+        patch.dict("os.environ", {"VRG_EPIC_SWEEP": "1", "GITHUB_ACTIONS": "true"}),
+        patch(f"{_MOD}.github.detect_org", detect_org),
+    ):
+        rc = main(["--close"])
+    assert rc == 1
+    assert "--close is allowed only as the verified automation identity" in (
+        capsys.readouterr().err
+    )
+    detect_org.assert_not_called()
+
+
+def test_close_empty_automation_app_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
+    """An empty VRG_AUTOMATION_APP is an identity error: exit 1 with its message, no traceback."""
+    detect_org = MagicMock(return_value="vergil-project")
+    with (
+        patch.dict("os.environ", {"VRG_AUTOMATION_APP": ""}),
+        patch(f"{_MOD}.github.detect_org", detect_org),
+    ):
+        rc = main(["--close"])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-epic-audit: ")
+    assert "is set but empty" in err
+    assert "Traceback" not in err
+    detect_org.assert_not_called()
+
+
+def test_close_wrong_app_token_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
+    """A token of a different App is an identity error: exit 1 naming both logins."""
+    detect_org = MagicMock(return_value="vergil-project")
+    with (
+        patch.dict("os.environ", {"VRG_AUTOMATION_APP": _AUTOMATION_SLUG}),
+        patch(
+            "vergil_tooling.lib.github.graphql",
+            return_value={"viewer": {"login": "vergil-project-user[bot]"}},
+        ),
+        patch(f"{_MOD}.github.detect_org", detect_org),
+    ):
+        rc = main(["--close"])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-epic-audit: ")
+    assert "'vergil-project-user[bot]'" in err
+    assert f"'{_AUTOMATION_SLUG}[bot]'" in err
+    assert "Traceback" not in err
+    detect_org.assert_not_called()
+
+
+def test_report_without_close_unaffected_under_actions(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The read-only report is not gated, so it still exits 0 under GitHub Actions."""
+    with (
+        patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}),
+        _patched(_report_patches()),
+        patch(f"{_MOD}.epic_audit.closed_epic_open_child", return_value=[]),
+    ):
+        rc = main([])
+    assert rc == 0
+    assert "Ad-hoc drain (preview)" in capsys.readouterr().out
+
+
+def test_close_sweep_setup_refused_without_automation(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The real sweep's setup with the automation half broken: refused, and no pass runs."""
+    close_drift = MagicMock(return_value=[])
+    with (
+        patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}),
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=False),
+        patch(f"{_MOD}.identity_mode.is_human", return_value=False),
+        patch(f"{_MOD}.github.detect_org", return_value="vergil-project"),
+        patch(f"{_MOD}.epic_audit.close_drift", close_drift),
+    ):
+        rc = main(["--close"])
+    assert rc == 1
+    close_drift.assert_not_called()
+    assert "--close is allowed only as the verified automation identity" in (
+        capsys.readouterr().err
+    )
 
 
 def test_close_as_human_closes_and_summarizes(capsys: pytest.CaptureFixture[str]) -> None:
@@ -630,9 +788,10 @@ def test_close_as_human_closes_and_summarizes(capsys: pytest.CaptureFixture[str]
     assert "o/r#1" in out
 
 
-def test_close_sweep_also_drains_adhoc(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VRG_EPIC_SWEEP", "1")
+def test_close_sweep_also_drains_adhoc() -> None:
     with (
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
+        patch(f"{_MOD}.identity_mode.is_human", return_value=False),
         patch(f"{_MOD}.github.detect_org", return_value="org"),
         patch(f"{_MOD}.epic_audit.task_drift", return_value=[]),
         patch(f"{_MOD}.epic_audit.epic_drift", return_value=[]),
@@ -1516,14 +1675,11 @@ def test_org_audit_reports_proxy_link_drift(capsys: pytest.CaptureFixture[str]) 
     ) in out
 
 
-def test_close_runs_trusted_checks(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_close_runs_trusted_checks(capsys: pytest.CaptureFixture[str]) -> None:
     # The sweep reads the delivered configuration, so its trusted-comment
     # checks run under --close too (spec §5.1a of epic .github#1467), their
     # findings in the closed report's report-only section, and every trusted
     # pass shares the run's one BatchStops and the one loaded configuration.
-    monkeypatch.setenv("VRG_EPIC_SWEEP", "1")
     task = IssueRef("org", "tool", 3)
     drift = MagicMock(return_value=["proxy org/.github#4 broke"])
     misplaced = MagicMock(
@@ -1531,6 +1687,7 @@ def test_close_runs_trusted_checks(
     )
     passes = _close_patches(**_no_op_writers())
     with (
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
         patch(f"{_MOD}.identity_mode.is_human", return_value=False),
         patch(f"{_MOD}.github.detect_org", return_value="org"),
         patch(f"{_MOD}.epics.drain_adhoc_org", return_value=[]),
@@ -1588,12 +1745,11 @@ def _proxy_listing(*numbers: int) -> list[dict[str, Any]]:
 
 
 def test_proxy_unreadable_primary_reported_and_run_fails(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     # One proxy's Primary: line is broken, the other's primary is closed and
     # empty: the good one is closed, the broken one is on stderr and in the
     # closed report, and the run exits 1 once every pass has run.
-    monkeypatch.setenv("VRG_EPIC_SWEEP", "1")
 
     def primary_of(ref: IssueRef) -> IssueRef:
         if ref.number == 3:
@@ -1603,6 +1759,7 @@ def test_proxy_unreadable_primary_reported_and_run_fails(
     run = MagicMock()
     writers = _no_op_writers()
     with (
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
         patch(f"{_MOD}.identity_mode.is_human", return_value=False),
         patch(f"{_MOD}.github.detect_org", return_value="org"),
         patch(f"{_MOD}.epics.drain_adhoc_org", return_value=[]),
@@ -1634,11 +1791,11 @@ def test_proxy_unreadable_primary_reported_and_run_fails(
         writer.assert_called_once()
 
 
-def test_proxy_link_error_does_not_stop_other_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VRG_EPIC_SWEEP", "1")
+def test_proxy_link_error_does_not_stop_other_passes() -> None:
     close_proxies = MagicMock(return_value=[])
     writers = _no_op_writers()
     with (
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
         patch(f"{_MOD}.identity_mode.is_human", return_value=False),
         patch(f"{_MOD}.github.detect_org", return_value="org"),
         patch(f"{_MOD}.epics.drain_adhoc_org", return_value=[]) as drain,
@@ -1656,13 +1813,13 @@ def test_proxy_link_error_does_not_stop_other_passes(monkeypatch: pytest.MonkeyP
         writer.assert_called_once()
 
 
-def test_close_runs_close_proxies_after_close_drift(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VRG_EPIC_SWEEP", "1")
+def test_close_runs_close_proxies_after_close_drift() -> None:
     order: list[str] = []
     plan = [
         epic_audit.ProxyClosure(IssueRef("org", ".github", 4), _CLOSED_PRIMARY, 0),
     ]
     with (
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
         patch(f"{_MOD}.identity_mode.is_human", return_value=False),
         patch(f"{_MOD}.github.detect_org", return_value="org"),
         patch(f"{_MOD}.epics.drain_adhoc_org", return_value=[]),
@@ -1735,7 +1892,7 @@ def test_audit_without_configuration_exits_1_before_any_pass(
     error = TrustedAuthorsNotConfiguredError("trusted authors are not configured: no file")
     drift = MagicMock()
     with (
-        patch.dict("os.environ", {"VRG_EPIC_SWEEP": "1"}),
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
         patch(f"{_MOD}.identity_mode.is_human", return_value=False),
         patch(f"{_MOD}.github.detect_org", return_value="org"),
         patch(f"{_MOD}.load_trusted_authors", side_effect=error),
@@ -1758,7 +1915,7 @@ def test_audit_skips_and_reports_unlisted_org(
     repo_exists = MagicMock(return_value=True)
     drift = MagicMock()
     with (
-        patch.dict("os.environ", {"VRG_EPIC_SWEEP": "1"}),
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
         patch(f"{_MOD}.identity_mode.is_human", return_value=False),
         patch(f"{_MOD}.github.detect_org", return_value="Stranger"),
         patch(f"{_MOD}.epics.github.repo_exists", repo_exists),
@@ -1829,7 +1986,7 @@ def _run_close_with_an_outsider_close(
     run = MagicMock()
     items = trust_stubs.FakeItems(closers={("org/tool", 40): trust_stubs.OUTSIDER})
     with (
-        patch.dict("os.environ", {"VRG_EPIC_SWEEP": "1"}),
+        patch(f"{_MOD}.identity_mode.is_automation", return_value=True),
         patch(f"{_MOD}.identity_mode.is_human", return_value=False),
         patch(f"{_MOD}.github.detect_org", return_value="org"),
         patch(f"{_MOD}.epics.drain_adhoc_org", return_value=[]),
