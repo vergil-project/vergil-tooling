@@ -39,7 +39,7 @@ from vergil_tooling.lib import (
     trust,
 )
 from vergil_tooling.lib.repo_owner import refs, run, stale, status, take
-from vergil_tooling.lib.repo_owner.model import OwnerRecord, RunIdentity
+from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerRecord, RunIdentity
 
 _STATUS_KEYS = {
     "repo",
@@ -715,6 +715,84 @@ def test_member_json_reports_the_action(
         "action": "set",
         "line": _LINE,
     }
+
+
+def test_member_set_replaces_the_line(members: SimpleNamespace) -> None:
+    members.bodies[_MEMBER] = f"Intro\n\nCoordinated release: {_OTHER}\n"
+    members.groups[_OTHER] = _group(task=_OTHER)
+    members.groups[_GROUP] = _group()
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP, "--json"])
+    assert rc == 0
+    assert members.writes == [f"Intro\n\n{_LINE}\n"]
+
+
+def test_member_set_on_an_empty_body_writes_only_the_line(members: SimpleNamespace) -> None:
+    members.bodies[_MEMBER] = ""
+    members.groups[_GROUP] = _group()
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 0
+    assert members.writes == [f"{_LINE}\n"]
+
+
+def test_member_set_not_refused_by_another_groups_owner(members: SimpleNamespace) -> None:
+    # Only the group's own task refuses: a repo owned by some other task does not.
+    members.bodies[_MEMBER] = "Intro\n"
+    members.groups[_GROUP] = _group()
+    members.owners["org/tooling"] = _held(_OTHER)
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 0
+    assert members.writes == [f"Intro\n\n{_LINE}\n"]
+
+
+def test_member_refused_when_owner_cannot_be_read(
+    members: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.bodies[_MEMBER] = "Intro\n"
+    members.groups[_GROUP] = _group()
+
+    def unreadable(repo: str) -> refs.OwnerState:
+        msg = "cannot tell whether the ownership ref is present"
+        raise OwnerReadError(msg)
+
+    monkeypatch.setattr(refs, "read_owner", unreadable)
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 3
+    assert members.writes == []
+    assert "org/tooling" in capsys.readouterr().err
+
+
+def test_member_refused_when_group_task_has_no_epic(
+    members: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.bodies[_MEMBER] = "Intro\n"
+    monkeypatch.setattr(epics, "task_epic", lambda _task: SimpleNamespace(epic=None))
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 1
+    assert members.writes == []
+    assert f"{_GROUP} is not filed under an epic" in capsys.readouterr().err
+
+
+def test_member_repeated_line_exits_1(
+    members: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    members.bodies[_MEMBER] = f"{_LINE}\n{_LINE}\n"
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--clear"])
+    assert rc == 1
+    assert members.writes == []
+    assert "2 'Coordinated release:' lines" in capsys.readouterr().err
+
+
+def test_group_cli_member_that_moved_exits_1(
+    members: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A member whose line now names another group no longer belongs to this one.
+    members.groups[_GROUP] = _group(members=(_MEMBER,))
+    monkeypatch.setattr(
+        coordinated_release, "line_of", lambda _ref: f"Coordinated release: {_OTHER}"
+    )
+    rc = vrg_repo_owner.main(["group", "--epic", _PRIMARY, "--task", _GROUP])
+    assert rc == 1
+    assert f"{_MEMBER} no longer names {_GROUP}" in capsys.readouterr().err
 
 
 def test_group_cli_prints_members_repos_and_lines(
