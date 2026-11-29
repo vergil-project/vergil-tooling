@@ -433,14 +433,20 @@ def _issue_state(ref: IssueRef) -> tuple[IssueRef, set[str], str]:
 
 
 def _judged_body(ref: IssueRef) -> str:
-    """*ref*'s body, read through the trust layer; an untrusted body is a stop.
+    """*ref*'s body, read through the trust layer's body-only read; an untrusted body is a stop.
 
+    Only the body and its edit history are read, never the comments
+    (:func:`trust.read_bodies`): no caller takes anything from a comment here.
     Raises :class:`~vergil_tooling.lib.trust.UntrustedContentError` (metadata
     only) when its author or an editor holds no role, and
     :class:`~vergil_tooling.lib.trust.TrustReadError` when who wrote it cannot
     be read in full. Nothing falls back to an untrusted copy.
     """
-    content = trust.read_issue(f"{ref.owner}/{ref.repo}", ref.number, require_body=True)
+    content = trust.read_bodies(f"{ref.owner}/{ref.repo}", [ref.number])[ref.number]
+    if content.skipped is not None:
+        raise trust.UntrustedContentError(
+            content.skipped, f"the {content.skipped.kind} body is untrusted"
+        )
     return cast("str", content.body)
 
 
