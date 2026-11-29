@@ -235,6 +235,8 @@ VM (`lib/claude_marketplace.py`). Before any `claude` command, it checks that
 `enabledPlugins` enables, `claude-plugins-official` aside. A plugin enabled from
 an undeclared marketplace would be updated from a catalog nobody refreshed, so
 it is an error that names the plugin and its marketplace, and nothing runs.
+Installs from Claude Code's built-in `builtin` marketplace are outside the
+refresh: they are not checked and not updated, and one line names them.
 
 1. `claude plugin marketplace add <repo>@<ref>` for each marketplace the
    settings declare in `extraKnownMarketplaces`. Once the settings declare a

@@ -452,7 +452,9 @@ undeclared marketplace is an error, raised before any `claude` command runs,
 that names the plugin and its marketplace (its catalog would otherwise never
 be refreshed). So is an install that `claude plugin list --json` reports
 enabled from such a marketplace, for example one a project's own settings
-enable: the refresh stops before updating any plugin. It then verifies
+enable: the refresh stops before updating any plugin. Installs from Claude
+Code's built-in `builtin` marketplace are outside the refresh: they are not
+checked and not updated, and one line names them. It then verifies
 that each declared
 GitHub marketplace is registered, as
 `claude plugin marketplace list --json` reports it, at the declared repo
