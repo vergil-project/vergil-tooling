@@ -99,8 +99,8 @@ class UnlockGuard:
         to arm for any other caller while the lock is held, so no submit
         waiting on the lock can act before the sweep is done. The lock is
         then released whatever the sweep did, so a failed sweep never leaves
-        it held; a lock lost to a break or a reclaim is not this run's to
-        release, and its own break or reclaim has already re-armed. Raises
+        it held. A lock lost to a break or a reclaim fails the release, naming
+        it, and that break or reclaim has already re-armed the PRs. Raises
         :class:`ReleaseError` naming *cause* and every failure of the path
         (a failed sweep and a failed release are both named); returns quietly
         only when the whole path succeeded.
