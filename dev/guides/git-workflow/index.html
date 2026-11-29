@@ -19842,8 +19842,10 @@ group.</p>
 due for a fresh <a href="../merge-review/">merge review</a> before handoff, and
 before <code>pr-watch</code> pushes a fix after submit. That covers a fold into the
 commit and a rebase that changes its patch. A batch commit's
-merge-review record covers its own change together with every commit
-before it. A clean rebase changes no commit's own diff and voids
+merge-review record covers that commit alone, with its <code>fixup!</code> commits
+folded in, from the commit's parent; no other issue's commit is in it.
+The gate still walks the batch's commits as a chain, so a change to one
+commit leaves every later one due for review. A clean rebase changes no commit's own diff and voids
 nothing. Before <code>report-ready</code>, run <code>vrg-pr-workflow batch-gates
 [--json]</code> in the batch worktree. It reports each commit as covered or
 UNCOVERED, writes nothing, and exits 0 only when every commit is covered.</p>
@@ -19959,20 +19961,23 @@ filled in, it reads:</p>
 <a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>Your scratch is:  &lt;project-root&gt;/build/tmp/agents/42/
 <a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
 <a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>Rules for this session:
-<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>- Do all git operations from inside your worktree:
-<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>    cd &lt;absolute-worktree-path&gt; &amp;&amp; vrg-git &lt;command&gt;
-<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>- For Read / Edit / Write tools, use the absolute worktree path.
-<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>- For Bash commands that touch files, cd into the worktree first
-<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>  or use absolute paths.
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>- Keep your shell's working directory in the main clone,
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>  &lt;project-root&gt;. Reach the worktree only through
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>  `vrg-git -C &lt;worktree&gt; &lt;command&gt;`, subshells `(cd &lt;worktree&gt; &amp;&amp; ...)`,
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>  or absolute paths.
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>- For Read / Edit / Write tools, use the absolute worktree path.
 <a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>- Do not edit files at the project root. The main worktree is
 <a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>  read-only for source — all changes flow through your worktree on
 <a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>  your feature branch. Ignored scratch in the main clone's build/
 <a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>  is allowed (rule 3 of the worktree convention).
-<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>- When you need to run validation, run it from inside your worktree
-<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>  (vrg-container-run mounts the current directory).
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>- Run validation in a subshell:
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>  `(cd &lt;worktree&gt; &amp;&amp; vrg-container-run -- vrg-validate)`.
 <a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a>- Use only your scratch directory for temporary files; other agents
 <a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a>  run in parallel.
 </code></pre></div>
+<p>The shell stays in the main clone so that finalize removing the
+worktree never leaves the shell in a deleted directory; see
+<a href="https://github.com/vergil-project/vergil-claude-plugin/blob/develop/skills/issue-implement/SKILL.md#keep-the-shell-in-the-main-clone">Keep the shell in the main clone</a>.</p>
 <h3 id="cleanup-after-merge">Cleanup after merge<a class="headerlink" href="#cleanup-after-merge" title="Permanent link">&para;</a></h3>
 <p><code>vrg-finalize-pr</code> removes the finalized branch's worktree when it lives
 under the canonical <code>.worktrees/</code> directory, so cleanup is normally
