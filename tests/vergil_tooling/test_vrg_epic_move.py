@@ -8,6 +8,7 @@ that it has one parent) and the links written (``graph.mutations``).
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -162,6 +163,40 @@ def test_failed_move_missing_token_keeps_cli_message(
     _fail_links(graph, monkeypatch, exc)
     with pytest.raises(SystemExit) as excinfo:
         _run_move()
+    assert excinfo.value.code == 1
+    assert capsys.readouterr().err.startswith("vrg-epic-move: no GitHub token available.")
+    assert graph.parent_of(TASK) == OLD
+
+
+def test_failed_gh_call_before_write_reports_call_and_stderr(
+    graph: FakeSubIssueGraph, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A failed gh call before any write exits 1 naming the call and its stderr, no traceback."""
+    _under(graph, OLD, TASK)
+    failure = subprocess.CalledProcessError(
+        1, ["gh", "repo", "view"], stderr="HTTP 502: bad gateway"
+    )
+    with patch(f"{_MOD}.github.current_repo", side_effect=failure):
+        rc = main(["--task", "#42", "--epic", "org/repo#200"])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-epic-move: a gh call failed: Command 'gh repo view' ")
+    assert "stderr: HTTP 502: bad gateway" in err
+    assert graph.mutations == []
+    assert graph.parent_of(TASK) == OLD
+
+
+def test_failed_gh_call_missing_token_keeps_cli_message(
+    graph: FakeSubIssueGraph, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A missing token in a gh call before the write keeps cli_main's configuration message."""
+    _under(graph, OLD, TASK)
+    exc = github.MissingGitHubTokenError(1, ["gh"], stderr="GH_TOKEN environment variable")
+    with (
+        patch(f"{_MOD}.github.current_repo", side_effect=exc),
+        pytest.raises(SystemExit) as excinfo,
+    ):
+        main(["--task", "#42", "--epic", "org/repo#200"])
     assert excinfo.value.code == 1
     assert capsys.readouterr().err.startswith("vrg-epic-move: no GitHub token available.")
     assert graph.parent_of(TASK) == OLD

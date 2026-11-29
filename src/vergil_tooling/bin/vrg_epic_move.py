@@ -31,16 +31,33 @@ refusal runs before any write.
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 
 from vergil_tooling.lib import epic_chain, epics, github
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.release_groups import guard
 
 
 @cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    try:
+        return _move(args)
+    except subprocess.CalledProcessError as exc:
+        # A failed gh call the move makes outside the write's own handler below
+        # (resolving the repo or the epic, reading the parent, the release-group
+        # read). It names the failed command and its stderr, and exits 1 like
+        # every other error here, rather than a traceback. A missing token keeps
+        # cli_main's configuration message.
+        if isinstance(exc, github.MissingGitHubTokenError):
+            raise
+        print(f"vrg-epic-move: a gh call failed: {error_text(exc)}", file=sys.stderr)
+        return 1
+
+
+def _move(args: argparse.Namespace) -> int:
     default_repo = github.current_repo()
     if args.epic == epics.DEFERRED.sentinel:
         # Refused before resolving: resolving the sentinel would create the epic.

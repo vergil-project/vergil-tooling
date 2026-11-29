@@ -1426,8 +1426,8 @@ entered and left only through `vrg-intake-route`, so this refuses it.
 | Source | `vergil_tooling.bin.vrg_epic_move` |
 | Args | `--task` (required), `--epic` (required) |
 | Preconditions | GitHub App credentials for the target org |
-| Failure mode | Every refusal (a closed target epic among them) runs before any write and is reported on stderr; a failed move is reported in one line and leaves the task where it was |
-| Exit codes | 0 moved or already there, 1 error |
+| Failure mode | Every refusal (a closed target epic among them) runs before any write and is reported on stderr; a failed move is reported in one line and leaves the task where it was; a failed `gh` call made before the write (resolving the repo or the epic, reading the task's parent) is reported on stderr as `vrg-epic-move: a gh call failed:` with the failed command and its stderr, not a traceback |
+| Exit codes | 0 moved or already there, 1 error (a refusal, a failed move, or a failed `gh` call) |
 | Status | Active |
 
 ### vrg-epic-rollup
