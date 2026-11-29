@@ -15,14 +15,16 @@ import pytest
 
 from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, Origin, make_origin
 from vergil_tooling.lib import git, retry, trust
+from vergil_tooling.lib.ref_store import transport
 from vergil_tooling.lib.release_lock import RefReadError, RefWriteError, history, refs
-from vergil_tooling.lib.release_lock.model import LockRecord, to_json
+from vergil_tooling.lib.release_lock.model import LockRecord, ReleaseLockError, to_json
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 #: The real ``origin_url``, kept before the fixture points it at the bare origin.
-_REAL_ORIGIN_URL = refs.origin_url
+_REAL_ORIGIN_URL = transport.origin_url
 
 
 def _fail_git(monkeypatch: pytest.MonkeyPatch, subcommand: str) -> None:
@@ -205,7 +207,7 @@ def test_transport_failure_raises_not_returns_none(
 ) -> None:
     del origin
     missing = str(tmp_path / "no-such-origin.git")
-    monkeypatch.setattr(refs, "origin_url", lambda repo: missing)
+    monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
     monkeypatch.setattr(retry, "compute_delay", lambda attempt: 0.0)
     with pytest.raises(RefWriteError, match="refs/vergil/release-lock"):
         refs.take_lock(REPO, _record())
@@ -564,3 +566,54 @@ def test_release_fetch_lock_race_that_persists_raises_ref_read_error(tmp_path: P
 
 def _ok() -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess((), 0, stdout="", stderr="")
+
+
+def test_unreadable_lock_still_held_after_move(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin.set_ref(refs.LOCK_REF, origin.commit(refs.LOCK_FILE, to_json(_record())))
+    _fail_git(monkeypatch, "fetch")
+    state = refs.read_lock(REPO)
+    assert state.held
+    assert state.record is None
+    assert "fetching refs/vergil/release-lock from origin failed" in state.error
+
+
+def test_release_lock_error_names_catch_moved_errors(
+    origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del origin
+    missing = str(tmp_path / "no-such-origin.git")
+    monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
+    monkeypatch.setattr(retry, "compute_delay", lambda attempt: 0.0)
+    bogus = "1" * 40
+    with refs.scratch(REPO, RefReadError) as where:
+        failures: list[tuple[type[ReleaseLockError], Callable[[], object]]] = [
+            (RefReadError, lambda: refs.list_remote(where, "refs/*")),
+            (RefReadError, lambda: refs.remote_sha(where, refs.LOCK_REF)),
+            (RefReadError, lambda: refs.fetch(where, refs.LOCK_REF)),
+            (RefReadError, lambda: refs.read_file(where, bogus, refs.LOCK_FILE)),
+            (RefWriteError, lambda: refs.build(where, "x", "f.json", "m", parent=bogus)),
+            (
+                RefWriteError,
+                lambda: refs.write_ref(where, refs.LOCK_REF, new=None, expected=bogus),
+            ),
+            (RefWriteError, lambda: refs.delete_lock(REPO, expected=bogus)),
+        ]
+        for error, call in failures:
+            with pytest.raises(ReleaseLockError) as caught:
+                call()
+            assert type(caught.value) is error
+    _fail_git(monkeypatch, "init")
+    with pytest.raises(ReleaseLockError) as scratch_failure, refs.scratch(REPO, RefWriteError):
+        pass
+    assert type(scratch_failure.value) is RefWriteError
+
+
+@pytest.mark.parametrize("field", ["reason", "rearmed"])
+def test_history_entry_with_a_wrong_typed_field_raises(origin: Origin, field: str) -> None:
+    data = json.loads(history.entry_json(_entry()))
+    data[field] = "not a list" if field == "rearmed" else ["not", "text"]
+    origin.set_ref(refs.HISTORY_REF, origin.commit(history.HISTORY_FILE, json.dumps(data)))
+    with pytest.raises(RefReadError, match="wrong type"):
+        history.read_history(REPO)
