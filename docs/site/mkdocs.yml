@@ -71,6 +71,7 @@ nav:
       - Overview: reference/index.md
       - CLI Tools Overview: reference/cli-tools-overview.md
       - Package Architecture: reference/package-architecture.md
+      - Machine records: reference/dev/machine-records.md
       - GitHub Config Audit: reference/config-audit.md
       - Dependabot Alert Audit: reference/dependabot-audit.md
       - VM Spec ([vm]): reference/vm-spec.md

@@ -2402,26 +2402,60 @@ human on the issue, not a security item. Two subcommands:
   comments, or `N0.1` when there is none. A token counts only as a whole
   token. The issue body and an untrusted comment are not counted, and an
   `N0.S<i>` security token never counts. It is read-only.
-- `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]` posts
-  one comment, headed `Awaiting a ruling`, with each file's item as
-  `- N0.<i>: <first line>` and its continuation lines indented by two spaces.
-  Each file holds one item's text with no ID in it. The IDs run on from the
-  next ID, in file order. The posted comment's ID goes to stdout and the
-  assigned IDs to stderr.
+- `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...] [--base SHA]`
+  posts one comment holding every file's item, IDs running on from the next ID
+  in file order. The posted comment's ID goes to stdout and the assigned IDs to
+  stderr. Each item is shown as `- N0.<i> [<tier>]: <first line>`, its
+  continuation lines indented by two spaces, and a legacy item as
+  `- N0.<i>: <first line>`.
+
+**Item files.** Each `--item-file` is one item, in one of two forms:
+
+- A JSON object, a **tiered** item:
+  `{"tier": "A" | "B" | "C", "text": <str>, "cites": {...}, "recommend": {...}}`.
+  `text` is a non-empty string, and no ID goes in it. `cites` is
+  `{"source": "spec" | "plan" | "principle", "ref": <str>}`, required for Tier B
+  and refused for any other tier. `recommend` is
+  `{"word": <ruling word>, "direction": <str>}`, required for Tier C and refused
+  for any other tier. The ruling word is one of `fix`, `accept`, `decline`,
+  `dismiss` or `file`. An unknown field is refused.
+- Any other content, a **legacy** item: its whole text is the item, untiered.
+
+A `ref` or `direction` is one line of plain text. A `principle` citation's `ref`
+must equal, verbatim, the leading sentence of one bullet of the `## Engineering
+principles` section as `--base` commits it: the bullet's text up to and
+including its first `.`. Without `--base`, a principle citation is refused.
+
+**Settled and awaiting.** Tier A and B items are **settled in the run**: they
+post under `Settled in the run`. Tier C and legacy items **await a ruling**:
+they post under `Awaiting a ruling`. A `post` never mixes the two. A list of
+both kinds is refused, naming the files of each kind, and posts nothing.
+
+**The record.** The comment's last line is a `non-review-items` machine record
+(see [Machine records](dev/machine-records.md)) that holds each item's ID, tier,
+citation and recommendation. A legacy item's record has `tier: null`. The prose
+above it is for people; `posted_items` reads the record only.
 
 A `post` is refused, with nothing posted, when an item file is unreadable or
-empty, when an item starts with an `N0.` ID (the tool assigns the ID), when any
-item holds an `N0.S<i>` security token (security items are never posted here;
-their details stay in the terminal and only a count is posted), when a text is
-not plain text, and when the issue has an open ruling exchange (the open request
-is named). At least one `--item-file` is required, so an item is never posted
-without an ID. `post` runs only in the `user` identity mode, as the derived
-agent login, and posts exactly once. `next-id` needs neither.
+empty, when it is not valid for its form (a missing or unknown field, a tier
+outside `A`, `B` and `C`, a citation or recommendation the tier does not allow,
+a ruling word outside the closed set, a principle citation that is not a leading
+sentence at `--base`), when an item starts with an `N0.` ID (the tool assigns
+the ID), when any item holds an `N0.S<i>` security token (security items are
+never posted here; their details stay in the terminal and only a count is
+posted), when a text is not plain text, when a text has a line that imitates a
+ruling or a machine record (a line starting `Human ruling:`, `Driver ruling:`,
+`Recorded:` or `- N0.`, once indentation is stripped, or a text containing
+`<!--` or `vergil-record`), when settled and awaiting items are mixed, and when
+the issue has an open ruling exchange (the open request is named). The refusal
+names the file it is about. At least one `--item-file` is required, so an item
+is never posted without an ID. `post` runs only in the `user` identity mode, as
+the derived agent login, and posts exactly once. `next-id` needs neither.
 
 | Attribute | Value |
 |---|---|
-| Source | `vergil_tooling.bin.vrg_non_review_item` (library: `lib/non_review_items.py`, `lib/rulings/`) |
-| Args | `next-id --issue OWNER/NAME#N`, or `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]` |
+| Source | `vergil_tooling.bin.vrg_non_review_item` (library: `lib/non_review_items.py`, `lib/machine_record.py`, `lib/rulings/`) |
+| Args | `next-id --issue OWNER/NAME#N`, or `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...] [--base SHA]` |
 | Preconditions | Trusted authors are configured with exactly one human login; `post` runs in the `user` identity mode, with the derived agent login on the trusted authors' `agents` list; GitHub is reachable to read the issue's comments |
 | Failure mode | `vrg-non-review-item: <reason>` on stderr; a refusal posts nothing |
 | Exit codes | 0 success, 1 a refusal or error, 2 bad arguments (including no `--item-file`) |
