@@ -14,7 +14,7 @@
         <link rel="prev" href="../scope-change/">
       
       
-        <link rel="next" href="../epic-parent/">
+        <link rel="next" href="../design-guard/">
       
       
         
@@ -15841,6 +15841,8 @@
       
         
       
+        
+      
     
     
     
@@ -16389,6 +16391,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-guard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-design-guard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -19358,7 +19388,8 @@ agent cannot approve its own design change.</p>
 <li>A closed epic is not guarded.</li>
 <li>There is no exemption by task, label or pull request.</li>
 </ul>
-<p>The guard is run by the branch's check. When a change needs an approval, the
+<p>The guard runs at submit, when a PR is armed, on every tooling push to an open
+PR, and in CI through <code>vrg-design-guard</code>. When a change needs an approval, the
 check prints the command to hand the human:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>vrg-design-approval --base &lt;base&gt; --head &lt;head&gt;
 </code></pre></div>

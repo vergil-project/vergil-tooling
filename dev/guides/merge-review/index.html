@@ -15828,6 +15828,8 @@
       
         
       
+        
+      
     
     
     
@@ -16252,6 +16254,34 @@
     
   
     vrg-design-approval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/dev/design-guard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-design-guard
   
 
     
@@ -19117,6 +19147,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-design-source-guard-at-submit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The design-source guard at submit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#related" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19436,6 +19477,17 @@
     <span class="md-ellipsis">
       
         Security findings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-design-source-guard-at-submit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The design-source guard at submit
       
     </span>
   </a>
@@ -19782,6 +19834,16 @@ security finding by ID or count only.</p>
 <a href="../security-records/#recording-findings-from-a-review">security record</a>
 before the response is posted. <code>wont-fix</code> is an accepted risk, counted in
 the eligibility line's <code>accepted-risk</code>.</p>
+<h2 id="the-design-source-guard-at-submit">The design-source guard at submit<a class="headerlink" href="#the-design-source-guard-at-submit" title="Permanent link">&para;</a></h2>
+<p>A submit also judges the change against the design-source guard, after the
+merge-review gate and before anything is pushed or a PR is opened. The guard
+applies to an org's <code>.github</code> (the epics' home) with an <code>epics/</code> tree. A change
+to an open epic's spec or plan, or a new directory for an epic that has one,
+that the human has not approved on the epic is refused. The refusal names the
+change and the command for the human, <code>vrg-design-approval</code>; the agent cannot
+approve its own design change. A submit that is refused this way leaves nothing
+pushed and no PR opened. The same check holds an arm and a tooling push to an
+open PR. See the <a href="../../reference/dev/design-guard/">vrg-design-guard reference</a>.</p>
 <h2 id="related">Related<a class="headerlink" href="#related" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="https://github.com/vergil-project/vergil-tooling/blob/develop/docs/specs/merge-review-protocol.md">Agent-to-agent review protocol</a></li>

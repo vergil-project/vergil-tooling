@@ -15701,6 +15701,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-design-guard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-design-guard
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-design-sources" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -17016,6 +17027,8 @@
       
         
       
+        
+      
     
     
     
@@ -17443,6 +17456,34 @@
     
   
     vrg-design-approval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/design-guard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-design-guard
   
 
     
@@ -20669,6 +20710,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-design-guard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-design-guard
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-design-sources" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -23607,6 +23659,50 @@ trusted comments changed while the prompt waited. See the
 <tr>
 <td>Exit codes</td>
 <td>0 every needed approval posted, or none needed; 1 refused, declined or error; 2 bad arguments</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-design-guard">vrg-design-guard<a class="headerlink" href="#vrg-design-guard" title="Permanent link">&para;</a></h3>
+<p>Checks a branch's design-source changes against the human's approvals, for the
+host and for CI. It takes the changes from the merge base of <code>--base</code> and
+<code>--head</code> (default <code>HEAD</code>) and lists those of open epics that no approval yet
+matches. It is read-only: it posts nothing, needs no identity, and is not a
+<code>vrg-validate</code> stage. It guards only an org's <code>.github</code> (the epics' home) with an
+<code>epics/</code> tree; anywhere else it prints <code>design-guard: no epics tree; nothing to
+guard</code> and exits 0. CI passes <code>--base origin/$GITHUB_BASE_REF</code>. The same check
+refuses a submit, an arm and a tooling push that the guard holds. See the
+<a href="../dev/design-guard/">vrg-design-guard reference</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_design_guard</code> (library: <code>lib/design_guard.py</code>, <code>lib/pr_path.py</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>--base &lt;ref&gt; [--head HEAD] [--json]</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>Read-only, in any identity mode; <code>gh</code> able to read the epic and its approvals (a GitHub token) when the repository is guarded</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, or any other error</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 no change needs an approval, or nothing guarded; 3 changes need an approval, each listed with the <code>vrg-design-approval</code> command; 1 failure; 2 bad arguments</td>
 </tr>
 <tr>
 <td>Status</td>
