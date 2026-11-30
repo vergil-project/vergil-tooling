@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.363] - 2026-11-30
+
+### Chores
+
+- uv lock --upgrade
+
+### Features
+
+- add vrg-engineering-principles and the merge-review request's engineering_principles field (#5584)
+- add vrg-design-sources and restrict vrg-epic-docs set to the fixed design paths (#5585)
+- post tiered items with machine records (#5586)
+- record per-kind finding counts in the closing comment (#5588)
+- guard design-source changes to open epics and add vrg-design-approval (#5589)
+- add the status and tally subcommands (#5590)
+- report unapproved merged design-source changes (#5591)
+- refuse an unapproved design-source change on every head that can merge, and add vrg-design-guard (#5592)
+
 ## [2.1.362] - 2026-11-30
 
 ### Bug fixes
