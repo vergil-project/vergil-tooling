@@ -49,7 +49,7 @@ the dev-tree override venv.
 | [vrg-engineering-principles](cli-tools-overview.md#vrg-engineering-principles) | Print CLAUDE.md's engineering principles section as a revision commits it |
 | [vrg-state-dir](cli-tools-overview.md#vrg-state-dir) | Create and check a skill's private state directory and print its path |
 | [vrg-writer-ledger](cli-tools-overview.md#vrg-writer-ledger) | Record the writer's commits in the `issue-implement` ledger, and check that every commit of a run is on it |
-| [vrg-non-review-item](cli-tools-overview.md#vrg-non-review-item) | Assign the next `N0.<i>` ID, and post non-review items, settled or awaiting a ruling, each with its ID and a machine record |
+| [vrg-non-review-item](cli-tools-overview.md#vrg-non-review-item) | Assign the next `N0.<i>` ID, post non-review items, settled or awaiting a ruling, each with its ID and a machine record, report which items are settled, and print the task's triage tally |
 | [vrg-ensure-label](cli-tools-overview.md#vrg-ensure-label) | Ensure GitHub labels exist |
 | [vrg-github-repo-config](config-audit.md) | Audit/reconcile a repo against canonical config |
 | [vrg-dependabot-audit](dependabot-audit.md) | Fail on any open Dependabot alert |

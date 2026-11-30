@@ -1190,3 +1190,9 @@ def test_bad_issue_reference_exits_1(issue: FakeIssue, capsys: pytest.CaptureFix
     code, out, err = run(capsys, "next-id", "--issue", "o/r")
     assert (code, out) == (1, "")
     assert "--issue must be owner/repo#N" in err
+
+
+@pytest.mark.parametrize("command", ["status", "tally"])
+def test_status_and_tally_need_an_issue(command: str, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _err = run(capsys, command)
+    assert (code, out) == (2, "")

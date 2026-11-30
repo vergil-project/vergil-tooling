@@ -67,8 +67,10 @@ from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.rulings import comments
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
+    from vergil_tooling.lib.rulings.comments import IssueComment
     from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
 RECORD_PREFIX = "Merge review record:"
@@ -247,9 +249,17 @@ def records(issue_ref: str, *, authors: TrustedAuthors) -> list[Record]:
     ``[]``.
     """
     repo, issue = comments.parse_issue_ref(issue_ref)
-    stream = comments.read_stream(repo, issue, authors)
+    return records_in_stream(comments.read_stream(repo, issue, authors).comments)
+
+
+def records_in_stream(stream_comments: Sequence[IssueComment]) -> list[Record]:
+    """The merge-review records among *stream_comments*, a trusted stream read once, oldest first.
+
+    The same rules as :func:`records`, for a caller that has already read the
+    stream and must not read it again.
+    """
     found: list[Record] = []
-    for comment in stream.comments:
+    for comment in stream_comments:
         if comment.role is not trust.Role.AGENTS or comment.edited:
             continue
         record = parse_record(comment.body)

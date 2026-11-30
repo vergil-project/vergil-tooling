@@ -2422,7 +2422,7 @@ before every write it makes there, and writes only to the path it prints.
 
 Assign and post the `N0.<i>` IDs of non-review items on a task issue, as
 doctrine §1.7 requires. A non-review item is a finding the run leaves for the
-human on the issue, not a security item. Two subcommands:
+human on the issue, not a security item. Four subcommands:
 
 - `next-id --issue OWNER/NAME#N` prints the ID the next item would get: one
   more than the highest `N0.<i>` token in the bodies of the issue's trusted
@@ -2435,6 +2435,12 @@ human on the issue, not a security item. Two subcommands:
   stderr. Each item is shown as `- N0.<i> [<tier>]: <first line>`, its
   continuation lines indented by two spaces, and a legacy item as
   `- N0.<i>: <first line>`.
+- `status --issue OWNER/NAME#N [--json]` prints each non-review item and whether
+  it is settled. It exits 0 when every item is settled and 3 when any is not,
+  listing the pending items on stderr. See **Status** below.
+- `tally --issue OWNER/NAME#N [--json] [--post]` prints the task's tally line,
+  or with `--json` its fields as a JSON object. `--post` posts the line once, as
+  the agent, and prints it. See **Tally** below.
 
 **Item files.** Each `--item-file` is one item, in one of two forms:
 
@@ -2479,13 +2485,80 @@ names the file it is about. At least one `--item-file` is required, so an item
 is never posted without an ID. `post` runs only in the `user` identity mode, as
 the derived agent login, and posts exactly once. `next-id` needs neither.
 
+**Status.** `status` settles each item from the machine records and from the
+doctrine's ruling lines, never from prose. Only comments the agent posted, with
+no edit by anyone, count. An item is settled:
+
+- by its Tier A or B entry in a `settled` record (`tier-a` for A, `driver` for B);
+- else by a `Human ruling: <ID> <word>: <direction>. <time>` line on its ID
+  (`human`), where `<word>` is one of the five item words `fix`, `accept`,
+  `decline`, `dismiss` or `file`;
+- else by a `Recorded: <ID>` line (`recorded`).
+
+A `Human ruling:` line on an ID that no record names settles nothing. When an ID
+has more than one item-word ruling line, the command is refused, naming the ID
+and both comments: neither the first nor a later one is kept. An ID that appears
+in more than one non-review-items record is refused in the same way, naming the
+ID and both comments, and is counted nowhere. `status` and `tally` both refuse.
+
+The parser knows every ruling form doctrine section 1.7 defines. The other forms are
+recognised and counted nowhere: `Human ruling: N0.S<i> record|reject: ...` for a
+security item, `Human ruling: N0.<i> extract|continue|handoff|unbatch: ...` for a
+batch stop, and the security counts line
+`Human ruling: security: <k> findings: <k> fix, <k> record, <k> reject. <time>`.
+A line that starts `Human ruling:` and matches no form is **malformed**: it is
+reported on stderr with its comment's ID, counted nowhere, and both `status` and
+`tally` exit 1. A line that starts `Recorded:` and does not match `Recorded: <ID>`
+is malformed in the same way, and is never ignored.
+
+**Legacy comments.** A comment posted before this release has an `Awaiting a
+ruling` first line and no `non-review-items` record. Neither command reads its
+prose. `status` exits 1, naming the comment's ID as a legacy-format comment; the
+remedy is to delete the legacy comment and run the task again, which posts any
+open item again in the new format. `tally` counts it in `legacy` (it adds no item
+count), names its ID on stderr and goes on.
+
+**Tally.** The line has this form, byte for byte (the bracketed parts appear only
+when non-zero):
+
+```text
+Triage: A <a>, B <b>, C <c>[, untiered <u>][, <l> legacy comments]; review: <o> out-of-scope, <d> defect (<r> records[, <k> without counts]); human: <n> accept, <n> fix, <n> decline, <n> dismiss, <n> file; matched recommendation <m>/<t>
+```
+
+- `A`, `B`, `C`: the items recorded in each tier across the trusted
+  `non-review-items` records. `untiered` counts the legacy items (`tier: null`)
+  in those records.
+- `review`: the merge review's `out-of-scope` and `defect` findings, summed over
+  every merge-review record on the issue. The counts come from each closing
+  comment's counts record. `<r> records` counts every merge-review record; a record
+  with no counts (an older closing comment) adds nothing and is shown as
+  `<k> without counts`.
+- `human`: the item-word ruling line on each ID, counted by word; an ID with
+  more than one is refused, not counted. A ruling on an unknown ID or on an
+  untiered, Tier A or Tier B item counts here too.
+- `matched recommendation <m>/<t>`: `<t>` is the rulings on a Tier C item with a
+  recommendation; `<m>` is how many of those use the recommendation's word.
+
+`--json` prints the tally's fields as a JSON object, with `human` as an object.
+`--post` posts the line once as the agent and prints it; with `--json` it posts
+the line and prints the JSON. `--post` runs only in the `user` identity mode, and
+is refused, with nothing posted, while a ruling or `Recorded:` line is malformed,
+since the tally would be incomplete. A refusal of an item ID in several records or
+of several item-word rulings on an ID also posts nothing.
+
+`tally` reads the issue's trusted comments once per run, whatever its flags: the
+items, the rulings and the review records all come from that one read, and a
+successful `--post` reads nothing more: its check for a landed post uses the IDs
+from that read. Only a post that fails reads the issue again, to tell whether it
+landed.
+
 | Attribute | Value |
 |---|---|
-| Source | `vergil_tooling.bin.vrg_non_review_item` (library: `lib/non_review_items.py`, `lib/machine_record.py`, `lib/rulings/`) |
-| Args | `next-id --issue OWNER/NAME#N`, or `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...] [--base SHA]` |
-| Preconditions | Trusted authors are configured with exactly one human login; `post` runs in the `user` identity mode, with the derived agent login on the trusted authors' `agents` list; GitHub is reachable to read the issue's comments |
+| Source | `vergil_tooling.bin.vrg_non_review_item` (library: `lib/non_review_items.py`, `lib/triage_tally.py`, `lib/merge_review/record.py`, `lib/machine_record.py`, `lib/rulings/`) |
+| Args | `next-id --issue OWNER/NAME#N`, or `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...] [--base SHA]`, or `status --issue OWNER/NAME#N [--json]`, or `tally --issue OWNER/NAME#N [--json] [--post]` |
+| Preconditions | Trusted authors are configured with exactly one human login; `post` and `tally --post` run in the `user` identity mode, with the derived agent login on the trusted authors' `agents` list; GitHub is reachable to read the issue's comments |
 | Failure mode | `vrg-non-review-item: <reason>` on stderr; a refusal posts nothing |
-| Exit codes | 0 success, 1 a refusal or error, 2 bad arguments (including no `--item-file`) |
+| Exit codes | 0 success; 1 a refusal or error (`status`: a legacy comment, a malformed ruling or `Recorded:` line, an item ID in more than one record, more than one item-word ruling on an ID, or a malformed record; `tally`: a malformed ruling or `Recorded:` line, an item ID in more than one record, more than one item-word ruling on an ID, a malformed record or a read failure); 2 bad arguments (including no `--item-file`); 3 `status` only: an item is not settled |
 | Status | Active |
 
 ### vrg-writer-ledger
