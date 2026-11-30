@@ -1,4 +1,4 @@
-"""Tests for the triage tally: ``status`` and ``tally`` over a task's non-review items (spec §5.3, §5.7).
+"""Tests for the triage tally: ``status`` and ``tally`` over a task's non-review items.
 
 GitHub is faked with the trust layer's stubs (:mod:`tests.vergil_tooling.trust_stubs`).
 The authors are the ones :mod:`tests.vergil_tooling.test_merge_review_record` uses: a
@@ -29,7 +29,6 @@ from vergil_tooling.lib.non_review_items import (
     render,
 )
 from vergil_tooling.lib.rulings import RulingError
-from vergil_tooling.lib.trusted_authors import TrustedAuthors
 from vergil_tooling.lib.triage_tally import (
     ItemState,
     Tally,
@@ -40,6 +39,7 @@ from vergil_tooling.lib.triage_tally import (
     tally,
     tally_report,
 )
+from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -57,7 +57,9 @@ C = Item("C", "decide the name", None, Recommend("accept", "keep the name"))
 UNTIERED = Item(None, "an old finding", None, None)
 
 LEGACY_TEXT = f"{HEADING}\n\n- N0.1: an old finding"
-BAD_RECORD = '<!-- vergil-record {"heading":"awaiting","items":[],"kind":"non-review-items","v":1} -->'
+BAD_RECORD = (
+    '<!-- vergil-record {"heading":"awaiting","items":[],"kind":"non-review-items","v":1} -->'
+)
 ZERO_HUMAN = {"accept": 0, "fix": 0, "decline": 0, "dismiss": 0, "file": 0}
 
 DOCTRINE_FORMS = [
@@ -356,7 +358,9 @@ def test_tally_human_rulings_on_tier_c_only(layer: trust_stubs.FakeItems) -> Non
 
 
 @pytest.mark.parametrize(("word", "matched"), [("accept", 1), ("fix", 0)])
-def test_tally_matched_recommendation(layer: trust_stubs.FakeItems, word: str, matched: int) -> None:
+def test_tally_matched_recommendation(
+    layer: trust_stubs.FakeItems, word: str, matched: int
+) -> None:
     set_issue(layer, by_agent(1, render([C], 1)), by_agent(2, ruling("N0.1", word)))
     t = tal()
     assert (t.matched, t.matched_of) == (matched, 1)

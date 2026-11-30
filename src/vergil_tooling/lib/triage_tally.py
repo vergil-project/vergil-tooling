@@ -1,4 +1,4 @@
-"""The triage tally of a task issue: which non-review items are settled, and the tally line (spec §5.3, §5.7).
+"""The triage tally of a task issue: settled non-review items and the tally line (spec 5.3, 5.7).
 
 Everything is read from the task issue's trusted comments, through the trust
 layer's stream (:func:`~vergil_tooling.lib.rulings.comments.read_stream`): only
@@ -10,7 +10,7 @@ From those comments:
 - the ``non-review-items`` records (:func:`~vergil_tooling.lib.non_review_items.posted_items`)
   give the items, each with its tier and recommendation;
 - the ``Human ruling:`` and ``Recorded:`` lines settle an item, read line by
-  line with anchored patterns, one per form doctrine §1.7 defines. Only the five
+  line with anchored patterns, one per form doctrine section 1.7 defines. Only the five
   item words on an ``N0.<i>`` ID settle an item or count in the tally; the batch
   stop words, the security rulings and the security counts line are recognised
   and counted nowhere. A line that starts with ``Human ruling:`` and matches no
@@ -53,7 +53,7 @@ ITEM_WORDS = ("fix", "accept", "decline", "dismiss", "file")
 #: The order the tally line lists the human rulings in.
 _HUMAN_ORDER = ("accept", "fix", "decline", "dismiss", "file")
 
-# The doctrine's ruling forms (§1.7), each anchored to a whole line. A form's tail
+# The doctrine's ruling forms (section 1.7), each anchored to a whole line. A form's tail
 # is ``: <direction>. <time>``.
 _ITEM_FORM = re.compile(
     r"Human ruling: (?P<id>N0\.[1-9][0-9]*)"
@@ -124,7 +124,7 @@ class TallyReport:
 
 @dataclass(frozen=True)
 class _Ruling:
-    """A recognised ruling line. ``id`` and ``word`` are set only for an item word on an ``N0.<i>`` ID."""
+    """A recognised ruling line; ``id`` and ``word`` are set only for an item word."""
 
     id: str | None
     word: str | None
@@ -171,7 +171,7 @@ def _read_lines(comment: comments.IssueComment, scan: _Scan) -> None:
 
 
 def _scan(repo: str, issue: int, authors: TrustedAuthors) -> _Scan:
-    """Read the trusted comments of *repo*#*issue* once: the items, the rulings and the legacy comments."""
+    """Read the trusted comments once: the items, the rulings and the legacy comments."""
     scan = _Scan(items=[], human={}, recorded=set(), legacy=[], malformed=[])
     for comment in comments.read_stream(repo, issue, authors).comments:
         if comment.role is not trust.Role.AGENTS or comment.edited:
@@ -208,7 +208,7 @@ def _malformed_problem(comment_id: int, line: str) -> str:
 
 
 def _states(scan: _Scan) -> list[ItemState]:
-    """Each item's state: settled by its tier A or B entry, else by a human ruling, else by a recorded line."""
+    """Each item's state: a tier A or B entry settles it, else a human ruling, else Recorded."""
     states: list[ItemState] = []
     for item in scan.items:
         by: By | None
@@ -297,7 +297,7 @@ def tally(repo: str, issue: int, *, authors: TrustedAuthors) -> Tally:
 
 
 def render_line(t: Tally) -> str:
-    """The tally line, byte for byte: the tiers, the review counts, the human rulings and the matches.
+    """The tally line, byte for byte, from *t*.
 
     The bracketed parts (untiered, legacy, without counts) appear only when non-zero.
     """
@@ -317,9 +317,7 @@ def render_line(t: Tally) -> str:
     )
 
 
-def post_tally(
-    repo: str, issue: int, line: str, *, author: str, authors: TrustedAuthors
-) -> int:
+def post_tally(repo: str, issue: int, line: str, *, author: str, authors: TrustedAuthors) -> int:
     """Post the tally *line* on *repo*#*issue* exactly once; return the new comment's ID.
 
     A failed post is refused as :func:`~vergil_tooling.lib.non_review_items.post_items`

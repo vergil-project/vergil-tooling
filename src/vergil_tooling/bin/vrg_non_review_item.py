@@ -70,11 +70,6 @@ from vergil_tooling.lib.merge_review.record import RecordError
 from vergil_tooling.lib.non_review_items import load_items, next_item_id, post_items
 from vergil_tooling.lib.rulings import RulingError, comments
 from vergil_tooling.lib.rulings.identity import agent_login
-from vergil_tooling.lib.trusted_authors import (
-    TrustedAuthors,
-    TrustedAuthorsNotConfiguredError,
-    load_trusted_authors,
-)
 from vergil_tooling.lib.triage_tally import (
     ItemState,
     TriageError,
@@ -82,6 +77,11 @@ from vergil_tooling.lib.triage_tally import (
     render_line,
     status,
     tally_report,
+)
+from vergil_tooling.lib.trusted_authors import (
+    TrustedAuthors,
+    TrustedAuthorsNotConfiguredError,
+    load_trusted_authors,
 )
 
 EXIT_OK = 0
@@ -104,9 +104,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "status":
                 return _status(repo, issue, authors=authors, as_json=args.json)
             if args.command == "tally":
-                return _tally(
-                    repo, issue, authors=authors, as_json=args.json, post=args.post
-                )
+                return _tally(repo, issue, authors=authors, as_json=args.json, post=args.post)
             agent = agent_login(authors, identity_mode.current_mode())
             repo_root: Path | None = None
             if args.base is not None:
@@ -178,9 +176,7 @@ def _status(repo: str, issue: int, *, authors: TrustedAuthors, as_json: bool) ->
     return EXIT_OK
 
 
-def _tally(
-    repo: str, issue: int, *, authors: TrustedAuthors, as_json: bool, post: bool
-) -> int:
+def _tally(repo: str, issue: int, *, authors: TrustedAuthors, as_json: bool, post: bool) -> int:
     """Print the tally (the line, or the JSON fields); ``--post`` posts the line once first."""
     report = tally_report(repo, issue, authors=authors)
     for comment_id in report.legacy:
@@ -205,7 +201,9 @@ def _tally(
         comment_id = post_tally(
             repo, issue, render_line(report.tally), author=agent, authors=authors
         )
-        print(f"{_PROG}: posted the tally as comment {comment_id} on {repo}#{issue}", file=sys.stderr)
+        print(
+            f"{_PROG}: posted the tally as comment {comment_id} on {repo}#{issue}", file=sys.stderr
+        )
     print(json.dumps(asdict(report.tally)) if as_json else render_line(report.tally))
     return EXIT_ERROR if report.malformed else EXIT_OK
 
