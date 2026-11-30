@@ -211,7 +211,7 @@ def changes(repo_root: Path, base: str, head: str) -> list[Change]:
         return _changes(repo_root, base, head)
 
 
-def _epic_number(change: Change) -> int:
+def epic_number(change: Change) -> int:
     """The number of the epic a change belongs to: its old path's for a rename."""
     match = _DIR_RE.match(change.old_path or change.path)
     if match is None:
@@ -228,7 +228,7 @@ def _unapproved(repo: str, found: list[Change], authors: TrustedAuthors) -> list
     for change in found:
         if change.evolution_only:
             continue
-        number = _epic_number(change)
+        number = epic_number(change)
         if number not in open_epics:
             open_epics[number] = epics.issue_state(epics.IssueRef(owner, name, number)) == "OPEN"
         if not open_epics[number]:
