@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from vergil_tooling.lib import epics, git, github, proxies, trust
+from vergil_tooling.lib import epic_chain, epics, git, github, proxies, trust
 
 DOC_KINDS = ("spec", "plan", "retrospective")
 """The documents an epic's directory may hold, in the order the section lists them."""
@@ -181,13 +181,19 @@ def resolve(issue_ref: str) -> Resolution:
 
     Raises :class:`NoDesignSourceError` for an ad-hoc task, or an epic with no
     spec or plan yet, and :class:`UndeterminedSourcesError` for a proxy task
-    whose primary cannot be resolved or has no spec or plan, or an epic with
-    more than one directory. A failed read or fetch raises its own error.
+    whose primary cannot be resolved or has no spec or plan, an epic with
+    more than one directory, or chain drift while resolving the task's epic.
+    A failed read or fetch raises its own error.
     """
     default_repo = github.current_repo() if issue_ref.strip().startswith("#") else ""
     task = epics.parse_issue_ref(issue_ref, default_repo=default_repo)
     with github.target_org(task.owner):
-        found = epics.task_epic(task)
+        try:
+            found = epics.task_epic(task)
+        except epic_chain.ChainDriftError as exc:
+            raise UndeterminedSourcesError(
+                f"cannot determine the epic of {task.slug}: {exc}"
+            ) from exc
         epic = found.epic
         if epic is None or found.kind in _NO_SOURCE_KINDS:
             reason = _NO_SOURCE_REASON.get(found.kind, "has no design source")
@@ -247,14 +253,18 @@ def read_sources(resolution: Resolution) -> list[tuple[Source, bytes]]:
     """Each source's bytes at ``FETCH_HEAD``: the spec as it is, the plan without its Evolution log.
 
     The bytes come from the object store unstripped (``rev-parse`` then
-    ``cat-file``), so a source is exactly the committed file. A plan that is
-    not UTF-8, or whose Evolution heading occurs twice, raises ``ValueError``.
+    ``cat-file``), so a source is exactly the committed file. A plan whose
+    Evolution heading occurs twice raises :class:`UndeterminedSourcesError`,
+    since its section is ambiguous; a plan that is not UTF-8 raises ``ValueError``.
     """
     written: list[tuple[Source, bytes]] = []
     for source in resolution.sources:
         sha = git.read_output("rev-parse", "--verify", f"FETCH_HEAD:{source.path}")
         data = git.blob_bytes(sha)
         if source.kind == "plan":
-            data = strip_evolution(data.decode("utf-8")).encode("utf-8")
+            try:
+                data = strip_evolution(data.decode("utf-8")).encode("utf-8")
+            except EvolutionLogError as exc:
+                raise UndeterminedSourcesError(f"{source.path} has an ambiguous plan: {exc}") from exc
         written.append((source, data))
     return written

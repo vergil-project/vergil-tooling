@@ -85,6 +85,36 @@ def test_undetermined_exit_4(
     assert "2 directories for epic 12" in capsys.readouterr().err
 
 
+def test_chain_drift_exit_4(
+    resolve: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    resolve.side_effect = design_sources.UndeterminedSourcesError(
+        "cannot determine the epic of org/repo#42: chain drift: org/repo#7 breaks the "
+        "label rule: the continuation lost its epic label"
+    )
+    assert main(_fetch(tmp_path)) == 4
+    err = capsys.readouterr().err
+    assert "chain drift" in err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_evolution_heading_twice_exit_4(
+    resolve: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with patch(
+        f"{_MOD}.design_sources.read_sources",
+        side_effect=design_sources.UndeterminedSourcesError(
+            "epics/12-x/plan.md has an ambiguous plan: the heading "
+            "'## Evolution during execution' occurs 2 times: the Evolution log must be one section"
+        ),
+    ):
+        assert main(_fetch(tmp_path)) == 4
+    err = capsys.readouterr().err
+    assert "occurs 2 times" in err
+    assert "Evolution log" in err
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize(
     "failure",
     [

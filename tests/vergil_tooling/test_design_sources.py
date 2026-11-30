@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vergil_tooling.lib import design_sources, epics, proxies, trust
+from vergil_tooling.lib import design_sources, epic_chain, epics, proxies, trust
 from vergil_tooling.lib.design_sources import (
     DocPath,
     EvolutionLogError,
@@ -342,6 +342,15 @@ def test_proxy_primary_with_two_directories_exit_4(world: _World) -> None:
         design_sources.resolve(TASK.slug)
 
 
+def test_chain_drift_while_resolving_the_epic_exit_4(world: _World) -> None:
+    drift = epic_chain.ChainDriftError(TASK, "label", "the continuation lost its epic label")
+    with patch.object(epics, "task_epic", side_effect=drift):
+        with pytest.raises(design_sources.UndeterminedSourcesError, match="chain drift") as exc:
+            design_sources.resolve(TASK.slug)
+    assert exc.value.__cause__ is drift
+    world.git.run.assert_not_called()
+
+
 def test_fetch_failure_propagates(world: _World) -> None:
     world.git.run.side_effect = subprocess.CalledProcessError(128, ["git"])
     with pytest.raises(subprocess.CalledProcessError):
@@ -373,6 +382,15 @@ def test_plan_written_without_evolution(world: _World) -> None:
     )
     assert source.kind == "plan"
     assert data == b"# Plan\n\n## Task 1\n\nstep\n\n## Notes\n\nkeep\n"
+
+
+def test_read_sources_two_evolution_headings_exit_4(world: _World) -> None:
+    plan = f"# Plan\n\n{EVO}\n\na\n\n{EVO}\n\nb\n"
+    world.blobs = {"epics/12-x/plan.md": plan.encode("utf-8")}
+    with pytest.raises(design_sources.UndeterminedSourcesError, match="occurs 2 times") as exc:
+        design_sources.read_sources(_resolution(Source("plan", "epics/12-x/plan.md")))
+    assert "epics/12-x/plan.md has an ambiguous plan" in str(exc.value)
+    assert isinstance(exc.value.__cause__, design_sources.EvolutionLogError)
 
 
 def test_read_sources_non_utf8_plan_is_a_value_error(world: _World) -> None:

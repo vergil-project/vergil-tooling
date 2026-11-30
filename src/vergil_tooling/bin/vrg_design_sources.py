@@ -13,9 +13,11 @@ The task is ``owner/repo#N``, or ``#N`` in the current repo.
 Exits 0 with the sources written; 3 when there is no design source (an ad-hoc
 task, or an epic with no spec or plan yet); 4 when the sources cannot be
 determined (a proxy task whose primary cannot be resolved or has no spec or
-plan, or an epic with more than one directory), so nothing may be reviewed
-without them; 1 on a bad ref, a failed read or fetch, or a failed write; 2 on
-bad arguments. Every refusal is named on stderr.
+plan, an epic with more than one directory, chain drift while resolving the
+task's epic, or a plan with its Evolution heading more than once), so nothing
+may be reviewed without them; 1 on a bad ref, a failed read or fetch, a plan
+that is not UTF-8, or a failed write; 2 on bad arguments. Every refusal is
+named on stderr.
 """
 
 from __future__ import annotations
@@ -55,8 +57,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except (
         # A failed read or fetch (GitHubAPIError is a CalledProcessError), a trust
-        # read the layer cannot complete, missing trusted authors, a chain drift
-        # (a RuntimeError), a bad ref or a plan that is not readable as text.
+        # read the layer cannot complete, missing trusted authors, a bad ref or a
+        # plan that is not readable as text. Chain drift and a repeated Evolution
+        # heading are exit 4 above, as UndeterminedSourcesError.
         subprocess.CalledProcessError,
         trust.TrustReadError,
         trust.UntrustedContentError,
