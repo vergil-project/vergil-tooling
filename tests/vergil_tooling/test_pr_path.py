@@ -2702,3 +2702,42 @@ def test_design_guard_applies_only_with_an_epics_tree(
 def test_design_guard_applies_names_a_missing_base(epics_repo: Path) -> None:
     with pytest.raises(design_guard.DesignGuardError, match="origin/nope"):
         pr_path.design_guard_applies(epics_repo, "origin/nope", "feature")
+
+
+def test_design_guard_applies_names_an_unreadable_tree(
+    epics_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(_root: Path, rev: str) -> bool:
+        raise subprocess.CalledProcessError(128, ("git", "ls-tree", rev), stderr="bad tree")
+
+    monkeypatch.setattr(pr_path, "_has_epics_tree", unreadable)
+
+    with pytest.raises(
+        design_guard.DesignGuardError, match="cannot list the epics tree of feature"
+    ):
+        pr_path.design_guard_applies(epics_repo, "develop", "feature")
+
+
+def test_fetch_develop_fetches_only_develop(clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard's fetch of develop moves only ``origin/develop``, never the PR's head."""
+    calls: list[tuple[Path, tuple[str, ...]]] = []
+
+    def record(where: Path, *args: str) -> str:
+        calls.append((where, args))
+        return ""
+
+    monkeypatch.setattr(pr_path, "_git", record)
+
+    pr_path._fetch_develop(clone)  # noqa: SLF001 - the one fetch the guard makes in a push
+
+    assert calls == [
+        (
+            clone,
+            (
+                "fetch",
+                "--no-write-fetch-head",
+                "origin",
+                "+refs/heads/develop:refs/remotes/origin/develop",
+            ),
+        )
+    ]
