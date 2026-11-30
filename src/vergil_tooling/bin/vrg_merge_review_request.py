@@ -51,6 +51,13 @@ configuration, oldest first, as ``issue_comments`` (``{"author",
 in ``issue_comments_excluded_edited``. It refuses when the configuration
 lists no human login or several, or the comments cannot be read.
 
+It also carries ``engineering_principles``: the ``## Engineering principles``
+section of the template region of CLAUDE.md as committed at ``base_sha``,
+never the worktree's copy (``vrg-engineering-principles --rev`` prints the
+same section). It refuses when that CLAUDE.md has no region, a broken one,
+or no such section, or when the section is repeated or has no text; the
+field is never empty.
+
 ``--pr`` names the open PR of a fix to an open PR, by number or URL; the
 PR must be in the ``--issue`` repository, open, and headed by the current
 branch. When its body has more than one ``Closes`` line it is a batch PR:
@@ -287,6 +294,7 @@ def _build(args: argparse.Namespace, issue: IssueRef) -> Path:
             issues=batch_fields[0], commits=batch_fields[1], commits_path=str(commits_path)
         )
     )
+    principles = req.read_engineering_principles(worktree, base_sha)
     request = req.build_request(
         req.RequestFields(
             request_id=secrets.token_hex(16),
@@ -304,6 +312,7 @@ def _build(args: argparse.Namespace, issue: IssueRef) -> Path:
             design_sources=design_sources,
             validate_stages=list(record.passed),
             epic_open_tasks=task.epic_open_tasks,
+            engineering_principles=principles,
             batch=batch_request,
             fix=fix_fields,
         ),

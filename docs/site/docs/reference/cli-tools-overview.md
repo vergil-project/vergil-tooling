@@ -2147,6 +2147,25 @@ posted by the agent prints its ID and posts nothing.
 | Exit codes | 0 posted or already posted (the comment ID on stdout), 1 refused or error, 2 bad arguments |
 | Status | Active |
 
+### vrg-engineering-principles
+
+Prints the engineering principles that CLAUDE.md's template region carries
+at a revision: the `## Engineering principles` section, from its heading to
+the next level-2 heading or the region's end marker. `--rev` names the
+revision, such as `origin/develop`, and it is read with
+`git show <rev>:CLAUDE.md`, never from the working tree, so an edit not yet
+committed plays no part. The merge-review request builder reads the same
+section at the review's base, as `engineering_principles`.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_engineering_principles` (library: `lib/repo_config.py`, `engineering_principles_at`) |
+| Args | `--rev REV [--repo-root PATH]` (`--repo-root` defaults to the current directory) |
+| Preconditions | The repository has a `CLAUDE.md` at `REV`, with exactly one template region (between the `vergil:template:claude-md` markers) holding exactly one `## Engineering principles` section with text |
+| Failure mode | `ERROR: <message>` on stderr and exit 1, naming a missing or broken region, a missing, repeated or empty section, an unknown revision, or no `CLAUDE.md` at `REV` |
+| Exit codes | 0 the section was printed, 1 error, 2 bad arguments |
+| Status | Active |
+
 ### vrg-change-class
 
 The merge-review change classifier (epic vergil-project/.github#881): it
@@ -2236,6 +2255,13 @@ the configuration lists no human login or several, when the comments
 cannot be read, and when a kept comment's `created_at` is not an ISO 8601
 timestamp with a time zone, naming the comment by ID and never echoing a
 value.
+
+It also carries `engineering_principles`: the `## Engineering principles`
+section of the template region of CLAUDE.md as committed at `base_sha`, read
+with [`vrg-engineering-principles`](#vrg-engineering-principles) and never
+the worktree's copy. It refuses when that CLAUDE.md has no template region,
+a broken one, no such section, a repeated one, or one with no text, naming
+CLAUDE.md at the base; the field is never empty.
 
 A check takes `--fix-base` (the `HEAD` the previous step judged, refused
 unless it is the `head_sha` of that step's stored request), one

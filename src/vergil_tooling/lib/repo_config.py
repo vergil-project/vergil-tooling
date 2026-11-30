@@ -21,7 +21,7 @@ import stat
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from vergil_tooling.lib import dependabot, gitignore
+from vergil_tooling.lib import dependabot, git, gitignore
 from vergil_tooling.lib.config import ConfigError, declared_primary_language, read_config
 from vergil_tooling.lib.github_config import ConfigDiff, DiffItem
 from vergil_tooling.lib.update_deps.context import UpdateDepsError
@@ -578,6 +578,67 @@ def claude_md_region_divergence(lines: list[str], begin: int, end: int) -> DiffI
     if region == template_lines:
         return None
     return _first_divergence(region, start, stop, template_lines)
+
+
+#: The heading of the section of engineering principles in the template region.
+ENGINEERING_PRINCIPLES_HEADING = "## Engineering principles"
+
+
+class EngineeringPrinciplesError(ValueError):
+    """A template region whose engineering principles section is absent, repeated or empty.
+
+    The message names the section, so a caller can print it as the reason.
+    """
+
+
+def engineering_principles(claude_md: str) -> str:
+    """Return the ``## Engineering principles`` section inside the template region.
+
+    The section runs from its heading to the next level-2 heading or the
+    region's end marker, whichever comes first. Trailing blank lines are
+    dropped, and the text ends with one newline. A section outside the
+    region does not count. Raises :class:`ClaudeMdMarkerError` for a missing
+    or broken region, and :class:`EngineeringPrinciplesError` for a section
+    that is missing, repeated or has no text under its heading.
+    """
+    lines = claude_md.splitlines()
+    begin, end = claude_md_marker_lines(lines)
+    headings = [
+        i for i in range(begin + 1, end) if lines[i].strip() == ENGINEERING_PRINCIPLES_HEADING
+    ]
+    if not headings:
+        msg = f"no {ENGINEERING_PRINCIPLES_HEADING} section in the template region"
+        raise EngineeringPrinciplesError(msg)
+    if len(headings) > 1:
+        msg = f"more than one {ENGINEERING_PRINCIPLES_HEADING} section in the template region"
+        raise EngineeringPrinciplesError(msg)
+    start = headings[0]
+    stop = next(
+        (i for i in range(start + 1, end) if lines[i].startswith("## ")),
+        end,
+    )
+    while stop > start and not lines[stop - 1].strip():
+        stop -= 1
+    if stop == start + 1:
+        msg = f"the {ENGINEERING_PRINCIPLES_HEADING} section has no text"
+        raise EngineeringPrinciplesError(msg)
+    return "\n".join(lines[start:stop]) + "\n"
+
+
+def engineering_principles_at(repo_root: Path, rev: str) -> str:
+    """Return the engineering principles section of CLAUDE.md as committed at *rev*.
+
+    The text is read from the object database with ``git show``, never from
+    the working tree, so an edit not yet committed plays no part. Raises
+    :class:`subprocess.CalledProcessError` when git fails (an unknown
+    revision, or no CLAUDE.md at it), :class:`ValueError` for a revision git
+    would read as an option, and the errors of :func:`engineering_principles`.
+    """
+    if not rev or rev.startswith("-"):
+        msg = f"not a git revision: {rev!r}"
+        raise ValueError(msg)
+    text = git.read_output("-C", str(repo_root), "show", f"{rev}:{CLAUDE_MD_PATH}")
+    return engineering_principles(text)
 
 
 def _check_claude_md_length(repo_root: Path, items: list[DiffItem]) -> None:

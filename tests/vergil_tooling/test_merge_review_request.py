@@ -14,7 +14,7 @@ import pytest
 from tests.vergil_tooling import trust_stubs
 from tests.vergil_tooling.subissue_fake import FakeSubIssueGraph
 from vergil_tooling.bin import vrg_merge_review_request
-from vergil_tooling.lib import epic_audit, epic_chain, epics, github, proxies, trust
+from vergil_tooling.lib import epic_audit, epic_chain, epics, github, proxies, repo_config, trust
 from vergil_tooling.lib.epics import ChildState, IssueRef, parse_issue_ref
 from vergil_tooling.lib.github import GitHubAPIError, MissingGitHubTokenError
 from vergil_tooling.lib.merge_review import open_pr
@@ -57,6 +57,14 @@ docs-paths = ["docs/guide/"]
 """
 
 _STAGES = [StageResult("common", "ok"), StageResult("lint", "ok"), StageResult("test", "ok")]
+
+#: A CLAUDE.md whose template region is the packaged template, so the
+#: request's ``engineering_principles`` can be read from it.
+_CLAUDE_MD = (
+    f"{repo_config.CLAUDE_MD_MARKER_BEGIN}\n"
+    f"{repo_config.load_claude_md_template()}"
+    f"{repo_config.CLAUDE_MD_MARKER_END}\n"
+)
 
 
 # -- a real repository ------------------------------------------------------------
@@ -373,6 +381,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, comment_pages: list[An
     _write(path, ".gitignore", "build/\n.vergil/\n")
     _write(path, "vergil.toml", _VERGIL_TOML)
     _write(path, "README.md", "# r\n")
+    _write(path, "CLAUDE.md", _CLAUDE_MD)
     _write(path, "docs/guide/a.md", "a\n")
     _write(path, "src/x.py", "x = 1\n")
     _commit(path, "base")
@@ -687,6 +696,7 @@ def test_review_request_fields(repo: Path, tmp_path: Path, capsys: Cap) -> None:
         "design_sources",
         "validate_stages",
         "epic_open_tasks",
+        "engineering_principles",
     }
     assert request["schema"] == "merge-review-request/1"
     assert len(request["request_id"]) == 32
@@ -711,6 +721,63 @@ def test_review_request_fields(repo: Path, tmp_path: Path, capsys: Cap) -> None:
     assert request["diff_lines"] == whole.count(b"\n")
     assert "diff_parts" not in request
     assert not list(directory.glob("diff-review.part-*"))
+
+
+def test_request_carries_engineering_principles(repo: Path, capsys: Cap) -> None:
+    request = _built(_argv(repo), capsys)
+    principles = request["engineering_principles"]
+    assert principles == repo_config.engineering_principles(_CLAUDE_MD)
+    assert principles.startswith("## Engineering principles\n")
+    assert "Correctness over cost over speed" in principles
+
+
+def test_request_reads_engineering_principles_at_base_not_head(repo: Path, capsys: Cap) -> None:
+    expected = repo_config.engineering_principles(_CLAUDE_MD)
+    edited = _CLAUDE_MD.replace(
+        "## Engineering principles\n", "## Engineering principles\n- head rule\n"
+    )
+    _write(repo, "CLAUDE.md", edited)
+    _commit(repo, "edit the principles")
+    _record(repo)
+    request = _built(_argv(repo), capsys)
+    assert request["engineering_principles"] == expected
+    assert "head rule" not in request["engineering_principles"]
+
+
+def _branch_with_claude_md(repo: Path, text: str | None) -> None:
+    """Commit *text* as CLAUDE.md on develop (none: delete it), then branch from it."""
+    _git(repo, "checkout", "-q", "develop")
+    if text is None:
+        _git(repo, "rm", "-q", "CLAUDE.md")
+    else:
+        _write(repo, "CLAUDE.md", text)
+    _commit(repo, "claude")
+    _git(repo, "checkout", "-q", "-b", "feature2")
+    _write(repo, "src/x.py", "x = 3\n")
+    _commit(repo, "branch")
+    _record(repo)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (None, "CLAUDE.md"),
+        ("# CLAUDE\n", "no template markers"),
+        (
+            _CLAUDE_MD.replace("## Engineering principles", "## Principles"),
+            "Engineering principles",
+        ),
+    ],
+)
+def test_request_fails_without_region(
+    repo: Path, capsys: Cap, text: str | None, message: str
+) -> None:
+    _branch_with_claude_md(repo, text)
+    code, out, err = _run(_argv(repo), capsys)
+    assert code == 1
+    assert out == ""
+    assert "ERROR:" in err
+    assert message in err
 
 
 def test_review_request_ids_are_new_each_time(repo: Path, capsys: Cap) -> None:
