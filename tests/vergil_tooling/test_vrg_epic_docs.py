@@ -103,9 +103,7 @@ def test_set_refuses_repo_path_form(fake: _Fake, capsys: pytest.CaptureFixture[s
     fake.write_body.assert_not_called()
 
 
-def test_set_refuses_path_for_other_epic(
-    fake: _Fake, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_set_refuses_path_for_other_epic(fake: _Fake, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["set", "--epic", "o/.github#1", "--spec", "epics/2-x/spec.md"]) == 1
     assert "epics/2-x/spec.md is not a document of o/.github#1" in capsys.readouterr().err
     fake.read_body.assert_not_called()

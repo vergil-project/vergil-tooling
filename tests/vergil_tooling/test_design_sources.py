@@ -1,8 +1,9 @@
-"""Tests for vergil_tooling.lib.design_sources: the fixed paths, the Evolution log and resolution."""
+"""Tests for vergil_tooling.lib.design_sources: the fixed paths, the Evolution log, resolution."""
 
 from __future__ import annotations
 
 import subprocess
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,12 +13,15 @@ from vergil_tooling.lib.design_sources import (
     DocPath,
     EvolutionLogError,
     Source,
-    evolution_span,
     epic_dirs,
+    evolution_span,
     parse_doc_path,
     strip_evolution,
 )
 from vergil_tooling.lib.epics import IssueRef
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 EPIC = IssueRef("org", ".github", 12)
 PRIMARY = IssueRef("other", ".github", 7)
@@ -33,7 +37,10 @@ EVO = "## Evolution during execution"
     ("path", "expected"),
     [
         ("epics/12-a/spec.md", DocPath(12, "a", "spec")),
-        ("epics/1919-tiered-task-run-triage/plan.md", DocPath(1919, "tiered-task-run-triage", "plan")),
+        (
+            "epics/1919-tiered-task-run-triage/plan.md",
+            DocPath(1919, "tiered-task-run-triage", "plan"),
+        ),
         ("epics/3-a1-b2/retrospective.md", DocPath(3, "a1-b2", "retrospective")),
     ],
 )
@@ -191,7 +198,7 @@ class _World:
 
 
 @pytest.fixture
-def world() -> _World:
+def world() -> Generator[_World]:
     state = _World()
     with (
         patch.object(epics, "task_epic", side_effect=lambda _task: state.found),
@@ -351,7 +358,9 @@ def _resolution(*sources: Source) -> design_sources.Resolution:
 def test_read_sources_writes_spec_as_is(world: _World) -> None:
     spec = b"# Spec\r\n\r\ntext with trailing space  \n\n"
     world.blobs = {"epics/12-x/spec.md": spec}
-    [(source, data)] = design_sources.read_sources(_resolution(Source("spec", "epics/12-x/spec.md")))
+    [(source, data)] = design_sources.read_sources(
+        _resolution(Source("spec", "epics/12-x/spec.md"))
+    )
     assert source.kind == "spec"
     assert data == spec
 
@@ -359,9 +368,11 @@ def test_read_sources_writes_spec_as_is(world: _World) -> None:
 def test_plan_written_without_evolution(world: _World) -> None:
     plan = f"# Plan\n\n## Task 1\n\nstep\n\n{EVO}\n\n- learned a thing\n\n## Notes\n\nkeep\n"
     world.blobs = {"epics/12-x/plan.md": plan.encode("utf-8")}
-    [(source, data)] = design_sources.read_sources(_resolution(Source("plan", "epics/12-x/plan.md")))
+    [(source, data)] = design_sources.read_sources(
+        _resolution(Source("plan", "epics/12-x/plan.md"))
+    )
     assert source.kind == "plan"
-    assert data == "# Plan\n\n## Task 1\n\nstep\n\n## Notes\n\nkeep\n".encode()
+    assert data == b"# Plan\n\n## Task 1\n\nstep\n\n## Notes\n\nkeep\n"
 
 
 def test_read_sources_non_utf8_plan_is_a_value_error(world: _World) -> None:

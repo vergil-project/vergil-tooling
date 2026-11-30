@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -18,6 +17,7 @@ from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import Path
 
 _MOD = "vergil_tooling.bin.vrg_design_sources"
 EPIC = IssueRef("org", ".github", 12)

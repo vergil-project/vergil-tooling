@@ -231,11 +231,7 @@ def _primary(proxy: epics.IssueRef) -> epics.IssueRef:
 
 def _tree_names(listing: str) -> list[str]:
     """The NUL-separated ``ls-tree`` names, without the archive."""
-    return [
-        name
-        for name in listing.split("\0")
-        if name and not name.startswith("epics/archive/")
-    ]
+    return [name for name in listing.split("\0") if name and not name.startswith("epics/archive/")]
 
 
 def _sources_in(directory: str, names: list[str]) -> tuple[Source, ...]:
