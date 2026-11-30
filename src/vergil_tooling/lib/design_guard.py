@@ -127,14 +127,37 @@ def _line_counts(repo_root: Path, merge_base: str, head: str, path: str) -> tupl
     return int(added), int(removed)
 
 
+def _created_section_only(head_lines: list[str], span: tuple[int, int], base_text: str) -> bool:
+    """Whether a head that creates its Evolution section differs from the base by that alone.
+
+    The blank lines directly before the new heading are padding (markdownlint
+    needs a blank line before a heading), so any number of them, from none up to
+    all of them, may be dropped with the section. Every other line before the
+    section must already be in the base, byte for byte.
+    """
+    start, end = span
+    before = head_lines[:start]
+    after = "".join(head_lines[end:])
+    padding = 0
+    while padding < len(before) and before[len(before) - 1 - padding].strip() == "":
+        padding += 1
+    for dropped in range(padding + 1):
+        if "".join(before[: len(before) - dropped]) + after == base_text:
+            return True
+    return False
+
+
 def _evolution_only(
     repo_root: Path, merge_base: str, head: str, path: str, base_blob: str, head_blob: str
 ) -> bool:
     """Whether a plan change only appends to its Evolution log, leaving the rest byte for byte.
 
     The diff must add lines and remove none. The head must have exactly one
-    Evolution section (the base at most one), and the two texts with their
-    sections dropped must be equal. A non-UTF-8 plan is never Evolution-only.
+    Evolution section (the base at most one). When the base has no section, the
+    head's section and the blank lines directly before its heading are dropped
+    and the rest must equal the base byte for byte. When the base has one, the
+    two texts with their sections dropped must be equal. A non-UTF-8 plan is
+    never Evolution-only.
     """
     added, removed = _line_counts(repo_root, merge_base, head, path)
     if removed != 0 or added == 0:
@@ -144,13 +167,23 @@ def _evolution_only(
         head_text = git.blob_bytes(head_blob, repo=repo_root).decode("utf-8")
     except UnicodeDecodeError:
         return False
+    head_lines = head_text.splitlines(keepends=True)
     try:
-        head_span = design_sources.evolution_span(head_text.splitlines(keepends=True))
-        stripped_head = design_sources.strip_evolution(head_text)
-        stripped_base = design_sources.strip_evolution(base_text)
+        head_span = design_sources.evolution_span(head_lines)
+        base_span = design_sources.evolution_span(base_text.splitlines(keepends=True))
     except design_sources.EvolutionLogError:
         return False
-    return head_span is not None and stripped_head == stripped_base
+    if head_span is None:
+        return False
+    if base_span is None:
+        return _created_section_only(head_lines, head_span, base_text)
+    return design_sources.strip_evolution(head_text) == design_sources.strip_evolution(base_text)
+
+
+def _deleted(repo_root: Path, merge_base: str, path: str) -> Change:
+    """The delete of *path*, a design source that is gone from the head at *path*."""
+    base_blob = _blob(repo_root, merge_base, path)
+    return Change("delete", path, None, base_blob, None, False)
 
 
 def _new_directories(repo_root: Path, merge_base: str, head: str, added: list[str]) -> list[Change]:
@@ -180,12 +213,16 @@ def _changes(repo_root: Path, base: str, head: str) -> list[Change]:
         if kind == "A":
             added.append(path)
         elif kind == "R" and new_path is not None and _is_source(path):
-            base_blob = _blob(repo_root, merge_base, path)
-            head_blob = _blob(repo_root, head, new_path)
-            found.append(Change("rename", new_path, path, base_blob, head_blob, False))
+            if _is_source(new_path):
+                base_blob = _blob(repo_root, merge_base, path)
+                head_blob = _blob(repo_root, head, new_path)
+                found.append(Change("rename", new_path, path, base_blob, head_blob, False))
+            else:
+                # Renamed out of the design-source paths: the design is gone from
+                # the old path, so the change is a delete of it.
+                found.append(_deleted(repo_root, merge_base, path))
         elif kind == "D" and _is_source(path):
-            base_blob = _blob(repo_root, merge_base, path)
-            found.append(Change("delete", path, None, base_blob, None, False))
+            found.append(_deleted(repo_root, merge_base, path))
         elif kind == "M" and _is_source(path):
             base_blob = _blob(repo_root, merge_base, path)
             head_blob = _blob(repo_root, head, path)
@@ -202,8 +239,9 @@ def changes(repo_root: Path, base: str, head: str) -> list[Change]:
 
     Each modify, rename or delete of a spec or plan that exists at the merge
     base, and each file added to a new directory of an epic that already has one
-    at the merge base. Renames are detected. Raises :class:`DesignGuardError`
-    when git cannot give the diff.
+    at the merge base. Renames are detected: a rename between design-source
+    paths is a rename, and a rename to any other path is a delete of the old
+    path. Raises :class:`DesignGuardError` when git cannot give the diff.
     """
     with _read_failures("cannot list the design-source changes"):
         return _changes(repo_root, base, head)

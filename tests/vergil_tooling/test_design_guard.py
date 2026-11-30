@@ -182,23 +182,44 @@ def test_change_to_closed_epic_is_not_guarded(world: World) -> None:
     assert result.command is None
 
 
-def test_rename_and_delete_detected(world: World) -> None:
-    world.git("mv", PLAN, "epics/12-a/renamed.md")
+def test_delete_detected(world: World) -> None:
     world.git("rm", "-q", SPEC)
     world.commit()
-    base_plan = world.blob("develop", PLAN)
     assert _changes(world) == [
-        Change("rename", "epics/12-a/renamed.md", PLAN, base_plan, base_plan, False),
-        Change("delete", SPEC, None, world.blob("develop", SPEC), None, False),
+        Change("delete", SPEC, None, world.blob("develop", SPEC), None, False)
     ]
 
 
-def test_rename_of_a_source_to_another_path_is_still_a_change(world: World) -> None:
-    world.write("docs/plan.md", BASE_PLAN)
-    world.git("rm", "-q", PLAN)
-    world.commit()
-    found = _changes(world)
-    assert [(c.op, c.path, c.old_path) for c in found] == [("rename", "docs/plan.md", PLAN)]
+def _move(world: World, source: str, target: str) -> None:
+    """Move *source* to *target* as a rename of the same content (git detects it)."""
+    world.write(target, world.git("show", f"develop:{source}") + "\n")
+    world.git("rm", "-q", source)
+    world.commit("move")
+
+
+def test_rename_between_design_sources_is_a_rename(world: World) -> None:
+    _move(world, PLAN, "epics/13-b/plan.md")
+    base_plan = world.blob("develop", PLAN)
+    head_plan = world.blob("feature", "epics/13-b/plan.md")
+    assert _changes(world) == [
+        Change("rename", "epics/13-b/plan.md", PLAN, base_plan, head_plan, False)
+    ]
+
+
+@pytest.mark.parametrize("target", ["epics/12-a/renamed.md", "docs/plan.md"])
+def test_rename_out_of_the_design_sources_is_a_delete(world: World, target: str) -> None:
+    # The new path is not a spec or plan at the fixed place, so the design is
+    # gone from PLAN: the change is a delete of PLAN, with its base blob set.
+    _move(world, PLAN, target)
+    base_plan = world.blob("develop", PLAN)
+    assert _changes(world) == [Change("delete", PLAN, None, base_plan, None, False)]
+    assert [v.op for v in _check(world).violations] == ["delete"]
+
+
+def test_rename_out_of_the_design_sources_is_covered_by_its_approval(world: World) -> None:
+    _move(world, PLAN, "docs/plan.md")
+    world.approve(_changes(world))
+    assert _check(world).violations == []
 
 
 def test_rename_from_a_non_source_is_not_a_change(world: World) -> None:
@@ -251,6 +272,35 @@ def test_evolution_section_created_at_end_passes(world: World) -> None:
     world.commit("section")
     assert [c.evolution_only for c in _changes(world)] == [True]
     assert _check(world).violations == []
+
+
+def test_evolution_section_created_after_one_blank_line_passes(world: World) -> None:
+    # markdownlint wants a blank line before the new heading: it does not make the change ordinary.
+    world.write(PLAN, BASE_PLAN + "\n" + EVO + "\n\n- one\n")
+    world.commit("section after one blank line")
+    assert [c.evolution_only for c in _changes(world)] == [True]
+    assert _check(world).violations == []
+
+
+def test_evolution_section_created_after_two_blank_lines_passes(world: World) -> None:
+    world.write(PLAN, BASE_PLAN + "\n\n" + EVO + "\n\n- one\n")
+    world.commit("section after two blank lines")
+    assert [c.evolution_only for c in _changes(world)] == [True]
+
+
+def test_evolution_section_created_after_base_blank_line_passes(world: World) -> None:
+    # The base already ends with a blank line, so the heading's padding is the base's own.
+    world.publish(PLAN, BASE_PLAN + "\n")
+    world.write(PLAN, BASE_PLAN + "\n" + EVO + "\n\n- one\n")
+    world.commit("section after the base's blank line")
+    assert [c.evolution_only for c in _changes(world, "develop", "entry")] == [True]
+
+
+def test_evolution_section_after_blank_line_and_added_line_is_a_change(world: World) -> None:
+    # A line added above the section, blank or not, is an ordinary change.
+    world.write(PLAN, BASE_PLAN + "extra\n\n" + EVO + "\n\n- one\n")
+    world.commit("section after an added line and a blank")
+    assert [c.evolution_only for c in _changes(world)] == [False]
 
 
 def test_evolution_section_created_above_last_line_is_a_change(world: World) -> None:
