@@ -100,3 +100,33 @@ Carrier: a comment whose first line is exactly `Settled in the run` or
 comment's prose shows each item as `- N0.<i> [<tier>]: <text>`, with a Tier B
 item's citation and a Tier C item's recommendation beneath it. The prose is for
 people only.
+
+### `merge-review-counts` v1
+
+Owned by `lib/merge_review/record.py`, written by
+[`vrg-merge-review-close`](../cli-tools-overview.md#vrg-merge-review-close)
+as the last line of the closing comment.
+
+Schema:
+
+```text
+{"kind": "merge-review-counts", "v": 1,
+ "kinds": null | {"defect": <n>, "design-question": <n>,
+                  "out-of-scope": <n>, "pre-existing": <n>}}
+```
+
+- `kinds` is `null` for a run with no review result: its merge-review dir holds
+  no `result-<step>.md`, as for an exemption.
+- Otherwise `kinds` holds exactly the kinds of the merge-review schema, each a
+  non-negative integer (a bool is refused). Each count sums that kind's findings
+  over every step's result, the review and the checks alike, and each result
+  must first pass its capture check (`capture-<step>.json`, rule 10), as
+  `vrg-merge-review-check` requires; one that does not fails the close. Security
+  findings are excluded.
+
+Carrier: a comment whose first line is the merge-review eligibility line,
+`Merge review: done: <outcome>; accepted-risk <w>`, so only a closing comment
+carries it. The record is the comment's last line. A counts-looking line
+anywhere else is prose and is never read. A comment with no such last line, an
+older closing comment for one, has no counts. A malformed record on a closing
+comment's last line is refused.

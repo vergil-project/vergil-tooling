@@ -123,6 +123,17 @@ A state file that cannot be read counts as not met.
 Merge review record: head=<sha> fingerprint=<hex> outcome=<eligible | not-eligible (<reason>)>
 ```
 
+The closing comment ends with its **counts record**, a machine record of kind
+`merge-review-counts` that `vrg-merge-review-close` computes from the run's
+result files, not from the body. Each result counted must pass its capture
+check first, the check `vrg-merge-review-check` applies: a result edited after
+its capture, or with no capture record, makes the close fail and post nothing.
+It holds the run's findings by kind (`defect`,
+`design-question`, `out-of-scope` and `pre-existing`), summed over every step,
+with security findings left out. A run with no review result, such as an
+exemption, records `"kinds": null`. An older closing comment carries no counts
+record, so it reads with no counts. The record is the comment's last line.
+
 It names the head the run judged, the
 [change fingerprint](https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/lib/change_fingerprint.py)
 of the change it covers and the outcome, all computed by the command, so a

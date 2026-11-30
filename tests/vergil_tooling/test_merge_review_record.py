@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import subprocess
 from typing import TYPE_CHECKING, Any
@@ -11,12 +12,13 @@ import pytest
 
 from tests.vergil_tooling import trust_stubs
 from vergil_tooling.bin import vrg_merge_review_close
-from vergil_tooling.lib import github, identity_mode, trust
+from vergil_tooling.lib import github, identity_mode, machine_record, trust
 from vergil_tooling.lib.change_fingerprint import change_fingerprint, commit_fingerprint
 from vergil_tooling.lib.identity_mode import IdentityMode
 from vergil_tooling.lib.merge_review import record as record_module
 from vergil_tooling.lib.merge_review import state
 from vergil_tooling.lib.merge_review.record import (
+    COUNTS_KIND,
     NOT_ELIGIBLE_REASONS,
     RECORD_PREFIX,
     Record,
@@ -26,10 +28,12 @@ from vergil_tooling.lib.merge_review.record import (
     branch_as_reviewed,
     check_outcome,
     closing_body,
+    counts_line,
     covered_change,
     parse_record,
     records,
     render_record,
+    run_counts,
 )
 from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.trusted_authors import TrustedAuthors
@@ -431,9 +435,12 @@ def test_close_computes_fingerprint_not_caller(
     assert _close(repo, f"{ELIGIBLE}\n{ITEMS}") == 0
     assert capsys.readouterr().out == "100\n"
     recorded = _posted_record(poster)
-    assert recorded == Record(head, change_fingerprint(repo, "origin/develop", head), "eligible")
+    assert recorded == Record(
+        head, change_fingerprint(repo, "origin/develop", head), "eligible", kinds={}
+    )
     assert poster.posted[0][1] == (
-        f"{ELIGIBLE}\n{render_record(head, recorded.fingerprint, 'eligible')}\n{ITEMS}"
+        f"{ELIGIBLE}\n{render_record(head, recorded.fingerprint, 'eligible')}\n"
+        f"\n- R1: fixed\n- R2: kept by ruling\n{NULL_LINE}"
     )
 
 
@@ -665,7 +672,10 @@ def test_close_rerun_posts_nothing(
     items.items[KEY] = trust_stubs.item(
         nodes=[
             trust_stubs.comment(
-                55, f"{ELIGIBLE}\n{render_record(head, fp, 'eligible')}\n{ITEMS}", AGENT
+                55,
+                f"{ELIGIBLE}\n{render_record(head, fp, 'eligible')}\n"
+                f"\n- R1: fixed\n- R2: kept by ruling\n{NULL_LINE}",
+                AGENT,
             )
         ]
     )
@@ -769,7 +779,7 @@ def test_close_batch_member_needs_no_previous_issues_commit(
     head = _commit(repo, "c.txt", "seven\n", "the second issue (#7)")
     assert _close(repo, f"{ELIGIBLE}\n{ITEMS}") == 0
     found = _posted_record(poster)
-    assert found == Record(head, commit_fingerprint(repo, head), "eligible")
+    assert found == Record(head, commit_fingerprint(repo, head), "eligible", kinds={})
 
 
 def test_close_batch_member_records_a_middle_commit_with_later_commits(
@@ -784,7 +794,7 @@ def test_close_batch_member_records_a_middle_commit_with_later_commits(
     _commit(repo, "d.txt", "eight\n", "the third issue (#8)")
     assert _close(repo, f"{ELIGIBLE}\n{ITEMS}", issue="o/r#7") == 0
     found = _posted_record(poster)
-    assert found == Record(middle, commit_fingerprint(repo, middle), "eligible")
+    assert found == Record(middle, commit_fingerprint(repo, middle), "eligible", kinds={})
 
 
 def test_close_batch_member_excludes_later_commits(
@@ -799,7 +809,7 @@ def test_close_batch_member_excludes_later_commits(
     path, body = poster.posted[0]
     assert path == "repos/o/r/issues/6/comments"
     found = parse_record(body)
-    assert found == Record(first, commit_fingerprint(repo, first), "eligible")
+    assert found == Record(first, commit_fingerprint(repo, first), "eligible", kinds={})
     assert found.fingerprint != change_fingerprint(repo, "origin/develop", "HEAD")
 
 
@@ -920,3 +930,359 @@ def test_close_leaves_a_missing_token_to_the_cli_boundary(
         _close(repo, f"{ELIGIBLE}\n{ITEMS}")
     assert exc.value.code == 1
     assert poster.posted == []
+
+
+# --- the per-kind counts record ------------------------------------------------
+
+RUN_RID = "3f2a9c0e5b7d41a8c6e2f0b9d3a7c514"
+GOOD_KINDS: dict[str, int] = {
+    "defect": 1,
+    "design-question": 0,
+    "out-of-scope": 2,
+    "pre-existing": 0,
+}
+GOOD_PAYLOAD: dict[str, Any] = {"kind": COUNTS_KIND, "v": 1, "kinds": GOOD_KINDS}
+GOOD_LINE = (
+    '<!-- vergil-record {"kind":"merge-review-counts","kinds":{"defect":1,'
+    '"design-question":0,"out-of-scope":2,"pre-existing":0},"v":1} -->'
+)
+NULL_LINE = '<!-- vergil-record {"kind":"merge-review-counts","kinds":null,"v":1} -->'
+#: Counts records written by hand, each refused by the schema or the payload layer.
+MALFORMED = [
+    pytest.param({**GOOD_PAYLOAD, "kinds": {**GOOD_KINDS, "bogus": 0}}, id="unknown-kind"),
+    pytest.param(
+        {**GOOD_PAYLOAD, "kinds": {k: n for k, n in GOOD_KINDS.items() if k != "defect"}},
+        id="missing-kind",
+    ),
+    pytest.param({**GOOD_PAYLOAD, "kinds": {**GOOD_KINDS, "defect": "1"}}, id="string-count"),
+    pytest.param({**GOOD_PAYLOAD, "kinds": {**GOOD_KINDS, "defect": True}}, id="bool-count"),
+    pytest.param({**GOOD_PAYLOAD, "kinds": {**GOOD_KINDS, "defect": -1}}, id="negative-count"),
+    pytest.param({**GOOD_PAYLOAD, "kinds": {**GOOD_KINDS, "defect": 1.0}}, id="float-count"),
+    pytest.param({**GOOD_PAYLOAD, "kinds": []}, id="kinds-not-an-object"),
+    pytest.param({"kind": COUNTS_KIND, "v": 1}, id="kinds-missing"),
+    pytest.param({**GOOD_PAYLOAD, "extra": 1}, id="extra-key"),
+    pytest.param({"v": 1, "kinds": GOOD_KINDS}, id="kind-missing"),
+    pytest.param({**GOOD_PAYLOAD, "v": 2}, id="unregistered-version"),
+]
+
+
+def _raw_counts(payload: dict[str, Any]) -> str:
+    return f"{machine_record.RECORD_PREFIX}{json.dumps(payload)}{machine_record.RECORD_SUFFIX}"
+
+
+def test_records_old_comment_has_no_kinds(items: trust_stubs.FakeItems) -> None:
+    assert parse_record(_closing()) == Record(HEAD, FP, "eligible")
+    items.items[KEY] = trust_stubs.item(nodes=[trust_stubs.comment(8, _closing(), AGENT)])
+    assert records("o/r#7", authors=AUTHORS) == [
+        Record(
+            HEAD,
+            FP,
+            "eligible",
+            comment_id=8,
+            author="human-vergil-user",
+            at=trust_stubs.CREATED,
+        )
+    ]
+
+
+def test_records_ignore_prose_counts() -> None:
+    prose = (
+        f"{ELIGIBLE}\n{render_record(HEAD, FP, 'eligible')}\n"
+        f"Counts: {json.dumps(GOOD_KINDS)}\n{ITEMS}"
+    )
+    assert parse_record(prose) == Record(HEAD, FP, "eligible")
+    quoted = f"{_closing()}Quoted: {GOOD_LINE}"
+    assert parse_record(quoted) == Record(HEAD, FP, "eligible")
+
+
+def test_records_read_a_null_counts_record_as_no_result() -> None:
+    assert parse_record(f"{_closing()}{NULL_LINE}") == Record(HEAD, FP, "eligible", kinds={})
+
+
+def test_records_read_a_valid_counts_record_back(items: trust_stubs.FakeItems) -> None:
+    body = f"{_closing()}{GOOD_LINE}"
+    assert parse_record(body) == Record(HEAD, FP, "eligible", kinds=GOOD_KINDS)
+    items.items[KEY] = trust_stubs.item(nodes=[trust_stubs.comment(8, body, AGENT)])
+    assert records("o/r#7", authors=AUTHORS) == [
+        Record(
+            HEAD,
+            FP,
+            "eligible",
+            comment_id=8,
+            author="human-vergil-user",
+            at=trust_stubs.CREATED,
+            kinds=GOOD_KINDS,
+        )
+    ]
+
+
+@pytest.mark.parametrize("payload", MALFORMED)
+def test_records_malformed_counts_raise(payload: dict[str, Any]) -> None:
+    with pytest.raises(RecordError):
+        parse_record(f"{_closing()}{_raw_counts(payload)}")
+
+
+def test_records_raise_on_a_malformed_counts_record_from_the_stream(
+    items: trust_stubs.FakeItems,
+) -> None:
+    body = f"{_closing()}{_raw_counts({**GOOD_PAYLOAD, 'kinds': {**GOOD_KINDS, 'bogus': 0}})}"
+    items.items[KEY] = trust_stubs.item(nodes=[trust_stubs.comment(8, body, AGENT)])
+    with pytest.raises(RecordError, match="counts record is malformed"):
+        records("o/r#7", authors=AUTHORS)
+
+
+def test_records_counts_off_the_last_line_or_in_a_step_comment_are_never_read(
+    items: trust_stubs.FakeItems,
+) -> None:
+    middle = f"{ELIGIBLE}\n{render_record(HEAD, FP, 'eligible')}\n{GOOD_LINE}\n{ITEMS}"
+    malformed_middle = (
+        f"{ELIGIBLE}\n{render_record(HEAD, FP, 'eligible')}\n"
+        f"{_raw_counts({**GOOD_PAYLOAD, 'kinds': {**GOOD_KINDS, 'bogus': 0}})}\n{ITEMS}"
+    )
+    step = f"Merge review: review: pass; defect 0\n\nRequest: x\n{LINE}\n{GOOD_LINE}"
+    assert parse_record(middle) == Record(HEAD, FP, "eligible")
+    assert parse_record(malformed_middle) == Record(HEAD, FP, "eligible")
+    assert parse_record(step) is None
+    items.items[KEY] = trust_stubs.item(
+        nodes=[
+            trust_stubs.comment(1, step, AGENT),
+            trust_stubs.comment(2, malformed_middle, AGENT),
+        ]
+    )
+    assert records("o/r#7", authors=AUTHORS) == [
+        Record(
+            HEAD,
+            FP,
+            "eligible",
+            comment_id=2,
+            author="human-vergil-user",
+            at=trust_stubs.CREATED,
+        )
+    ]
+
+
+def test_counts_line_renders_the_kinds_or_null() -> None:
+    assert counts_line(GOOD_KINDS) == GOOD_LINE
+    assert counts_line(None) == NULL_LINE
+
+
+def test_counts_line_refuses_an_incomplete_kinds_dict() -> None:
+    with pytest.raises(RecordError, match="kinds must hold exactly"):
+        counts_line({"defect": 1})
+
+
+def test_closing_body_places_the_counts_line_last() -> None:
+    line = render_record(HEAD, FP, "eligible")
+    body = closing_body(f"{ELIGIBLE}\n{ITEMS}\n\n", "eligible", line, None, counts_line=GOOD_LINE)
+    assert body == f"{ELIGIBLE}\n{line}\n\n- R1: fixed\n- R2: kept by ruling\n{GOOD_LINE}"
+    assert parse_record(body) == Record(HEAD, FP, "eligible", kinds=GOOD_KINDS)
+
+
+def test_closing_body_refuses_a_counts_looking_line_in_the_body() -> None:
+    line = render_record(HEAD, FP, "eligible")
+    body = f"{ELIGIBLE}\n{machine_record.RECORD_PREFIX}x{machine_record.RECORD_SUFFIX}\n{ITEMS}"
+    with pytest.raises(RecordError, match="counts record is computed"):
+        closing_body(body, "eligible", line, None, counts_line=GOOD_LINE)
+
+
+def test_closing_body_size_limit_counts_the_counts_line() -> None:
+    line = render_record(HEAD, FP, "eligible")
+    body = f"{ELIGIBLE}\n" + "x" * 65293
+    assert len(closing_body(body, "eligible", line, None).encode("utf-8")) <= record_module.MAX_BODY
+    with pytest.raises(RecordError, match="over 65536 bytes"):
+        closing_body(body, "eligible", line, None, counts_line=GOOD_LINE)
+
+
+def _found(finding_id: str, kind: str, *, security: bool = False) -> dict[str, Any]:
+    finding: dict[str, Any] = {
+        "id": finding_id,
+        "question": "merge-quality",
+        "kind": kind,
+        "security": security,
+        "location": "src/example/module.py:42",
+    }
+    if not security:
+        finding["summary"] = "A finding."
+    return finding
+
+
+def _write_result(run: Path, step: str, findings: list[dict[str, Any]]) -> None:
+    """Write a step's request and result into the run dir *run*; the whole diff is read."""
+    request: dict[str, Any] = {
+        "schema": "merge-review-request/1",
+        "request_id": RUN_RID,
+        "step": step,
+        "change_class": "code",
+        "diff_lines": 10,
+    }
+    block: dict[str, Any] = {
+        "schema": "merge-review-result/1",
+        "step": step,
+        "request_id": RUN_RID,
+        "findings": findings,
+    }
+    coverage = ["Diff read: through line 10"]
+    if step != "review":
+        request.update(earlier_finding_ids=["R1"], fix_diff_lines=4)
+        block["fix_status"] = [{"id": "R1", "status": "fixed"}]
+        coverage.insert(0, "Fix diff read: through line 4")
+    (run / f"request-{step}.json").write_text(json.dumps(request))
+    reply = f"```merge-review-result\n{json.dumps(block, indent=2)}\n```\n\nR1: prose.\n"
+    (run / f"result-{step}.md").write_text(reply + "\n".join(coverage) + "\n")
+    capture(run, step, RUN_RID)
+
+
+def capture(run: Path, step: str, request_id: str) -> None:
+    """Write the capture record the plugin's hook would write for *step*'s result in *run*.
+
+    It holds the SHA-256 of the result's bytes as they now are, so a test that
+    edits the result afterwards must call this again, or the result is refused.
+    """
+    result_bytes = (run / f"result-{step}.md").read_bytes()
+    record = {
+        "schema": "merge-review-capture/1",
+        "step": step,
+        "request_id": request_id,
+        "result_sha256": hashlib.sha256(result_bytes).hexdigest(),
+        "agent_id": "agent-1",
+    }
+    (run / f"capture-{step}.json").write_text(json.dumps(record))
+
+
+def test_run_counts_is_none_without_a_run(repo: Path) -> None:
+    assert run_counts(repo, 7) is None
+
+
+def test_run_counts_is_none_without_a_result_file(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    (run / "result-notes.md").write_text("not a step\n")
+    assert run_counts(repo, 7) is None
+
+
+def test_run_counts_sums_every_step_and_excludes_security(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    review = [
+        _found("R1", "defect"),
+        _found("R2", "out-of-scope"),
+        _found("R3", "defect", security=True),
+    ]
+    _write_result(run, "review", review)
+    _write_result(run, "check", [_found("C1", "design-question")])
+    assert run_counts(repo, 7) == {
+        "defect": 1,
+        "design-question": 1,
+        "out-of-scope": 1,
+        "pre-existing": 0,
+    }
+
+
+def test_run_counts_is_zero_for_a_clean_review(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [])
+    assert run_counts(repo, 7) == {
+        "defect": 0,
+        "design-question": 0,
+        "out-of-scope": 0,
+        "pre-existing": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "action", "data", "message"),
+    [
+        pytest.param(
+            "result-review.md", "write", b"\xff", "result-review.md is not UTF-8", id="result-utf8"
+        ),
+        pytest.param(
+            "result-review.md", "dir", None, "cannot read result-review.md", id="result-dir"
+        ),
+        pytest.param(
+            "request-review.json",
+            "delete",
+            None,
+            "cannot read request-review.json",
+            id="no-request",
+        ),
+        pytest.param(
+            "request-review.json",
+            "write",
+            b"[",
+            "request-review.json is not valid JSON",
+            id="request-json",
+        ),
+        pytest.param(
+            "request-review.json",
+            "write",
+            b"[]",
+            "request-review.json must hold a JSON object",
+            id="request-array",
+        ),
+        pytest.param(
+            "request-review.json",
+            "write",
+            b"\xff",
+            "request-review.json is not UTF-8",
+            id="request-utf8",
+        ),
+        pytest.param(
+            "request-review.json",
+            "write",
+            b'{"request_id": "x"}',
+            "against request-review.json",
+            id="request-fails-check",
+        ),
+    ],
+)
+def test_run_counts_names_an_unreadable_or_refused_file(
+    repo: Path, name: str, action: str, data: bytes | None, message: str
+) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    if action == "delete":
+        (run / name).unlink()
+    elif action == "dir":
+        (run / name).unlink()
+        (run / name).mkdir()
+    else:
+        assert data is not None
+        (run / name).write_bytes(data)
+        if name == "result-review.md":
+            # The capture holds these bytes, so the refusal is the UTF-8 one, not rule 10.
+            capture(run, "review", RUN_RID)
+    with pytest.raises(RecordError, match=message):
+        run_counts(repo, 7)
+
+
+def test_run_counts_refuses_a_result_edited_after_its_capture(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    # Still a valid result, but not the bytes the hook captured.
+    result_path = run / "result-review.md"
+    result_path.write_text(result_path.read_text().replace("R1: prose.", "R1: tidied."))
+    with pytest.raises(RecordError, match="cannot count result-review.md against") as raised:
+        run_counts(repo, 7)
+    assert "rule 10 (capture)" in str(raised.value)
+    assert "the result was changed after the capture" in str(raised.value)
+
+
+def test_run_counts_refuses_a_result_with_no_capture_record(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    (run / "capture-review.json").unlink()
+    with pytest.raises(RecordError, match="cannot count result-review.md against") as raised:
+        run_counts(repo, 7)
+    assert "rule 10 (capture): the result has no capture record" in str(raised.value)
+
+
+def test_run_counts_refuses_a_capture_of_another_request(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    capture(run, "review", "0" * 32)
+    with pytest.raises(RecordError, match="rule 10 \\(capture\\): the capture record's request_id"):
+        run_counts(repo, 7)
+
+
+def test_run_counts_refuses_a_run_dir_that_fails_its_checks(repo: Path, tmp_path: Path) -> None:
+    (repo / "build").symlink_to(tmp_path)
+    with pytest.raises(RecordError, match="not a real directory"):
+        run_counts(repo, 7)
