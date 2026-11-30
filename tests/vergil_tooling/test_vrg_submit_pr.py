@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import re
 import shlex
@@ -101,6 +102,7 @@ from vergil_tooling.lib.release_lock.model import (
     RefReadError,
 )
 from vergil_tooling.lib.release_lock.refs import LockState
+from vergil_tooling.lib.rulings import comments
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 from vergil_tooling.lib.worktrees import Worktree
 
@@ -5166,6 +5168,124 @@ class TestGateStep:
         with patch(_MOD + ".github.current_repo", return_value="no-slash"):
             _submit_all([_gate_sub()], _ARGS)
         assert real_gates["evaluate"].call_args.kwargs["issue_refs"] == ["#42"]
+
+
+# --- the design-source guard at submit (epic vergil-project/.github#1919, spec 5.5) ---
+
+
+def _git_in(root: Path, *args: str) -> str:
+    """Run git in *root* (a real repository for these tests) and return its stripped output."""
+    result = subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def _home_repo(root: Path, monkeypatch: pytest.MonkeyPatch, path: str, text: str) -> str:
+    """Make *root* a real epics home: ``develop`` with epic 12's plan, and a feature branch.
+
+    The feature branch adds *path* with *text*. Its head is returned, and ``origin/develop``
+    is ``develop``, the ref the gates and the guard judge against.
+    """
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{var}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{var}_EMAIL", "test@example.com")
+    root.mkdir()
+    _git_in(root, "init", "-q", "-b", "develop")
+    (root / "epics/12-a").mkdir(parents=True)
+    (root / "epics/12-a/plan.md").write_text("# Plan\n\nBody\n")
+    _git_in(root, "add", "-A")
+    _git_in(root, "commit", "-q", "-m", "base")
+    _git_in(root, "update-ref", "refs/remotes/origin/develop", "develop")
+    _git_in(root, "checkout", "-q", "-b", "feature")
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text)
+    _git_in(root, "add", "-A")
+    _git_in(root, "commit", "-q", "-m", "change")
+    return _git_in(root, "rev-parse", "HEAD")
+
+
+def _home_sub(head: str) -> _Submission:
+    return _submission("feature/42-x", issues=("#42",), head=head, push=True, record_in=None)
+
+
+class TestDesignGuardAtSubmit:
+    """The design-source guard judges the head after the gates, before any push or PR."""
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _judged_at(root: Path) -> Iterator[None]:
+        """Run the real guard on *root*, the epics' home, with an open epic and no approval."""
+        with (
+            patch(_MOD + ".git.repo_root", return_value=str(root)),
+            patch(_MOD + ".github.current_repo", return_value="o/.github"),
+            patch("vergil_tooling.lib.epics.issue_state", return_value="OPEN"),
+            patch(
+                "vergil_tooling.lib.rulings.comments.read_stream",
+                return_value=comments.Stream(comments=[], all_ids=frozenset()),
+            ),
+        ):
+            yield
+
+    def test_submit_refuses_unapproved_plan_change(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        real_gates: dict[str, MagicMock],
+    ) -> None:
+        head = _home_repo(tmp_path / "home", monkeypatch, "epics/12-a/plan.md", "# Plan\n\nv2\n")
+        with self._judged_at(tmp_path / "home"):
+            summary = _submit_all([_home_sub(head)], _ARGS)
+
+        assert summary.opened == []
+        [(branch, why)] = summary.failed
+        assert branch == "feature/42-x"
+        assert "modify epics/12-a/plan.md" in why
+        assert f"vrg-design-approval --base origin/develop --head {head}" in why
+        assert "Nothing was pushed and no PR was opened" in why
+        real_gates["push"].assert_not_called()
+        real_gates["create"].assert_not_called()
+
+    def test_submit_passes_add_only_docs_pr(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        real_gates: dict[str, MagicMock],
+    ) -> None:
+        head = _home_repo(tmp_path / "home", monkeypatch, "docs/guide.md", "# Guide\n")
+        with self._judged_at(tmp_path / "home"):
+            summary = _submit_all([_home_sub(head)], _ARGS)
+
+        assert summary.opened == ["https://github.com/o/r/pull/9"]
+        real_gates["create"].assert_called_once()
+
+    def test_submit_guard_that_cannot_judge_refuses(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        real_gates: dict[str, MagicMock],
+    ) -> None:
+        head = _home_repo(tmp_path / "home", monkeypatch, "epics/12-a/plan.md", "# Plan\n\nv2\n")
+        with (
+            patch(_MOD + ".git.repo_root", return_value=str(tmp_path / "home")),
+            patch(_MOD + ".github.current_repo", return_value="o/.github"),
+            patch(
+                "vergil_tooling.lib.epics.issue_state",
+                side_effect=RuntimeError("the epic cannot be read"),
+            ),
+        ):
+            summary = _submit_all([_home_sub(head)], _ARGS)
+
+        [(_branch, why)] = summary.failed
+        assert "the design-source guard could not judge the change" in why
+        assert "the epic cannot be read" in why
+        real_gates["push"].assert_not_called()
+        real_gates["create"].assert_not_called()
 
 
 # --- the whole-group rule at submit (epic vergil-project/.github#1672, spec §5.2) ---
