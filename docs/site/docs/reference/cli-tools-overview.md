@@ -2146,7 +2146,7 @@ other stop, ran no fix step, kept its branch at the reviewed head and raised
 no security item; otherwise `no`. A body line that disagrees is refused, and
 a body with no line gets the computed one. A state file that cannot be read
 counts as not met, and is named on stderr. A run before report-ready has no
-such line, and a body line there is refused. The command computes the head and the
+such line, and a body line there is refused. The comment ends with its `merge-review-counts` machine record: the run's findings by kind, security findings excluded, summed over the run's result files, or `null` for a run with no review result. A body line that starts with the machine-record prefix is refused, since that record is computed. A result file that cannot be read or checked is named on stderr and nothing is posted. The command computes the head and the
 [change fingerprint](https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/lib/change_fingerprint.py)
 itself; it takes neither as an argument. For an issue of a batch before
 handoff (it has a batch marker), the change is that issue's own, from the
