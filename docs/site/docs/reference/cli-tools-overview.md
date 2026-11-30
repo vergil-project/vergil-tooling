@@ -2498,7 +2498,7 @@ no edit by anyone, count. An item is settled:
 A `Human ruling:` line on an ID that no record names settles nothing. When an ID
 has several item-word ruling lines, the first one counts.
 
-The parser knows every ruling form doctrine §1.7 defines. The other forms are
+The parser knows every ruling form doctrine section 1.7 defines. The other forms are
 recognised and counted nowhere: `Human ruling: N0.S<i> record|reject: ...` for a
 security item, `Human ruling: N0.<i> extract|continue|handoff|unbatch: ...` for a
 batch stop, and the security counts line
