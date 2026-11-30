@@ -35,7 +35,8 @@ The rule is narrow:
 - A closed epic is not guarded.
 - There is no exemption by task, label or pull request.
 
-The guard is run by the branch's check. When a change needs an approval, the
+The guard runs at submit, when a PR is armed, on every tooling push to an open
+PR, and in CI through `vrg-design-guard`. When a change needs an approval, the
 check prints the command to hand the human:
 
 ```text
