@@ -141,3 +141,7 @@ def _report(result: design_guard.GuardResult | None, *, as_json: bool) -> int:
     else:
         print(_NO_CHANGE)
     return EXIT_VIOLATION if violations else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())
