@@ -100,6 +100,7 @@ nav:
           - vrg-scope-change: reference/dev/scope-change.md
           - vrg-epic-parent: reference/dev/epic-parent.md
           - vrg-design-sources: reference/dev/design-sources.md
+          - Machine records: reference/dev/machine-records.md
   - Standards:
       - Authoring:
           - Markdown Authoring: standards/markdown-authoring.md
