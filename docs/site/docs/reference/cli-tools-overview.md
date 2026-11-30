@@ -1479,6 +1479,27 @@ trusted comments changed while the prompt waited. See the
 | Exit codes | 0 every needed approval posted, or none needed; 1 refused, declined or error; 2 bad arguments |
 | Status | Active |
 
+### vrg-design-guard
+
+Checks a branch's design-source changes against the human's approvals, for the
+host and for CI. It takes the changes from the merge base of `--base` and
+`--head` (default `HEAD`) and lists those of open epics that no approval yet
+matches. It is read-only: it posts nothing, needs no identity, and is not a
+`vrg-validate` stage. It guards only an org's `.github` (the epics' home) with an
+`epics/` tree; anywhere else it prints `design-guard: no epics tree; nothing to
+guard` and exits 0. CI passes `--base origin/$GITHUB_BASE_REF`. The same check
+refuses a submit, an arm and a tooling push that the guard holds. See the
+[vrg-design-guard reference](dev/design-guard.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_design_guard` (library: `lib/design_guard.py`, `lib/pr_path.py`) |
+| Args | `--base <ref> [--head HEAD] [--json]` |
+| Preconditions | Read-only, in any identity mode; `gh` able to read the epic and its approvals (a GitHub token) when the repository is guarded |
+| Failure mode | A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, or any other error |
+| Exit codes | 0 no change needs an approval, or nothing guarded; 3 changes need an approval, each listed with the `vrg-design-approval` command; 1 failure; 2 bad arguments |
+| Status | Active |
+
 ### vrg-design-sources
 
 Fetch a task's **design sources** for a review: the spec and the plan of its

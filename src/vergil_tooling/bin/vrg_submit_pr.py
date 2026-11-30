@@ -183,6 +183,7 @@ from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import (
     agent_gates,
+    design_guard,
     epics,
     finalize_watch,
     git,
@@ -221,6 +222,7 @@ from vergil_tooling.lib.trusted_authors import (
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.pr_workflow.state import WorkflowState
+    from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
 
 _AUDIT_REFUSAL = (
@@ -1124,15 +1126,40 @@ def _check_whole_groups(sub: _Submission) -> None:
         raise _SubmitFailedError(f"{exc}. Nothing was pushed and no PR was opened.") from exc
 
 
+def _check_design_guard(repo: Path, base: str, head: str, authors: TrustedAuthors) -> None:
+    """Hold the change from *base* to *head* in *repo* to the design-source guard (spec 5.5).
+
+    The guard applies to an org's ``.github`` with an ``epics/`` tree (see
+    :func:`pr_path.design_guard_applies`). A change it holds, or a failure to judge it, raises
+    :class:`_SubmitFailedError` naming the human's approval command, with nothing pushed or
+    opened.
+    """
+    home = github.current_repo()
+    try:
+        if not (pr_path.is_design_home(home) and pr_path.design_guard_applies(repo, base, head)):
+            return
+        result = design_guard.check(home, repo, base, head, authors=authors)
+    except design_guard.DesignGuardError as exc:
+        msg = (
+            f"the design-source guard could not judge the change: {exc}. "
+            "Nothing was pushed and no PR was opened."
+        )
+        raise _SubmitFailedError(msg) from exc
+    if result.violations:
+        msg = f"{pr_path.design_guard_refusal(result)}. Nothing was pushed and no PR was opened."
+        raise _SubmitFailedError(msg)
+
+
 def _run_gates(sub: _Submission) -> None:
-    """Apply the merge-review gate to *sub* (spec §4.6).
+    """Apply the merge-review gate to *sub* (spec §4.6), then the design-source guard (spec 5.5).
 
     Runs for every submission, before any push or ``gh pr create``. The
     whole-group rule (:func:`_check_whole_groups`) runs first, before the fetch.
     ``origin/<base>`` is fetched, and the branch too when *sub.push* is false
     (a pushing submit must not move the ``--force-with-lease`` ref, and its
     head is the local commit); then :func:`agent_gates.evaluate` judges
-    ``origin/<base>...<head>``. A failure raises :class:`_SubmitFailedError`
+    ``origin/<base>...<head>``, and :func:`_check_design_guard` judges the same
+    head against its approvals. A failure raises :class:`_SubmitFailedError`
     naming every reason, with nothing pushed or opened.
     """
     _check_whole_groups(sub)
@@ -1160,6 +1187,7 @@ def _run_gates(sub: _Submission) -> None:
             + ". Nothing was pushed and no PR was opened; submit again once fixed."
         )
         raise _SubmitFailedError(msg)
+    _check_design_guard(repo, base, sub.expected_head, authors)
 
 
 def _open_one(sub: _Submission) -> str:
