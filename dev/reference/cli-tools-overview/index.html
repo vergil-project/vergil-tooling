@@ -15690,6 +15690,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-design-approval" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-design-approval
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-design-sources" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -17003,6 +17014,8 @@
       
         
       
+        
+      
     
     
     
@@ -17402,6 +17415,34 @@
     
   
     vrg-scope-change
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/design-approval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-design-approval
   
 
     
@@ -20617,6 +20658,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-design-approval" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-design-approval
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-design-sources" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -23505,6 +23557,56 @@ See <a href="../dev/epic-parent/">vrg-epic-parent</a>.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 answered, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-design-approval">vrg-design-approval<a class="headerlink" href="#vrg-design-approval" title="Permanent link">&para;</a></h3>
+<p>Approves a change to an open epic's design, as the human. The design is the
+epic's <code>spec.md</code> and <code>plan.md</code> in its one directory in the epics' home
+(<code>owner/.github</code>); a modify, rename or delete of either, and a new directory
+for an epic that has one, needs the human's approval before the branch
+passes the design guard. The command computes those changes from
+<code>--base</code> to <code>--head</code> (default <code>HEAD</code>), keeps those of open epics that no
+approval yet matches, and shows, confirms and posts one
+<code>Design-source approval</code> comment per epic, with a <code>design-source-approval</code>
+record that names each change by its exact blobs. An Evolution-only plan
+change, a change to a closed epic and a retrospective need no approval. It
+refuses in an agent identity mode, without an interactive terminal, and
+unless <code>gh api user</code> reports the one human login of the trusted-authors
+configuration. It re-reads each epic before posting and refuses if its
+trusted comments changed while the prompt waited. See the
+<a href="../dev/design-approval/">vrg-design-approval reference</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_design_approval</code> (library: <code>lib/design_approval.py</code>, <code>lib/design_guard.py</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>--base &lt;ref&gt; [--head HEAD]</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>The human's own shell (not an agent identity), an interactive terminal, <code>gh</code> logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A refusal, a declined prompt or an error prints the reason on stderr and exits 1. Nothing is posted for an epic whose comment did not land; a failed post is never retried, and the error says whether it landed, did not land (re-running is safe) or cannot be told</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 every needed approval posted, or none needed; 1 refused, declined or error; 2 bad arguments</td>
 </tr>
 <tr>
 <td>Status</td>

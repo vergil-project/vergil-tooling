@@ -15448,6 +15448,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#design-source-approval-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        design-source-approval v1
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -15945,6 +15956,8 @@
       
         
       
+        
+      
     
     
     
@@ -16344,6 +16357,34 @@
     
   
     vrg-scope-change
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-approval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-design-approval
   
 
     
@@ -19261,6 +19302,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#design-source-approval-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        design-source-approval v1
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -19394,6 +19446,26 @@ carries it. The record is the comment's last line. A counts-looking line
 anywhere else is prose and is never read. A comment with no such last line, an
 older closing comment for one, has no counts. A malformed record on a closing
 comment's last line is refused.</p>
+<h3 id="design-source-approval-v1"><code>design-source-approval</code> v1<a class="headerlink" href="#design-source-approval-v1" title="Permanent link">&para;</a></h3>
+<p>Owned by <code>lib/design_approval.py</code>, written by
+<a href="../../cli-tools-overview/#vrg-design-approval"><code>vrg-design-approval</code></a>.</p>
+<p>Schema:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>{"kind": "design-source-approval", "v": 1,
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a> "changes": [{"op": "modify" | "rename" | "delete" | "add", ...}]}
+</code></pre></div>
+<ul>
+<li><code>changes</code> is a non-empty list. Each entry carries its <code>op</code> and exactly the
+  fields the op needs, and no others: <code>modify</code> has <code>path</code>, <code>base_blob</code> and
+  <code>head_blob</code>; <code>rename</code> has <code>path</code> (the new path), <code>old_path</code>, <code>base_blob</code> and
+  <code>head_blob</code>; <code>delete</code> has <code>path</code> and <code>base_blob</code>; <code>add</code> has <code>path</code> and
+  <code>head_blob</code>.</li>
+<li><code>path</code> and <code>old_path</code> are printable ASCII with no whitespace, under <code>epics/</code>.
+  A blob is a 40- or 64-character lowercase hex git object SHA.</li>
+</ul>
+<p>Carrier: a comment whose first line is exactly <code>Design-source approval</code>, and
+only when its author is the human login and the comment is unedited. The
+record is the last line of the comment. The prose, one line per change, is for
+people only.</p>
 
 
 
