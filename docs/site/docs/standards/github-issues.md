@@ -737,7 +737,11 @@ so tools can find and replace it:
 - **Links:** the link text is the document's repo-relative path, or
   `<repo>/<path>` for a document in another repo of the same org. The target is
   a `blob` URL on that repo's default branch, queried from GitHub. Nothing is
-  linked across orgs.
+  linked across orgs. The links are for display only: `vrg-epic-docs set` takes
+  only the fixed `epics/<N>-<slug>/<kind>.md` path of the epic's own number, in
+  its home repo, and the design sources are read from the home's tree (by
+  [`vrg-design-sources`](../reference/cli-tools-overview.md#vrg-design-sources)),
+  never from these links.
 - **One writer:** only [`vrg-epic-docs`](../reference/cli-tools-overview.md#vrg-epic-docs)
   writes the section, never a hand edit, so its format lives in one place.
 - **Scope:** every epic except the standing epics (ad hoc, intake, planning,

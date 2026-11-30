@@ -99,6 +99,7 @@ nav:
           - vrg-ruling-reply: reference/dev/ruling-reply.md
           - vrg-scope-change: reference/dev/scope-change.md
           - vrg-epic-parent: reference/dev/epic-parent.md
+          - vrg-design-sources: reference/dev/design-sources.md
   - Standards:
       - Authoring:
           - Markdown Authoring: standards/markdown-authoring.md

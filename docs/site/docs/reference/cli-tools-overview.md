@@ -1232,14 +1232,16 @@ for the format and the entry rules). It has two subcommands.
 
 `set --epic OWNER/REPO#N` adds the section, or updates it in place;
 an entry not named keeps its value, and a new section starts all `pending`.
-The issue must carry the `epic` label. A `PATH` is in the epic's home repo,
-or `<repo>:<path>` for another repo of the same org (an
-`<owner>/<repo>:<path>` value naming the epic's owner is refused); the
-file's existence is not checked. A path is repo-relative, with no leading
-`/`, whitespace or backtick, and a repo name uses only letters, digits, `.`,
-`-` and `_`. Hand-written document lines elsewhere in the body are removed,
-and a body that is already correct is not edited. The skills run it when an
-epic is created and at each docs PR handoff.
+The issue must carry the `epic` label. Each of `--spec`, `--plan` and
+`--retrospective` takes only the fixed design path
+`epics/<N>-<slug>/<kind>.md`, with `<N>` the epic's own number and the kind
+matching the option; a `<repo>:<path>` value is refused, and the message
+names the fixed form. The link is always to the epic's home repo and is
+display only: the design sources are read from the home's tree (see
+[vrg-design-sources](#vrg-design-sources)), never from the links. The file's
+existence is not checked. Hand-written document lines elsewhere in the body
+are removed, and a body that is already correct is not edited. The skills run
+it when an epic is created and at each docs PR handoff.
 
 `backfill --org ORG` writes the section on every epic of the org's
 `.github`, open and closed. It skips the standing
@@ -1284,9 +1286,9 @@ Both subcommands run every read and write under the epic owner's App token.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_epic_docs` (format, parser and discovery: `lib/epic_docs.py`) |
-| Args | `set`: `--epic` (required), `--spec PATH`, `--plan PATH`, `--retrospective PATH`; `backfill`: `--org ORG` (required), `--apply` |
+| Args | `set`: `--epic` (required), `--spec PATH`, `--plan PATH`, `--retrospective PATH` (each the fixed `epics/<N>-<slug>/<kind>.md`); `backfill`: `--org ORG` (required), `--apply` |
 | Preconditions | GitHub App credentials for the epic's org; trusted authors configured (`set`, and `backfill --apply`) |
-| Failure mode | Error on stderr; for `set`, an issue that is not an epic, a bad `PATH`, a malformed section (half a section, a bad entry), an untrusted body, a body the trust layer cannot read in full, or trusted authors not configured is refused with nothing edited. For `backfill`, a failed listing or (with `--apply`) trusted authors not configured edits nothing; an epic that needs a decision or fails, an untrusted or unreadable body included, is named and left unchanged while the rest run |
+| Failure mode | Error on stderr; for `set`, an issue that is not an epic, a bad `PATH` (a `<repo>:<path>` value, or a path naming another epic or kind), a malformed section (half a section, a bad entry), an untrusted body, a body the trust layer cannot read in full, or trusted authors not configured is refused with nothing edited. For `backfill`, a failed listing or (with `--apply`) trusted authors not configured edits nothing; an epic that needs a decision or fails, an untrusted or unreadable body included, is named and left unchanged while the rest run |
 | Exit codes | 0 written or already correct, or (`backfill`) no epic needs a decision or failed, including a dry run with changes still to make; 1 error, or any epic that needs a decision or failed; 2 bad arguments |
 | Status | Active |
 
@@ -1448,6 +1450,27 @@ See [vrg-epic-parent](dev/epic-parent.md).
 | Preconditions | GitHub App credentials for the task's org |
 | Failure mode | A bad ref, a failed read or chain drift on stderr |
 | Exit codes | 0 answered, 1 error |
+| Status | Active |
+
+### vrg-design-sources
+
+Fetch a task's **design sources** for a review: the spec and the plan of its
+epic, read from the epic's one directory `epics/<N>-<slug>/` in the home
+repo's `develop` tree. A proxy task reads its primary's sources. The
+directory is found in the tree, never from the epic body's Documents links,
+which are display only. `fetch --issue <ref> --out <dir>` writes the spec as
+it is, and the plan without its Evolution log (the section under
+`## Evolution during execution`), as `design-<n>-<basename>` in `<dir>`, and
+prints a JSON list of `{kind, path, file}`. See
+[vrg-design-sources](dev/design-sources.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_design_sources` (resolution: `lib/design_sources.py`) |
+| Args | `fetch`: `--issue <ref>` (required: `owner/repo#N`, or `#N` in the current repo), `--out DIR` (required) |
+| Preconditions | GitHub App credentials for the task's org and the epic's home; trusted authors configured |
+| Failure mode | Refusals on stderr that name the cause: no design source, sources that cannot be determined, a bad ref, a failed read, fetch or write |
+| Exit codes | 0 sources written; 3 no design source (an ad-hoc task, or an epic with no spec or plan yet); 4 sources cannot be determined (a proxy task whose primary cannot be resolved or has no spec or plan, or an epic with more than one directory); 1 error; 2 bad arguments |
 | Status | Active |
 
 ### vrg-epic-move
