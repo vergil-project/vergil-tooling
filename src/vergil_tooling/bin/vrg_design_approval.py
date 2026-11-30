@@ -40,7 +40,15 @@ import argparse
 import sys
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import confirm, design_approval, design_guard, git, github, identity_mode, trust
+from vergil_tooling.lib import (
+    confirm,
+    design_approval,
+    design_guard,
+    git,
+    github,
+    identity_mode,
+    trust,
+)
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.rulings import RulingError, comments, human_post
 from vergil_tooling.lib.rulings.identity import human_login
@@ -138,7 +146,10 @@ def _post_one(home: str, number: int, body: str, human: str, authors: TrustedAut
             " and posts nothing"
         )
         raise RulingError(msg) from exc
-    print(f"{_PROG}: posted the design-source approval {comment_id} on {home}#{number}", file=sys.stderr)
+    print(
+        f"{_PROG}: posted the design-source approval {comment_id} on {home}#{number}",
+        file=sys.stderr,
+    )
     print(comment_id)
     return comment_id
 
@@ -181,7 +192,9 @@ def _approve(
 
     for body in bodies.values():
         human_post.show(body, _NOUN)
-    if not confirm.confirm(f"Post {len(bodies)} design-source approval(s) as {human}?", assume_yes=False):
+    if not confirm.confirm(
+        f"Post {len(bodies)} design-source approval(s) as {human}?", assume_yes=False
+    ):
         print(f"{_PROG}: declined; nothing was posted", file=sys.stderr)
         return EXIT_ERROR
 

@@ -75,7 +75,7 @@ class World:
         return self.git("rev-parse", f"{rev}:{path}")
 
     def publish(self, path: str, text: str | bytes) -> None:
-        """Put *text* at *path* on ``develop`` (through ``feature``), then branch ``entry`` from it."""
+        """Put *text* at *path* on ``develop`` (via ``feature``), then branch ``entry`` from it."""
         self.write(path, text)
         self.commit("publish")
         self.git("checkout", "-q", "develop")
@@ -167,7 +167,9 @@ def test_modify_published_plan_is_violation(world: World) -> None:
     _modify_plan(world, "# Plan\n\nBody changed\n")
     found = _changes(world)
     assert found == [
-        Change("modify", PLAN, None, world.blob("develop", PLAN), world.blob("feature", PLAN), False)
+        Change(
+            "modify", PLAN, None, world.blob("develop", PLAN), world.blob("feature", PLAN), False
+        )
     ]
     assert _check(world).violations == found
 

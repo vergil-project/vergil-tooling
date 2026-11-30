@@ -27,7 +27,7 @@ from vergil_tooling.lib import design_approval, design_sources, epics, git
 from vergil_tooling.lib.design_approval import ApprovedChange, Op
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from pathlib import Path
 
     from vergil_tooling.lib.trusted_authors import TrustedAuthors
@@ -64,14 +64,14 @@ class Change:
 
 @dataclass(frozen=True)
 class GuardResult:
-    """The changes that need an approval, and the command the human runs to give it (None if none)."""
+    """The changes that need an approval, and the command for the human to give it (or None)."""
 
     violations: list[Change]
     command: str | None
 
 
 @contextmanager
-def _read_failures(what: str) -> Iterator[None]:
+def _read_failures(what: str) -> Generator[None]:
     """Turn any failure inside the block into a :class:`DesignGuardError` that names *what*."""
     try:
         yield
@@ -153,9 +153,7 @@ def _evolution_only(
     return head_span is not None and stripped_head == stripped_base
 
 
-def _new_directories(
-    repo_root: Path, merge_base: str, head: str, added: list[str]
-) -> list[Change]:
+def _new_directories(repo_root: Path, merge_base: str, head: str, added: list[str]) -> list[Change]:
     """The added files of an epic's new directory, where the epic already has another one."""
     existing = _children(repo_root, merge_base)
     found: list[Change] = []

@@ -142,15 +142,22 @@ def test_carrier_with_a_record_of_another_kind_is_ignored(
 ) -> None:
     other = machine_record.render_record(
         non_review_items.KIND,
-        {"heading": "awaiting", "items": [{"id": "N0.1", "tier": None, "cites": None, "recommend": None}]},
+        {
+            "heading": "awaiting",
+            "items": [{"id": "N0.1", "tier": None, "cites": None, "recommend": None}],
+        },
     )
     body = f"Design-source approval\n\nprose\n\n{other}"
     stream([IssueComment(1, HUMAN, body, False, role=trust.Role.HUMAN)])
     assert design_approval.approvals("o/.github#12", authors=AUTHORS) == []
 
 
-def test_carrier_with_a_bad_record_is_an_error(stream: Callable[[list[IssueComment]], None]) -> None:
-    bad = design_approval.render_approval([MODIFY]).replace(f'"path":"{PLAN}"', '"path":"docs/x.md"')
+def test_carrier_with_a_bad_record_is_an_error(
+    stream: Callable[[list[IssueComment]], None],
+) -> None:
+    bad = design_approval.render_approval([MODIFY]).replace(
+        f'"path":"{PLAN}"', '"path":"docs/x.md"'
+    )
     stream([IssueComment(7, HUMAN, bad, False, role=trust.Role.HUMAN)])
     with pytest.raises(ApprovalError, match="comment 7 carries an invalid design-source-approval"):
         design_approval.approvals("o/.github#12", authors=AUTHORS)

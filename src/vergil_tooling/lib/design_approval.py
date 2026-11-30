@@ -1,4 +1,4 @@
-"""The design-source approval: the human's record that a change to an open epic's design is approved.
+"""The design-source approval: the human's record that a change to an open epic's design stands.
 
 A change to a published spec or plan of an open epic (see
 :mod:`vergil_tooling.lib.design_guard`) needs an approval on the epic issue

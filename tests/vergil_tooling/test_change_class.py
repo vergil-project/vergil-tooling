@@ -237,9 +237,7 @@ def test_git_helpers_run_in_another_repo(
     assert git.merge_base("develop", "feature", repo=repo) == _git(repo, "rev-parse", "develop")
     _write(repo, "docs/guide/b.md", "b\n")
     _commit(repo, "docs")
-    assert git.diff_name_status("develop", "feature", repo=repo) == [
-        ("A", "docs/guide/b.md", None)
-    ]
+    assert git.diff_name_status("develop", "feature", repo=repo) == [("A", "docs/guide/b.md", None)]
     blob = _git(repo, "rev-parse", "feature:README.md")
     assert git.blob_bytes(blob, repo=repo) == b"# r\n"
 

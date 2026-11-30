@@ -1,4 +1,4 @@
-"""Tests for ``vrg-design-approval``, the human's approval of design-source changes, with GitHub faked."""
+"""Tests for ``vrg-design-approval``, the human's design-source approval, with GitHub faked."""
 
 from __future__ import annotations
 
@@ -8,7 +8,15 @@ from typing import TYPE_CHECKING
 import pytest
 
 from vergil_tooling.bin import vrg_design_approval
-from vergil_tooling.lib import confirm, design_approval, design_guard, git, github, identity_mode, trust
+from vergil_tooling.lib import (
+    confirm,
+    design_approval,
+    design_guard,
+    git,
+    github,
+    identity_mode,
+    trust,
+)
 from vergil_tooling.lib.design_guard import Change, DesignGuardError
 from vergil_tooling.lib.rulings import RulingError, comments
 from vergil_tooling.lib.rulings.comments import IssueComment, Stream
@@ -277,4 +285,3 @@ def test_head_defaults_to_head(fake: Fake, cli: Cli, monkeypatch: pytest.MonkeyP
 def test_parse_args_requires_base() -> None:
     with pytest.raises(SystemExit):
         vrg_design_approval.parse_args([])
-
