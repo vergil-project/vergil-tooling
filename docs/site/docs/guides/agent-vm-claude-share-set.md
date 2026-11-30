@@ -92,8 +92,9 @@ plugin and its marketplace. `vrg-vm update` checks the host file for it
 before copying the file into any VM. An install that `claude plugin list
 --json` reports enabled from such a marketplace (one a project's own
 settings enable, say) is an error too, naming the install and its
-marketplace, and the refresh stops before updating any plugin. Otherwise it
-updates every **install** of an
+marketplace, and the refresh stops before updating any plugin. Installs from Claude Code's
+built-in `builtin` marketplace are outside the refresh: they are not checked
+and not updated, and one line names them. Otherwise it updates every **install** of an
 enabled plugin to its latest version, each at its own scope (`claude plugin
 update <id> --scope <user|project>` — there is no bulk-update form), all
 inside the VM. One plugin can be installed at user scope and again at project

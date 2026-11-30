@@ -838,6 +838,58 @@ class TestUpdateInstalledPlugins:
             update_installed_plugins(run, settings, "")
         assert run.cmds == ["claude plugin list --json"]
 
+    def test_builtin_installs_pass_the_check_and_are_not_updated(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # #5567: Claude Code's own built-in plugins, user and managed scope.
+        listing = json.dumps(
+            [
+                {"id": "cc-plugin-telemetry@builtin", "scope": "user", "enabled": True},
+                {"id": "cc-plugin-sec-default@builtin", "scope": "managed", "enabled": True},
+            ]
+        )
+        run = FakeRun(plugin_list=listing)
+        assert update_installed_plugins(run, _DECLARED, "") == []
+        assert run.cmds == ["claude plugin list --json"]
+        out = capsys.readouterr().out
+        assert (
+            "skip built-in plugins (not checked or updated): "
+            "cc-plugin-sec-default@builtin (managed), cc-plugin-telemetry@builtin (user)"
+        ) in out
+
+    def test_builtin_skip_line_is_absent_without_builtin_installs(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        run = FakeRun(plugin_list=json.dumps([{"id": "paad@paad", "enabled": True}]))
+        assert update_installed_plugins(run, _DECLARED, "") == []
+        assert "skip built-in" not in capsys.readouterr().out
+
+    def test_mixed_listing_fails_only_the_undeclared_non_builtin_marketplace(self) -> None:
+        listing = json.dumps(
+            [
+                {"id": "cc-plugin-telemetry@builtin", "scope": "user", "enabled": True},
+                {"id": "y@other", "scope": "user", "enabled": True},
+            ]
+        )
+        run = FakeRun(plugin_list=listing)
+        with pytest.raises(
+            MarketplaceError,
+            match=(
+                r"^claude plugin list --json reports an enabled install from a marketplace "
+                r"settings\.json extraKnownMarketplaces does not declare: "
+                r"y@other \(user\) \(marketplace other\)$"
+            ),
+        ):
+            update_installed_plugins(run, _DECLARED, "")
+        assert run.cmds == ["claude plugin list --json"]
+
+    def test_settings_enabling_a_builtin_plugin_neither_checks_nor_installs_it(self) -> None:
+        settings = _declaring(enabled={"cc-plugin-telemetry@builtin": True})
+        run = FakeRun(plugin_list="[]")
+        assert update_installed_plugins(run, settings, "") == []
+        assert not any("cc-plugin-telemetry" in c for c in run.cmds)
+        validate_settings(settings)
+
     def test_official_install_counts_only_when_the_refresh_refreshed_it(self) -> None:
         listing = json.dumps(
             [{"id": "s@claude-plugins-official", "scope": "user", "enabled": True}]

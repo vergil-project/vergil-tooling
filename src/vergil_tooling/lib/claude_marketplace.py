@@ -15,7 +15,9 @@ plugin and its marketplace (vergil-project/vergil-tooling#3995). Likewise an
 install that ``claude plugin list --json`` reports enabled from such a
 marketplace (one enabled by a project's own settings, say) is a fatal error,
 raised before any plugin update. No enabled plugin is updated from a catalog
-the refresh did not refresh first.
+the refresh did not refresh first. Installs from Claude Code's built-in
+``builtin`` marketplace are the CLI's own: they are neither checked nor
+updated, and one line names them (vergil-project/vergil-tooling#5567).
 Once ``settings.json`` declares a new ref, the re-add re-clones the
 marketplace at that ref and rewrites its registration, which is how a machine
 switches ref (proven on Claude Code 2.1.312 by
@@ -57,6 +59,9 @@ type Run = Callable[..., subprocess.CompletedProcess[str]]
 
 _OFFICIAL_MARKETPLACE = "claude-plugins-official"
 _OFFICIAL_MARKETPLACE_SOURCE = "anthropics/claude-plugins-official"
+# Claude Code's built-in plugins (#5567). They ship inside the CLI: there is no
+# catalog to refresh, so they are neither checked nor updated nor installed.
+_BUILTIN_MARKETPLACE = "builtin"
 
 # Scopes whose install belongs to one project. `claude plugin update` has no
 # project flag (only `--scope`); the CLI takes the project from the working
@@ -297,8 +302,9 @@ def _check_enabled_marketplaces(
     other marketplace would be updated from a catalog nobody refreshed and
     could stay stale while the refresh reports success. The fleet owns
     ``settings.json``, so it must declare every marketplace it enables a
-    plugin from (vergil-project/vergil-tooling#3995). The one exception is
-    ``claude-plugins-official`` (see :func:`_refreshed_names`). An id with no
+    plugin from (vergil-project/vergil-tooling#3995). The exceptions are
+    ``claude-plugins-official`` (see :func:`_refreshed_names`) and the built-in
+    ``builtin`` marketplace (vergil-project/vergil-tooling#5567). An id with no
     ``@marketplace`` suffix names no marketplace, so it is not checked here.
 
     Raises:
@@ -309,7 +315,7 @@ def _check_enabled_marketplaces(
     undeclared = []
     for pid in sorted(enabled):
         market = _marketplace_of(pid)
-        if market is not None and market not in names:
+        if market is not None and market not in names and market != _BUILTIN_MARKETPLACE:
             undeclared.append(f"{pid} (marketplace {market})")
     if undeclared:
         msg = (
@@ -330,7 +336,9 @@ def _check_enabled_installs(settings: dict[str, Any], entries: list[dict[str, An
     such stray state is a fatal error, never left to a stale catalog
     (vergil-project/vergil-tooling#3995). ``claude-plugins-official`` counts
     only when the refresh refreshed it, that is when ``settings.json``
-    declares it or enables a plugin from it.
+    declares it or enables a plugin from it. Installs from the built-in
+    ``builtin`` marketplace are Claude Code's own and are never checked
+    (vergil-project/vergil-tooling#5567).
 
     Raises:
         MarketplaceError: one or more enabled installs come from such a
@@ -341,7 +349,12 @@ def _check_enabled_installs(settings: dict[str, Any], entries: list[dict[str, An
     undeclared = []
     for entry in sorted(entries, key=_plugin_entry_label):
         market = _marketplace_of(entry["id"])
-        if entry.get("enabled") and market is not None and market not in names:
+        if (
+            entry.get("enabled")
+            and market is not None
+            and market not in names
+            and market != _BUILTIN_MARKETPLACE
+        ):
             undeclared.append(f"{_plugin_entry_label(entry)} (marketplace {market})")
     if undeclared:
         msg = (
@@ -580,6 +593,10 @@ def update_installed_plugins(run: Run, settings: dict[str, Any], prefix: str) ->
     install never stands in for the user one (#3836). An entry with no
     ``scope`` reads as user scope, as in the update.
 
+    Installs from the built-in ``builtin`` marketplace are skipped: they are
+    neither checked, updated nor installed, and one line names them
+    (vergil-project/vergil-tooling#5567).
+
     Best-effort across the set: one failure does not block the others.
     Returns the failure labels, naming each entry's scope and project.
 
@@ -590,9 +607,17 @@ def update_installed_plugins(run: Run, settings: dict[str, Any], prefix: str) ->
             update or install runs.
     """
     failures: list[str] = []
-    desired = _enabled_plugin_ids(settings)
+    # A built-in (`@builtin`) id is Claude Code's own: never installed (#5567).
+    desired = {
+        pid for pid in _enabled_plugin_ids(settings) if _marketplace_of(pid) != _BUILTIN_MARKETPLACE
+    }
     # One entry per INSTALL, not per id (#3764): never key by id.
-    entries = _installed_entries(run, prefix)
+    listing = _installed_entries(run, prefix)
+    builtin = [e for e in listing if _marketplace_of(e["id"]) == _BUILTIN_MARKETPLACE]
+    if builtin:
+        names = ", ".join(_plugin_entry_label(e) for e in sorted(builtin, key=_plugin_entry_label))
+        print(f"    skip built-in plugins (not checked or updated): {names}")
+    entries = [e for e in listing if _marketplace_of(e["id"]) != _BUILTIN_MARKETPLACE]
     # Before any update: an enabled install from a marketplace the refresh did
     # not refresh is fatal (#3995).
     _check_enabled_installs(settings, entries)
