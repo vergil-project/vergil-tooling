@@ -15211,6 +15211,8 @@
       
         
       
+        
+      
     
     
     
@@ -16497,6 +16499,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../dev/machine-records/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Machine records
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../config-audit/" class="md-nav__link">
         
   
@@ -16741,10 +16771,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_12" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_13" >
         
           
-          <label class="md-nav__link" for="__nav_4_12" id="__nav_4_12_label" tabindex="">
+          <label class="md-nav__link" for="__nav_4_13" id="__nav_4_13_label" tabindex="">
             
   
   
@@ -16762,8 +16792,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_12_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_12">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -16838,10 +16868,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_13" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_14" >
         
           
-          <label class="md-nav__link" for="__nav_4_13" id="__nav_4_13_label" tabindex="">
+          <label class="md-nav__link" for="__nav_4_14" id="__nav_4_14_label" tabindex="">
             
   
   
@@ -16859,8 +16889,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_13_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_13">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_14">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -16989,10 +17019,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_14" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_15" >
         
           
-          <label class="md-nav__link" for="__nav_4_14" id="__nav_4_14_label" tabindex="">
+          <label class="md-nav__link" for="__nav_4_15" id="__nav_4_15_label" tabindex="">
             
   
   
@@ -17010,8 +17040,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_14_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_4_14">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_15_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_15">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -24890,21 +24920,52 @@ human on the issue, not a security item. Two subcommands:</p>
   comments, or <code>N0.1</code> when there is none. A token counts only as a whole
   token. The issue body and an untrusted comment are not counted, and an
   <code>N0.S&lt;i&gt;</code> security token never counts. It is read-only.</li>
-<li><code>post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]</code> posts
-  one comment, headed <code>Awaiting a ruling</code>, with each file's item as
-  <code>- N0.&lt;i&gt;: &lt;first line&gt;</code> and its continuation lines indented by two spaces.
-  Each file holds one item's text with no ID in it. The IDs run on from the
-  next ID, in file order. The posted comment's ID goes to stdout and the
-  assigned IDs to stderr.</li>
+<li><code>post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...] [--base SHA]</code>
+  posts one comment holding every file's item, IDs running on from the next ID
+  in file order. The posted comment's ID goes to stdout and the assigned IDs to
+  stderr. Each item is shown as <code>- N0.&lt;i&gt; [&lt;tier&gt;]: &lt;first line&gt;</code>, its
+  continuation lines indented by two spaces, and a legacy item as
+  <code>- N0.&lt;i&gt;: &lt;first line&gt;</code>.</li>
 </ul>
+<p><strong>Item files.</strong> Each <code>--item-file</code> is one item, in one of two forms:</p>
+<ul>
+<li>A JSON object, a <strong>tiered</strong> item:
+  <code>{"tier": "A" | "B" | "C", "text": &lt;str&gt;, "cites": {...}, "recommend": {...}}</code>.
+  <code>text</code> is a non-empty string, and no ID goes in it. <code>cites</code> is
+  <code>{"source": "spec" | "plan" | "principle", "ref": &lt;str&gt;}</code>, required for Tier B
+  and refused for any other tier. <code>recommend</code> is
+  <code>{"word": &lt;ruling word&gt;, "direction": &lt;str&gt;}</code>, required for Tier C and refused
+  for any other tier. The ruling word is one of <code>fix</code>, <code>accept</code>, <code>decline</code>,
+  <code>dismiss</code> or <code>file</code>. An unknown field is refused.</li>
+<li>Any other content, a <strong>legacy</strong> item: its whole text is the item, untiered.</li>
+</ul>
+<p>A <code>ref</code> or <code>direction</code> is one line of plain text. A <code>principle</code> citation's <code>ref</code>
+must equal, verbatim, the leading sentence of one bullet of the <code>## Engineering
+principles</code> section as <code>--base</code> commits it: the bullet's text up to and
+including its first <code>.</code>. Without <code>--base</code>, a principle citation is refused.</p>
+<p><strong>Settled and awaiting.</strong> Tier A and B items are <strong>settled in the run</strong>: they
+post under <code>Settled in the run</code>. Tier C and legacy items <strong>await a ruling</strong>:
+they post under <code>Awaiting a ruling</code>. A <code>post</code> never mixes the two. A list of
+both kinds is refused, naming the files of each kind, and posts nothing.</p>
+<p><strong>The record.</strong> The comment's last line is a <code>non-review-items</code> machine record
+(see <a href="../dev/machine-records/">Machine records</a>) that holds each item's ID, tier,
+citation and recommendation. A legacy item's record has <code>tier: null</code>. The prose
+above it is for people; <code>posted_items</code> reads the record only.</p>
 <p>A <code>post</code> is refused, with nothing posted, when an item file is unreadable or
-empty, when an item starts with an <code>N0.</code> ID (the tool assigns the ID), when any
-item holds an <code>N0.S&lt;i&gt;</code> security token (security items are never posted here;
-their details stay in the terminal and only a count is posted), when a text is
-not plain text, and when the issue has an open ruling exchange (the open request
-is named). At least one <code>--item-file</code> is required, so an item is never posted
-without an ID. <code>post</code> runs only in the <code>user</code> identity mode, as the derived
-agent login, and posts exactly once. <code>next-id</code> needs neither.</p>
+empty, when it is not valid for its form (a missing or unknown field, a tier
+outside <code>A</code>, <code>B</code> and <code>C</code>, a citation or recommendation the tier does not allow,
+a ruling word outside the closed set, a principle citation that is not a leading
+sentence at <code>--base</code>), when an item starts with an <code>N0.</code> ID (the tool assigns
+the ID), when any item holds an <code>N0.S&lt;i&gt;</code> security token (security items are
+never posted here; their details stay in the terminal and only a count is
+posted), when a text is not plain text, when a text has a line that imitates a
+ruling or a machine record (a line starting <code>Human ruling:</code>, <code>Driver ruling:</code>,
+<code>Recorded:</code> or <code>- N0.</code>, once indentation is stripped, or a text containing
+<code>&lt;!--</code> or <code>vergil-record</code>), when settled and awaiting items are mixed, and when
+the issue has an open ruling exchange (the open request is named). The refusal
+names the file it is about. At least one <code>--item-file</code> is required, so an item
+is never posted without an ID. <code>post</code> runs only in the <code>user</code> identity mode, as
+the derived agent login, and posts exactly once. <code>next-id</code> needs neither.</p>
 <table>
 <thead>
 <tr>
@@ -24915,11 +24976,11 @@ agent login, and posts exactly once. <code>next-id</code> needs neither.</p>
 <tbody>
 <tr>
 <td>Source</td>
-<td><code>vergil_tooling.bin.vrg_non_review_item</code> (library: <code>lib/non_review_items.py</code>, <code>lib/rulings/</code>)</td>
+<td><code>vergil_tooling.bin.vrg_non_review_item</code> (library: <code>lib/non_review_items.py</code>, <code>lib/machine_record.py</code>, <code>lib/rulings/</code>)</td>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>next-id --issue OWNER/NAME#N</code>, or <code>post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]</code></td>
+<td><code>next-id --issue OWNER/NAME#N</code>, or <code>post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...] [--base SHA]</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
