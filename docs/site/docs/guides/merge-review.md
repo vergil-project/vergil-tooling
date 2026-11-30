@@ -303,6 +303,18 @@ The human rules on each one with `fix`, `file`, `defer` or `wont-fix`. A
 before the response is posted. `wont-fix` is an accepted risk, counted in
 the eligibility line's `accepted-risk`.
 
+## The design-source guard at submit
+
+A submit also judges the change against the design-source guard, after the
+merge-review gate and before anything is pushed or a PR is opened. The guard
+applies to an org's `.github` (the epics' home) with an `epics/` tree. A change
+to an open epic's spec or plan, or a new directory for an epic that has one,
+that the human has not approved on the epic is refused. The refusal names the
+change and the command for the human, `vrg-design-approval`; the agent cannot
+approve its own design change. A submit that is refused this way leaves nothing
+pushed and no PR opened. The same check holds an arm and a tooling push to an
+open PR. See the [vrg-design-guard reference](../reference/dev/design-guard.md).
+
 ## Related
 
 - [Agent-to-agent review protocol](https://github.com/vergil-project/vergil-tooling/blob/develop/docs/specs/merge-review-protocol.md)
