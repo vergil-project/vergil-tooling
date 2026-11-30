@@ -108,7 +108,7 @@ from vergil_tooling.lib.worktrees import Worktree
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
 
     from vergil_tooling.lib.pr_workflow.state import WorkflowState
 
@@ -5219,7 +5219,7 @@ class TestDesignGuardAtSubmit:
 
     @staticmethod
     @contextlib.contextmanager
-    def _judged_at(root: Path) -> Iterator[None]:
+    def _judged_at(root: Path) -> Generator[None]:
         """Run the real guard on *root*, the epics' home, with an open epic and no approval."""
         with (
             patch(_MOD + ".git.repo_root", return_value=str(root)),
