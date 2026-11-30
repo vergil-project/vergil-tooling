@@ -1469,8 +1469,8 @@ prints a JSON list of `{kind, path, file}`. See
 | Source | `vergil_tooling.bin.vrg_design_sources` (resolution: `lib/design_sources.py`) |
 | Args | `fetch`: `--issue <ref>` (required: `owner/repo#N`, or `#N` in the current repo), `--out DIR` (required) |
 | Preconditions | GitHub App credentials for the task's org and the epic's home; trusted authors configured |
-| Failure mode | Refusals on stderr that name the cause: no design source, sources that cannot be determined, a bad ref, a failed read, fetch or write |
-| Exit codes | 0 sources written; 3 no design source (an ad-hoc task, or an epic with no spec or plan yet); 4 sources cannot be determined (a proxy task whose primary cannot be resolved or has no spec or plan, or an epic with more than one directory); 1 error; 2 bad arguments |
+| Failure mode | Refusals on stderr that name the cause: no design source, sources that cannot be determined (including chain drift while resolving the task's epic, and a plan with the Evolution heading more than once), a bad ref, a failed read, fetch or write |
+| Exit codes | 0 sources written; 3 no design source (an ad-hoc task, or an epic with no spec or plan yet); 4 sources cannot be determined (a proxy task whose primary cannot be resolved or has no spec or plan, an epic with more than one directory, chain drift while resolving the task's epic (`chain drift:` on stderr), or a plan with the Evolution heading more than once (the stderr message names the path and the ambiguous Evolution log)); 1 error; 2 bad arguments |
 | Status | Active |
 
 ### vrg-epic-move
