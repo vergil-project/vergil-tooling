@@ -8,6 +8,7 @@ the trust layer's comment read are faked; the approvals are read by the real
 from __future__ import annotations
 
 import subprocess
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -494,3 +495,43 @@ def test_change_outside_an_epic_raises_never_passes() -> None:
     outside = Change("modify", "docs/guide.md", None, "a" * 40, "b" * 40, False)
     with pytest.raises(DesignGuardError, match="not under an epics"):
         design_guard.unapproved(HOME, [outside], authors=AUTHORS)
+
+
+# --- the epic's state at a time ---------------------------------------------------------
+
+_MERGED = datetime(2026, 11, 22, 10, 0, 0, tzinfo=UTC)
+_CHANGE = Change("modify", PLAN, None, "a" * 40, "b" * 40, False)
+
+
+@pytest.fixture
+def closed_at(monkeypatch: pytest.MonkeyPatch) -> dict[int, str]:
+    """The epics' ``closed_at`` by number; an absent number is still open."""
+    closes: dict[int, str] = {}
+
+    def read(ref: epics.IssueRef) -> str:
+        assert (ref.owner, ref.repo) == ("o", ".github")
+        return closes.get(ref.number, "")
+
+    monkeypatch.setattr(epics, "issue_closed_at", read)
+    return closes
+
+
+@pytest.mark.parametrize(
+    ("closed", "judged"),
+    [("", True), ("2026-11-22T11:00:00Z", True), ("2026-11-22T09:00:00Z", False)],
+    ids=["open-now", "closed-after-merge", "closed-before-merge"],
+)
+def test_unapproved_open_at_judges_the_epic_as_it_stood(
+    world: World, closed_at: dict[int, str], closed: str, judged: bool
+) -> None:
+    closed_at[12] = closed
+    found = design_guard.unapproved(HOME, [_CHANGE], authors=AUTHORS, open_at=_MERGED)
+    assert (found == [_CHANGE]) is judged
+
+
+def test_unapproved_without_open_at_judges_the_epic_as_it_stands_now(
+    world: World, closed_at: dict[int, str]
+) -> None:
+    world.states[12] = "CLOSED"
+    assert design_guard.unapproved(HOME, [_CHANGE], authors=AUTHORS) == []
+    assert closed_at == {}

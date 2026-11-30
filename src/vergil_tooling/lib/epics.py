@@ -304,6 +304,15 @@ def issue_state(ref: IssueRef) -> str:
     return _issue_state(ref)
 
 
+def issue_closed_at(ref: IssueRef) -> str:
+    """Return an issue's ``closed_at`` time (ISO 8601), or ``""`` while it is open.
+
+    GitHub keeps no close time for an issue that has been reopened, so a
+    reopened issue reads as open. A failed read raises.
+    """
+    return _issue_closed_at(ref)
+
+
 def _issue_title(ref: IssueRef) -> str:
     """Return an issue's title (used to tell a live ad-hoc epic from an archive)."""
     return github.read_output("api", _issue_endpoint(ref), "--jq", ".title")

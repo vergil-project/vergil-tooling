@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import design_approval, design_sources, epics, git
@@ -256,7 +257,21 @@ def epic_number(change: Change) -> int:
     return int(match.group(1))
 
 
-def _unapproved(repo: str, found: list[Change], authors: TrustedAuthors) -> list[Change]:
+def _open_at(ref: epics.IssueRef, when: datetime | None) -> bool:
+    """Whether the epic *ref* is open now (*when* None) or was open at *when*.
+
+    An epic closed after *when* was open then. One that has been reopened reads
+    as open, since GitHub keeps no close time for it.
+    """
+    if when is None:
+        return epics.issue_state(ref) == "OPEN"
+    closed = epics.issue_closed_at(ref)
+    return not closed or datetime.fromisoformat(closed.replace("Z", "+00:00")) > when
+
+
+def _unapproved(
+    repo: str, found: list[Change], authors: TrustedAuthors, open_at: datetime | None
+) -> list[Change]:
     owner, name = repo.split("/", 1)
     open_epics: dict[int, bool] = {}
     approved: dict[int, list[ApprovedChange]] = {}
@@ -266,7 +281,7 @@ def _unapproved(repo: str, found: list[Change], authors: TrustedAuthors) -> list
             continue
         number = epic_number(change)
         if number not in open_epics:
-            open_epics[number] = epics.issue_state(epics.IssueRef(owner, name, number)) == "OPEN"
+            open_epics[number] = _open_at(epics.IssueRef(owner, name, number), open_at)
         if not open_epics[number]:
             continue
         if number not in approved:
@@ -276,16 +291,24 @@ def _unapproved(repo: str, found: list[Change], authors: TrustedAuthors) -> list
     return pending
 
 
-def unapproved(repo: str, found: list[Change], *, authors: TrustedAuthors) -> list[Change]:
+def unapproved(
+    repo: str,
+    found: list[Change],
+    *,
+    authors: TrustedAuthors,
+    open_at: datetime | None = None,
+) -> list[Change]:
     """The changes of *found* that need an approval first.
 
     A change needs one when it is not Evolution-only, its epic is open and no
     approval on the epic (in *repo*, the epics' home ``owner/repo``) matches it
-    exactly. Raises :class:`DesignGuardError` when the epic's state or approvals
-    cannot be read, or a change is outside an epic.
+    exactly. The epic is judged open as it stands now, or, with open_at, as it
+    stood at that time (the audit judges a merge at its merge time). Raises
+    :class:`DesignGuardError` when the epic's state or approvals cannot be read,
+    or a change is outside an epic.
     """
     with _read_failures("cannot check the design-source approvals"):
-        return _unapproved(repo, found, authors)
+        return _unapproved(repo, found, authors, open_at)
 
 
 def check(

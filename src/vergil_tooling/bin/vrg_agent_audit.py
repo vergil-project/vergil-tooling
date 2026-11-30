@@ -21,7 +21,9 @@ is never released has no ``main``) is skipped by both, with the line
 ``<owner/name>: no <branch> branch; not audited`` on stdout, which is in the
 run log hoshin reads; it is not a finding. An absent branch whose marker is
 set, and a repository with no ``develop``, are refused by ``--init`` and are
-a ``missing-branch`` finding in the audit.
+a ``missing-branch`` finding in the audit. On every merge into ``develop`` the
+audit also reports an ``unapproved-design-change`` for each design-source
+change of an epic open at the merge time that no approval matches.
 
 After the branches, the audit runs the release lock's backstop
 (:func:`~vergil_tooling.lib.agent_audit.backstop`, epic

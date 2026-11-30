@@ -58,9 +58,18 @@ PR's is a ``no-pr`` finding. For each landing:
    ``refs/pull/<n>/head`` (merged branches are deleted). The task issues are
    the linkage lines of the PR's body, read through the trust layer; an
    untrusted body is a finding.
+3. **The design sources**, on every PR merged into ``develop``, agent-involved
+   or not (the CI guard covers every PR): each change to an epic's design (a
+   spec or plan under ``epics/<N>-<slug>/``, or a new directory for an epic
+   that already has one) that no approval on the epic matches is an
+   ``unapproved-design-change``. The range is the design guard's: from the
+   merge base of the branch tip before the landing and ``refs/pull/<n>/head``,
+   to that head, never the landing commit's own diff. The epic counts when it
+   was open at the merge time, so one closed after the merge is still judged.
+   A failed read is a ``read-failure``.
 
 A PR done entirely by the human or the automation App is not agent-involved,
-so only the actor check applies to it.
+so the gates do not apply to it: only the actor check and the design check do.
 
 **Fail closed.** Any read failure is reported (a ``read-failure`` finding)
 and stops the branch's audit there. The marker then advances only to the
@@ -107,7 +116,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote
 
-from vergil_tooling.lib import agent_gates, git, github, pr_path, pr_provenance, trust
+from vergil_tooling.lib import agent_gates, design_guard, git, github, pr_path, pr_provenance, trust
 from vergil_tooling.lib.github_config import APP_MERGES_RELEASES
 from vergil_tooling.lib.linkage import extract_tracking_refs
 from vergil_tooling.lib.release_lock import refs as lock_refs
@@ -173,6 +182,7 @@ MAIN_MERGE = "main-merge"
 PROVENANCE = "provenance"
 TASK_ISSUE = "task-issue"
 GATES = "gates"
+UNAPPROVED_DESIGN_CHANGE = "unapproved-design-change"
 READ_FAILURE = "read-failure"
 # The backstop's finding kinds (spec §5.9 of epic vergil-project/.github#1664).
 INVARIANT_BREACH = "invariant-breach"
@@ -819,6 +829,53 @@ def _provenance_findings(repo: str, branch: str, pr: _PullRequest) -> list[Findi
     ]
 
 
+def _fetch_pull_head(clone: Path, landing: Landing) -> str:
+    """The commit of PR *landing*'s head, ``refs/pull/<n>/head`` (merged branches are deleted)."""
+    return _fetch(clone, f"refs/pull/{landing.pr}/head", f"{_LOCAL_PREFIX}/pull/{landing.pr}")
+
+
+def _describe(change: design_guard.Change) -> str:
+    """What a design-source change did to its path, as a finding names it."""
+    if change.op == "rename":
+        return f"rename {change.old_path} to {change.path}"
+    return f"{change.op} {change.path}"
+
+
+def _design_findings(
+    clone: Path,
+    repo: str,
+    branch: str,
+    landing: Landing,
+    pr: _PullRequest,
+    authors: TrustedAuthors,
+) -> list[Finding]:
+    """The design-source changes of *landing* with no approval, judged as the guard judges them.
+
+    The range is the guard's: from the merge base of the branch tip before the
+    landing and the PR's head, to that head. Never the landing commit's own
+    diff. An epic counts when it was open at the merge time. A read failure
+    raises :class:`AuditError`.
+    """
+    head = _fetch_pull_head(clone, landing)
+    try:
+        found = design_guard.changes(clone, landing.before, head)
+        needing = design_guard.unapproved(repo, found, authors=authors, open_at=pr.merged_at)
+    except design_guard.DesignGuardError as exc:
+        msg = f"cannot check the design-source changes of {repo} PR #{landing.pr}: {exc}"
+        raise AuditError(msg) from exc
+    return [
+        Finding(
+            UNAPPROVED_DESIGN_CHANGE,
+            repo,
+            branch,
+            f"PR #{landing.pr}",
+            f"{_describe(change)} of epic #{design_guard.epic_number(change)}"
+            " merged with no matching approval",
+        )
+        for change in needing
+    ]
+
+
 def _gate_findings(
     clone: Path,
     repo: str,
@@ -839,7 +896,7 @@ def _gate_findings(
                 "the PR's body is not trusted, so its task issues cannot be read",
             )
         ]
-    head = _fetch(clone, f"refs/pull/{landing.pr}/head", f"{_LOCAL_PREFIX}/pull/{landing.pr}")
+    head = _fetch_pull_head(clone, landing)
     result = agent_gates.evaluate(
         clone, base=landing.before, head=head, issue_refs=refs, authors=authors
     )
@@ -869,6 +926,7 @@ def _check_landing(
     found += _provenance_findings(repo, branch, pr)
     if branch != "develop":
         return found
+    found += _design_findings(clone, repo, branch, landing, pr, authors)
     pushers = _branch_pushers(repo, pr) if pr.same_repo else ()
     involved = agent_gates.agent_involved(
         authors=authors, actors=(pr.author, *timeline.actors, *pushers)
