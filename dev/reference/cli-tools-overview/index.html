@@ -25972,6 +25972,16 @@ repo has neither of nor its marker is skipped, by the audit and by
 not a finding. An absent branch whose marker is set is refused by
 <code>--init</code> and is a <code>missing-branch</code> finding, so deleting a branch never
 escapes the audit; a repo with no <code>develop</code> is always both.</p>
+<p>For every PR merged into <code>develop</code>, agent-involved or not, the audit also
+checks the design sources. Each change to an epic's design (its <code>spec.md</code>
+or <code>plan.md</code> under <code>epics/&lt;N&gt;-&lt;slug&gt;/</code>, or a new directory for an epic that
+already has one) is an <code>unapproved-design-change</code> finding when the epic was
+open at the merge time and no design-source approval on the epic issue
+matches the change. An Evolution-only plan change passes. The audit judges
+the range the design guard judges: from the merge base of the branch tip
+before the landing and the PR's head (<code>refs/pull/&lt;n&gt;/head</code>), to that head,
+never the landing commit's own diff. A read failure is a <code>read-failure</code>
+finding. Approvals are given with <a href="#vrg-design-approval">vrg-design-approval</a>.</p>
 <p>It then runs the release lock's backstop
 (<a href="https://github.com/vergil-project/.github/issues/1664">epic vergil-project/.github#1664</a>,
 spec §5.9) on the repo as it stands. An open PR into <code>develop</code> that the
