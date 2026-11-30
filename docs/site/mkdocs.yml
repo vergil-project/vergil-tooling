@@ -71,6 +71,7 @@ nav:
       - Overview: reference/index.md
       - CLI Tools Overview: reference/cli-tools-overview.md
       - Package Architecture: reference/package-architecture.md
+      - Machine records: reference/dev/machine-records.md
       - GitHub Config Audit: reference/config-audit.md
       - Dependabot Alert Audit: reference/dependabot-audit.md
       - VM Spec ([vm]): reference/vm-spec.md
@@ -100,7 +101,6 @@ nav:
           - vrg-scope-change: reference/dev/scope-change.md
           - vrg-epic-parent: reference/dev/epic-parent.md
           - vrg-design-sources: reference/dev/design-sources.md
-          - Machine records: reference/dev/machine-records.md
   - Standards:
       - Authoring:
           - Markdown Authoring: standards/markdown-authoring.md
