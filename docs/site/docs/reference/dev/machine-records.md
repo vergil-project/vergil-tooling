@@ -119,8 +119,10 @@ Schema:
   no `result-<step>.md`, as for an exemption.
 - Otherwise `kinds` holds exactly the kinds of the merge-review schema, each a
   non-negative integer (a bool is refused). Each count sums that kind's findings
-  over every step's result, the review and the checks alike. Security findings
-  are excluded.
+  over every step's result, the review and the checks alike, and each result
+  must first pass its capture check (`capture-<step>.json`, rule 10), as
+  `vrg-merge-review-check` requires; one that does not fails the close. Security
+  findings are excluded.
 
 Carrier: a comment whose first line is the merge-review eligibility line,
 `Merge review: done: <outcome>; accepted-risk <w>`, so only a closing comment
