@@ -1,10 +1,11 @@
-"""Tests for ``vrg-merge-review-close``'s per-kind counts record, computed from the run's results."""
+"""Tests for ``vrg-merge-review-close``'s per-kind counts record, from the run's results."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from tests.vergil_tooling.test_merge_review_record import (  # noqa: F401 (fixtures)
+from tests.vergil_tooling import test_merge_review_record as record_tests
+from tests.vergil_tooling.test_merge_review_record import (
     ELIGIBLE,
     ITEMS,
     _close,
@@ -12,9 +13,6 @@ from tests.vergil_tooling.test_merge_review_record import (  # noqa: F401 (fixtu
     _found,
     _posted_record,
     _write_result,
-    items,
-    poster,
-    repo,
 )
 from vergil_tooling.lib.merge_review import state
 
@@ -24,6 +22,11 @@ if TYPE_CHECKING:
     import pytest
 
     from tests.vergil_tooling.test_merge_review_record import Poster
+
+#: The record tests' fixtures, shared here: pytest reads them from this module.
+items = record_tests.items
+poster = record_tests.poster
+repo = record_tests.repo
 
 NULL_LINE = '<!-- vergil-record {"kind":"merge-review-counts","kinds":null,"v":1} -->'
 CHANGED = "one\nTWO\nthree\n"

@@ -934,7 +934,12 @@ def test_close_leaves_a_missing_token_to_the_cli_boundary(
 # --- the per-kind counts record ------------------------------------------------
 
 RUN_RID = "3f2a9c0e5b7d41a8c6e2f0b9d3a7c514"
-GOOD_KINDS: dict[str, int] = {"defect": 1, "design-question": 0, "out-of-scope": 2, "pre-existing": 0}
+GOOD_KINDS: dict[str, int] = {
+    "defect": 1,
+    "design-question": 0,
+    "out-of-scope": 2,
+    "pre-existing": 0,
+}
 GOOD_PAYLOAD: dict[str, Any] = {"kind": COUNTS_KIND, "v": 1, "kinds": GOOD_KINDS}
 GOOD_LINE = (
     '<!-- vergil-record {"kind":"merge-review-counts","kinds":{"defect":1,'
@@ -1137,7 +1142,11 @@ def test_run_counts_is_none_without_a_result_file(repo: Path) -> None:
 
 def test_run_counts_sums_every_step_and_excludes_security(repo: Path) -> None:
     run = state.ensure_private_dir(repo, 7)
-    review = [_found("R1", "defect"), _found("R2", "out-of-scope"), _found("R3", "defect", security=True)]
+    review = [
+        _found("R1", "defect"),
+        _found("R2", "out-of-scope"),
+        _found("R3", "defect", security=True),
+    ]
     _write_result(run, "review", review)
     _write_result(run, "check", [_found("C1", "design-question")])
     assert run_counts(repo, 7) == {
@@ -1162,13 +1171,47 @@ def test_run_counts_is_zero_for_a_clean_review(repo: Path) -> None:
 @pytest.mark.parametrize(
     ("name", "action", "data", "message"),
     [
-        pytest.param("result-review.md", "write", b"\xff", "result-review.md is not UTF-8", id="result-utf8"),
-        pytest.param("result-review.md", "dir", None, "cannot read result-review.md", id="result-dir"),
-        pytest.param("request-review.json", "delete", None, "cannot read request-review.json", id="no-request"),
-        pytest.param("request-review.json", "write", b"[", "request-review.json is not valid JSON", id="request-json"),
-        pytest.param("request-review.json", "write", b"[]", "request-review.json must hold a JSON object", id="request-array"),
-        pytest.param("request-review.json", "write", b"\xff", "request-review.json is not UTF-8", id="request-utf8"),
-        pytest.param("request-review.json", "write", b'{"request_id": "x"}', "against request-review.json", id="request-fails-check"),
+        pytest.param(
+            "result-review.md", "write", b"\xff", "result-review.md is not UTF-8", id="result-utf8"
+        ),
+        pytest.param(
+            "result-review.md", "dir", None, "cannot read result-review.md", id="result-dir"
+        ),
+        pytest.param(
+            "request-review.json",
+            "delete",
+            None,
+            "cannot read request-review.json",
+            id="no-request",
+        ),
+        pytest.param(
+            "request-review.json",
+            "write",
+            b"[",
+            "request-review.json is not valid JSON",
+            id="request-json",
+        ),
+        pytest.param(
+            "request-review.json",
+            "write",
+            b"[]",
+            "request-review.json must hold a JSON object",
+            id="request-array",
+        ),
+        pytest.param(
+            "request-review.json",
+            "write",
+            b"\xff",
+            "request-review.json is not UTF-8",
+            id="request-utf8",
+        ),
+        pytest.param(
+            "request-review.json",
+            "write",
+            b'{"request_id": "x"}',
+            "against request-review.json",
+            id="request-fails-check",
+        ),
     ],
 )
 def test_run_counts_names_an_unreadable_or_refused_file(

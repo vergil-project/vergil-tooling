@@ -639,7 +639,7 @@ def _validate_counts(payload: dict[str, Any]) -> None:
 
 
 def _is_carrier(body: str) -> bool:
-    """Whether the body's first line is the eligibility line: only a closing comment carries counts."""
+    """Whether the body's first line is the eligibility line, as a closing comment's is."""
     return _ELIGIBILITY_RE.fullmatch(body.split("\n", 1)[0]) is not None
 
 
@@ -647,7 +647,7 @@ machine_record.register(COUNTS_KIND, COUNTS_VERSION, _validate_counts, _is_carri
 
 
 def counts_line(kinds: dict[str, int] | None) -> str:
-    """The counts record line for *kinds*, one count per kind; ``None`` is a run with no review result."""
+    """The counts record line for *kinds*, one count per kind; ``None`` is no review result."""
     try:
         return machine_record.render_record(COUNTS_KIND, {"kinds": kinds})
     except machine_record.MachineRecordError as exc:
@@ -719,7 +719,10 @@ def run_counts(main_root: Path, issue_number: int) -> dict[str, int] | None:
         return None
     steps = sorted(
         step
-        for step in (p.name.removeprefix("result-").removesuffix(".md") for p in path.glob("result-*.md"))
+        for step in (
+            name.removeprefix("result-").removesuffix(".md")
+            for name in (p.name for p in path.glob("result-*.md"))
+        )
         if schema.STEP_RE.fullmatch(step)
     )
     if not steps:
