@@ -92,22 +92,38 @@ def test_set_updates_named_entries_only(fake: _Fake) -> None:
     fake.default_branch.assert_called_once_with("o", ".github")
 
 
-def test_set_other_repo_path(fake: _Fake) -> None:
-    fake.branches = {"vergil-vm": "main"}
-    argv = ["set", "--epic", "o/.github#1", "--spec", "vergil-vm:docs/specs/a.md"]
-    argv += ["--plan", "vergil-vm:docs/plans/a.md", "--retrospective", ".github:epics/1/r.md"]
+def test_set_refuses_repo_path_form(fake: _Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["set", "--epic", "o/.github#1", "--spec", "vergil-vm:epics/1-x/spec.md"]
+    assert main(argv) == 1
+    err = capsys.readouterr().err
+    assert "epics/<N>-<slug>/spec.md" in err
+    assert "a <repo>:<path> value is refused" in err
+    fake.read_body.assert_not_called()
+    fake.default_branch.assert_not_called()
+    fake.write_body.assert_not_called()
+
+
+def test_set_refuses_path_for_other_epic(
+    fake: _Fake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["set", "--epic", "o/.github#1", "--spec", "epics/2-x/spec.md"]) == 1
+    assert "epics/2-x/spec.md is not a document of o/.github#1" in capsys.readouterr().err
+    fake.read_body.assert_not_called()
+    fake.default_branch.assert_not_called()
+    fake.write_body.assert_not_called()
+
+
+def test_set_links_are_to_the_home_repo(fake: _Fake) -> None:
+    argv = ["set", "--epic", "o/.github#1", "--spec", "epics/1-x/spec.md"]
+    argv += ["--plan", "epics/1-x/plan.md", "--retrospective", "epics/1-x/retrospective.md"]
     assert main(argv) == 0
-    entries = epic_docs.parse(fake.body)
-    assert entries is not None
-    assert entries["spec"] == DocLink("o", "vergil-vm", "docs/specs/a.md", "main")
-    assert entries["plan"] == DocLink("o", "vergil-vm", "docs/plans/a.md", "main")
-    assert entries["retrospective"] == DocLink("o", ".github", "epics/1/r.md", "develop")
-    # One branch query per repo.
-    assert [c.args for c in fake.default_branch.call_args_list] == [
-        ("o", "vergil-vm"),
-        ("o", ".github"),
-    ]
-    assert "[`vergil-vm/docs/specs/a.md`](" in fake.body
+    entries = epic_docs.parse(fake.body, ".github")
+    assert entries == {
+        "spec": DocLink("o", ".github", "epics/1-x/spec.md", "develop"),
+        "plan": DocLink("o", ".github", "epics/1-x/plan.md", "develop"),
+        "retrospective": DocLink("o", ".github", "epics/1-x/retrospective.md", "develop"),
+    }
+    fake.default_branch.assert_called_once_with("o", ".github")
 
 
 def test_set_idempotent_no_write(fake: _Fake, capsys: pytest.CaptureFixture[str]) -> None:
@@ -175,14 +191,15 @@ def test_set_malformed_section_edits_nothing(
     [
         (["set", "--epic", "#1"], "cannot resolve repo"),
         (["set", "--epic", "o/.github#1", "--spec", "/abs.md"], "bad document path"),
-        (["set", "--epic", "o/.github#1", "--plan", ":a.md"], "empty repo name"),
-        (["set", "--epic", "o/.github#1", "--plan", "vm:"], "bad document path"),
-        (["set", "--epic", "o/.github#1", "--plan", "x?y:a.md"], "bad repo name"),
-        (["set", "--epic", "o/.github#1", "--plan", "vm#1:a.md"], "bad repo name"),
-        (["set", "--epic", "o/.github#1", "--plan", "my repo:a.md"], "bad repo name"),
-        (["set", "--epic", "o/.github#1", "--plan", "..:a.md"], "bad repo name"),
-        (["set", "--epic", "o/.github#1", "--spec", "o/vergil-vm:docs/a.md"], "names the owner"),
-        (["set", "--epic", "O/.github#1", "--spec", "o/vergil-vm:docs/a.md"], "names the owner"),
+        (["set", "--epic", "o/.github#1", "--spec", "docs/specs/a.md"], "bad document path"),
+        (["set", "--epic", "o/.github#1", "--plan", "epics/1-x/spec.md"], "bad document path"),
+        (["set", "--epic", "o/.github#1", "--spec", "epics/1-x/notes.md"], "bad document path"),
+        (["set", "--epic", "o/.github#1", "--spec", "epics/1-A/spec.md"], "bad document path"),
+        (["set", "--epic", "o/.github#1", "--spec", "epics/abc-x/spec.md"], "bad document path"),
+        (["set", "--epic", "o/.github#1", "--spec", "docs/a:b.md"], "bad document path"),
+        (["set", "--epic", "o/.github#1", "--plan", "vm#1:a.md"], "bad document path"),
+        (["set", "--epic", "o/.github#1", "--spec", "o/vergil-vm:docs/a.md"], "bad document path"),
+        (["set", "--epic", "o/.github#1", "--retrospective", "epics/1-x/spec.md"], "bad document"),
     ],
 )
 def test_set_rejects_bad_arguments(
@@ -224,7 +241,7 @@ def test_set_api_error_before_the_write(
     fake: _Fake, capsys: pytest.CaptureFixture[str], where: str
 ) -> None:
     getattr(fake, where).side_effect = _api_error()
-    assert main(["set", "--epic", "o/.github#1", "--plan", "typo-repo:a.md"]) == 1
+    assert main(["set", "--epic", "o/.github#1", "--plan", "epics/1-x/plan.md"]) == 1
     err = capsys.readouterr().err
     assert "o/.github#1:" in err
     assert "nothing was edited" in err
@@ -336,11 +353,23 @@ def test_set_missing_token_is_left_to_cli_main(
     assert "nothing was edited" not in err
 
 
-def test_path_with_colon_after_slash_is_home_path(fake: _Fake) -> None:
-    assert main(["set", "--epic", "o/.github#1", "--spec", "docs/a:b.md"]) == 0
-    entries = epic_docs.parse(fake.body)
-    assert entries is not None
-    assert entries["spec"] == DocLink("o", ".github", "docs/a:b.md", "develop")
+def test_set_fixed_path_names_the_chain_head(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A continuation's ref means its head: the fixed path must name the head's number.
+    graph = FakeSubIssueGraph().install(monkeypatch)
+    head = graph.add_issue(IssueRef("o", ".github", 1), title="Epic: big", labels=["epic"])
+    continuation = graph.add_continuation(IssueRef("o", ".github", 2), head, head)
+    state = _Fake("Epic description.\n")
+    with (
+        patch(f"{_MOD}.epic_docs.read_body", state.read_body),
+        patch(f"{_MOD}.epic_docs.write_body", state.write_body),
+        patch(f"{_MOD}.epic_docs.default_branch", state.default_branch),
+    ):
+        assert main(["set", "--epic", continuation.slug, "--spec", "epics/2-x/spec.md"]) == 1
+        assert main(["set", "--epic", continuation.slug, "--spec", "epics/1-x/spec.md"]) == 0
+    assert "epics/2-x/spec.md is not a document of o/.github#1" in capsys.readouterr().err
+    assert state.write_body.call_args.args[:3] == ("o", ".github", 1)
 
 
 def test_parse_args_requires_subcommand_and_epic() -> None:

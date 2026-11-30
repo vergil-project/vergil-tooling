@@ -19,9 +19,12 @@ that PR merges. Re-running with the same arguments makes no edit. An issue
 without the ``epic`` label is refused, and a continuation's ref means its
 chain's head, whose body is written.
 
-A ``PATH`` is repo-relative, with no leading ``/``, whitespace or backtick
-(the link text is a backticked path); a ``<repo>`` name is letters, digits,
-``.``, ``-`` and ``_``, as GitHub allows.
+A ``--spec``, ``--plan`` or ``--retrospective`` value is only the fixed design
+path ``epics/<N>-<slug>/<kind>.md``, with ``<N>`` the epic's own number and
+the kind matching the option (see :mod:`vergil_tooling.lib.design_sources`).
+A ``<repo>:<path>`` value is refused: the link always points to the epic's
+home repo, and the links are display only, since the design sources are read
+from the home's tree, never from the links.
 
 Every body the command writes back is read through the trust layer
 (:func:`vergil_tooling.lib.epic_docs.read_body`): ``set``, and ``backfill
@@ -44,7 +47,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import epic_docs, epics, github, trust
+from vergil_tooling.lib import design_sources, epic_docs, epics, github, trust
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
@@ -64,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run_backfill(f"{args.org}/.github", apply=args.apply)
     try:
         epic = epics.parse_issue_ref(args.epic, default_repo="")
-        paths = {doc: _parse_path(getattr(args, doc), epic.owner) for doc in epic_docs.DOCS}
+        paths = {doc: _parse_path(getattr(args, doc), doc) for doc in epic_docs.DOCS}
     except ValueError as exc:
         print(f"{_PROG}: {exc}", file=sys.stderr)
         return 1
@@ -94,73 +97,61 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
-_REPO_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
+def _parse_path(value: str | None, kind: str) -> design_sources.DocPath | None:
+    """Parse a ``--spec``/``--plan``/``--retrospective`` value as the fixed path for *kind*.
 
-
-def _parse_path(value: str | None, owner: str) -> tuple[str | None, str] | None:
-    """Split a ``--spec``/``--plan``/``--retrospective`` value into (repo, path).
-
-    ``<path>`` is in the epic's home repo (repo ``None``); ``<repo>:<path>`` is
-    in another repo of the same org. A value naming the owner,
-    ``<owner>/<repo>:<path>``, is refused rather than read as a home path.
-    Returns None when the option was not given. Raises ValueError, before any
-    API call, for a value it cannot use.
+    The value must be ``epics/<N>-<slug>/<kind>.md``
+    (:func:`design_sources.parse_doc_path`); its number is checked against the
+    epic in :func:`_set`, once the ref is resolved. A ``<repo>:<path>`` value is
+    refused, naming the fixed form. Returns None when the option was not given.
+    Raises ValueError, before any API call, for a value it cannot use.
     """
     if value is None:
         return None
-    repo: str | None = None
-    path = value
-    head, sep, tail = value.partition(":")
-    if sep and "/" not in head:
-        repo, path = head, tail
-        if not repo:
-            raise ValueError(f"empty repo name in {value!r}; use <repo>:<path> or <path>")
-        if not _REPO_NAME_RE.fullmatch(repo) or repo in {".", ".."}:
-            raise ValueError(
-                f"bad repo name {repo!r} in {value!r}: use letters, digits, '.', '-' or '_'"
-            )
-    elif sep and head.count("/") == 1 and head.split("/")[0].lower() == owner.lower():
+    parsed = design_sources.parse_doc_path(value)
+    if parsed is None or parsed.kind != kind:
         raise ValueError(
-            f"{value!r} names the owner: give <repo>:<path> for another repo of the same org"
+            f"bad document path {value!r} for --{kind}: give the fixed path "
+            f"epics/<N>-<slug>/{kind}.md, with N the epic's own number; a <repo>:<path> "
+            "value is refused, since the link always points to the epic's home repo"
         )
-    if not path or path.startswith("/") or any(c.isspace() or c == "`" for c in path):
-        raise ValueError(
-            f"bad document path {value!r}: give a repo-relative path without spaces or backticks"
-        )
-    return repo, path
+    return parsed
 
 
-def _set(epic: epics.IssueRef, paths: dict[str, tuple[str | None, str] | None]) -> int:
+def _set(epic: epics.IssueRef, paths: dict[str, design_sources.DocPath | None]) -> int:
     """Rewrite *epic*'s Documents section with the named *paths*.
 
     *epic* must carry the ``epic`` label, so a mistyped number cannot rewrite
-    a task's or a pull request's body. The default branches are looked up
-    before the body is read, so the read and the write are as close together
-    as they can be.
-
-    *epic* goes through the shared ref resolution, with no sentinel: a
+    a task's or a pull request's body. The epic is resolved first, so a
     continuation's ref (copied from GitHub's UI) means its chain's head, whose
-    body holds the section, and a line on stderr says so.
+    body holds the section, and a line on stderr says so. A named path must
+    name that epic's own number, and the link is always to the epic's home
+    repo. The default branch is looked up before the body is read, so the read
+    and the write are as close together as they can be.
     """
     try:
         epic = epics.resolve_epic_ref(epic.slug, repo=f"{epic.owner}/{epic.repo}", sentinels=False)
     except ValueError as exc:
         print(f"{_PROG}: {exc}", file=sys.stderr)
         return 1
-    branches: dict[str, str] = {}
-    for named in paths.values():
-        repo = (named[0] or epic.repo) if named is not None else None
-        if repo is not None and repo not in branches:
-            branches[repo] = epic_docs.default_branch(epic.owner, repo)
+    named = {doc: path for doc, path in paths.items() if path is not None}
+    for doc, path in named.items():
+        if path.epic != epic.number:
+            print(
+                f"{_PROG}: {path.path} is not a document of {epic.slug}: its fixed path names "
+                f"epic {path.epic}; give epics/{epic.number}-<slug>/{doc}.md",
+                file=sys.stderr,
+            )
+            return 1
+    branch = epic_docs.default_branch(epic.owner, epic.repo) if named else None
     body = epic_docs.read_body(epic.owner, epic.repo, epic.number)
     current = epic_docs.parse(body, epic.repo)
     entries: dict[str, epic_docs.Entry] = (
         dict(current) if current is not None else dict.fromkeys(epic_docs.DOCS, epic_docs.PENDING)
     )
-    for doc, named in paths.items():
-        if named is not None:
-            repo = named[0] or epic.repo
-            entries[doc] = epic_docs.DocLink(epic.owner, repo, named[1], branches[repo])
+    if branch is not None:
+        for doc, path in named.items():
+            entries[doc] = epic_docs.DocLink(epic.owner, epic.repo, path.path, branch)
     block = epic_docs.render(entries, epic.repo)
     new_body, removed = epic_docs.upsert(body, block)
     print(block)
@@ -354,8 +345,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         set_parser.add_argument(
             f"--{doc}",
             metavar="PATH",
-            help=f"the {doc} document: a path in the epic's home repo, or "
-            "<repo>:<path> for another repo of the same org",
+            help=f"the {doc} document: the fixed path epics/<N>-<slug>/{doc}.md for this "
+            "epic's own number N; a <repo>:<path> value is refused",
         )
     backfill = sub.add_parser(
         "backfill",
