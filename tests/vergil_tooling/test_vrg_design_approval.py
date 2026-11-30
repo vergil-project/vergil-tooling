@@ -170,12 +170,45 @@ def test_declined_posts_nothing(fake: Fake, cli: Cli) -> None:
 
 
 def test_already_posted_epic_is_skipped(fake: Fake, cli: Cli) -> None:
-    # An edited comment with the exact text is shown again, and is not posted twice.
-    fake.streams[12] = [IssueComment(40, HUMAN, _body(PLAN_12), True, role=trust.Role.HUMAN)]
+    # An unedited comment with the exact text is already posted, so it is not posted twice.
+    fake.streams[12] = [IssueComment(40, HUMAN, _body(PLAN_12), False, role=trust.Role.HUMAN)]
     fake.streams[13] = [IssueComment(42, HUMAN, "an unrelated note", False, role=trust.Role.HUMAN)]
     assert cli(*ARGS) == 0
     assert [issue for _, issue, _ in fake.posted] == [13]
     assert "already posted as comment 40" in cli.stderr
+
+
+def test_edited_approval_comment_refuses(fake: Fake, cli: Cli) -> None:
+    # An edited comment with the exact approval body is not an approval, and is never
+    # taken as posted: the run refuses, names the comment, and posts nothing.
+    fake.streams[12] = [IssueComment(40, HUMAN, _body(PLAN_12), True, role=trust.Role.HUMAN)]
+    assert cli(*ARGS) == 1
+    assert fake.posted == []
+    assert fake.prompts == []
+    assert "comment 40" in cli.stderr
+    assert "Delete that comment on the epic" in cli.stderr
+    assert f"run {vrg_design_approval._PROG} again" in cli.stderr
+
+
+def test_edited_approval_refuses_even_when_another_epic_needs_posting(fake: Fake, cli: Cli) -> None:
+    # Epic 13 is checked first and needs a new approval; epic 12's edited one still
+    # refuses, and nothing is posted for either epic.
+    fake.found = [SPEC_13, PLAN_12]
+    fake.streams[12] = [IssueComment(40, HUMAN, _body(PLAN_12), True, role=trust.Role.HUMAN)]
+    assert cli(*ARGS) == 1
+    assert fake.posted == []
+    assert fake.prompts == []
+    assert f"{HOME}#12" in cli.stderr
+
+
+def test_edited_approval_refuses_even_beside_an_unedited_one(fake: Fake, cli: Cli) -> None:
+    fake.streams[12] = [
+        IssueComment(40, HUMAN, _body(PLAN_12), False, role=trust.Role.HUMAN),
+        IssueComment(41, HUMAN, _body(PLAN_12), True, role=trust.Role.HUMAN),
+    ]
+    assert cli(*ARGS) == 1
+    assert fake.posted == []
+    assert "comment 41" in cli.stderr
 
 
 def test_every_epic_already_posted_exits_0(fake: Fake, cli: Cli) -> None:

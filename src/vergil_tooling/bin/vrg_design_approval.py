@@ -23,7 +23,9 @@ In order, it:
    on an open epic, not Evolution-only, and matched by no approval already
    posted (none to approve is a success, nothing posted);
 5. groups them by epic and renders each epic's comment;
-6. skips an epic whose exact comment the human already posted;
+6. refuses, posting nothing, when an epic's exact comment the human posted has
+   been edited (an edited comment is never taken as posted), and skips an epic
+   whose exact comment the human posted unedited;
 7. prints each comment exactly as it will be posted, with its byte length and
    SHA-256, and asks once for confirmation;
 8. on yes, reads each epic again and refuses, posting nothing, if its trusted
@@ -125,12 +127,19 @@ def _group(changes: Sequence[Change]) -> dict[int, list[Change]]:
     return groups
 
 
-def _already_posted(stream: Sequence[IssueComment], human: str, body: str) -> int | None:
-    """The ID of the human's comment on the epic whose body is exactly *body*, or None."""
-    for comment in stream:
-        if comment.author == human and comment.body == body:
-            return comment.id
-    return None
+def _matching(stream: Sequence[IssueComment], human: str, body: str) -> list[IssueComment]:
+    """The human's comments on the epic whose body is exactly *body*, oldest first."""
+    return [comment for comment in stream if comment.author == human and comment.body == body]
+
+
+def _edited_refusal(home: str, number: int, edited: list[int]) -> str:
+    """The refusal for an epic whose exact approval comment the human has edited."""
+    ids = ", ".join(str(comment_id) for comment_id in edited)
+    return (
+        f"the design-source approval on {home}#{number} has been edited (comment {ids});"
+        " an edited comment is not an approval, so nothing was posted. Delete that comment"
+        f" on the epic, then run {_PROG} again"
+    )
 
 
 def _post_one(home: str, number: int, body: str, human: str, authors: TrustedAuthors) -> int:
@@ -178,11 +187,16 @@ def _approve(
     bodies: dict[int, str] = {}
     for number, changes in groups.items():
         body = design_approval.render_approval([change.as_approved() for change in changes])
-        existing = _already_posted(shown[number], human, body)
-        if existing is not None:
+        matches = _matching(shown[number], human, body)
+        edited = [comment.id for comment in matches if comment.edited]
+        if edited:
+            # An edited comment is never taken as posted, and never posted over: the
+            # human deletes it, and the run starts again.
+            raise RulingError(_edited_refusal(home, number, edited))
+        if matches:
             print(
                 f"{_PROG}: the design-source approval for {home}#{number} is already posted as"
-                f" comment {existing}; nothing was posted for it",
+                f" comment {matches[0].id}; nothing was posted for it",
                 file=sys.stderr,
             )
             continue
