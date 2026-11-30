@@ -260,9 +260,10 @@ A change to an open epic's design is not merged until the human approves that
 exact change on the epic issue. The design is the epic's `spec.md` and
 `plan.md` in its one directory in the epics' home repository, once they are
 published. A change to either file, and a new directory for an epic that
-already has one, is guarded. A plan change that only appends to its Evolution
-log needs no approval, and neither does a retrospective, which is never
-guarded.
+already has one, is guarded. A spec or plan renamed out of the design paths
+counts as a delete of the old path. A plan change that only appends to its
+Evolution log needs no approval, and neither does a retrospective, which is
+never guarded.
 
 When the check finds a change that needs an approval, it prints the command
 for the human to run in the clone of the epics' home that holds the change:
@@ -277,7 +278,9 @@ approval, asks for confirmation once, and posts it as the human, one comment
 per epic. Each comment's first line is `Design-source approval`, and its last
 line is a record that names each change by its exact blobs. Only the human
 login's unedited comments count. An agent's comment, an edited one, or one that
-has the words but no record is not an approval.
+has the words but no record is not an approval. If the human edits an approval
+comment whose text is exactly the command's, `vrg-design-approval` refuses to
+run until that comment is deleted, rather than post over it.
 
 An approval matches a change only when the blobs are the same. A further edit
 to the file needs a fresh approval, and a rebase onto a moved base does not,

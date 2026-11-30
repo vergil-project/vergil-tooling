@@ -21,10 +21,17 @@ The rule is narrow:
   files added to a new directory of an epic that already has one. A new
   `notes.md` or `retrospective.md` in an existing directory is never
   guarded, and a retrospective is never guarded in any case.
+- A rename between the spec and plan paths is a rename. A spec or plan
+  renamed to any other path is a `delete` of the old path, with its base blob,
+  so an approval covers it in the same form as any other delete.
 - A plan change that only appends to its Evolution log is passed without an
   approval. It must add lines and remove none, leave the plan's other text
   byte for byte unchanged once its Evolution section is dropped, and leave
-  exactly one Evolution section in the head.
+  exactly one Evolution section in the head. The blank lines directly before
+  a newly created `## Evolution during execution` heading are padding, since
+  markdownlint needs a blank line before a heading, so a section created after
+  one or more blank lines still passes. Any other line added above the section,
+  or anywhere else in the plan, makes the change an ordinary one.
 - A closed epic is not guarded.
 - There is no exemption by task, label or pull request.
 
@@ -104,8 +111,12 @@ In order, it:
    Evolution-only, and matched by no approval the human has already posted.
    If none needs one, it says so and exits 0, posting nothing;
 5. groups the changes by epic and renders each epic's comment;
-6. skips an epic whose exact comment the human has already posted, and says
-   which comment it is;
+6. refuses, posting nothing for any epic, when an epic's exact approval
+   comment by the human has been edited. An edited comment is not an approval,
+   and is never taken as already posted, so the message names the comment and
+   says to delete it on the epic and run the command again. It skips an epic
+   whose unedited exact comment the human has already posted, and says which
+   comment it is;
 7. prints each comment exactly as it will be posted, between delimiter
    lines, with its byte length and SHA-256, and asks once,
    `Post <n> design-source approval(s) as <login>?`;
