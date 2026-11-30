@@ -26,6 +26,7 @@ import pytest
 from tests.vergil_tooling.group_rule_stubs import GroupRule
 from vergil_tooling.lib import (
     agent_gates,
+    design_guard,
     finalize_watch,
     github,
     identity_mode,
@@ -59,7 +60,7 @@ from vergil_tooling.lib.release_lock.model import (
     RefWriteError,
 )
 from vergil_tooling.lib.release_lock.refs import LockState
-from vergil_tooling.lib.trusted_authors import TrustedAuthors
+from vergil_tooling.lib.trusted_authors import TrustedAuthors, TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -2494,3 +2495,210 @@ def test_update_held_pr_unparseable_tag_listing_raises_naming_the_pr(
     with pytest.raises(PRPathError, match=f"(?s){PR}: git tag listed 'not-a-tag'"):
         pr_path.update_held_pr(PR)
     assert pushes.calls == []
+
+
+# --- the design-source guard (spec 5.5) ----------------------------------------------
+
+PLAN = "epics/12-a/plan.md"
+PLAN_CHANGE = design_guard.Change("modify", PLAN, None, "a" * 40, "b" * 40, False)
+GUARD_COMMAND = "vrg-design-approval --base origin/develop --head {head}"
+
+
+@dataclass
+class DesignGuard:
+    """The design-source guard as the PR path sees it, with its reads and its answers.
+
+    The fake PR is in ``o/r``, so the home check and the epics-tree check are
+    answered here, and the clone's fetches are recorded rather than run: the
+    commits these tests judge are not real. ``check`` answers *violations*.
+    """
+
+    violations: list[design_guard.Change] = field(default_factory=list)
+    applies: bool = True
+    check_error: Exception | None = None
+    authors_error: Exception | None = None
+    fetch_error: Exception | None = None
+    fetches: list[str] = field(default_factory=list)
+    checks: list[tuple[str, str, str]] = field(default_factory=list)
+
+    def load_authors(self) -> TrustedAuthors:
+        if self.authors_error is not None:
+            raise self.authors_error
+        return AUTHORS
+
+    def fetch_develop(self, _clone: Path) -> None:
+        self.fetches.append("develop")
+        if self.fetch_error is not None:
+            raise self.fetch_error
+
+    def fetch_head(self, clone: Path, head: str) -> None:
+        self.fetches.append(head)
+        self.fetch_develop(clone)
+
+    def check(
+        self, repo: str, _root: Path, base: str, head: str, *, authors: TrustedAuthors
+    ) -> design_guard.GuardResult:
+        assert authors == AUTHORS
+        self.checks.append((repo, base, head))
+        if self.check_error is not None:
+            raise self.check_error
+        if not self.violations:
+            return design_guard.GuardResult(violations=[], command=None)
+        return design_guard.GuardResult(
+            violations=self.violations, command=f"vrg-design-approval --base {base} --head {head}"
+        )
+
+
+@pytest.fixture
+def design(monkeypatch: pytest.MonkeyPatch) -> DesignGuard:
+    guard = DesignGuard()
+    monkeypatch.setattr(pr_path, "is_design_home", lambda _repo: True)
+    monkeypatch.setattr(pr_path, "design_guard_applies", lambda _root, _base, _head: guard.applies)
+    monkeypatch.setattr(pr_path, "load_trusted_authors", guard.load_authors)
+    monkeypatch.setattr(pr_path, "_fetch_develop_and_head", guard.fetch_head)
+    monkeypatch.setattr(pr_path, "_fetch_develop", guard.fetch_develop)
+    monkeypatch.setattr(design_guard, "check", guard.check)
+    return guard
+
+
+def _guard_refusal(head: str) -> str:
+    command = GUARD_COMMAND.format(head=head)
+    return (
+        f"the design-source guard refuses it: modify {PLAN} needs the human's approval first; "
+        f"the human runs: {command}"
+    )
+
+
+@pytest.mark.parametrize("use_clone", [True, False])
+def test_arm_refuses_unapproved_plan_change(
+    fake: FakeGitHub,
+    gates: Gates,
+    design: DesignGuard,
+    clone: Path,
+    use_clone: bool,
+) -> None:
+    design.violations = [PLAN_CHANGE]
+
+    result = arm(PR, clone=clone if use_clone else None)
+
+    assert result == ArmResult(
+        outcome="refused",
+        pr_url=PR,
+        head=HEAD,
+        method="SQUASH",
+        detail=_guard_refusal(HEAD),
+    )
+    assert design.checks == [("o/r", "origin/develop", HEAD)]
+    assert design.fetches == [HEAD, "develop"]
+    assert fake.mutations == []
+    assert fake.merges == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        design_guard.DesignGuardError("cannot list the changes"),
+        TrustedAuthorsNotConfiguredError("no trusted authors"),
+    ],
+)
+def test_arm_guard_that_cannot_judge_raises_naming_the_pr(
+    fake: FakeGitHub, gates: Gates, design: DesignGuard, clone: Path, error: Exception
+) -> None:
+    if isinstance(error, design_guard.DesignGuardError):
+        design.check_error = error
+    else:
+        design.authors_error = error
+
+    with pytest.raises(PRPathError, match=f"(?s){PR}: the design-source guard cannot judge it"):
+        arm(PR, clone=clone)
+    assert fake.mutations == []
+
+
+def test_arm_guard_fetch_failure_raises_naming_the_pr(
+    fake: FakeGitHub, gates: Gates, design: DesignGuard, clone: Path
+) -> None:
+    design.fetch_error = subprocess.CalledProcessError(1, ["git", "fetch"], stderr="no network")
+
+    with pytest.raises(PRPathError, match=f"(?s){PR}: the design-source guard cannot fetch"):
+        arm(PR, clone=clone)
+    assert fake.mutations == []
+
+
+def test_arm_passes_a_guard_with_no_violation(
+    fake: FakeGitHub, gates: Gates, design: DesignGuard, clone: Path
+) -> None:
+    assert arm(PR, clone=clone).outcome == "armed"
+    assert design.checks == [("o/r", "origin/develop", HEAD)]
+
+
+def test_arm_does_not_consult_the_guard_without_an_epics_tree(
+    fake: FakeGitHub, gates: Gates, design: DesignGuard, clone: Path
+) -> None:
+    design.applies = False
+    design.violations = [PLAN_CHANGE]
+
+    assert arm(PR, clone=clone).outcome == "armed"
+    assert design.checks == []
+
+
+def test_push_to_open_pr_refuses_unapproved_plan_change(
+    fake: FakeGitHub, gates: Gates, push: Pushes, design: DesignGuard, clone: Path
+) -> None:
+    design.violations = [PLAN_CHANGE]
+
+    result = push_to_open_pr(BRANCH, head=OTHER_HEAD, lease=None)
+
+    assert result == PushResult(
+        pushed=False,
+        pr_url=PR,
+        detail=f"{_guard_refusal(OTHER_HEAD)}; it was not pushed",
+    )
+    assert push.calls == []
+    assert design.fetches == ["develop"]
+    assert design.checks == [("o/r", "origin/develop", OTHER_HEAD)]
+
+
+def _git_at(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.fixture
+def epics_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repository on ``develop`` with a README, and a ``feature`` branch checked out."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{var}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{var}_EMAIL", "test@example.com")
+    root = tmp_path / "home"
+    root.mkdir()
+    _git_at(root, "init", "-q", "-b", "develop")
+    (root / "README.md").write_text("readme\n")
+    _git_at(root, "add", "-A")
+    _git_at(root, "commit", "-q", "-m", "base")
+    _git_at(root, "checkout", "-q", "-b", "feature")
+    return root
+
+
+@pytest.mark.parametrize(
+    ("added", "applies"), [("epics/1-x/plan.md", True), ("docs/guide.md", False)]
+)
+def test_design_guard_applies_only_with_an_epics_tree(
+    epics_repo: Path, added: str, applies: bool
+) -> None:
+    target = epics_repo / added
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("text\n")
+    _git_at(epics_repo, "add", "-A")
+    _git_at(epics_repo, "commit", "-q", "-m", "add")
+
+    assert pr_path.design_guard_applies(epics_repo, "develop", "feature") is applies
+
+
+def test_design_guard_applies_names_a_missing_base(epics_repo: Path) -> None:
+    with pytest.raises(design_guard.DesignGuardError, match="origin/nope"):
+        pr_path.design_guard_applies(epics_repo, "origin/nope", "feature")
