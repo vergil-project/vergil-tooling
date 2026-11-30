@@ -15437,6 +15437,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#merge-review-counts-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        merge-review-counts v1
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -19239,6 +19250,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#merge-review-counts-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        merge-review-counts v1
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -19347,6 +19369,31 @@ here as their modules register them.</p>
 comment's prose shows each item as <code>- N0.&lt;i&gt; [&lt;tier&gt;]: &lt;text&gt;</code>, with a Tier B
 item's citation and a Tier C item's recommendation beneath it. The prose is for
 people only.</p>
+<h3 id="merge-review-counts-v1"><code>merge-review-counts</code> v1<a class="headerlink" href="#merge-review-counts-v1" title="Permanent link">&para;</a></h3>
+<p>Owned by <code>lib/merge_review/record.py</code>, written by
+<a href="../../cli-tools-overview/#vrg-merge-review-close"><code>vrg-merge-review-close</code></a>
+as the last line of the closing comment.</p>
+<p>Schema:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>{"kind": "merge-review-counts", "v": 1,
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a> "kinds": null | {"defect": &lt;n&gt;, "design-question": &lt;n&gt;,
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>                  "out-of-scope": &lt;n&gt;, "pre-existing": &lt;n&gt;}}
+</code></pre></div>
+<ul>
+<li><code>kinds</code> is <code>null</code> for a run with no review result: its merge-review dir holds
+  no <code>result-&lt;step&gt;.md</code>, as for an exemption.</li>
+<li>Otherwise <code>kinds</code> holds exactly the kinds of the merge-review schema, each a
+  non-negative integer (a bool is refused). Each count sums that kind's findings
+  over every step's result, the review and the checks alike, and each result
+  must first pass its capture check (<code>capture-&lt;step&gt;.json</code>, rule 10), as
+  <code>vrg-merge-review-check</code> requires; one that does not fails the close. Security
+  findings are excluded.</li>
+</ul>
+<p>Carrier: a comment whose first line is the merge-review eligibility line,
+<code>Merge review: done: &lt;outcome&gt;; accepted-risk &lt;w&gt;</code>, so only a closing comment
+carries it. The record is the comment's last line. A counts-looking line
+anywhere else is prose and is never read. A comment with no such last line, an
+older closing comment for one, has no counts. A malformed record on a closing
+comment's last line is refused.</p>
 
 
 
