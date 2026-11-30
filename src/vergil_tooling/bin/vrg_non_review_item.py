@@ -29,14 +29,18 @@ trusted comments, plus one (``N0.1`` when there is none). The subcommands:
   prints the tally's fields as a JSON object; with ``--post`` it posts the line,
   or with ``--json`` the JSON after posting. ``--post`` posts the line exactly
   once, in the ``user`` identity mode only, and is refused, with nothing posted,
-  while a ruling line is malformed (the tally would be incomplete).
+  while a ruling or ``Recorded:`` line is malformed (the tally would be incomplete).
 
 ``status`` refuses, with exit 1, a **legacy** comment (an ``Awaiting a ruling``
 comment with no ``non-review-items`` record, posted before that record existed),
-a malformed ``Human ruling:`` line and a malformed record; the reason names the
-comment's ID, and for a legacy comment the remedy: delete it and run the task
-again. ``tally`` counts a legacy comment as ``legacy`` and goes on; it reports a
-malformed ruling line on stderr, counts it nowhere, and exits 1.
+a malformed ``Human ruling:`` or ``Recorded:`` line, a non-review item ID in more
+than one record, more than one item-word ruling on an ID, and a malformed record;
+the reason names the comment's ID (and the item ID, for a refusal of an ID), and for
+a legacy comment the remedy: delete it and run the task again. ``tally`` counts a
+legacy comment as ``legacy`` and goes on; it reports a malformed ruling or
+``Recorded:`` line on stderr, counts it nowhere, and exits 1. It refuses, with
+exit 1 and nothing posted, an item ID in more than one record or more than one
+item-word ruling on an ID.
 
 A ``post`` is refused, with nothing posted, when an item file is unreadable or
 empty, when an item starts with an ``N0.`` ID (the tool assigns the ID), when any
@@ -73,6 +77,7 @@ from vergil_tooling.lib.rulings.identity import agent_login
 from vergil_tooling.lib.triage_tally import (
     ItemState,
     TriageError,
+    malformed_problem,
     post_tally,
     render_line,
     status,
@@ -186,20 +191,22 @@ def _tally(repo: str, issue: int, *, authors: TrustedAuthors, as_json: bool, pos
             file=sys.stderr,
         )
     for comment_id, line in report.malformed:
-        print(
-            f"{_PROG}: comment {comment_id}: malformed ruling line, counted nowhere: {line}",
-            file=sys.stderr,
-        )
+        print(f"{_PROG}: {malformed_problem(comment_id, line)}", file=sys.stderr)
     if post:
         if report.malformed:
             msg = (
-                f"not posted: {len(report.malformed)} malformed ruling line(s) on {repo}#{issue};"
-                " the tally would be incomplete"
+                f"not posted: {len(report.malformed)} malformed ruling or Recorded line(s) on"
+                f" {repo}#{issue}; the tally would be incomplete"
             )
             raise TriageError([msg])
         agent = agent_login(authors, identity_mode.current_mode())
         comment_id = post_tally(
-            repo, issue, render_line(report.tally), author=agent, authors=authors
+            repo,
+            issue,
+            render_line(report.tally),
+            author=agent,
+            before=report.before,
+            authors=authors,
         )
         print(
             f"{_PROG}: posted the tally as comment {comment_id} on {repo}#{issue}", file=sys.stderr
@@ -269,7 +276,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=(
             "Post the tally line on the issue, once, as the agent (user identity mode only),"
-            " and print it; refused while a ruling line is malformed"
+            " and print it; refused while a ruling or Recorded line is malformed"
         ),
     )
     return parser.parse_args(argv)

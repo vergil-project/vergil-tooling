@@ -13,11 +13,20 @@ From those comments:
   line with anchored patterns, one per form doctrine section 1.7 defines. Only the five
   item words on an ``N0.<i>`` ID settle an item or count in the tally; the batch
   stop words, the security rulings and the security counts line are recognised
-  and counted nowhere. A line that starts with ``Human ruling:`` and matches no
-  form is malformed: it is reported, counted nowhere, and fails the command.
-  Only the first counted ruling line on an ID counts;
-- the merge review's records (:func:`~vergil_tooling.lib.merge_review.record.records`)
+  and counted nowhere. A line that starts with ``Human ruling:`` or ``Recorded:``
+  and matches no form is malformed: it is reported, counted nowhere, and fails
+  the command. More than one item-word ruling on an ID is refused, naming the ID;
+  the first is not kept;
+- the merge review's records (:func:`~vergil_tooling.lib.merge_review.record.records_in_stream`)
   give the review's ``out-of-scope`` and ``defect`` findings.
+
+The non-review item ID in more than one record is refused, naming the ID; it is
+never counted twice. A refusal is raised by both :func:`status` and :func:`tally`,
+and nothing is counted or posted.
+
+The trusted comments are read once per call: :func:`tally_report` reads the stream
+once, takes the review records from that read, and hands its comment IDs on, so a
+post made with :func:`post_tally` reads nothing again.
 
 A comment whose first line is the ``Awaiting a ruling`` heading and which carries
 no ``non-review-items`` record was posted before the record existed: a **legacy**
@@ -33,10 +42,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from vergil_tooling.lib import trust
-from vergil_tooling.lib.merge_review.record import records
+from vergil_tooling.lib.merge_review.record import records_in_stream
 from vergil_tooling.lib.non_review_items import HEADING, SETTLED_HEADING, posted_items
 from vergil_tooling.lib.rulings import RulingError, comments
-from vergil_tooling.lib.rulings.post import PostNotLanded, PostOutcomeUnknown, post_comment_once
+from vergil_tooling.lib.rulings.post import PostNotLanded, PostOutcomeUnknown, post_comment_after
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -114,12 +123,15 @@ class TallyReport:
     """A :class:`Tally` with what the command reports beside it.
 
     ``legacy`` holds the ID of each legacy comment counted; ``malformed`` holds
-    the comment ID and the line of each malformed ruling line, counted nowhere.
+    the comment ID and the line of each malformed ``Human ruling:`` or ``Recorded:``
+    line, counted nowhere. ``before`` holds every comment ID on the issue as the
+    one trusted read saw it, for :func:`post_tally` to tell a landed post by.
     """
 
     tally: Tally
     legacy: tuple[int, ...]
     malformed: tuple[tuple[int, str], ...]
+    before: frozenset[int]
 
 
 @dataclass(frozen=True)
@@ -132,13 +144,23 @@ class _Ruling:
 
 @dataclass
 class _Scan:
-    """What one read of the trusted comments holds, before any counting."""
+    """What one read of the trusted comments holds, before any counting.
+
+    ``human`` and ``recorded`` hold the first item-word ruling on each ID and the
+    IDs with a ``Recorded:`` line; ``human_at`` and ``item_at`` hold the comment
+    each ruling and each item came from, so a refusal can name both comments.
+    ``refused`` holds the problems that refuse the command outright.
+    """
 
     items: list[PostedItem]
+    item_at: dict[str, int]
     human: dict[str, str]
+    human_at: dict[str, int]
     recorded: set[str]
     legacy: list[int]
     malformed: list[tuple[int, str]]
+    refused: list[str]
+    before: frozenset[int]
 
 
 def _classify(line: str) -> _Ruling | None:
@@ -160,20 +182,40 @@ def _read_lines(comment: comments.IssueComment, scan: _Scan) -> None:
         line = raw.rstrip()
         if line.startswith(_RECORDED_PREFIX):
             recorded = _RECORDED.fullmatch(line)
-            if recorded is not None:
+            if recorded is None:
+                scan.malformed.append((comment.id, line))
+            else:
                 scan.recorded.add(recorded["id"])
         elif line.startswith(_RULING_PREFIX):
             ruling = _classify(line)
             if ruling is None:
                 scan.malformed.append((comment.id, line))
             elif ruling.id is not None and ruling.word is not None:
-                scan.human.setdefault(ruling.id, ruling.word)
+                if ruling.id in scan.human_at:
+                    scan.refused.append(
+                        f"non-review item {ruling.id} has more than one item-word ruling:"
+                        f" comment {scan.human_at[ruling.id]} and comment {comment.id}; the ID"
+                        " is refused, and no ruling on it is kept"
+                    )
+                else:
+                    scan.human[ruling.id] = ruling.word
+                    scan.human_at[ruling.id] = comment.id
 
 
-def _scan(repo: str, issue: int, authors: TrustedAuthors) -> _Scan:
-    """Read the trusted comments once: the items, the rulings and the legacy comments."""
-    scan = _Scan(items=[], human={}, recorded=set(), legacy=[], malformed=[])
-    for comment in comments.read_stream(repo, issue, authors).comments:
+def _scan(stream: comments.Stream) -> _Scan:
+    """Read the trusted comments of one stream: the items, the rulings and the legacy comments."""
+    scan = _Scan(
+        items=[],
+        item_at={},
+        human={},
+        human_at={},
+        recorded=set(),
+        legacy=[],
+        malformed=[],
+        refused=[],
+        before=stream.all_ids,
+    )
+    for comment in stream.comments:
         if comment.role is not trust.Role.AGENTS or comment.edited:
             continue
         posted = posted_items(comment.body)
@@ -189,7 +231,16 @@ def _scan(repo: str, issue: int, authors: TrustedAuthors) -> _Scan:
                 )
                 raise TriageError([msg])
         else:
-            scan.items.extend(posted)
+            for item in posted:
+                if item.id in scan.item_at:
+                    scan.refused.append(
+                        f"non-review item {item.id} is in more than one non-review-items record:"
+                        f" comment {scan.item_at[item.id]} and comment {comment.id}; the ID is"
+                        " refused, and it is counted nowhere"
+                    )
+                else:
+                    scan.item_at[item.id] = comment.id
+                    scan.items.append(item)
         _read_lines(comment, scan)
     return scan
 
@@ -203,8 +254,10 @@ def _legacy_problem(comment_id: int) -> str:
     )
 
 
-def _malformed_problem(comment_id: int, line: str) -> str:
-    return f"comment {comment_id}: malformed ruling line, counted nowhere: {line}"
+def malformed_problem(comment_id: int, line: str) -> str:
+    """The problem a malformed ``Human ruling:`` or ``Recorded:`` line is reported as."""
+    kind = "Recorded line" if line.startswith(_RECORDED_PREFIX) else "ruling line"
+    return f"comment {comment_id}: malformed {kind}, counted nowhere: {line}"
 
 
 def _states(scan: _Scan) -> list[ItemState]:
@@ -229,14 +282,16 @@ def _states(scan: _Scan) -> list[ItemState]:
 def status(repo: str, issue: int, *, authors: TrustedAuthors) -> list[ItemState]:
     """Each non-review item of *repo*#*issue*, settled or not, in record order.
 
-    Raises :class:`TriageError` when the issue holds a legacy comment or a
-    malformed ruling line, naming each. A malformed record raises
-    :class:`~vergil_tooling.lib.machine_record.MachineRecordError`; a failed read
-    raises :class:`~vergil_tooling.lib.trust.TrustReadError`.
+    Raises :class:`TriageError` when the issue holds a legacy comment, a
+    malformed ruling or ``Recorded:`` line, or a refusal (an item ID in more than
+    one record, or more than one item-word ruling on an ID), naming each. A
+    malformed record raises :class:`~vergil_tooling.lib.machine_record.MachineRecordError`;
+    a failed read raises :class:`~vergil_tooling.lib.trust.TrustReadError`.
     """
-    scan = _scan(repo, issue, authors)
+    scan = _scan(comments.read_stream(repo, issue, authors))
     problems = [_legacy_problem(comment_id) for comment_id in scan.legacy]
-    problems += [_malformed_problem(comment_id, line) for comment_id, line in scan.malformed]
+    problems += [malformed_problem(comment_id, line) for comment_id, line in scan.malformed]
+    problems += scan.refused
     if problems:
         raise TriageError(problems)
     return _states(scan)
@@ -276,18 +331,24 @@ def _tally(scan: _Scan, reviews: Sequence[Record]) -> Tally:
 
 
 def tally_report(repo: str, issue: int, *, authors: TrustedAuthors) -> TallyReport:
-    """The tally of *repo*#*issue*, with its legacy comments and malformed ruling lines.
+    """The tally of *repo*#*issue*, with its legacy comments and malformed lines.
 
-    Unlike :func:`status`, a legacy comment or a malformed ruling line does not
-    raise: each is reported in the result and the count goes on. A malformed
-    record or a failed read still raises.
+    Unlike :func:`status`, a legacy comment or a malformed ruling or ``Recorded:``
+    line does not raise: each is reported in the result and the count goes on. A
+    refusal (an item ID in more than one record, or more than one item-word ruling
+    on an ID), a malformed record or a failed read still raises. The trusted
+    comments are read once, here, and the review records come from that read.
     """
-    scan = _scan(repo, issue, authors)
-    reviews = records(f"{repo}#{issue}", authors=authors)
+    stream = comments.read_stream(repo, issue, authors)
+    scan = _scan(stream)
+    if scan.refused:
+        raise TriageError(scan.refused)
+    reviews = records_in_stream(stream.comments)
     return TallyReport(
         tally=_tally(scan, reviews),
         legacy=tuple(scan.legacy),
         malformed=tuple(scan.malformed),
+        before=scan.before,
     )
 
 
@@ -317,15 +378,26 @@ def render_line(t: Tally) -> str:
     )
 
 
-def post_tally(repo: str, issue: int, line: str, *, author: str, authors: TrustedAuthors) -> int:
+def post_tally(
+    repo: str,
+    issue: int,
+    line: str,
+    *,
+    author: str,
+    before: frozenset[int],
+    authors: TrustedAuthors,
+) -> int:
     """Post the tally *line* on *repo*#*issue* exactly once; return the new comment's ID.
+
+    *before* is :attr:`TallyReport.before`, the comment IDs the tally's own read
+    saw, so the post reads the stream no more than the tally did.
 
     A failed post is refused as :func:`~vergil_tooling.lib.non_review_items.post_items`
     refuses one: a post that did not land can be re-run, and one whose outcome is
     unknown must not be re-run until the issue is checked.
     """
     try:
-        return post_comment_once(repo, issue, line, author=author, authors=authors)
+        return post_comment_after(repo, issue, line, author=author, before=before, authors=authors)
     except PostNotLanded as exc:
         msg = f"{exc}. Re-running the post is safe"
         raise RulingError(msg) from exc

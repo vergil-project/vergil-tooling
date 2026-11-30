@@ -74,8 +74,26 @@ def post_comment_once(
     (:class:`github.MissingGitHubTokenError`) means nothing was sent and is
     raised as it is.
     """
-    where = f"{repo}#{issue}"
     before = comments.read_stream(repo, issue, authors).all_ids
+    return post_comment_after(repo, issue, body, author=author, before=before, authors=authors)
+
+
+def post_comment_after(
+    repo: str,
+    issue: int,
+    body: str,
+    *,
+    author: str,
+    before: frozenset[int],
+    authors: TrustedAuthors | None = None,
+) -> int:
+    """Post ``body`` as :func:`post_comment_once` does, with *before* taken from an earlier read.
+
+    *before* is the ``all_ids`` of a trusted stream read before this call, so
+    a caller that has just read the stream does not read it again to post.
+    The re-reads after a failed post are unchanged.
+    """
+    where = f"{repo}#{issue}"
     failure: Exception
     try:
         payload = github.post_json_once(

@@ -28,7 +28,7 @@ from vergil_tooling.lib.non_review_items import (
     Recommend,
     render,
 )
-from vergil_tooling.lib.rulings import RulingError
+from vergil_tooling.lib.rulings import RulingError, comments
 from vergil_tooling.lib.triage_tally import (
     ItemState,
     Tally,
@@ -306,16 +306,152 @@ def test_unknown_ruling_line_exits_1(
     assert f"comment 5: malformed ruling line, counted nowhere: {line}" in err
 
 
-def test_tally_counts_the_first_ruling_of_an_id(layer: trust_stubs.FakeItems) -> None:
+REPEATED_RULING = (
+    "non-review item N0.1 has more than one item-word ruling: comment 2 and comment 3;"
+    " the ID is refused, and no ruling on it is kept"
+)
+
+
+@pytest.mark.parametrize("second", ["accept", "fix"])
+def test_repeated_item_word_ruling_is_refused(
+    layer: trust_stubs.FakeItems, capsys: pytest.CaptureFixture[str], second: str
+) -> None:
     set_issue(
         layer,
         by_agent(1, render([C], 1)),
         by_agent(2, ruling("N0.1", "fix")),
-        by_agent(3, ruling("N0.1", "accept")),
+        by_agent(3, ruling("N0.1", second)),
+    )
+    with pytest.raises(TriageError) as status_caught:
+        stat()
+    assert status_caught.value.problems == (REPEATED_RULING,)
+    with pytest.raises(TriageError) as tally_caught:
+        tal()
+    assert tally_caught.value.problems == (REPEATED_RULING,)
+    code, out, err = run(capsys, "tally", "--issue", "o/r#7")
+    assert (code, out) == (1, "")
+    assert f"{REPEATED_RULING}\n" in err
+
+
+def test_repeated_non_item_rulings_are_still_skipped(layer: trust_stubs.FakeItems) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, ruling("N0.1", "fix")),
+        by_agent(3, "Human ruling: N0.1 extract: take it out. 2026-11-01T10:00:00Z"),
+        by_agent(4, "Human ruling: N0.1 continue: go on. 2026-11-01T10:00:00Z"),
+        by_agent(5, DOCTRINE_FORMS[-1]),
+        by_agent(6, DOCTRINE_FORMS[-1]),
     )
     t = tal()
     assert t.human == {**ZERO_HUMAN, "fix": 1}
     assert (t.matched, t.matched_of) == (0, 1)
+    assert stat() == [ItemState("N0.1", "C", True, "human")]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Recorded:",
+        "Recorded: N0.01",
+        "Recorded: N0.1 extra",
+        "Recorded: n0.1",
+        "Recorded: N0.S1",
+    ],
+)
+def test_malformed_recorded_line_exits_1(
+    layer: trust_stubs.FakeItems,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    line: str,
+) -> None:
+    set_issue(layer, by_agent(1, render([C], 1)), by_agent(5, line))
+    problem = f"comment 5: malformed Recorded line, counted nowhere: {line}"
+    assert tally_report("o/r", 7, authors=AUTHORS).malformed == ((5, line),)
+    with pytest.raises(TriageError) as caught:
+        stat()
+    assert caught.value.problems == (problem,)
+    code, _out, err = run(capsys, "tally", "--issue", "o/r#7")
+    assert code == 1
+    assert f"{problem}\n" in err
+
+    def boom(*_args: object, **_kwargs: object) -> Any:
+        raise AssertionError("nothing may be posted")
+
+    monkeypatch.setattr(github, "post_json_once", boom)
+    code, out, err = run(capsys, "tally", "--issue", "o/r#7", "--post")
+    assert (code, out) == (1, "")
+    assert "not posted" in err
+
+
+def test_item_in_two_records_is_refused(
+    layer: trust_stubs.FakeItems,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    set_issue(layer, by_agent(1, render([C], 1)), by_agent(2, render([C], 1)))
+    problem = (
+        "non-review item N0.1 is in more than one non-review-items record: comment 1 and"
+        " comment 2; the ID is refused, and it is counted nowhere"
+    )
+    with pytest.raises(TriageError) as status_caught:
+        stat()
+    assert status_caught.value.problems == (problem,)
+    with pytest.raises(TriageError) as tally_caught:
+        tal()
+    assert tally_caught.value.problems == (problem,)
+    code, out, err = run(capsys, "tally", "--issue", "o/r#7")
+    assert (code, out) == (1, "")
+    assert f"{problem}\n" in err
+
+    def boom(*_args: object, **_kwargs: object) -> Any:
+        raise AssertionError("nothing may be posted")
+
+    monkeypatch.setattr(github, "post_json_once", boom)
+    code, out, err = run(capsys, "tally", "--issue", "o/r#7", "--post")
+    assert (code, out) == (1, "")
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"], ["--post"], ["--post", "--json"]])
+def test_tally_reads_the_trusted_stream_once(
+    layer: trust_stubs.FakeItems,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
+) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, ruling("N0.1", "accept")),
+        by_agent(3, review_closing(counts(defect=1))),
+    )
+    reads: list[tuple[str, int]] = []
+    read_stream = comments.read_stream
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        reads.append((args[0], args[1]))
+        return read_stream(*args, **kwargs)
+
+    posted: list[str] = []
+
+    def fake_post(_endpoint: str, body: dict[str, object], **_kwargs: object) -> Any:
+        posted.append(str(body["body"]))
+        return {"id": 99}
+
+    monkeypatch.setattr(comments, "read_stream", counting)
+    monkeypatch.setattr(github, "post_json_once", fake_post)
+    code, out, _err = run(capsys, "tally", "--issue", "o/r#7", *flags)
+    assert code == 0
+    assert reads == [("o/r", 7)]
+    line = (
+        "Triage: A 0, B 0, C 1; review: 0 out-of-scope, 1 defect (1 records); human: 1 accept,"
+        " 0 fix, 0 decline, 0 dismiss, 0 file; matched recommendation 1/1"
+    )
+    assert posted == ([line] if "--post" in flags else [])
+    if "--json" in flags:
+        assert json.loads(out)["defect"] == 1
+    else:
+        assert out == f"{line}\n"
 
 
 # --- tally --------------------------------------------------------------------------
@@ -585,7 +721,9 @@ def test_post_tally_not_landed_is_refused(
     set_issue(layer)
     posted = _fail_post(layer, monkeypatch, reads_fail=False)
     with pytest.raises(RulingError, match="did not land") as caught:
-        post_tally("o/r", 7, PENDING_LINE, author="human-vergil-user", authors=AUTHORS)
+        post_tally(
+            "o/r", 7, PENDING_LINE, author="human-vergil-user", before=frozenset(), authors=AUTHORS
+        )
     assert "Re-running the post is safe" in str(caught.value)
     assert len(posted) == 1
 
@@ -596,6 +734,8 @@ def test_post_tally_outcome_unknown_says_not_to_re_run(
     set_issue(layer)
     posted = _fail_post(layer, monkeypatch, reads_fail=True)
     with pytest.raises(RulingError, match="could not tell whether the comment landed") as caught:
-        post_tally("o/r", 7, PENDING_LINE, author="human-vergil-user", authors=AUTHORS)
+        post_tally(
+            "o/r", 7, PENDING_LINE, author="human-vergil-user", before=frozenset(), authors=AUTHORS
+        )
     assert "Do not re-run the post to settle it" in str(caught.value)
     assert len(posted) == 1
