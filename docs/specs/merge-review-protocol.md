@@ -197,6 +197,7 @@ The request is a JSON object, `request-<step>.json`. Every step carries:
 | `design_sources` | list of strings | Absolute paths of the design documents the issue's epic lists, such as its spec and plan; empty when there are none. |
 | `validate_stages` | list of strings | The `vrg-validate` stages that passed at `head_sha`. |
 | `epic_open_tasks` | list of objects | The open tasks of the issue's epic, each `{"ref": "owner/name#N", "title": "..."}`, without the issue itself (or, on a [batch PR](#a-batch-pr), any of its issues); empty outside an epic. The builder derives them itself. |
+| `engineering_principles` | string | The `## Engineering principles` section of the template region of `CLAUDE.md` as committed at `base_sha`: from its heading to the next level-2 heading or the region's end marker, the text ending with one newline. Read from the base, never the worktree, so the reviewer judges against the principles the base states. Never empty: a `CLAUDE.md` at `base_sha` with no template region, a broken one, or no such section, repeated or without text, refuses the request (exit 1), naming `CLAUDE.md` at the base. The builder reads it itself, as `vrg-engineering-principles --rev <base_sha>` prints it. |
 
 A check (`check` or `check-<k>`) adds:
 
