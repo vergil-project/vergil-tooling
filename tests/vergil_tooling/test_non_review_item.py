@@ -909,6 +909,30 @@ def test_principle_citation_is_posted_through_the_cli_at_base(
     }
 
 
+def test_base_outside_a_git_repository_exits_1_without_a_traceback(
+    issue: FakeIssue,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``--base`` where git reports no repository is a refusal on stderr, not a traceback."""
+
+    def not_a_repository() -> Path:
+        raise subprocess.CalledProcessError(128, ["git", "rev-parse", "--show-toplevel"])
+
+    monkeypatch.setattr(vrg_non_review_item.git, "repo_root", not_a_repository)
+    path = json_file(
+        tmp_path,
+        {"tier": "B", "text": "x", "cites": {"source": "principle", "ref": "No silent failures"}},
+        "outside.json",
+    )
+    code, out, err = run(capsys, *POST, "--item-file", path, "--base", "HEAD")
+    assert (code, out) == (1, "")
+    assert err == "vrg-non-review-item: --base needs a git repository; run it inside one\n"
+    assert "Traceback" not in err
+    assert issue.posted == []
+
+
 @pytest.mark.parametrize(
     ("base", "claude_md", "expected"),
     [

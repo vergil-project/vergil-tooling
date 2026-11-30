@@ -37,6 +37,7 @@ nothing posted), ``2`` a usage error.
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
@@ -67,7 +68,17 @@ def main(argv: list[str] | None = None) -> int:
                 print(next_item_id(repo, issue, authors))
                 return EXIT_OK
             agent = agent_login(authors, identity_mode.current_mode())
-            repo_root = git.repo_root() if args.base is not None else None
+            repo_root: Path | None = None
+            if args.base is not None:
+                try:
+                    repo_root = git.repo_root()
+                except subprocess.CalledProcessError:
+                    # git exits non-zero outside a repository; that is the one failure caught here.
+                    print(
+                        f"{_PROG}: --base needs a git repository; run it inside one",
+                        file=sys.stderr,
+                    )
+                    return EXIT_ERROR
             items = load_items(
                 [Path(path) for path in args.item_file], repo_root=repo_root, base=args.base
             )
