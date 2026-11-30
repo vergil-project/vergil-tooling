@@ -557,17 +557,20 @@ def _check_revs(*revs: str) -> None:
             raise ValueError(msg)
 
 
-def merge_base(base: str, head: str) -> str:
+def merge_base(base: str, head: str, repo: Path | None = None) -> str:
     """Return the SHA of the best common ancestor of *base* and *head*.
 
+    *repo* runs git in that repository instead of the working directory.
     Raises ``CalledProcessError`` when there is none or a ref is unknown, and
     ``ValueError`` for a revision git would read as an option.
     """
     _check_revs(base, head)
-    return read_output("merge-base", base, head)
+    return read_output(*_in_repo(repo), "merge-base", base, head)
 
 
-def diff_name_status(base: str, head: str) -> list[tuple[str, str, str | None]]:
+def diff_name_status(
+    base: str, head: str, repo: Path | None = None
+) -> list[tuple[str, str, str | None]]:
     """Return the files *head* changed since its merge base with *base*.
 
     Each entry is ``(status, path, new path)``: the ``--name-status`` status
@@ -575,13 +578,21 @@ def diff_name_status(base: str, head: str) -> list[tuple[str, str, str | None]]:
     or copy the new path (``None`` otherwise). The diff is
     ``<base>...<head>``, from the merge base, so commits added to *base*
     after the branch was cut never appear. Renames are detected (``-M``);
-    ``-z`` keeps any path exactly as git stores it. Raises
+    ``-z`` keeps any path exactly as git stores it. *repo* runs git in that
+    repository instead of the working directory. Raises
     ``CalledProcessError`` when git fails, and ``ValueError`` for a revision
     git would read as an option or output git did not shape as expected.
     """
     _check_revs(base, head)
     output = read_output(
-        "diff", "--no-ext-diff", "--no-color", "--name-status", "-M", "-z", f"{base}...{head}"
+        *_in_repo(repo),
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
+        "--name-status",
+        "-M",
+        "-z",
+        f"{base}...{head}",
     )
     fields = output.removesuffix("\0").split("\0") if output else []
     changes: list[tuple[str, str, str | None]] = []
@@ -618,18 +629,19 @@ def file_at(commit: str, path: str) -> str | None:
     return read_output("cat-file", "blob", f"{commit}:{path}")
 
 
-def blob_bytes(sha: str) -> bytes:
+def blob_bytes(sha: str, repo: Path | None = None) -> bytes:
     """Return the blob *sha*'s content exactly as git stores it.
 
     Nothing is decoded or stripped, so two blobs compare equal only when
-    their bytes are. Raises ``CalledProcessError`` when git fails (an unknown
-    object, or one that is not a blob), and ``ValueError`` for a revision git
-    would read as an option.
+    their bytes are. *repo* reads the object store of that repository instead
+    of the working directory's. Raises ``CalledProcessError`` when git fails
+    (an unknown object, or one that is not a blob), and ``ValueError`` for a
+    revision git would read as an option.
     """
     _check_revs(sha)
     args = ("cat-file", "blob", sha)
     return subprocess.run(  # noqa: S603
-        ("git", *args),  # noqa: S607
+        ("git", *_in_repo(repo), *args),  # noqa: S607
         check=True,
         capture_output=True,
         env=_git_env(args),

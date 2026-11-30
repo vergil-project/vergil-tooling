@@ -1452,6 +1452,33 @@ See [vrg-epic-parent](dev/epic-parent.md).
 | Exit codes | 0 answered, 1 error |
 | Status | Active |
 
+### vrg-design-approval
+
+Approves a change to an open epic's design, as the human. The design is the
+epic's `spec.md` and `plan.md` in its one directory in the epics' home
+(`owner/.github`); a modify, rename or delete of either, and a new directory
+for an epic that has one, needs the human's approval before the branch
+passes the design guard. The command computes those changes from
+`--base` to `--head` (default `HEAD`), keeps those of open epics that no
+approval yet matches, and shows, confirms and posts one
+`Design-source approval` comment per epic, with a `design-source-approval`
+record that names each change by its exact blobs. An Evolution-only plan
+change, a change to a closed epic and a retrospective need no approval. It
+refuses in an agent identity mode, without an interactive terminal, and
+unless `gh api user` reports the one human login of the trusted-authors
+configuration. It re-reads each epic before posting and refuses if its
+trusted comments changed while the prompt waited. See the
+[vrg-design-approval reference](dev/design-approval.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_design_approval` (library: `lib/design_approval.py`, `lib/design_guard.py`) |
+| Args | `--base <ref> [--head HEAD]` |
+| Preconditions | The human's own shell (not an agent identity), an interactive terminal, `gh` logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change |
+| Failure mode | A refusal, a declined prompt or an error prints the reason on stderr and exits 1. Nothing is posted for an epic whose comment did not land; a failed post is never retried, and the error says whether it landed, did not land (re-running is safe) or cannot be told |
+| Exit codes | 0 every needed approval posted, or none needed; 1 refused, declined or error; 2 bad arguments |
+| Status | Active |
+
 ### vrg-design-sources
 
 Fetch a task's **design sources** for a review: the spec and the plan of its

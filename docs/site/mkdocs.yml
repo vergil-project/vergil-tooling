@@ -99,6 +99,7 @@ nav:
           - vrg-ruling: reference/dev/ruling.md
           - vrg-ruling-reply: reference/dev/ruling-reply.md
           - vrg-scope-change: reference/dev/scope-change.md
+          - vrg-design-approval: reference/dev/design-approval.md
           - vrg-epic-parent: reference/dev/epic-parent.md
           - vrg-design-sources: reference/dev/design-sources.md
   - Standards:

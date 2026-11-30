@@ -229,6 +229,19 @@ def test_diff_name_status_refuses_a_truncated_entry(monkeypatch: pytest.MonkeyPa
         git.diff_name_status("develop", "HEAD")
 
 
+def test_git_helpers_run_in_another_repo(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The working directory is not a repository: the repo argument alone picks the clone.
+    monkeypatch.chdir(tmp_path)
+    assert git.merge_base("develop", "feature", repo=repo) == _git(repo, "rev-parse", "develop")
+    _write(repo, "docs/guide/b.md", "b\n")
+    _commit(repo, "docs")
+    assert git.diff_name_status("develop", "feature", repo=repo) == [("A", "docs/guide/b.md", None)]
+    blob = _git(repo, "rev-parse", "feature:README.md")
+    assert git.blob_bytes(blob, repo=repo) == b"# r\n"
+
+
 # -- vrg-change-class ---------------------------------------------------------------
 
 
