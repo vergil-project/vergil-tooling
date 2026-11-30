@@ -19849,7 +19849,9 @@ VM (<code>lib/claude_marketplace.py</code>). Before any <code>claude</code> comm
 <code>extraKnownMarketplaces</code> declares the marketplace of every plugin
 <code>enabledPlugins</code> enables, <code>claude-plugins-official</code> aside. A plugin enabled from
 an undeclared marketplace would be updated from a catalog nobody refreshed, so
-it is an error that names the plugin and its marketplace, and nothing runs.</p>
+it is an error that names the plugin and its marketplace, and nothing runs.
+Installs from Claude Code's built-in <code>builtin</code> marketplace are outside the
+refresh: they are not checked and not updated, and one line names them.</p>
 <ol>
 <li><code>claude plugin marketplace add &lt;repo&gt;@&lt;ref&gt;</code> for each marketplace the
    settings declare in <code>extraKnownMarketplaces</code>. Once the settings declare a
