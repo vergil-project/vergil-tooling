@@ -2128,7 +2128,7 @@ def _blob(origin: Origin, rev: str, path: str) -> str:
 
 
 def _plan_change(origin: Origin, base_rev: str, head_rev: str) -> ApprovedChange:
-    """The approval of a plan modify from *base_rev*'s blob to *head_rev*'s, as an approval names it."""
+    """The approval of a plan modify from *base_rev*'s blob to *head_rev*'s, by exact blobs."""
     base = _blob(origin, base_rev, _PLAN)
     head = _blob(origin, head_rev, _PLAN)
     return ApprovedChange("modify", _PLAN, None, base, head)
