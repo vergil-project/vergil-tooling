@@ -18,6 +18,17 @@ The closing comment's lines, in order, are the eligibility line, the
 then the rest the skill writes (the closing state of every item). The branch
 line's value is computed from the run's own state files
 (:func:`branch_as_reviewed`), never taken from the comment's body.
+
+The closing comment ends with its counts record, a
+:mod:`~vergil_tooling.lib.machine_record` line of kind ``merge-review-counts``
+that the tool writes, never the skill: the run's findings by kind, security
+findings excluded, computed from the run's own result files
+(:func:`run_counts`), or ``null`` for a run with no review result. Each result
+counted there first passes its capture check, as ``vrg-merge-review-check``
+checks it: a result edited after its capture is a refusal, not a count. An older
+comment carries no counts record, so it reads with no counts
+(:attr:`Record.kinds` is ``None``). Counts are read only from that last line
+of a closing comment, never from prose.
 :func:`parse_record` reads a record only in that place, under an eligibility
 line with the same outcome, so a record line quoted anywhere else (in a step
 comment's appended reviewer reply, say) is never a record.
@@ -47,17 +58,19 @@ import json
 import re
 import subprocess
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from vergil_tooling.lib import git, trust
+from vergil_tooling.lib import git, machine_record, trust
 from vergil_tooling.lib.change_fingerprint import change_fingerprint, commit_fingerprint
-from vergil_tooling.lib.merge_review import state
+from vergil_tooling.lib.merge_review import capture, result, schema, state
 from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.rulings import comments
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
+    from vergil_tooling.lib.rulings.comments import IssueComment
     from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
 RECORD_PREFIX = "Merge review record:"
@@ -108,6 +121,10 @@ FIXUP_PREFIX = "fixup! "
 #: The largest comment body GitHub accepts.
 MAX_BODY = 65536
 
+#: The kind and version of the counts record the closing comment ends with.
+COUNTS_KIND = "merge-review-counts"
+COUNTS_VERSION = 1
+
 
 class RecordError(Exception):
     """A record could not be rendered, a closing comment built, or a change found."""
@@ -121,6 +138,12 @@ class Record:
     are the closing comment's, set by :func:`records`; a record parsed from a
     bare body has ``0``, ``""`` and ``""``. The stored record line holds none of
     them: the time is the comment's, and the gate's chain reads it from there.
+
+    ``kinds`` is the run's findings by kind (every kind of
+    :data:`~vergil_tooling.lib.merge_review.schema.KINDS`, security findings
+    excluded), read from the closing comment's counts record. ``None`` means
+    the comment has no counts record (an older comment); ``{}`` means its
+    record says ``"kinds": null``, a run with no review result.
     """
 
     head: str
@@ -129,6 +152,7 @@ class Record:
     comment_id: int = 0
     author: str = ""
     at: str = ""
+    kinds: dict[str, int] | None = None
 
 
 def check_outcome(outcome: str) -> str:
@@ -187,7 +211,29 @@ def parse_record(body: str) -> Record | None:
         return None
     if sum(line.startswith(RECORD_PREFIX) for line in lines) != 1:
         return None
-    return Record(head=match["head"], fingerprint=match["fingerprint"], outcome=match["outcome"])
+    # The eligibility line already passed, so the body is a carrier; the check is the gate.
+    kinds = _counts(body) if machine_record.is_carrier(body, COUNTS_KIND) else None
+    return Record(
+        head=match["head"], fingerprint=match["fingerprint"], outcome=match["outcome"], kinds=kinds
+    )
+
+
+def _counts(body: str) -> dict[str, int] | None:
+    """The counts the closing comment *body*'s counts record gives, or ``None`` when it has none.
+
+    Only the last line can be the record. ``{}`` is the record's ``"kinds":
+    null``, a run with no review result. A last line that is a malformed
+    record of this kind raises :class:`RecordError`.
+    """
+    try:
+        payload = machine_record.read_record(body, COUNTS_KIND)
+    except machine_record.MachineRecordError as exc:
+        msg = f"the closing comment's {COUNTS_KIND} record is malformed: {exc}"
+        raise RecordError(msg) from exc
+    if payload is None:
+        return None
+    kinds = payload["kinds"]
+    return {} if kinds is None else kinds
 
 
 def records(issue_ref: str, *, authors: TrustedAuthors) -> list[Record]:
@@ -203,9 +249,17 @@ def records(issue_ref: str, *, authors: TrustedAuthors) -> list[Record]:
     ``[]``.
     """
     repo, issue = comments.parse_issue_ref(issue_ref)
-    stream = comments.read_stream(repo, issue, authors)
+    return records_in_stream(comments.read_stream(repo, issue, authors).comments)
+
+
+def records_in_stream(stream_comments: Sequence[IssueComment]) -> list[Record]:
+    """The merge-review records among *stream_comments*, a trusted stream read once, oldest first.
+
+    The same rules as :func:`records`, for a caller that has already read the
+    stream and must not read it again.
+    """
     found: list[Record] = []
-    for comment in stream.comments:
+    for comment in stream_comments:
         if comment.role is not trust.Role.AGENTS or comment.edited:
             continue
         record = parse_record(comment.body)
@@ -218,6 +272,7 @@ def records(issue_ref: str, *, authors: TrustedAuthors) -> list[Record]:
                     comment_id=comment.id,
                     author=comment.author,
                     at=comment.created_at,
+                    kinds=record.kinds,
                 )
             )
     return found
@@ -244,7 +299,14 @@ def _branch_text(branch: str) -> str:
     return f"Branch as reviewed: {branch}"
 
 
-def closing_body(body: str, outcome: str, record_line: str, branch: str | None) -> str:
+def closing_body(
+    body: str,
+    outcome: str,
+    record_line: str,
+    branch: str | None,
+    *,
+    counts_line: str | None = None,
+) -> str:
     """The closing comment *body* with *record_line* in its place and its branch line set.
 
     *body* is the closing comment as the merge-review skill writes it: the
@@ -258,6 +320,11 @@ def closing_body(body: str, outcome: str, record_line: str, branch: str | None) 
     line, when there is one). Every other line is kept. A body with no such
     eligibility line, an outcome other than *outcome*, or a record line of its
     own is refused too.
+
+    *counts_line*, when given, is the counts record (:func:`counts_line`). It
+    becomes the last line, after the trailing blank lines of the body are
+    dropped, so it is the last non-empty line. A body line that starts with the
+    machine-record prefix is refused, since the counts record is computed.
     """
     check_outcome(outcome)
     lines = body.split("\n")
@@ -289,7 +356,20 @@ def closing_body(body: str, outcome: str, record_line: str, branch: str | None) 
             )
             raise RecordError(msg)
     branch_lines = [] if branch is None else [_branch_text(branch)]
-    text = "\n".join([lines[0], *branch_lines, record_line, *rest])
+    kept = [lines[0], *branch_lines, record_line]
+    if counts_line is not None:
+        if any(line.startswith(machine_record.RECORD_PREFIX) for line in lines):
+            msg = (
+                f"the body already has a line starting {machine_record.RECORD_PREFIX!r};"
+                " the counts record is computed"
+            )
+            raise RecordError(msg)
+        while rest and not rest[-1].strip():
+            rest.pop()
+    kept.extend(rest)
+    if counts_line is not None:
+        kept.append(counts_line)
+    text = "\n".join(kept)
     if len(text.encode("utf-8")) > MAX_BODY:
         msg = f"the closing comment is over {MAX_BODY} bytes; nothing was posted"
         raise RecordError(msg)
@@ -547,3 +627,147 @@ def covered_change(repo: Path, issue_number: int, *, main_root: Path) -> Covered
     if marker is not None:
         return batch_member_change(repo, marker, issue, head)
     return Covered(head=head, fingerprint=change_fingerprint(repo, DEFAULT_BASE, head))
+
+
+# --- the counts record ---------------------------------------------------------
+
+
+def _validate_counts(payload: dict[str, Any]) -> None:
+    """The ``merge-review-counts`` v1 schema: ``kinds`` is ``null``, or one count per kind."""
+    machine_record.check_keys(payload, required=("kinds",))
+    kinds = payload["kinds"]
+    if kinds is None:
+        return
+    if not isinstance(kinds, dict):
+        msg = "kinds must be null or an object of counts"
+        raise machine_record.MachineRecordError(msg)
+    if set(kinds) != set(schema.KINDS):
+        msg = f"kinds must hold exactly {', '.join(schema.KINDS)}; got {sorted(kinds)}"
+        raise machine_record.MachineRecordError(msg)
+    for kind, count in kinds.items():
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            msg = f"the count of {kind!r} must be a non-negative integer, got {count!r}"
+            raise machine_record.MachineRecordError(msg)
+
+
+def _is_carrier(body: str) -> bool:
+    """Whether the body's first line is the eligibility line, as a closing comment's is."""
+    return _ELIGIBILITY_RE.fullmatch(body.split("\n", 1)[0]) is not None
+
+
+machine_record.register(COUNTS_KIND, COUNTS_VERSION, _validate_counts, _is_carrier)
+
+
+def counts_line(kinds: dict[str, int] | None) -> str:
+    """The counts record line for *kinds*, one count per kind; ``None`` is no review result."""
+    try:
+        return machine_record.render_record(COUNTS_KIND, {"kinds": kinds})
+    except machine_record.MachineRecordError as exc:
+        raise RecordError(str(exc)) from exc
+
+
+def _read_run_bytes(path: Path) -> bytes:
+    """The bytes of a run file *path*; an unreadable file is refused by name."""
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        msg = f"cannot read {path.name}: {exc.strerror}"
+        raise RecordError(msg) from exc
+
+
+def _decode_run(raw: bytes, path: Path) -> str:
+    """The UTF-8 text of a run file *path*'s bytes; a non-UTF-8 file is refused by name."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        # The offending bytes are not shown: they could carry a detail.
+        msg = f"{path.name} is not UTF-8 at byte offset {exc.start}"
+        raise RecordError(msg) from exc
+
+
+def _read_run_text(path: Path) -> str:
+    """The UTF-8 text of a run file *path*; an unreadable or non-UTF-8 file is refused by name."""
+    return _decode_run(_read_run_bytes(path), path)
+
+
+def _read_run_request(path: Path) -> dict[str, object]:
+    """The JSON object of a run's request file *path*; anything else is refused by name."""
+    try:
+        data = json.loads(_read_run_text(path))
+    except ValueError as exc:  # JSONDecodeError
+        msg = f"{path.name} is not valid JSON: {exc}"
+        raise RecordError(msg) from exc
+    if not isinstance(data, dict):
+        msg = f"{path.name} must hold a JSON object"
+        raise RecordError(msg)
+    return data
+
+
+def _step_findings(path: Path, step: str) -> tuple[result.Finding, ...]:
+    """The checked findings of *step*'s result in the run dir *path*, against its request.
+
+    The result is checked as ``vrg-merge-review-check`` checks it: its request
+    first, then its capture record (rule 10, :func:`capture.check_capture`),
+    which holds the SHA-256 of the result's bytes as captured, then the result
+    itself (:func:`result.parse_result`). A result edited after its capture, or
+    with no capture record, is refused by name.
+    """
+    result_path = path / f"result-{step}.md"
+    request_path = path / f"request-{step}.json"
+    request = _read_run_request(request_path)
+    try:
+        checked_request = result.check_request(request)
+        result_bytes = _read_run_bytes(result_path)
+        capture.check_capture(
+            capture.capture_path(result_path, checked_request.step),
+            result_bytes,
+            step=checked_request.step,
+            request_id=checked_request.request_id,
+        )
+        checked = result.parse_result(
+            _decode_run(result_bytes, result_path),
+            request,
+            patch_ends_with_newline=schema.patch_checker(path, step, result.ResultError),
+        )
+    except result.ResultError as exc:
+        msg = f"cannot count {result_path.name} against {request_path.name}: {exc}"
+        raise RecordError(msg) from exc
+    return checked.findings
+
+
+def run_counts(main_root: Path, issue_number: int) -> dict[str, int] | None:
+    """The run's findings by kind on task *issue_number*, security findings excluded.
+
+    Read from the run's merge-review dir in the main clone, *main_root*: each
+    ``result-<step>.md`` there is checked against its ``request-<step>.json``
+    and passes its capture check (``capture-<step>.json``, rule 10) before its
+    findings are read, as ``vrg-merge-review-check`` checks it. The findings
+    are summed over every step. Every kind of
+    :data:`~vergil_tooling.lib.merge_review.schema.KINDS` is in the result,
+    zeros included. ``None`` is a run with no review result: the dir is absent
+    or holds no result file. A file that cannot be read or checked, or a
+    result with no capture record or one that fails its capture check, raises
+    :class:`RecordError` naming it.
+    """
+    try:
+        path = state.existing_merge_review_dir(main_root, issue_number)
+    except state.StateDirError as exc:
+        raise RecordError(str(exc)) from exc
+    if path is None:
+        return None
+    steps = sorted(
+        step
+        for step in (
+            name.removeprefix("result-").removesuffix(".md")
+            for name in (p.name for p in path.glob("result-*.md"))
+        )
+        if schema.STEP_RE.fullmatch(step)
+    )
+    if not steps:
+        return None
+    counts = dict.fromkeys(schema.KINDS, 0)
+    for step in steps:
+        for finding in _step_findings(path, step):
+            if not finding.security:
+                counts[finding.kind] += 1
+    return counts

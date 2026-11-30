@@ -1,0 +1,147 @@
+"""Check a branch's design-source changes against their approvals: the design guard.
+
+``vrg-design-guard --base <ref> [--head HEAD] [--json]`` takes the design-source
+changes from the merge base of ``--base`` and ``--head`` (see
+:mod:`vergil_tooling.lib.design_guard`) and reports those that need the human's
+approval: a change to a spec or plan of an open epic, or a new directory for an
+epic that already has one, that no ``Design-source approval`` on the epic
+matches. It is read-only. It posts nothing, and it is not a ``vrg-validate``
+stage: CI runs it with ``--base origin/$GITHUB_BASE_REF``, and a human runs it on
+the host.
+
+It guards only an org's ``.github``, the epics' home, with an ``epics/`` tree.
+Anywhere else it prints ``design-guard: no epics tree; nothing to guard`` and
+exits 0. Its comparison is with the merge base of ``--base`` and ``--head``, so
+a base that has moved on does not change the result.
+
+Exit codes: ``0`` no violation (or nothing to guard), ``3`` violations, listed
+with the ``vrg-design-approval`` command for the human to run, ``1`` any failure,
+which is named (a failed read never passes), ``2`` a usage error. ``--json``
+prints the result as one JSON object on stdout, for CI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from typing import TYPE_CHECKING
+
+from vergil_tooling.lib import design_guard, git, github, pr_path
+from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.trusted_authors import (
+    TrustedAuthorsNotConfiguredError,
+    load_trusted_authors,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_PROG = "vrg-design-guard"
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_VIOLATION = 3
+
+_NOT_GUARDED = "design-guard: no epics tree; nothing to guard"
+_NO_CHANGE = "design-guard: no design-source change needs the human's approval"
+
+
+@cli_main
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        result = _judge(args.base, args.head)
+    except (
+        design_guard.DesignGuardError,
+        TrustedAuthorsNotConfiguredError,
+        github.GitHubAPIError,
+        subprocess.CalledProcessError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
+        print(f"design-guard: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    return _report(result, as_json=args.json)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog=_PROG,
+        description="Check the design-source changes of a branch against their approvals.",
+    )
+    parser.add_argument(
+        "--base",
+        required=True,
+        help="the ref the change is judged from; its merge base with --head is compared "
+        "(CI passes origin/$GITHUB_BASE_REF)",
+    )
+    parser.add_argument("--head", default="HEAD", help="the ref of the change (default HEAD)")
+    parser.add_argument("--json", action="store_true", help="print the result as JSON")
+    return parser.parse_args(argv)
+
+
+def _origin_repo(root: Path) -> str | None:
+    """``OWNER/REPO`` of *root*'s ``origin``, or ``None`` when it has none or is not on GitHub."""
+    if "origin" not in git.remote_names(root):
+        return None
+    return github.github_remote_repo(git.remote_url("origin", repo=root))
+
+
+def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
+    """The guard's judgment of *base* to *rev* here, or ``None`` when it is not guarded."""
+    root = git.repo_root()
+    home = _origin_repo(root)
+    if home is None or not pr_path.is_design_home(home):
+        return None
+    head = git.read_output("-C", str(root), "rev-parse", "--verify", f"{rev}^{{commit}}")
+    if not pr_path.design_guard_applies(root, base, head):
+        return None
+    authors = load_trusted_authors()
+    with github.target_org(home.split("/", 1)[0]):
+        return design_guard.check(home, root, base, head, authors=authors)
+
+
+def _payload(result: design_guard.GuardResult | None) -> dict[str, object]:
+    """The ``--json`` result: whether the guard ran, each violation and the approval command."""
+    if result is None:
+        return {"guarded": False, "violations": [], "command": None}
+    return {
+        "guarded": True,
+        "violations": [
+            {
+                "op": change.op,
+                "path": change.path,
+                "old_path": change.old_path,
+                "base_blob": change.base_blob,
+                "head_blob": change.head_blob,
+            }
+            for change in result.violations
+        ],
+        "command": result.command,
+    }
+
+
+def _report(result: design_guard.GuardResult | None, *, as_json: bool) -> int:
+    """Print *result* and return its exit code: violations exit 3, otherwise 0."""
+    violations = [] if result is None else result.violations
+    if as_json:
+        print(json.dumps(_payload(result)))
+    elif result is None:
+        print(_NOT_GUARDED)
+    elif violations:
+        lines = [
+            f"design-guard: {len(violations)} design-source change(s) need the human's approval:",
+            *(f"  {change.op} {change.path}" for change in violations),
+            f"the human runs: {result.command}",
+        ]
+        print("\n".join(lines))
+    else:
+        print(_NO_CHANGE)
+    return EXIT_VIOLATION if violations else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

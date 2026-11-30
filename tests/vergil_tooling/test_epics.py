@@ -719,6 +719,11 @@ def test_issue_closed_at_reads_via_rest() -> None:
     assert m.call_args.args == ("api", "repos/org/repo-a/issues/101", "--jq", '.closed_at // ""')
 
 
+def test_issue_closed_at_public_reader_gives_the_close_time() -> None:
+    with patch("vergil_tooling.lib.github.read_output", return_value=""):
+        assert epics.issue_closed_at(TASK) == ""
+
+
 def test_reflink_skips_results_without_repo(layer: FakeItems) -> None:
     search = [
         {

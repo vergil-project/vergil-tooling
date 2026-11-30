@@ -138,6 +138,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from vergil_tooling.lib import (
     auto_merge,
+    design_guard,
     finalize_watch,
     git,
     github,
@@ -161,7 +162,10 @@ from vergil_tooling.lib.release_lock.model import (
     BASE_MOVED_ATTEMPTS,
     BASE_MOVED_RETRY_SECS,
 )
-from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
+from vergil_tooling.lib.trusted_authors import (
+    TrustedAuthorsNotConfiguredError,
+    load_trusted_authors,
+)
 from vergil_tooling.lib.update_deps.context import DEPS_LABEL
 
 if TYPE_CHECKING:
@@ -375,6 +379,91 @@ def _whole_group_refusal(pr: _PR) -> str | None:
     return None
 
 
+def is_design_home(repo: str) -> bool:
+    """Whether *repo* is an org's ``.github``, the epics' home that the design guard watches."""
+    return repo.split("/", 1)[-1] == ".github"
+
+
+def design_guard_applies(repo_root: Path, base: str, head: str) -> bool:
+    """Whether the design-source guard judges the change from *base* to *head* in *repo_root*.
+
+    It does when the merge base of the two, or *head* itself, has an ``epics/`` tree, so a change
+    that removes the whole tree is still judged. A pair of refs with no merge base raises
+    :class:`design_guard.DesignGuardError`, naming both refs: the guard never passes on it.
+    """
+    try:
+        merge_base = git.merge_base(base, head, repo=repo_root)
+    except (subprocess.CalledProcessError, OSError, ValueError) as exc:
+        msg = f"cannot find the merge base of {base} and {head}: {error_text(exc)}"
+        raise design_guard.DesignGuardError(msg) from exc
+    try:
+        return any(_has_epics_tree(repo_root, rev) for rev in (merge_base, head))
+    except (subprocess.CalledProcessError, OSError, ValueError) as exc:
+        msg = f"cannot list the epics tree of {head}: {error_text(exc)}"
+        raise design_guard.DesignGuardError(msg) from exc
+
+
+def _has_epics_tree(repo_root: Path, rev: str) -> bool:
+    """Whether *rev* in the repository at *repo_root* has an ``epics/`` tree."""
+    listing = git.read_output("-C", str(repo_root), "ls-tree", "-z", "--name-only", rev, "epics/")
+    return bool(listing)
+
+
+def design_guard_refusal(result: design_guard.GuardResult) -> str:
+    """The refusal for a change the design-source guard holds: its violations and the command."""
+    changes = ", ".join(f"{change.op} {change.path}" for change in result.violations)
+    return (
+        f"the design-source guard refuses it: {changes} needs the human's approval first; "
+        f"the human runs: {result.command}"
+    )
+
+
+def _design_guard_refusal(pr: _PR, clone: Path, head: str, *, head_is_local: bool) -> str | None:
+    """Why the design guard refuses *pr*'s change at *head*, ``None`` when it passes.
+
+    The guard applies to an epics' home (:func:`is_design_home`) with an ``epics/`` tree, and
+    compares *head* with the merge base of ``origin/develop`` and *head*. A push's *head* is a
+    commit of *clone* that is not on origin, so only develop is fetched; otherwise the head is
+    fetched too. A failure to fetch or to judge raises :class:`PRPathError`, never a pass.
+    """
+    if not is_design_home(pr.repo):
+        return None
+    try:
+        if head_is_local:
+            _fetch_develop(clone)
+        else:
+            _fetch_develop_and_head(clone, head)
+    except subprocess.CalledProcessError as exc:
+        msg = f"{pr.snap.url}: the design-source guard cannot fetch {_DEVELOP}: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    base = f"origin/{_DEVELOP}"
+    try:
+        if not design_guard_applies(clone, base, head):
+            return None
+        result = design_guard.check(pr.repo, clone, base, head, authors=load_trusted_authors())
+    except (design_guard.DesignGuardError, TrustedAuthorsNotConfiguredError, ValueError) as exc:
+        msg = f"{pr.snap.url}: the design-source guard cannot judge it: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    if not result.violations:
+        return None
+    return design_guard_refusal(result)
+
+
+def _design_guard_at_arm(pr: _PR, clone: Path | None, head: str) -> str | None:
+    """The design-source guard's refusal of *pr* at *head* for arm, ``None`` when it passes.
+
+    It is judged in *clone* when the caller gave one; without one, in a fresh clone the path
+    makes, so a PR of another repository is never cloned for nothing.
+    """
+    if not is_design_home(pr.repo):
+        return None
+    if clone is not None:
+        return _design_guard_refusal(pr, clone, head, head_is_local=False)
+    with tempfile.TemporaryDirectory(prefix="vrg-pr-path-") as tmp:
+        fresh = _fresh_clone(Path(tmp), pr.repo)
+        return _design_guard_refusal(pr, fresh, head, head_is_local=False)
+
+
 def _require_clone(clone: Path, pr: _PR) -> None:
     """Refuse *clone* unless it is a clone of *pr*'s repository."""
     try:
@@ -461,6 +550,9 @@ def arm(
     gates = _gates(pr, cast("str", pr.branch), clone)
     if gates:
         return refused(f"the gates refused its head {current[:12]}: {gates}", method)
+    guard = _design_guard_at_arm(pr, clone, current)
+    if guard is not None:
+        return refused(guard, method)
     # Every judgment is made: only the lock read and the enable are left.
     if holder_pass is not None and _holds_the_lock(pr, holder_pass):
         return _enable_bounded(pr, current, method)
@@ -859,7 +951,8 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
 
     A branch with no open PR into ``develop``, a PR the path does not
     accept, a PR that closes part of a release group, and a head that fails a
-    check give ``pushed=False`` with the reason. A step that cannot be
+    check or the design-source guard (spec 5.5, judged after the gates) give
+    ``pushed=False`` with the reason. A step that cannot be
     completed (a read, the provenance check, the whole-group rule's read, the
     push itself) raises :class:`PRPathError`.
     """
@@ -897,6 +990,9 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
         raise PRPathError(str(exc)) from exc
     if gates:
         return refused(f"the gates refused the head {head[:12]}: {gates}; it was not pushed")
+    guard = _design_guard_refusal(pr, clone, head, head_is_local=True)
+    if guard is not None:
+        return refused(f"{guard}; it was not pushed")
     lease_args = () if lease is None else (f"--force-with-lease={branch}:{lease}",)
     try:
         git.run("push", *lease_args, "origin", f"{head}:refs/heads/{branch}")
@@ -933,6 +1029,17 @@ class HeldUpdate:
 
 def _git(clone: Path, *args: str) -> str:
     return git.read_output("-C", str(clone), *args)
+
+
+def _fetch_develop(clone: Path) -> None:
+    """Fetch ``develop`` into *clone*, moving no other remote-tracking ref."""
+    _git(
+        clone,
+        "fetch",
+        "--no-write-fetch-head",
+        "origin",
+        f"+refs/heads/{_DEVELOP}:{_ORIGIN_DEVELOP}",
+    )
 
 
 def _fetch_develop_and_head(clone: Path, head: str) -> None:

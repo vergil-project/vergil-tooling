@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,7 +11,7 @@ import pytest
 
 from vergil_tooling.lib import dependabot, gitignore, repo_config
 from vergil_tooling.lib.config import ConfigError
-from vergil_tooling.lib.repo_config import audit_local_config
+from vergil_tooling.lib.repo_config import ClaudeMdMarkerError, audit_local_config
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.github_config import ConfigDiff, DiffItem
@@ -348,7 +349,7 @@ class TestClaudeMdTemplate:
     def test_template_prefers_machine_readable_tool_output(self) -> None:
         # The engineering principles carry the machine-readable output rule
         # and the lesson that a switch needs a test of the old misread (#4645).
-        section = _TEMPLATE_TEXT.split("## Engineering principles\n", 1)[1].split("\n## ", 1)[0]
+        section = repo_config.engineering_principles(_marked(_TEMPLATE_TEXT))
         assert "machine-readable output" in section
         assert "`--json`" in section
         assert "fail loudly" in section
@@ -1063,3 +1064,96 @@ class TestLanguageFiles:
             repo_config.language_managed_files("typescript")
             == (repo_config.LANGUAGE_MANAGED_FILES["typescript"])
         )
+
+
+def _marked(body: str) -> str:
+    """CLAUDE.md text whose template region holds ``body``."""
+    return f"{_BEGIN}\n{body}{_END}\n"
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            *args,
+        ],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+class TestEngineeringPrinciples:
+    def test_engineering_principles_from_template(self) -> None:
+        text = repo_config.engineering_principles(_marked(_TEMPLATE_TEXT))
+        body = _TEMPLATE_TEXT.split("\n## Engineering principles\n", 1)[1]
+        assert text == "## Engineering principles\n" + body.split("\n## ", 1)[0].rstrip("\n") + "\n"
+        assert text.startswith("## Engineering principles\n")
+        assert "## paad" not in text
+
+    def test_engineering_principles_outside_region_ignored(self) -> None:
+        content = _marked("## Memory\n\nx\n") + "\n## Engineering principles\n- rule\n"
+        with pytest.raises(repo_config.EngineeringPrinciplesError, match="no .*section"):
+            repo_config.engineering_principles(content)
+
+    def test_engineering_principles_missing_section(self) -> None:
+        with pytest.raises(repo_config.EngineeringPrinciplesError, match="no .*section"):
+            repo_config.engineering_principles(_marked("## Memory\n\nx\n"))
+
+    def test_engineering_principles_duplicated_section(self) -> None:
+        body = "## Engineering principles\n- one\n\n## Engineering principles\n- two\n"
+        with pytest.raises(repo_config.EngineeringPrinciplesError, match="more than one"):
+            repo_config.engineering_principles(_marked(body))
+
+    def test_engineering_principles_ends_at_next_level_two_heading(self) -> None:
+        body = "## Engineering principles\n- a\n\n### Detail\n- b\n\n## Next\n- c\n"
+        text = repo_config.engineering_principles(_marked(body))
+        assert text == "## Engineering principles\n- a\n\n### Detail\n- b\n"
+
+    def test_engineering_principles_empty_section_raises(self) -> None:
+        body = "## Engineering principles\n\n## Next\n- c\n"
+        with pytest.raises(repo_config.EngineeringPrinciplesError, match="has no text"):
+            repo_config.engineering_principles(_marked(body))
+
+    def test_engineering_principles_without_region_raises(self) -> None:
+        with pytest.raises(ClaudeMdMarkerError, match="no template markers"):
+            repo_config.engineering_principles("## Engineering principles\n- a\n")
+
+    def test_engineering_principles_broken_region_raises(self) -> None:
+        content = f"{_BEGIN}\n## Engineering principles\n- a\n"
+        with pytest.raises(ClaudeMdMarkerError, match="begin marker without end marker"):
+            repo_config.engineering_principles(content)
+
+    def test_engineering_principles_at_reads_base_not_worktree(self, tmp_path: Path) -> None:
+        _git(tmp_path, "init", "-q", "-b", "develop")
+        (tmp_path / "CLAUDE.md").write_text(_marked("## Engineering principles\n- base rule\n"))
+        _git(tmp_path, "add", "CLAUDE.md")
+        _git(tmp_path, "commit", "-q", "-m", "base")
+        (tmp_path / "CLAUDE.md").write_text(_marked("## Engineering principles\n- worktree rule\n"))
+        text = repo_config.engineering_principles_at(tmp_path, "HEAD")
+        assert "base rule" in text
+        assert "worktree rule" not in text
+
+    def test_engineering_principles_at_missing_file_raises(self, tmp_path: Path) -> None:
+        _git(tmp_path, "init", "-q", "-b", "develop")
+        (tmp_path / "README.md").write_text("# r\n")
+        _git(tmp_path, "add", "README.md")
+        _git(tmp_path, "commit", "-q", "-m", "base")
+        with pytest.raises(subprocess.CalledProcessError):
+            repo_config.engineering_principles_at(tmp_path, "HEAD")
+
+    def test_engineering_principles_at_unknown_rev_raises(self, tmp_path: Path) -> None:
+        _git(tmp_path, "init", "-q", "-b", "develop")
+        with pytest.raises(subprocess.CalledProcessError):
+            repo_config.engineering_principles_at(tmp_path, "no-such-rev")
+
+    def test_engineering_principles_at_option_like_rev_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="not a git revision"):
+            repo_config.engineering_principles_at(tmp_path, "--output=x")

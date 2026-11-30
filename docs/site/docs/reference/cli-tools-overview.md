@@ -1232,14 +1232,16 @@ for the format and the entry rules). It has two subcommands.
 
 `set --epic OWNER/REPO#N` adds the section, or updates it in place;
 an entry not named keeps its value, and a new section starts all `pending`.
-The issue must carry the `epic` label. A `PATH` is in the epic's home repo,
-or `<repo>:<path>` for another repo of the same org (an
-`<owner>/<repo>:<path>` value naming the epic's owner is refused); the
-file's existence is not checked. A path is repo-relative, with no leading
-`/`, whitespace or backtick, and a repo name uses only letters, digits, `.`,
-`-` and `_`. Hand-written document lines elsewhere in the body are removed,
-and a body that is already correct is not edited. The skills run it when an
-epic is created and at each docs PR handoff.
+The issue must carry the `epic` label. Each of `--spec`, `--plan` and
+`--retrospective` takes only the fixed design path
+`epics/<N>-<slug>/<kind>.md`, with `<N>` the epic's own number and the kind
+matching the option; a `<repo>:<path>` value is refused, and the message
+names the fixed form. The link is always to the epic's home repo and is
+display only: the design sources are read from the home's tree (see
+[vrg-design-sources](#vrg-design-sources)), never from the links. The file's
+existence is not checked. Hand-written document lines elsewhere in the body
+are removed, and a body that is already correct is not edited. The skills run
+it when an epic is created and at each docs PR handoff.
 
 `backfill --org ORG` writes the section on every epic of the org's
 `.github`, open and closed. It skips the standing
@@ -1284,9 +1286,9 @@ Both subcommands run every read and write under the epic owner's App token.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_epic_docs` (format, parser and discovery: `lib/epic_docs.py`) |
-| Args | `set`: `--epic` (required), `--spec PATH`, `--plan PATH`, `--retrospective PATH`; `backfill`: `--org ORG` (required), `--apply` |
+| Args | `set`: `--epic` (required), `--spec PATH`, `--plan PATH`, `--retrospective PATH` (each the fixed `epics/<N>-<slug>/<kind>.md`); `backfill`: `--org ORG` (required), `--apply` |
 | Preconditions | GitHub App credentials for the epic's org; trusted authors configured (`set`, and `backfill --apply`) |
-| Failure mode | Error on stderr; for `set`, an issue that is not an epic, a bad `PATH`, a malformed section (half a section, a bad entry), an untrusted body, a body the trust layer cannot read in full, or trusted authors not configured is refused with nothing edited. For `backfill`, a failed listing or (with `--apply`) trusted authors not configured edits nothing; an epic that needs a decision or fails, an untrusted or unreadable body included, is named and left unchanged while the rest run |
+| Failure mode | Error on stderr; for `set`, an issue that is not an epic, a bad `PATH` (a `<repo>:<path>` value, or a path naming another epic or kind), a malformed section (half a section, a bad entry), an untrusted body, a body the trust layer cannot read in full, or trusted authors not configured is refused with nothing edited. For `backfill`, a failed listing or (with `--apply`) trusted authors not configured edits nothing; an epic that needs a decision or fails, an untrusted or unreadable body included, is named and left unchanged while the rest run |
 | Exit codes | 0 written or already correct, or (`backfill`) no epic needs a decision or failed, including a dry run with changes still to make; 1 error, or any epic that needs a decision or failed; 2 bad arguments |
 | Status | Active |
 
@@ -1448,6 +1450,75 @@ See [vrg-epic-parent](dev/epic-parent.md).
 | Preconditions | GitHub App credentials for the task's org |
 | Failure mode | A bad ref, a failed read or chain drift on stderr |
 | Exit codes | 0 answered, 1 error |
+| Status | Active |
+
+### vrg-design-approval
+
+Approves a change to an open epic's design, as the human. The design is the
+epic's `spec.md` and `plan.md` in its one directory in the epics' home
+(`owner/.github`); a modify, rename or delete of either, and a new directory
+for an epic that has one, needs the human's approval before the branch
+passes the design guard. The command computes those changes from
+`--base` to `--head` (default `HEAD`), keeps those of open epics that no
+approval yet matches, and shows, confirms and posts one
+`Design-source approval` comment per epic, with a `design-source-approval`
+record that names each change by its exact blobs. An Evolution-only plan
+change, a change to a closed epic and a retrospective need no approval. It
+refuses in an agent identity mode, without an interactive terminal, and
+unless `gh api user` reports the one human login of the trusted-authors
+configuration. It re-reads each epic before posting and refuses if its
+trusted comments changed while the prompt waited. See the
+[vrg-design-approval reference](dev/design-approval.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_design_approval` (library: `lib/design_approval.py`, `lib/design_guard.py`) |
+| Args | `--base <ref> [--head HEAD]` |
+| Preconditions | The human's own shell (not an agent identity), an interactive terminal, `gh` logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change |
+| Failure mode | A refusal, a declined prompt or an error prints the reason on stderr and exits 1. Nothing is posted for an epic whose comment did not land; a failed post is never retried, and the error says whether it landed, did not land (re-running is safe) or cannot be told |
+| Exit codes | 0 every needed approval posted, or none needed; 1 refused, declined or error; 2 bad arguments |
+| Status | Active |
+
+### vrg-design-guard
+
+Checks a branch's design-source changes against the human's approvals, for the
+host and for CI. It takes the changes from the merge base of `--base` and
+`--head` (default `HEAD`) and lists those of open epics that no approval yet
+matches. It is read-only: it posts nothing, needs no identity, and is not a
+`vrg-validate` stage. It guards only an org's `.github` (the epics' home) with an
+`epics/` tree; anywhere else it prints `design-guard: no epics tree; nothing to
+guard` and exits 0. CI passes `--base origin/$GITHUB_BASE_REF`. The same check
+refuses a submit, an arm and a tooling push that the guard holds. See the
+[vrg-design-guard reference](dev/design-guard.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_design_guard` (library: `lib/design_guard.py`, `lib/pr_path.py`) |
+| Args | `--base <ref> [--head HEAD] [--json]` |
+| Preconditions | Read-only, in any identity mode; `gh` able to read the epic and its approvals (a GitHub token) when the repository is guarded |
+| Failure mode | A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, or any other error |
+| Exit codes | 0 no change needs an approval, or nothing guarded; 3 changes need an approval, each listed with the `vrg-design-approval` command; 1 failure; 2 bad arguments |
+| Status | Active |
+
+### vrg-design-sources
+
+Fetch a task's **design sources** for a review: the spec and the plan of its
+epic, read from the epic's one directory `epics/<N>-<slug>/` in the home
+repo's `develop` tree. A proxy task reads its primary's sources. The
+directory is found in the tree, never from the epic body's Documents links,
+which are display only. `fetch --issue <ref> --out <dir>` writes the spec as
+it is, and the plan without its Evolution log (the section under
+`## Evolution during execution`), as `design-<n>-<basename>` in `<dir>`, and
+prints a JSON list of `{kind, path, file}`. See
+[vrg-design-sources](dev/design-sources.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_design_sources` (resolution: `lib/design_sources.py`) |
+| Args | `fetch`: `--issue <ref>` (required: `owner/repo#N`, or `#N` in the current repo), `--out DIR` (required) |
+| Preconditions | GitHub App credentials for the task's org and the epic's home; trusted authors configured |
+| Failure mode | Refusals on stderr that name the cause: no design source, sources that cannot be determined (including chain drift while resolving the task's epic, and a plan with the Evolution heading more than once), a bad ref, a failed read, fetch or write |
+| Exit codes | 0 sources written; 3 no design source (an ad-hoc task, or an epic with no spec or plan yet); 4 sources cannot be determined (a proxy task whose primary cannot be resolved or has no spec or plan, an epic with more than one directory, chain drift while resolving the task's epic (`chain drift:` on stderr), or a plan with the Evolution heading more than once (the stderr message names the path and the ambiguous Evolution log)); 1 error; 2 bad arguments |
 | Status | Active |
 
 ### vrg-epic-move
@@ -2123,7 +2194,7 @@ other stop, ran no fix step, kept its branch at the reviewed head and raised
 no security item; otherwise `no`. A body line that disagrees is refused, and
 a body with no line gets the computed one. A state file that cannot be read
 counts as not met, and is named on stderr. A run before report-ready has no
-such line, and a body line there is refused. The command computes the head and the
+such line, and a body line there is refused. The comment ends with its `merge-review-counts` machine record: the run's findings by kind, security findings excluded, summed over the run's result files, or `null` for a run with no review result. Each result counted must pass its capture check (`capture-<step>.json`, rule 10) first, as `vrg-merge-review-check` checks it. A body line that starts with the machine-record prefix is refused, since that record is computed. A result file that cannot be read, checked or capture-checked is named on stderr and nothing is posted. The command computes the head and the
 [change fingerprint](https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/lib/change_fingerprint.py)
 itself; it takes neither as an argument. For an issue of a batch before
 handoff (it has a batch marker), the change is that issue's own, from the
@@ -2145,6 +2216,25 @@ posted by the agent prints its ID and posts nothing.
 | Preconditions | The `user` identity mode, as `<human>-vergil-user`; a clean worktree whose clone's `origin` is the issue's repository; `--outcome` `eligible` or `not-eligible (<reason>)` (stopped, waiting, fatal and error are refused); a body whose first line is the eligibility line for that outcome and which has no record line of its own |
 | Failure mode | `vrg-merge-review-close: <reason>` on stderr and exit 1, posting nothing. A failed post is never retried: the issue is re-read, and the tool reports the landed comment, says it did not land, or says it cannot tell |
 | Exit codes | 0 posted or already posted (the comment ID on stdout), 1 refused or error, 2 bad arguments |
+| Status | Active |
+
+### vrg-engineering-principles
+
+Prints the engineering principles that CLAUDE.md's template region carries
+at a revision: the `## Engineering principles` section, from its heading to
+the next level-2 heading or the region's end marker. `--rev` names the
+revision, such as `origin/develop`, and it is read with
+`git show <rev>:CLAUDE.md`, never from the working tree, so an edit not yet
+committed plays no part. The merge-review request builder reads the same
+section at the review's base, as `engineering_principles`.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_engineering_principles` (library: `lib/repo_config.py`, `engineering_principles_at`) |
+| Args | `--rev REV [--repo-root PATH]` (`--repo-root` defaults to the current directory) |
+| Preconditions | The repository has a `CLAUDE.md` at `REV`, with exactly one template region (between the `vergil:template:claude-md` markers) holding exactly one `## Engineering principles` section with text |
+| Failure mode | `ERROR: <message>` on stderr and exit 1, naming a missing or broken region, a missing, repeated or empty section, an unknown revision, or no `CLAUDE.md` at `REV` |
+| Exit codes | 0 the section was printed, 1 error, 2 bad arguments |
 | Status | Active |
 
 ### vrg-change-class
@@ -2236,6 +2326,13 @@ the configuration lists no human login or several, when the comments
 cannot be read, and when a kept comment's `created_at` is not an ISO 8601
 timestamp with a time zone, naming the comment by ID and never echoing a
 value.
+
+It also carries `engineering_principles`: the `## Engineering principles`
+section of the template region of CLAUDE.md as committed at `base_sha`, read
+with [`vrg-engineering-principles`](#vrg-engineering-principles) and never
+the worktree's copy. It refuses when that CLAUDE.md has no template region,
+a broken one, no such section, a repeated one, or one with no text, naming
+CLAUDE.md at the base; the field is never empty.
 
 A check takes `--fix-base` (the `HEAD` the previous step judged, refused
 unless it is the `head_sha` of that step's stored request), one
@@ -2346,36 +2443,143 @@ before every write it makes there, and writes only to the path it prints.
 
 Assign and post the `N0.<i>` IDs of non-review items on a task issue, as
 doctrine §1.7 requires. A non-review item is a finding the run leaves for the
-human on the issue, not a security item. Two subcommands:
+human on the issue, not a security item. Four subcommands:
 
 - `next-id --issue OWNER/NAME#N` prints the ID the next item would get: one
   more than the highest `N0.<i>` token in the bodies of the issue's trusted
   comments, or `N0.1` when there is none. A token counts only as a whole
   token. The issue body and an untrusted comment are not counted, and an
   `N0.S<i>` security token never counts. It is read-only.
-- `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]` posts
-  one comment, headed `Awaiting a ruling`, with each file's item as
-  `- N0.<i>: <first line>` and its continuation lines indented by two spaces.
-  Each file holds one item's text with no ID in it. The IDs run on from the
-  next ID, in file order. The posted comment's ID goes to stdout and the
-  assigned IDs to stderr.
+- `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...] [--base SHA]`
+  posts one comment holding every file's item, IDs running on from the next ID
+  in file order. The posted comment's ID goes to stdout and the assigned IDs to
+  stderr. Each item is shown as `- N0.<i> [<tier>]: <first line>`, its
+  continuation lines indented by two spaces, and a legacy item as
+  `- N0.<i>: <first line>`.
+- `status --issue OWNER/NAME#N [--json]` prints each non-review item and whether
+  it is settled. It exits 0 when every item is settled and 3 when any is not,
+  listing the pending items on stderr. See **Status** below.
+- `tally --issue OWNER/NAME#N [--json] [--post]` prints the task's tally line,
+  or with `--json` its fields as a JSON object. `--post` posts the line once, as
+  the agent, and prints it. See **Tally** below.
+
+**Item files.** Each `--item-file` is one item, in one of two forms:
+
+- A JSON object, a **tiered** item:
+  `{"tier": "A" | "B" | "C", "text": <str>, "cites": {...}, "recommend": {...}}`.
+  `text` is a non-empty string, and no ID goes in it. `cites` is
+  `{"source": "spec" | "plan" | "principle", "ref": <str>}`, required for Tier B
+  and refused for any other tier. `recommend` is
+  `{"word": <ruling word>, "direction": <str>}`, required for Tier C and refused
+  for any other tier. The ruling word is one of `fix`, `accept`, `decline`,
+  `dismiss` or `file`. An unknown field is refused.
+- Any other content, a **legacy** item: its whole text is the item, untiered.
+
+A `ref` or `direction` is one line of plain text. A `principle` citation's `ref`
+must equal, verbatim, the leading sentence of one bullet of the `## Engineering
+principles` section as `--base` commits it: the bullet's text up to and
+including its first `.`. Without `--base`, a principle citation is refused.
+
+**Settled and awaiting.** Tier A and B items are **settled in the run**: they
+post under `Settled in the run`. Tier C and legacy items **await a ruling**:
+they post under `Awaiting a ruling`. A `post` never mixes the two. A list of
+both kinds is refused, naming the files of each kind, and posts nothing.
+
+**The record.** The comment's last line is a `non-review-items` machine record
+(see [Machine records](dev/machine-records.md)) that holds each item's ID, tier,
+citation and recommendation. A legacy item's record has `tier: null`. The prose
+above it is for people; `posted_items` reads the record only.
 
 A `post` is refused, with nothing posted, when an item file is unreadable or
-empty, when an item starts with an `N0.` ID (the tool assigns the ID), when any
-item holds an `N0.S<i>` security token (security items are never posted here;
-their details stay in the terminal and only a count is posted), when a text is
-not plain text, and when the issue has an open ruling exchange (the open request
-is named). At least one `--item-file` is required, so an item is never posted
-without an ID. `post` runs only in the `user` identity mode, as the derived
-agent login, and posts exactly once. `next-id` needs neither.
+empty, when it is not valid for its form (a missing or unknown field, a tier
+outside `A`, `B` and `C`, a citation or recommendation the tier does not allow,
+a ruling word outside the closed set, a principle citation that is not a leading
+sentence at `--base`), when an item starts with an `N0.` ID (the tool assigns
+the ID), when any item holds an `N0.S<i>` security token (security items are
+never posted here; their details stay in the terminal and only a count is
+posted), when a text is not plain text, when a text has a line that imitates a
+ruling or a machine record (a line starting `Human ruling:`, `Driver ruling:`,
+`Recorded:` or `- N0.`, once indentation is stripped, or a text containing
+`<!--` or `vergil-record`), when settled and awaiting items are mixed, and when
+the issue has an open ruling exchange (the open request is named). The refusal
+names the file it is about. At least one `--item-file` is required, so an item
+is never posted without an ID. `post` runs only in the `user` identity mode, as
+the derived agent login, and posts exactly once. `next-id` needs neither.
+
+**Status.** `status` settles each item from the machine records and from the
+doctrine's ruling lines, never from prose. Only comments the agent posted, with
+no edit by anyone, count. An item is settled:
+
+- by its Tier A or B entry in a `settled` record (`tier-a` for A, `driver` for B);
+- else by a `Human ruling: <ID> <word>: <direction>. <time>` line on its ID
+  (`human`), where `<word>` is one of the five item words `fix`, `accept`,
+  `decline`, `dismiss` or `file`;
+- else by a `Recorded: <ID>` line (`recorded`).
+
+A `Human ruling:` line on an ID that no record names settles nothing. When an ID
+has more than one item-word ruling line, the command is refused, naming the ID
+and both comments: neither the first nor a later one is kept. An ID that appears
+in more than one non-review-items record is refused in the same way, naming the
+ID and both comments, and is counted nowhere. `status` and `tally` both refuse.
+
+The parser knows every ruling form doctrine section 1.7 defines. The other forms are
+recognised and counted nowhere: `Human ruling: N0.S<i> record|reject: ...` for a
+security item, `Human ruling: N0.<i> extract|continue|handoff|unbatch: ...` for a
+batch stop, and the security counts line
+`Human ruling: security: <k> findings: <k> fix, <k> record, <k> reject. <time>`.
+A line that starts `Human ruling:` and matches no form is **malformed**: it is
+reported on stderr with its comment's ID, counted nowhere, and both `status` and
+`tally` exit 1. A line that starts `Recorded:` and does not match `Recorded: <ID>`
+is malformed in the same way, and is never ignored.
+
+**Legacy comments.** A comment posted before this release has an `Awaiting a
+ruling` first line and no `non-review-items` record. Neither command reads its
+prose. `status` exits 1, naming the comment's ID as a legacy-format comment; the
+remedy is to delete the legacy comment and run the task again, which posts any
+open item again in the new format. `tally` counts it in `legacy` (it adds no item
+count), names its ID on stderr and goes on.
+
+**Tally.** The line has this form, byte for byte (the bracketed parts appear only
+when non-zero):
+
+```text
+Triage: A <a>, B <b>, C <c>[, untiered <u>][, <l> legacy comments]; review: <o> out-of-scope, <d> defect (<r> records[, <k> without counts]); human: <n> accept, <n> fix, <n> decline, <n> dismiss, <n> file; matched recommendation <m>/<t>
+```
+
+- `A`, `B`, `C`: the items recorded in each tier across the trusted
+  `non-review-items` records. `untiered` counts the legacy items (`tier: null`)
+  in those records.
+- `review`: the merge review's `out-of-scope` and `defect` findings, summed over
+  every merge-review record on the issue. The counts come from each closing
+  comment's counts record. `<r> records` counts every merge-review record; a record
+  with no counts (an older closing comment) adds nothing and is shown as
+  `<k> without counts`.
+- `human`: the item-word ruling line on each ID, counted by word; an ID with
+  more than one is refused, not counted. A ruling on an unknown ID or on an
+  untiered, Tier A or Tier B item counts here too.
+- `matched recommendation <m>/<t>`: `<t>` is the rulings on a Tier C item with a
+  recommendation; `<m>` is how many of those use the recommendation's word.
+
+`--json` prints the tally's fields as a JSON object, with `human` as an object.
+`--post` posts the line once as the agent and prints it; with `--json` it posts
+the line and prints the JSON. `--post` runs only in the `user` identity mode, and
+is refused, with nothing posted, while a ruling or `Recorded:` line is malformed,
+since the tally would be incomplete. A refusal of an item ID in several records or
+of several item-word rulings on an ID also posts nothing.
+
+`tally` reads the issue's trusted comments once per run, whatever its flags: the
+items, the rulings and the review records all come from that one read, and a
+successful `--post` reads nothing more: its check for a landed post uses the IDs
+from that read. Only a post that fails reads the issue again, to tell whether it
+landed.
 
 | Attribute | Value |
 |---|---|
-| Source | `vergil_tooling.bin.vrg_non_review_item` (library: `lib/non_review_items.py`, `lib/rulings/`) |
-| Args | `next-id --issue OWNER/NAME#N`, or `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...]` |
-| Preconditions | Trusted authors are configured with exactly one human login; `post` runs in the `user` identity mode, with the derived agent login on the trusted authors' `agents` list; GitHub is reachable to read the issue's comments |
+| Source | `vergil_tooling.bin.vrg_non_review_item` (library: `lib/non_review_items.py`, `lib/triage_tally.py`, `lib/merge_review/record.py`, `lib/machine_record.py`, `lib/rulings/`) |
+| Args | `next-id --issue OWNER/NAME#N`, or `post --issue OWNER/NAME#N --item-file FILE [--item-file FILE ...] [--base SHA]`, or `status --issue OWNER/NAME#N [--json]`, or `tally --issue OWNER/NAME#N [--json] [--post]` |
+| Preconditions | Trusted authors are configured with exactly one human login; `post` and `tally --post` run in the `user` identity mode, with the derived agent login on the trusted authors' `agents` list; GitHub is reachable to read the issue's comments |
 | Failure mode | `vrg-non-review-item: <reason>` on stderr; a refusal posts nothing |
-| Exit codes | 0 success, 1 a refusal or error, 2 bad arguments (including no `--item-file`) |
+| Exit codes | 0 success; 1 a refusal or error (`status`: a legacy comment, a malformed ruling or `Recorded:` line, an item ID in more than one record, more than one item-word ruling on an ID, or a malformed record; `tally`: a malformed ruling or `Recorded:` line, an item ID in more than one record, more than one item-word ruling on an ID, a malformed record or a read failure); 2 bad arguments (including no `--item-file`); 3 `status` only: an item is not settled |
 | Status | Active |
 
 ### vrg-writer-ledger
@@ -3055,6 +3259,17 @@ repo has neither of nor its marker is skipped, by the audit and by
 not a finding. An absent branch whose marker is set is refused by
 `--init` and is a `missing-branch` finding, so deleting a branch never
 escapes the audit; a repo with no `develop` is always both.
+
+For every PR merged into `develop`, agent-involved or not, the audit also
+checks the design sources. Each change to an epic's design (its `spec.md`
+or `plan.md` under `epics/<N>-<slug>/`, or a new directory for an epic that
+already has one) is an `unapproved-design-change` finding when the epic was
+open at the merge time and no design-source approval on the epic issue
+matches the change. An Evolution-only plan change passes. The audit judges
+the range the design guard judges: from the merge base of the branch tip
+before the landing and the PR's head (`refs/pull/<n>/head`), to that head,
+never the landing commit's own diff. A read failure is a `read-failure`
+finding. Approvals are given with [vrg-design-approval](#vrg-design-approval).
 
 It then runs the release lock's backstop
 ([epic vergil-project/.github#1664](https://github.com/vergil-project/.github/issues/1664),

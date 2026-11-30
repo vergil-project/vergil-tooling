@@ -41,13 +41,16 @@ the dev-tree override venv.
 | [vrg-ruling](dev/ruling.md) | The agent's side of an authenticated ruling: post a request, draft the reply, read it, post the response; also draft a scope change |
 | [vrg-ruling-reply](dev/ruling-reply.md) | Post the human's reply to a ruling request, as the human (human-only) |
 | [vrg-scope-change](dev/scope-change.md) | Post a scope change on a task issue, as the human (human-only) |
+| [vrg-design-approval](dev/design-approval.md) | Approve a change to an open epic's spec or plan, as the human, so the design guard passes it (human-only) |
+| [vrg-design-guard](dev/design-guard.md) | Check a branch's design-source changes against the human's approvals, read-only, for the host and CI |
 | [vrg-merge-review-request](cli-tools-overview.md#vrg-merge-review-request) | Build a merge-review request from a clean, fully validated branch |
 | [vrg-merge-review-check](cli-tools-overview.md#vrg-merge-review-check) | Check a stored merge-review result against the request it answers |
 | [vrg-merge-review-close](cli-tools-overview.md#vrg-merge-review-close) | Post merge review's closing comment with its record line: the head, the change fingerprint and the outcome |
 | [vrg-change-class](cli-tools-overview.md#vrg-change-class) | Print a branch's merge-review change class: `docs-only` or `code` |
+| [vrg-engineering-principles](cli-tools-overview.md#vrg-engineering-principles) | Print CLAUDE.md's engineering principles section as a revision commits it |
 | [vrg-state-dir](cli-tools-overview.md#vrg-state-dir) | Create and check a skill's private state directory and print its path |
 | [vrg-writer-ledger](cli-tools-overview.md#vrg-writer-ledger) | Record the writer's commits in the `issue-implement` ledger, and check that every commit of a run is on it |
-| [vrg-non-review-item](cli-tools-overview.md#vrg-non-review-item) | Assign the next `N0.<i>` ID to a non-review item, and post the items, each with its ID |
+| [vrg-non-review-item](cli-tools-overview.md#vrg-non-review-item) | Assign the next `N0.<i>` ID, post non-review items, settled or awaiting a ruling, each with its ID and a machine record, report which items are settled, and print the task's triage tally |
 | [vrg-ensure-label](cli-tools-overview.md#vrg-ensure-label) | Ensure GitHub labels exist |
 | [vrg-github-repo-config](config-audit.md) | Audit/reconcile a repo against canonical config |
 | [vrg-dependabot-audit](dependabot-audit.md) | Fail on any open Dependabot alert |
@@ -71,6 +74,7 @@ the dev-tree override venv.
 | [vrg-checkpoint](cli-tools-overview.md#vrg-checkpoint) | Keep a workflow's stage checklist in a tracking issue's body |
 | [vrg-epic-link](cli-tools-overview.md#vrg-epic-link) | Link a task under an epic as a native sub-issue |
 | [vrg-epic-parent](dev/epic-parent.md) | Print a task's epic (its chain's head) and the epic's kind |
+| [vrg-design-sources](dev/design-sources.md) | Write a task's design sources (its epic's spec and plan, without the plan's Evolution log) for a review |
 | [vrg-epic-move](cli-tools-overview.md#vrg-epic-move) | Move a task under a different epic |
 | [vrg-epic-rollup](cli-tools-overview.md#vrg-epic-rollup) | Close a finite epic once all its tasks are closed |
 | [vrg-adhoc-epic](cli-tools-overview.md#vrg-adhoc-epic) | Ensure, archive or normalize a repo's ad-hoc epic |

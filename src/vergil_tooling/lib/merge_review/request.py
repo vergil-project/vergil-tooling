@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
-from vergil_tooling.lib import epic_audit, epic_chain, epics, github, proxies, trust
+from vergil_tooling.lib import epic_audit, epic_chain, epics, github, proxies, repo_config, trust
 from vergil_tooling.lib.epics import parse_issue_ref
 from vergil_tooling.lib.merge_review.capture import capture_path, check_capture
 from vergil_tooling.lib.merge_review.result import ResultError, check_request, parse_result
@@ -27,6 +27,7 @@ from vergil_tooling.lib.merge_review.schema import (
     earlier_steps,
     patch_checker,
 )
+from vergil_tooling.lib.repo_config import ClaudeMdMarkerError, EngineeringPrinciplesError
 from vergil_tooling.lib.rulings import RulingError
 from vergil_tooling.lib.rulings.comments import read_stream
 from vergil_tooling.lib.rulings.draft_ref import require_remote_is
@@ -119,6 +120,20 @@ def plan_parts(data: bytes, part_path: Callable[[int], Path]) -> list[tuple[Path
 def part_manifest(parts: Sequence[tuple[Path, bytes]]) -> list[dict[str, object]]:
     """The request's manifest of *parts*: each ``{"path", "lines"}``, lines being its newlines."""
     return [{"path": str(path), "lines": chunk.count(b"\n")} for path, chunk in parts]
+
+
+def read_engineering_principles(worktree: Path, base_sha: str) -> str:
+    """Return the engineering principles CLAUDE.md carries at *base_sha*.
+
+    The text is read at the base, never the worktree, so the reviewer judges
+    the change against the principles its base states. A missing or broken
+    template region, or a missing or repeated section, refuses, naming
+    CLAUDE.md at the base. A git failure is left to the caller's handler.
+    """
+    try:
+        return repo_config.engineering_principles_at(worktree, base_sha)
+    except (ClaudeMdMarkerError, EngineeringPrinciplesError) as exc:
+        refuse(f"CLAUDE.md at {base_sha[:12]}: {exc}")
 
 
 def parse_task_issue(ref: str) -> IssueRef:
@@ -602,6 +617,7 @@ class RequestFields:
     design_sources: list[str]
     validate_stages: list[str]
     epic_open_tasks: list[dict[str, str]]
+    engineering_principles: str
     batch: BatchFields | None = None
     fix: FixFields | None = None
 
@@ -626,6 +642,7 @@ def build_request(fields: RequestFields, check: CheckFields | None) -> dict[str,
         "design_sources": fields.design_sources,
         "validate_stages": fields.validate_stages,
         "epic_open_tasks": fields.epic_open_tasks,
+        "engineering_principles": fields.engineering_principles,
     }
     if fields.diff_lines > MAX_READ_LINES:
         request["diff_parts"] = fields.diff_parts

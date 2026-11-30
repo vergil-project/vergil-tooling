@@ -13,6 +13,14 @@ merge-review skill writes it: the eligibility line for that outcome first,
 then the closing state of every item. Every line is kept, and the record line
 goes right below the eligibility line.
 
+The comment ends with its counts record, a ``merge-review-counts`` machine
+record: the run's findings by kind, security findings excluded, summed over
+the run's result files (:func:`~vergil_tooling.lib.merge_review.record.run_counts`),
+or ``null`` for a run with no review result. It is computed here, never taken
+from the body, so a body line that starts with the machine-record prefix is
+refused. A result file that cannot be read or checked is refused, named on
+stderr, and nothing is posted.
+
 On a fix to an open PR (the run's merge-review dir holds ``open-pr.json``)
 the closing comment also carries the ``Branch as reviewed:`` line, right
 below the eligibility line. Its value is computed here from the run's own
@@ -135,11 +143,13 @@ def _close(issue_ref: str, outcome: str, body_file: Path) -> int:
             " so Branch as reviewed is no",
             file=sys.stderr,
         )
+    kinds = record.run_counts(main_root, number)
     text = record.closing_body(
         body,
         outcome,
         record.render_record(covered.head, covered.fingerprint, outcome),
         branch.value,
+        counts_line=record.counts_line(kinds),
     )
     with github.target_org(repo.split("/", 1)[0]):
         stream = comments.read_stream(repo, number, authors)

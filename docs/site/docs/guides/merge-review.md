@@ -123,6 +123,17 @@ A state file that cannot be read counts as not met.
 Merge review record: head=<sha> fingerprint=<hex> outcome=<eligible | not-eligible (<reason>)>
 ```
 
+The closing comment ends with its **counts record**, a machine record of kind
+`merge-review-counts` that `vrg-merge-review-close` computes from the run's
+result files, not from the body. Each result counted must pass its capture
+check first, the check `vrg-merge-review-check` applies: a result edited after
+its capture, or with no capture record, makes the close fail and post nothing.
+It holds the run's findings by kind (`defect`,
+`design-question`, `out-of-scope` and `pre-existing`), summed over every step,
+with security findings left out. A run with no review result, such as an
+exemption, records `"kinds": null`. An older closing comment carries no counts
+record, so it reads with no counts. The record is the comment's last line.
+
 It names the head the run judged, the
 [change fingerprint](https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/lib/change_fingerprint.py)
 of the change it covers and the outcome, all computed by the command, so a
@@ -291,6 +302,18 @@ The human rules on each one with `fix`, `file`, `defer` or `wont-fix`. A
 [security record](security-records.md#recording-findings-from-a-review)
 before the response is posted. `wont-fix` is an accepted risk, counted in
 the eligibility line's `accepted-risk`.
+
+## The design-source guard at submit
+
+A submit also judges the change against the design-source guard, after the
+merge-review gate and before anything is pushed or a PR is opened. The guard
+applies to an org's `.github` (the epics' home) with an `epics/` tree. A change
+to an open epic's spec or plan, or a new directory for an epic that has one,
+that the human has not approved on the epic is refused. The refusal names the
+change and the command for the human, `vrg-design-approval`; the agent cannot
+approve its own design change. A submit that is refused this way leaves nothing
+pushed and no PR opened. The same check holds an arm and a tooling push to an
+open PR. See the [vrg-design-guard reference](../reference/dev/design-guard.md).
 
 ## Related
 

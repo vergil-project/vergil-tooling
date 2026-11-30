@@ -20,8 +20,19 @@ from unittest.mock import patch
 import pytest
 
 from vergil_tooling.bin import vrg_agent_audit
-from vergil_tooling.lib import agent_audit, agent_gates, git, github, pr_path, pr_provenance, trust
+from vergil_tooling.lib import (
+    agent_audit,
+    agent_gates,
+    design_approval,
+    epics,
+    git,
+    github,
+    pr_path,
+    pr_provenance,
+    trust,
+)
 from vergil_tooling.lib.agent_gates import GateResult
+from vergil_tooling.lib.design_approval import ApprovedChange
 from vergil_tooling.lib.pr_path import PRPathError
 from vergil_tooling.lib.release_lock import refs as lock_refs
 from vergil_tooling.lib.release_lock import stale as lock_stale
@@ -252,6 +263,11 @@ class FakeGitHub:
     def add(self, pr: PR, *, merger: dict[str, str] | None = None) -> PR:
         if merger is not None:
             pr.events.append({"event": "merged", "actor": merger, "has_actor": True})
+        # A PR made by hand has no head branch of its own: its head is its merge
+        # commit, so the audit can fetch ``refs/pull/<n>/head`` as it does for any PR.
+        head = f"refs/pull/{pr.number}/head"
+        if not _git(self.origin.bare, "for-each-ref", "--format=%(refname)", head):
+            _git(self.origin.bare, "update-ref", head, pr.merge_commit)
         self.prs[pr.number] = pr
         return pr
 
@@ -2026,3 +2042,259 @@ def test_audit_fetch_lock_race_that_persists_raises_audit_error(tmp_path: Path) 
         agent_audit._fetch(tmp_path, "refs/heads/main", "refs/x/main")
     assert sum("fetch" in call for call in calls) == git.LOCK_RACE_RETRIES + 1
     assert m_sleep.call_count == git.LOCK_RACE_RETRIES
+
+
+# --- the design-source check (epic vergil-project/.github#1919, spec §5.5) ---------------
+
+_EPIC = "epics/12-a"
+_SPEC = f"{_EPIC}/spec.md"
+_PLAN = f"{_EPIC}/plan.md"
+_EVO = "## Evolution during execution"
+_STEPS = "".join(f"step {n}\n" for n in range(1, 21))
+# Two edits far enough apart to merge cleanly when one lands after the other.
+_HEAD_EDIT = _STEPS.replace("step 1\n", "step one\n", 1)
+_TAIL_EDIT = _STEPS.replace("step 20\n", "step twenty\n", 1)
+
+
+@dataclass
+class Design:
+    """The epic's state and approvals the audit reads, by epic number."""
+
+    closed: dict[int, str] = field(default_factory=dict)
+    approved: dict[int, list[ApprovedChange]] = field(default_factory=dict)
+    closed_error: Exception | None = None
+    approval_error: Exception | None = None
+    epic_reads: list[int] = field(default_factory=list)
+    approval_reads: list[str] = field(default_factory=list)
+
+
+@pytest.fixture
+def design(monkeypatch: pytest.MonkeyPatch) -> Design:
+    fake = Design()
+
+    def closed_at(ref: epics.IssueRef) -> str:
+        assert (ref.owner, ref.repo) == ("o", "r")
+        fake.epic_reads.append(ref.number)
+        if fake.closed_error is not None:
+            raise fake.closed_error
+        return fake.closed.get(ref.number, "")
+
+    def approvals(epic_ref: str, *, authors: TrustedAuthors) -> list[ApprovedChange]:
+        fake.approval_reads.append(epic_ref)
+        if fake.approval_error is not None:
+            raise fake.approval_error
+        return list(fake.approved.get(int(epic_ref.rsplit("#", 1)[1]), []))
+
+    monkeypatch.setattr(epics, "issue_closed_at", closed_at)
+    monkeypatch.setattr(design_approval, "approvals", approvals)
+    return fake
+
+
+def _publish_epic(origin: Origin) -> None:
+    origin.commit({_SPEC: "# Spec\n", _PLAN: _STEPS}, "publish epic 12")
+    _git(origin.work, "push", "-q", "origin", "develop")
+
+
+def _pr_head(origin: Origin, number: int, files: dict[str, str], *, onto: str = "develop") -> None:
+    """Branch PR *number* off *onto* with a commit of *files*, and publish its head; no landing."""
+    _git(origin.work, "checkout", "-q", "-B", f"pr{number}", f"origin/{onto}")
+    origin.commit(files, f"pr {number}")
+    _git(origin.work, "push", "-q", "-f", "origin", f"HEAD:refs/pull/{number}/head")
+
+
+def _land(
+    gh: FakeGitHub,
+    origin: Origin,
+    number: int,
+    *,
+    base: str = "develop",
+    author: dict[str, str] | None = AGENT,
+    merger: dict[str, str] | None = AGENT,
+) -> PR:
+    """Squash-merge the head of PR *number* into *base*, as GitHub does."""
+    _git(origin.work, "checkout", "-q", "-B", base, f"origin/{base}")
+    _git(origin.work, "merge", "-q", "--squash", f"pr{number}")
+    _git(origin.work, "commit", "-q", "-m", f"squash {number}")
+    _git(origin.work, "push", "-q", "origin", base)
+    _git(origin.work, "fetch", "-q", "origin")
+    merge = _git(origin.work, "rev-parse", "HEAD")
+    return gh.add(
+        PR(number, merge, (merge,), author=author, merged_by=merger, base=base), merger=merger
+    )
+
+
+def _blob(origin: Origin, rev: str, path: str) -> str:
+    return _git(origin.bare, "rev-parse", f"{rev}:{path}")
+
+
+def _plan_change(origin: Origin, base_rev: str, head_rev: str) -> ApprovedChange:
+    """The approval of a plan modify from *base_rev*'s blob to *head_rev*'s, by exact blobs."""
+    base = _blob(origin, base_rev, _PLAN)
+    head = _blob(origin, head_rev, _PLAN)
+    return ApprovedChange("modify", _PLAN, None, base, head)
+
+
+def _design_findings(results: list[agent_audit.BranchAudit]) -> list[tuple[str, str, str]]:
+    return [(f.kind, f.subject, f.detail) for r in results for f in r.findings]
+
+
+def test_audit_reports_unapproved_design_change(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _publish_epic(origin)
+    _mark(gh, origin)
+    _pr_head(origin, 11, {_PLAN: _TAIL_EDIT})
+    _land(gh, origin, 11)
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _design_findings(results) == [
+        (
+            "unapproved-design-change",
+            "PR #11",
+            f"modify {_PLAN} of epic #12 merged with no matching approval",
+        )
+    ]
+    assert design.epic_reads == [12]
+    assert gh.refs["vergil/agent-audit/develop"] == origin.tip("develop")
+
+
+def test_audit_base_moved_on_same_plan(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _publish_epic(origin)
+    base = origin.tip("develop")
+    _mark(gh, origin)
+    # Both PRs branch from the same plan; PR 12 lands first and changes the plan on develop.
+    _pr_head(origin, 11, {_PLAN: _TAIL_EDIT})
+    _pr_head(origin, 12, {_PLAN: _HEAD_EDIT})
+    _land(gh, origin, 12)
+    _land(gh, origin, 11)
+    # The guard judges each PR from the merge base (the plan it branched from),
+    # so each is approved by the blobs at that base and at its own head.
+    design.approved[12] = [
+        _plan_change(origin, base, "refs/pull/11/head"),
+        _plan_change(origin, base, "refs/pull/12/head"),
+    ]
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _design_findings(results) == []
+    assert gh.refs["vergil/agent-audit/develop"] == origin.tip("develop")
+
+
+def test_audit_reports_unapproved_new_directory(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _publish_epic(origin)
+    _mark(gh, origin)
+    _pr_head(origin, 11, {"epics/12-b/spec.md": "# Spec b\n"})
+    _land(gh, origin, 11)
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _design_findings(results) == [
+        (
+            "unapproved-design-change",
+            "PR #11",
+            "add epics/12-b/spec.md of epic #12 merged with no matching approval",
+        )
+    ]
+
+
+def test_audit_reports_unapproved_rename_between_design_sources(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _publish_epic(origin)
+    _mark(gh, origin)
+    _git(origin.work, "checkout", "-q", "-B", "pr11", "origin/develop")
+    (origin.work / "epics" / "12-b").mkdir(parents=True)
+    _git(origin.work, "mv", _PLAN, "epics/12-b/plan.md")
+    _git(origin.work, "commit", "-q", "-m", "move plan")
+    _git(origin.work, "push", "-q", "-f", "origin", "HEAD:refs/pull/11/head")
+    _land(gh, origin, 11)
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _design_findings(results) == [
+        (
+            "unapproved-design-change",
+            "PR #11",
+            f"rename {_PLAN} to epics/12-b/plan.md of epic #12 merged with no matching approval",
+        )
+    ]
+
+
+def test_audit_passes_approved_and_evolution_only_merges(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _publish_epic(origin)
+    _mark(gh, origin)
+    base = origin.tip("develop")
+    _pr_head(origin, 11, {_PLAN: _TAIL_EDIT})
+    design.approved[12] = [_plan_change(origin, base, "refs/pull/11/head")]
+    _land(gh, origin, 11)
+    _pr_head(origin, 13, {_PLAN: f"{_TAIL_EDIT}\n{_EVO}\n\n- one\n"})
+    _land(gh, origin, 13)
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _design_findings(results) == []
+    assert design.approval_reads == ["o/r#12"]
+    assert gh.refs["vergil/agent-audit/develop"] == origin.tip("develop")
+
+
+def test_audit_epic_closed_after_the_merge_is_judged(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _publish_epic(origin)
+    _mark(gh, origin)
+    _pr_head(origin, 11, {_PLAN: _TAIL_EDIT})
+    _land(gh, origin, 11)
+    design.closed[12] = _AFTER_MERGE
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _kinds(results) == ["unapproved-design-change"]
+
+
+def test_audit_epic_closed_before_the_merge_is_not_judged(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _publish_epic(origin)
+    _mark(gh, origin)
+    _pr_head(origin, 11, {_PLAN: _TAIL_EDIT})
+    _land(gh, origin, 11)
+    design.closed[12] = "2026-11-22T09:00:00Z"
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _kinds(results) == []
+    assert design.approval_reads == []
+
+
+def test_merge_into_main_is_not_judged(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _publish_epic(origin)
+    _git(origin.work, "push", "-q", "-f", "origin", "develop:main")
+    _mark(gh, origin)
+    _pr_head(origin, 11, {_PLAN: _TAIL_EDIT}, onto="main")
+    _land(gh, origin, 11, base="main", author=HUMAN, merger=HUMAN)
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _kinds(results) == []
+    assert design.epic_reads == []
+    assert design.approval_reads == []
+
+
+def test_non_epic_merge_reads_nothing_for_the_design_check(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design
+) -> None:
+    _mark(gh, origin)
+    _squash_pr(gh, origin, 11, {"b.txt": "b\n"})
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert _kinds(results) == []
+    assert design.epic_reads == []
+    assert design.approval_reads == []
+
+
+@pytest.mark.parametrize("failing", ["closed_error", "approval_error"])
+def test_audit_read_failure_is_error(
+    origin: Origin, clone: Path, gh: FakeGitHub, gates: Gates, design: Design, failing: str
+) -> None:
+    _publish_epic(origin)
+    _mark(gh, origin)
+    marker = gh.refs["vergil/agent-audit/develop"]
+    _pr_head(origin, 11, {_PLAN: _TAIL_EDIT})
+    _land(gh, origin, 11)
+    setattr(design, failing, github.GitHubAPIError(1, ("gh", "api"), "", "boom"))
+    results = agent_audit.audit(clone, REPO, AUTHORS)
+    assert [f.kind for r in results for f in r.findings] == ["read-failure"]
+    assert "PR #11" in results[0].findings[0].detail
+    assert gh.refs["vergil/agent-audit/develop"] == marker
