@@ -164,7 +164,7 @@ def test_status_recorded_settles_by_recorded(layer: trust_stubs.FakeItems) -> No
         layer,
         by_agent(1, render([C], 1)),
         by_agent(2, "Recorded: N0.1"),
-        by_agent(3, "Recorded: nothing here"),
+        by_agent(3, "Prose that names Recorded: N0.1 settles nothing"),
     )
     assert stat() == [ItemState("N0.1", "C", True, "recorded")]
 
