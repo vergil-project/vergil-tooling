@@ -15688,6 +15688,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-design-sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-design-sources
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-move" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -16960,6 +16971,8 @@
       
         
       
+        
+      
     
     
     
@@ -17387,6 +17400,34 @@
     
   
     vrg-epic-parent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/design-sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-design-sources
   
 
     
@@ -20546,6 +20587,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-design-sources" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-design-sources
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-move" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -23134,14 +23186,16 @@ exist (see
 for the format and the entry rules). It has two subcommands.</p>
 <p><code>set --epic OWNER/REPO#N</code> adds the section, or updates it in place;
 an entry not named keeps its value, and a new section starts all <code>pending</code>.
-The issue must carry the <code>epic</code> label. A <code>PATH</code> is in the epic's home repo,
-or <code>&lt;repo&gt;:&lt;path&gt;</code> for another repo of the same org (an
-<code>&lt;owner&gt;/&lt;repo&gt;:&lt;path&gt;</code> value naming the epic's owner is refused); the
-file's existence is not checked. A path is repo-relative, with no leading
-<code>/</code>, whitespace or backtick, and a repo name uses only letters, digits, <code>.</code>,
-<code>-</code> and <code>_</code>. Hand-written document lines elsewhere in the body are removed,
-and a body that is already correct is not edited. The skills run it when an
-epic is created and at each docs PR handoff.</p>
+The issue must carry the <code>epic</code> label. Each of <code>--spec</code>, <code>--plan</code> and
+<code>--retrospective</code> takes only the fixed design path
+<code>epics/&lt;N&gt;-&lt;slug&gt;/&lt;kind&gt;.md</code>, with <code>&lt;N&gt;</code> the epic's own number and the kind
+matching the option; a <code>&lt;repo&gt;:&lt;path&gt;</code> value is refused, and the message
+names the fixed form. The link is always to the epic's home repo and is
+display only: the design sources are read from the home's tree (see
+<a href="#vrg-design-sources">vrg-design-sources</a>), never from the links. The file's
+existence is not checked. Hand-written document lines elsewhere in the body
+are removed, and a body that is already correct is not edited. The skills run
+it when an epic is created and at each docs PR handoff.</p>
 <p><code>backfill --org ORG</code> writes the section on every epic of the org's
 <code>.github</code>, open and closed. It skips the standing
 epics (ad hoc, intake, planning, deferred, hoshin, operations, the retired <code>standing</code>
@@ -23193,7 +23247,7 @@ listing's bodies and writes nothing.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>set</code>: <code>--epic</code> (required), <code>--spec PATH</code>, <code>--plan PATH</code>, <code>--retrospective PATH</code>; <code>backfill</code>: <code>--org ORG</code> (required), <code>--apply</code></td>
+<td><code>set</code>: <code>--epic</code> (required), <code>--spec PATH</code>, <code>--plan PATH</code>, <code>--retrospective PATH</code> (each the fixed <code>epics/&lt;N&gt;-&lt;slug&gt;/&lt;kind&gt;.md</code>); <code>backfill</code>: <code>--org ORG</code> (required), <code>--apply</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -23201,7 +23255,7 @@ listing's bodies and writes nothing.</p>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Error on stderr; for <code>set</code>, an issue that is not an epic, a bad <code>PATH</code>, a malformed section (half a section, a bad entry), an untrusted body, a body the trust layer cannot read in full, or trusted authors not configured is refused with nothing edited. For <code>backfill</code>, a failed listing or (with <code>--apply</code>) trusted authors not configured edits nothing; an epic that needs a decision or fails, an untrusted or unreadable body included, is named and left unchanged while the rest run</td>
+<td>Error on stderr; for <code>set</code>, an issue that is not an epic, a bad <code>PATH</code> (a <code>&lt;repo&gt;:&lt;path&gt;</code> value, or a path naming another epic or kind), a malformed section (half a section, a bad entry), an untrusted body, a body the trust layer cannot read in full, or trusted authors not configured is refused with nothing edited. For <code>backfill</code>, a failed listing or (with <code>--apply</code>) trusted authors not configured edits nothing; an epic that needs a decision or fails, an untrusted or unreadable body included, is named and left unchanged while the rest run</td>
 </tr>
 <tr>
 <td>Exit codes</td>
@@ -23421,6 +23475,50 @@ See <a href="../dev/epic-parent/">vrg-epic-parent</a>.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 answered, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-design-sources">vrg-design-sources<a class="headerlink" href="#vrg-design-sources" title="Permanent link">&para;</a></h3>
+<p>Fetch a task's <strong>design sources</strong> for a review: the spec and the plan of its
+epic, read from the epic's one directory <code>epics/&lt;N&gt;-&lt;slug&gt;/</code> in the home
+repo's <code>develop</code> tree. A proxy task reads its primary's sources. The
+directory is found in the tree, never from the epic body's Documents links,
+which are display only. <code>fetch --issue &lt;ref&gt; --out &lt;dir&gt;</code> writes the spec as
+it is, and the plan without its Evolution log (the section under
+<code>## Evolution during execution</code>), as <code>design-&lt;n&gt;-&lt;basename&gt;</code> in <code>&lt;dir&gt;</code>, and
+prints a JSON list of <code>{kind, path, file}</code>. See
+<a href="../dev/design-sources/">vrg-design-sources</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_design_sources</code> (resolution: <code>lib/design_sources.py</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>fetch</code>: <code>--issue &lt;ref&gt;</code> (required: <code>owner/repo#N</code>, or <code>#N</code> in the current repo), <code>--out DIR</code> (required)</td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>GitHub App credentials for the task's org and the epic's home; trusted authors configured</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>Refusals on stderr that name the cause: no design source, sources that cannot be determined (including chain drift while resolving the task's epic, and a plan with the Evolution heading more than once), a bad ref, a failed read, fetch or write</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 sources written; 3 no design source (an ad-hoc task, or an epic with no spec or plan yet); 4 sources cannot be determined (a proxy task whose primary cannot be resolved or has no spec or plan, an epic with more than one directory, chain drift while resolving the task's epic (<code>chain drift:</code> on stderr), or a plan with the Evolution heading more than once (the stderr message names the path and the ambiguous Evolution log)); 1 error; 2 bad arguments</td>
 </tr>
 <tr>
 <td>Status</td>

@@ -15796,6 +15796,8 @@
       
         
       
+        
+      
     
     
     
@@ -16220,6 +16222,34 @@
     
   
     vrg-epic-parent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/dev/design-sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-design-sources
   
 
     
@@ -20869,7 +20899,11 @@ so tools can find and replace it:</p>
 <li><strong>Links:</strong> the link text is the document's repo-relative path, or
   <code>&lt;repo&gt;/&lt;path&gt;</code> for a document in another repo of the same org. The target is
   a <code>blob</code> URL on that repo's default branch, queried from GitHub. Nothing is
-  linked across orgs.</li>
+  linked across orgs. The links are for display only: <code>vrg-epic-docs set</code> takes
+  only the fixed <code>epics/&lt;N&gt;-&lt;slug&gt;/&lt;kind&gt;.md</code> path of the epic's own number, in
+  its home repo, and the design sources are read from the home's tree (by
+  <a href="../../reference/cli-tools-overview/#vrg-design-sources"><code>vrg-design-sources</code></a>),
+  never from these links.</li>
 <li><strong>One writer:</strong> only <a href="../../reference/cli-tools-overview/#vrg-epic-docs"><code>vrg-epic-docs</code></a>
   writes the section, never a hand edit, so its format lives in one place.</li>
 <li><strong>Scope:</strong> every epic except the standing epics (ad hoc, intake, planning,
