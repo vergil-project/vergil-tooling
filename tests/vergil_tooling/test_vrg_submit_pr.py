@@ -5223,6 +5223,7 @@ class TestDesignGuardAtSubmit:
         """Run the real guard on *root*, the epics' home, with an open epic and no approval."""
         with (
             patch(_MOD + ".git.repo_root", return_value=str(root)),
+            patch(_MOD + ".git.main_worktree_root", return_value=root),
             patch(_MOD + ".github.current_repo", return_value="o/.github"),
             patch("vergil_tooling.lib.epics.issue_state", return_value="OPEN"),
             patch(
@@ -5273,6 +5274,7 @@ class TestDesignGuardAtSubmit:
         head = _home_repo(tmp_path / "home", monkeypatch, "epics/12-a/plan.md", "# Plan\n\nv2\n")
         with (
             patch(_MOD + ".git.repo_root", return_value=str(tmp_path / "home")),
+            patch(_MOD + ".git.main_worktree_root", return_value=tmp_path / "home"),
             patch(_MOD + ".github.current_repo", return_value="o/.github"),
             patch(
                 "vergil_tooling.lib.epics.issue_state",
