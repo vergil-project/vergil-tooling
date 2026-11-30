@@ -130,3 +130,28 @@ carries it. The record is the comment's last line. A counts-looking line
 anywhere else is prose and is never read. A comment with no such last line, an
 older closing comment for one, has no counts. A malformed record on a closing
 comment's last line is refused.
+
+### `design-source-approval` v1
+
+Owned by `lib/design_approval.py`, written by
+[`vrg-design-approval`](../cli-tools-overview.md#vrg-design-approval).
+
+Schema:
+
+```text
+{"kind": "design-source-approval", "v": 1,
+ "changes": [{"op": "modify" | "rename" | "delete" | "add", ...}]}
+```
+
+- `changes` is a non-empty list. Each entry carries its `op` and exactly the
+  fields the op needs, and no others: `modify` has `path`, `base_blob` and
+  `head_blob`; `rename` has `path` (the new path), `old_path`, `base_blob` and
+  `head_blob`; `delete` has `path` and `base_blob`; `add` has `path` and
+  `head_blob`.
+- `path` and `old_path` are printable ASCII with no whitespace, under `epics/`.
+  A blob is a 40- or 64-character lowercase hex git object SHA.
+
+Carrier: a comment whose first line is exactly `Design-source approval`, and
+only when its author is the human login and the comment is unedited. The
+record is the last line of the comment. The prose, one line per change, is for
+people only.

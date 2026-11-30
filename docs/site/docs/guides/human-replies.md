@@ -105,6 +105,7 @@ never by guessing.
 | `vrg-ruling-reply` | Shows the reply, asks for confirmation, and posts it as the human. | 0, 1, 2, 4 |
 | `vrg-ruling draft-scope` | Pushes a scope change drafted for the human to the issue's scope draft ref and prints the human's command. Posts nothing. | 0, 1, 2 |
 | `vrg-scope-change` | Shows the scope change, asks for confirmation, and posts it as the human. | 0, 1, 2 |
+| `vrg-design-approval` | Shows each epic's design-source approval, asks for confirmation once, and posts it as the human. | 0, 1, 2 |
 
 The codes mean the same in both tools:
 
@@ -253,6 +254,36 @@ nothing and exits 0. That is how a re-run settles a post whose outcome could
 not be told, and how it retries a draft ref deletion that failed after the
 post.
 
+## Design-source approvals
+
+A change to an open epic's design is not merged until the human approves that
+exact change on the epic issue. The design is the epic's `spec.md` and
+`plan.md` in its one directory in the epics' home repository, once they are
+published. A change to either file, and a new directory for an epic that
+already has one, is guarded. A plan change that only appends to its Evolution
+log needs no approval, and neither does a retrospective, which is never
+guarded.
+
+When the check finds a change that needs an approval, it prints the command
+for the human to run in the clone of the epics' home that holds the change:
+
+```text
+check:  vrg-design-approval --base develop --head feature      (printed by the guard)
+human:  vrg-design-approval --base develop --head feature      -> one approval per epic
+```
+
+[`vrg-design-approval`](../reference/dev/design-approval.md) shows each epic's
+approval, asks for confirmation once, and posts it as the human, one comment
+per epic. Each comment's first line is `Design-source approval`, and its last
+line is a record that names each change by its exact blobs. Only the human
+login's unedited comments count. An agent's comment, an edited one, or one that
+has the words but no record is not an approval.
+
+An approval matches a change only when the blobs are the same. A further edit
+to the file needs a fresh approval, and a rebase onto a moved base does not,
+because the blobs have not changed. No task, label or pull request is
+exempt.
+
 ## Security items
 
 A security finding's details never appear in a public record. Its decision
@@ -338,6 +369,7 @@ and stopping; it is expected to be rare.
 - [`vrg-ruling` reference](../reference/dev/ruling.md)
 - [`vrg-ruling-reply` reference](../reference/dev/ruling-reply.md)
 - [`vrg-scope-change` reference](../reference/dev/scope-change.md)
+- [`vrg-design-approval` reference](../reference/dev/design-approval.md)
 - [Identity Setup: trusted authors](account-setup.md#trusted-authors)
 - [Merge Review](merge-review.md)
 - [Security Records](security-records.md)
