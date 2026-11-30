@@ -1520,6 +1520,8 @@
       
         
       
+        
+      
     
     
     
@@ -1572,6 +1574,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.362/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.362
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20146,7 +20176,9 @@ undeclared marketplace is an error, raised before any <code>claude</code> comman
 that names the plugin and its marketplace (its catalog would otherwise never
 be refreshed). So is an install that <code>claude plugin list --json</code> reports
 enabled from such a marketplace, for example one a project's own settings
-enable: the refresh stops before updating any plugin. It then verifies
+enable: the refresh stops before updating any plugin. Installs from Claude
+Code's built-in <code>builtin</code> marketplace are outside the refresh: they are not
+checked and not updated, and one line names them. It then verifies
 that each declared
 GitHub marketplace is registered, as
 <code>claude plugin marketplace list --json</code> reports it, at the declared repo
