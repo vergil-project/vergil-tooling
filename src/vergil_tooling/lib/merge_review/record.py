@@ -23,7 +23,9 @@ The closing comment ends with its counts record, a
 :mod:`~vergil_tooling.lib.machine_record` line of kind ``merge-review-counts``
 that the tool writes, never the skill: the run's findings by kind, security
 findings excluded, computed from the run's own result files
-(:func:`run_counts`), or ``null`` for a run with no review result. An older
+(:func:`run_counts`), or ``null`` for a run with no review result. Each result
+counted there first passes its capture check, as ``vrg-merge-review-check``
+checks it: a result edited after its capture is a refusal, not a count. An older
 comment carries no counts record, so it reads with no counts
 (:attr:`Record.kinds` is ``None``). Counts are read only from that last line
 of a closing comment, never from prose.
@@ -60,7 +62,7 @@ from typing import TYPE_CHECKING, Any
 
 from vergil_tooling.lib import git, machine_record, trust
 from vergil_tooling.lib.change_fingerprint import change_fingerprint, commit_fingerprint
-from vergil_tooling.lib.merge_review import result, schema, state
+from vergil_tooling.lib.merge_review import capture, result, schema, state
 from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.rulings import comments
 
@@ -654,19 +656,28 @@ def counts_line(kinds: dict[str, int] | None) -> str:
         raise RecordError(str(exc)) from exc
 
 
-def _read_run_text(path: Path) -> str:
-    """The UTF-8 text of a run file *path*; an unreadable or non-UTF-8 file is refused by name."""
+def _read_run_bytes(path: Path) -> bytes:
+    """The bytes of a run file *path*; an unreadable file is refused by name."""
     try:
-        raw = path.read_bytes()
+        return path.read_bytes()
     except OSError as exc:
         msg = f"cannot read {path.name}: {exc.strerror}"
         raise RecordError(msg) from exc
+
+
+def _decode_run(raw: bytes, path: Path) -> str:
+    """The UTF-8 text of a run file *path*'s bytes; a non-UTF-8 file is refused by name."""
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         # The offending bytes are not shown: they could carry a detail.
         msg = f"{path.name} is not UTF-8 at byte offset {exc.start}"
         raise RecordError(msg) from exc
+
+
+def _read_run_text(path: Path) -> str:
+    """The UTF-8 text of a run file *path*; an unreadable or non-UTF-8 file is refused by name."""
+    return _decode_run(_read_run_bytes(path), path)
 
 
 def _read_run_request(path: Path) -> dict[str, object]:
@@ -683,14 +694,28 @@ def _read_run_request(path: Path) -> dict[str, object]:
 
 
 def _step_findings(path: Path, step: str) -> tuple[result.Finding, ...]:
-    """The checked findings of *step*'s result in the run dir *path*, against its request."""
+    """The checked findings of *step*'s result in the run dir *path*, against its request.
+
+    The result is checked as ``vrg-merge-review-check`` checks it: its request
+    first, then its capture record (rule 10, :func:`capture.check_capture`),
+    which holds the SHA-256 of the result's bytes as captured, then the result
+    itself (:func:`result.parse_result`). A result edited after its capture, or
+    with no capture record, is refused by name.
+    """
     result_path = path / f"result-{step}.md"
     request_path = path / f"request-{step}.json"
-    reply = _read_run_text(result_path)
     request = _read_run_request(request_path)
     try:
+        checked_request = result.check_request(request)
+        result_bytes = _read_run_bytes(result_path)
+        capture.check_capture(
+            capture.capture_path(result_path, checked_request.step),
+            result_bytes,
+            step=checked_request.step,
+            request_id=checked_request.request_id,
+        )
         checked = result.parse_result(
-            reply,
+            _decode_run(result_bytes, result_path),
             request,
             patch_ends_with_newline=schema.patch_checker(path, step, result.ResultError),
         )
@@ -705,10 +730,13 @@ def run_counts(main_root: Path, issue_number: int) -> dict[str, int] | None:
 
     Read from the run's merge-review dir in the main clone, *main_root*: each
     ``result-<step>.md`` there is checked against its ``request-<step>.json``
-    and its findings are summed over every step. Every kind of
+    and passes its capture check (``capture-<step>.json``, rule 10) before its
+    findings are read, as ``vrg-merge-review-check`` checks it. The findings
+    are summed over every step. Every kind of
     :data:`~vergil_tooling.lib.merge_review.schema.KINDS` is in the result,
     zeros included. ``None`` is a run with no review result: the dir is absent
-    or holds no result file. A file that cannot be read or checked raises
+    or holds no result file. A file that cannot be read or checked, or a
+    result with no capture record or one that fails its capture check, raises
     :class:`RecordError` naming it.
     """
     try:

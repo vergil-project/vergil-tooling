@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import subprocess
 from typing import TYPE_CHECKING, Any
@@ -1128,6 +1129,24 @@ def _write_result(run: Path, step: str, findings: list[dict[str, Any]]) -> None:
     (run / f"request-{step}.json").write_text(json.dumps(request))
     reply = f"```merge-review-result\n{json.dumps(block, indent=2)}\n```\n\nR1: prose.\n"
     (run / f"result-{step}.md").write_text(reply + "\n".join(coverage) + "\n")
+    capture(run, step, RUN_RID)
+
+
+def capture(run: Path, step: str, request_id: str) -> None:
+    """Write the capture record the plugin's hook would write for *step*'s result in *run*.
+
+    It holds the SHA-256 of the result's bytes as they now are, so a test that
+    edits the result afterwards must call this again, or the result is refused.
+    """
+    result_bytes = (run / f"result-{step}.md").read_bytes()
+    record = {
+        "schema": "merge-review-capture/1",
+        "step": step,
+        "request_id": request_id,
+        "result_sha256": hashlib.sha256(result_bytes).hexdigest(),
+        "agent_id": "agent-1",
+    }
+    (run / f"capture-{step}.json").write_text(json.dumps(record))
 
 
 def test_run_counts_is_none_without_a_run(repo: Path) -> None:
@@ -1227,7 +1246,39 @@ def test_run_counts_names_an_unreadable_or_refused_file(
     else:
         assert data is not None
         (run / name).write_bytes(data)
+        if name == "result-review.md":
+            # The capture holds these bytes, so the refusal is the UTF-8 one, not rule 10.
+            capture(run, "review", RUN_RID)
     with pytest.raises(RecordError, match=message):
+        run_counts(repo, 7)
+
+
+def test_run_counts_refuses_a_result_edited_after_its_capture(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    # Still a valid result, but not the bytes the hook captured.
+    result_path = run / "result-review.md"
+    result_path.write_text(result_path.read_text().replace("R1: prose.", "R1: tidied."))
+    with pytest.raises(RecordError, match="cannot count result-review.md against") as raised:
+        run_counts(repo, 7)
+    assert "rule 10 (capture)" in str(raised.value)
+    assert "the result was changed after the capture" in str(raised.value)
+
+
+def test_run_counts_refuses_a_result_with_no_capture_record(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    (run / "capture-review.json").unlink()
+    with pytest.raises(RecordError, match="cannot count result-review.md against") as raised:
+        run_counts(repo, 7)
+    assert "rule 10 (capture): the result has no capture record" in str(raised.value)
+
+
+def test_run_counts_refuses_a_capture_of_another_request(repo: Path) -> None:
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    capture(run, "review", "0" * 32)
+    with pytest.raises(RecordError, match="rule 10 \\(capture\\): the capture record's request_id"):
         run_counts(repo, 7)
 
 

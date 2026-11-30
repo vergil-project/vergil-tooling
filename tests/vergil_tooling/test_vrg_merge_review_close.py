@@ -79,6 +79,34 @@ def test_close_fails_on_unreadable_result(
     run = state.ensure_private_dir(repo, 7)
     _write_result(run, "review", [_found("R1", "defect")])
     (run / "result-review.md").write_bytes(b"\xff")
+    record_tests.capture(run, "review", record_tests.RUN_RID)
     assert _close(repo, f"{ELIGIBLE}\n{ITEMS}") == 1
     assert "result-review.md is not UTF-8" in capsys.readouterr().err
+    assert poster.posted == []
+
+
+def test_close_refuses_a_result_edited_after_its_capture(
+    repo: Path, poster: Poster, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _commit(repo, "a.txt", CHANGED, "the change")
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    result_path = run / "result-review.md"
+    result_path.write_text(result_path.read_text().replace("R1: prose.", "R1: tidied."))
+    assert _close(repo, f"{ELIGIBLE}\n{ITEMS}") == 1
+    err = capsys.readouterr().err
+    assert "cannot count result-review.md against request-review.json" in err
+    assert "the result was changed after the capture" in err
+    assert poster.posted == []
+
+
+def test_close_refuses_a_result_with_no_capture_record(
+    repo: Path, poster: Poster, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _commit(repo, "a.txt", CHANGED, "the change")
+    run = state.ensure_private_dir(repo, 7)
+    _write_result(run, "review", [_found("R1", "defect")])
+    (run / "capture-review.json").unlink()
+    assert _close(repo, f"{ELIGIBLE}\n{ITEMS}") == 1
+    assert "cannot count result-review.md against" in capsys.readouterr().err
     assert poster.posted == []
