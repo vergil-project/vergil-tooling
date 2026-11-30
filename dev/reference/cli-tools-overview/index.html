@@ -15853,6 +15853,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-engineering-principles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-engineering-principles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-change-class" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -20700,6 +20711,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-engineering-principles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-engineering-principles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-change-class" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -24457,6 +24479,48 @@ posted by the agent prints its ID and posts nothing.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="vrg-engineering-principles">vrg-engineering-principles<a class="headerlink" href="#vrg-engineering-principles" title="Permanent link">&para;</a></h3>
+<p>Prints the engineering principles that CLAUDE.md's template region carries
+at a revision: the <code>## Engineering principles</code> section, from its heading to
+the next level-2 heading or the region's end marker. <code>--rev</code> names the
+revision, such as <code>origin/develop</code>, and it is read with
+<code>git show &lt;rev&gt;:CLAUDE.md</code>, never from the working tree, so an edit not yet
+committed plays no part. The merge-review request builder reads the same
+section at the review's base, as <code>engineering_principles</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_engineering_principles</code> (library: <code>lib/repo_config.py</code>, <code>engineering_principles_at</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>--rev REV [--repo-root PATH]</code> (<code>--repo-root</code> defaults to the current directory)</td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>The repository has a <code>CLAUDE.md</code> at <code>REV</code>, with exactly one template region (between the <code>vergil:template:claude-md</code> markers) holding exactly one <code>## Engineering principles</code> section with text</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td><code>ERROR: &lt;message&gt;</code> on stderr and exit 1, naming a missing or broken region, a missing, repeated or empty section, an unknown revision, or no <code>CLAUDE.md</code> at <code>REV</code></td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 the section was printed, 1 error, 2 bad arguments</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
 <h3 id="vrg-change-class">vrg-change-class<a class="headerlink" href="#vrg-change-class" title="Permanent link">&para;</a></h3>
 <p>The merge-review change classifier (epic vergil-project/.github#881): it
 prints <code>docs-only</code> or <code>code</code> for the files a branch changed since its merge
@@ -24563,6 +24627,12 @@ the configuration lists no human login or several, when the comments
 cannot be read, and when a kept comment's <code>created_at</code> is not an ISO 8601
 timestamp with a time zone, naming the comment by ID and never echoing a
 value.</p>
+<p>It also carries <code>engineering_principles</code>: the <code>## Engineering principles</code>
+section of the template region of CLAUDE.md as committed at <code>base_sha</code>, read
+with <a href="#vrg-engineering-principles"><code>vrg-engineering-principles</code></a> and never
+the worktree's copy. It refuses when that CLAUDE.md has no template region,
+a broken one, no such section, a repeated one, or one with no text, naming
+CLAUDE.md at the base; the field is never empty.</p>
 <p>A check takes <code>--fix-base</code> (the <code>HEAD</code> the previous step judged, refused
 unless it is the <code>head_sha</code> of that step's stored request), one
 <code>--earlier-result</code> per earlier step in step order, each checked against
