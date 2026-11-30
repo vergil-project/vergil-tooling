@@ -344,9 +344,11 @@ def test_proxy_primary_with_two_directories_exit_4(world: _World) -> None:
 
 def test_chain_drift_while_resolving_the_epic_exit_4(world: _World) -> None:
     drift = epic_chain.ChainDriftError(TASK, "label", "the continuation lost its epic label")
-    with patch.object(epics, "task_epic", side_effect=drift):
-        with pytest.raises(design_sources.UndeterminedSourcesError, match="chain drift") as exc:
-            design_sources.resolve(TASK.slug)
+    with (
+        patch.object(epics, "task_epic", side_effect=drift),
+        pytest.raises(design_sources.UndeterminedSourcesError, match="chain drift") as exc,
+    ):
+        design_sources.resolve(TASK.slug)
     assert exc.value.__cause__ is drift
     world.git.run.assert_not_called()
 

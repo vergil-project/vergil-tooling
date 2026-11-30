@@ -265,6 +265,8 @@ def read_sources(resolution: Resolution) -> list[tuple[Source, bytes]]:
             try:
                 data = strip_evolution(data.decode("utf-8")).encode("utf-8")
             except EvolutionLogError as exc:
-                raise UndeterminedSourcesError(f"{source.path} has an ambiguous plan: {exc}") from exc
+                raise UndeterminedSourcesError(
+                    f"{source.path} has an ambiguous plan: {exc}"
+                ) from exc
         written.append((source, data))
     return written
