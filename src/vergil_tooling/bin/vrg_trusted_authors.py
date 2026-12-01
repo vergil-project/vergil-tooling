@@ -16,7 +16,7 @@ configuration (:mod:`vergil_tooling.lib.trusted_authors`): the VM's
 When nothing is configured, or the configuration is invalid, it prints the
 error on stderr and exits 1. It never prints a default.
 
-Three subcommands handle the GitHub Actions copies
+Four subcommands handle the GitHub Actions copies
 (:mod:`vergil_tooling.lib.trust_publish`, spec §5.1a), each for ``--org`` or,
 without it, every listed org:
 
@@ -29,6 +29,12 @@ without it, every listed org:
   current values as ``{"<org>": {"<name>": "<value>"}}``.
 - ``render`` prints the values the configuration implies, in the same shape,
   with no GitHub call.
+- ``drift`` compares the ``trusted-authors-values`` artifact of each org's
+  latest Ops run on ``develop`` with ``render``. It reads the artifact only,
+  from the org's own ``.github/workflows/ops.yml`` run, and runs in every
+  identity mode, the agent modes included. It prints the run, then ``no drift``
+  or a ``DRIFT:`` unified diff per variable. Exit 0 no drift, 1 drift, 2 could
+  not run.
 
 ``app-secrets`` (:mod:`vergil_tooling.lib.app_secrets`) checks that the
 automation App's Actions secrets ``APP_CLIENT_ID`` and ``APP_PRIVATE_KEY``
@@ -76,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
         return _check(args)
     if args.command == "app-secrets":
         return _app_secrets(args)
+    if args.command == "drift":
+        return _drift(args)
     try:
         authors = load_trusted_authors()
     except (TrustedAuthorsNotConfiguredError, ValueError) as exc:
@@ -212,6 +220,30 @@ def _check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _drift(args: argparse.Namespace) -> int:
+    results: list[trust_publish.DriftResult] = []
+    try:
+        authors = load_trusted_authors()
+        for org in _orgs(args, authors):
+            with github.target_org(org):
+                results.append(trust_publish.drift(org, authors))
+    except (
+        TrustedAuthorsNotConfiguredError,
+        ValueError,
+        trust_publish.TrustPublishError,
+    ) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return _CHECK_COULD_NOT_RUN
+    # A missing token raised by a read reaches here as a TrustPublishError.
+    except _SETUP_ERRORS as exc:
+        print(f"ERROR: {_setup_error_message(exc)}", file=sys.stderr)
+        return _CHECK_COULD_NOT_RUN
+    for result in results:
+        for line in trust_publish.drift_report(result):
+            print(line)
+    return 1 if any(result.differs for result in results) else 0
+
+
 def _app_secrets(args: argparse.Namespace) -> int:
     try:
         _refuse_agent_mode("app-secrets", "Secrets")
@@ -341,6 +373,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Print the org variables the configuration implies, with no GitHub call.",
     )
     render.add_argument("--org", help=org_help)
+    drift = commands.add_parser(
+        "drift",
+        help=(
+            "Compare the trusted-authors-values artifact of the latest Ops run on develop"
+            " with render, in any identity mode (exit 0 no drift, 1 drift, 2 could not run)."
+        ),
+    )
+    drift.add_argument("--org", help=org_help)
     return parser.parse_args(argv)
 
 
