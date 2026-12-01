@@ -42,7 +42,6 @@ import sys
 from pathlib import Path
 
 from vergil_tooling.lib import git, github, trust
-from vergil_tooling.lib.build_dir import BuildDirError
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.design_round import (
     Commit,
@@ -87,7 +86,6 @@ def main(argv: list[str] | None = None) -> int:
         DesignRoundError,
         RulingError,
         StateDirError,
-        BuildDirError,
         TrustedAuthorsNotConfiguredError,
         trust.TrustReadError,
         OSError,
