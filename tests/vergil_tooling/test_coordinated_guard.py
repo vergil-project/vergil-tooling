@@ -174,14 +174,48 @@ def test_owner_read_error_refused(lines: dict[str, str], owner: _Owner) -> None:
 def test_members_naming_two_tasks_refused(lines: dict[str, str], owner: _Owner) -> None:
     lines[MEMBER] = _line(TASK)
     lines[MEMBER_2] = _line(OTHER_TASK)
+    owner.state = UNOWNED
 
     with pytest.raises(OutsideWindowError) as info:
         check(REPO, [MEMBER, MEMBER_2])
 
     msg = str(info.value)
-    for text in (MEMBER, TASK, MEMBER_2, OTHER_TASK, "different tasks"):
+    for text in (MEMBER, TASK, MEMBER_2, OTHER_TASK, "different tasks", "it is unowned"):
         assert text in msg
-    assert owner.calls == []
+    assert owner.calls == [REPO]
+
+
+def test_two_tasks_refusal_names_owner_held_by_a_member_task(
+    lines: dict[str, str], owner: _Owner
+) -> None:
+    lines[MEMBER] = _line(TASK)
+    lines[MEMBER_2] = _line(OTHER_TASK)
+    owner.state = _held_by(TASK)
+
+    with pytest.raises(OutsideWindowError) as info:
+        check(REPO, [MEMBER, MEMBER_2])
+
+    msg = str(info.value)
+    assert "different tasks" in msg
+    assert f"it is owned by {TASK}" in msg
+    assert owner.calls == [REPO]
+
+
+def test_two_tasks_refusal_names_unreadable_owner_read_error(
+    lines: dict[str, str], owner: _Owner
+) -> None:
+    lines[MEMBER] = _line(TASK)
+    lines[MEMBER_2] = _line(OTHER_TASK)
+    read_error = OwnerReadError("the ownership ref could not be fetched")
+    owner.error = read_error
+
+    with pytest.raises(OutsideWindowError) as info:
+        check(REPO, [MEMBER, MEMBER_2])
+
+    msg = str(info.value)
+    assert "different tasks" in msg
+    assert "its ownership cannot be read (the ownership ref could not be fetched)" in msg
+    assert info.value.__cause__ is read_error
 
 
 def test_no_coordinated_member_unchanged(lines: dict[str, str], owner: _Owner) -> None:
