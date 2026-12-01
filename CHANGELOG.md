@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.365] - 2026-12-01
+
+### Features
+
+- check repo ownership in vrg-release with --epic and --task (#5608)
+- show repo ownership in vrg-repo-status, vrg-queue hoshin and the daily agent audit (#5609)
+- add vrg-repo-owner break, the human's escape hatch (#5612)
+- add the coordinated-release kind, its group check and vrg-repo-owner group and member (#5613)
+- guard vrg-submit-pr so a coordinated member is submitted only while its task owns the repo (#5614)
+
 ## [2.1.364] - 2026-11-30
 
 ### Chores
