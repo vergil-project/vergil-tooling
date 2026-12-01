@@ -3313,7 +3313,8 @@ a release that takes the lock in between raises no breach. Every open draft PR i
 `unreadable-lock`, naming its read error; the audit never deletes it. The repo's
 own ownership (epic vergil-project/.github#1818) is checked the same way and
 report-only: a `stale-ownership` when its epic or task is closed (only a human
-breaks it) and an `unreadable-ownership` naming its read error. These read the
+breaks it, with `vrg-repo-owner break --repo <owner>/<repo> --reason "<why>"`;
+the audit never does) and an `unreadable-ownership` naming its read error. These read the
 ownership ref and the issues its record names, with no `status` and no clone,
 so the audit runs in CI, and it never takes, gives up or breaks an ownership. An
 open PR the path does not accept (a fork's or an outsider's) is reported

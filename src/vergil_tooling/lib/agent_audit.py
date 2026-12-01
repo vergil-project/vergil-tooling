@@ -96,7 +96,9 @@ stands, the open PRs into ``develop`` and the lock, apart from any landing:
   ``vrg-release-lock break`` does.
 - ``stale-ownership``: the repo's own ownership (epic vergil-project/.github#1818,
   spec §5.6) that :func:`~.repo_owner.stale.judge` finds stale, naming its epic,
-  task and reason. Only a human breaks it.
+  task and reason. Only a human breaks it, with
+  ``vrg-repo-owner break --repo <owner>/<repo> --reason "<why>"``; the audit
+  never does.
 - ``unreadable-ownership``: an ownership present but unreadable, with its read
   error. The audit never deletes or rewrites it.
 
@@ -1121,7 +1123,8 @@ def _ownership_findings(repo: str) -> list[Finding]:
     detail = (
         f"the ownership at {sha}, held for {rec.task} by epic {rec.epic} (taken by run"
         f" {rec.run.identity} on {rec.run.host} at {rec.taken_at}) is stale: {verdict.reason};"
-        " only a human breaks it, the audit never does"
+        " only a human breaks it, with"
+        f' `vrg-repo-owner break --repo {repo} --reason "<why>"`; the audit never does'
     )
     return [finding(STALE_OWNERSHIP, detail)]
 

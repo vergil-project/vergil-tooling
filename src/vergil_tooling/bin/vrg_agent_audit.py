@@ -30,8 +30,9 @@ After the branches, the audit runs the release lock's backstop
 vergil-project/.github#1664): an open PR into ``develop`` that the one PR
 path accepts with auto-merge off while no release lock is held, an open draft
 PR into ``develop``, a stale lock and an unreadable lock are findings, and so
-are the repo's own ownership when it is stale (``stale-ownership``) or
-unreadable (``unreadable-ownership``); the ownership checks read the ref and
+are the repo's own ownership when it is stale (``stale-ownership``, which
+names ``vrg-repo-owner break --repo <owner>/<repo> --reason "<why>"`` for a
+human to run) or unreadable (``unreadable-ownership``); the ownership checks read the ref and
 its issues, never a clone or ``vrg-repo-owner status``. An open
 PR the path does not accept is reported on an ``outsider-pr:`` line of its
 own, which is not a finding and does not change the exit status. The line

@@ -1696,6 +1696,8 @@ def test_audit_reports_stale_ownership(lock: FakeLock, owner: FakeOwner) -> None
     assert f"{REPO}#1818" in detail
     assert "task closed" in detail
     assert "only a human breaks it" in detail
+    assert f'`vrg-repo-owner break --repo {REPO} --reason "<why>"`' in detail
+    assert "the audit never does" in detail
 
 
 def test_audit_reports_unreadable_ownership(
