@@ -1,4 +1,4 @@
-"""The design-review round record: clear a round's scratch copy, and find the round commits no comment names.
+"""The design-review round record: clear a round's scratch copy, and find orphan round commits.
 
 ``epic-create``'s design review runs in rounds. A round's findings are
 written to a scratch copy, ``build/.vergil-state/design-review/<M>/<ID>/`` in
@@ -160,7 +160,7 @@ def remove_round_dir(path: Path) -> None:
 def orphan_commits(
     commits: Sequence[Commit], comments: Sequence[IssueComment], epic: int
 ) -> list[Commit]:
-    """The commits of epic *epic* that no round comment names and that came after the latest round comment.
+    """The epic's commits that no round comment names and that came after the latest round comment.
 
     *commits* are the docs-branch commits, oldest first. Only a commit whose
     subject starts ``docs(epic-<N>)`` is considered. With no round comment in
@@ -171,7 +171,9 @@ def orphan_commits(
     rounds = [comment for comment in comments if heading_round(comment.body) is not None]
     if not rounds:
         return []
-    latest = max(_parse_time(comment.created_at, f"round comment {comment.id}") for comment in rounds)
+    latest = max(
+        _parse_time(comment.created_at, f"round comment {comment.id}") for comment in rounds
+    )
     named = {token.lower() for comment in rounds for token in _HEX_TOKEN.findall(comment.body)}
     orphans: list[Commit] = []
     for commit in commits:
@@ -185,7 +187,7 @@ def orphan_commits(
 
 
 def _parse_time(raw: str, what: str) -> datetime.datetime:
-    """The ISO 8601 time *raw* with a zone; :class:`DesignRoundError` names *what* when it is not one."""
+    """Parse *raw* as an ISO 8601 time with a zone; the error names *what*."""
     try:
         when = datetime.datetime.fromisoformat(raw)
     except ValueError as exc:

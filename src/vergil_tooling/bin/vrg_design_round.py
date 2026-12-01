@@ -1,4 +1,4 @@
-"""The design-review round record of ``epic-create``: clear a round's scratch copy, and find the orphans.
+"""The design-review round record of ``epic-create``: clear a scratch copy, find orphan commits.
 
 A design-review round's findings are kept in a scratch copy under
 ``build/.vergil-state/design-review/<M>/<ID>/`` in the docs repository's main
@@ -80,7 +80,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{_COMMAND}: {exc}", file=sys.stderr)
         return exc.exit_code
     except subprocess.CalledProcessError as exc:
-        print(f"{_COMMAND}: git failed (exit {exc.returncode}): {' '.join(exc.cmd)}", file=sys.stderr)
+        print(
+            f"{_COMMAND}: git failed (exit {exc.returncode}): {' '.join(exc.cmd)}", file=sys.stderr
+        )
         return EXIT_ERROR
     except (
         DesignRoundError,
