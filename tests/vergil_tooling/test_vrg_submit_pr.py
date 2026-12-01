@@ -55,6 +55,7 @@ from vergil_tooling.bin.vrg_submit_pr import (
     _run_submit_batch,
     _select_batch_worktrees,
     _Submission,
+    _SubmitFailedError,
     _submit_all,
     _target_branch,
     _task_linkage,
@@ -73,6 +74,8 @@ from vergil_tooling.bin.vrg_submit_pr import (
 )
 from vergil_tooling.lib import (
     agent_gates,
+    coordinated_guard,
+    coordinated_release,
     epics,
     finalize_watch,
     git,
@@ -102,6 +105,8 @@ from vergil_tooling.lib.release_lock.model import (
     RefReadError,
 )
 from vergil_tooling.lib.release_lock.refs import LockState
+from vergil_tooling.lib.repo_owner.model import OwnerRecord, RunIdentity
+from vergil_tooling.lib.repo_owner.refs import OwnerState
 from vergil_tooling.lib.rulings import comments
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 from vergil_tooling.lib.worktrees import Worktree
@@ -5470,7 +5475,165 @@ def test_grouped_single_issue_submit_opens_no_pr(
     assert not _state_submitted(tmp_path)
 
 
-# --- push mode (epic vergil-project/.github#1664, spec §5.4) ----------------------------
+# --- the coordinated-release guard at submit (epic vergil-project/.github#1818, spec §5.5) ---
+
+_COORD_GUARD = "vergil_tooling.lib.coordinated_guard"
+_CR = "vergil_tooling.lib.coordinated_release"
+_OWNER_REFS = "vergil_tooling.lib.repo_owner.refs"
+# Captured before any patching, so a test can run the real coordinated-release guard under the stub.
+_REAL_COORDINATED_CHECK = coordinated_guard.check
+_COORD_MEMBER = "o/r#1"
+_COORD_TASK = "o/r#100"
+_UNOWNED = OwnerState(sha=None, record=None, error="")
+
+
+def _coordinated_line(task: str) -> str:
+    return f"Coordinated release: {task}"
+
+
+def _owned_by(task: str) -> OwnerState:
+    """A repo held and readable, its record naming *task*."""
+    record = OwnerRecord(
+        epic="o/r#1818",
+        task=task,
+        group=("o/r",),
+        run=RunIdentity(identity="human", host="host-a", run_dir="/runs/one", token="t1"),
+        taken_at="2026-11-29T10:00:00Z",
+    )
+    return OwnerState(sha="a" * 40, record=record, error="")
+
+
+def _one_issue_submission() -> _Submission:
+    return _Submission(
+        branch="feature/1-x",
+        base="develop",
+        title="fix: t",
+        pr_body="Closes #1",
+        issue_refs=["1"],
+        links=[],
+        expected_head="abc123",
+        push=True,
+        record_in=None,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_coordinated_check() -> Iterator[None]:
+    """Skip the coordinated-release guard at submit, whose lines and ownership come from GitHub.
+
+    The guard has its own tests in ``tests/vergil_tooling/test_coordinated_guard.py``;
+    :func:`coordinated_gate` re-patches the module attribute with the real function.
+    """
+    with patch(_COORD_GUARD + ".check", return_value=None):
+        yield
+
+
+@pytest.fixture()
+def coordinated_gate() -> Iterator[dict[str, Any]]:
+    """The real gate step with the real coordinated-release guard, lines and ownership faked.
+
+    ``state["lines"]`` maps an issue to its ``Coordinated release:`` line, ``state["owner"]`` is
+    the repo's ownership, and ``state["read_error"]``, when set, is raised by every line read.
+    Git, GitHub and the evaluator are stubbed as :func:`grouped_gate` stubs them, so a refused
+    submit must leave every one of them untouched.
+    """
+    state: dict[str, Any] = {"lines": {}, "owner": _UNOWNED, "read_error": None}
+
+    def line_of(ref: str) -> str | None:
+        if state["read_error"] is not None:
+            raise state["read_error"]
+        return state["lines"].get(ref)
+
+    def read_owner(_repo: str) -> OwnerState:
+        return state["owner"]
+
+    with (
+        patch(_MOD + "._run_gates", _REAL_RUN_GATES),
+        patch(_MOD + ".load_trusted_authors", return_value=_GATE_AUTHORS),
+        patch(_COORD_GUARD + ".check", _REAL_COORDINATED_CHECK),
+        patch(_CR + ".line_of", side_effect=line_of),
+        patch(_OWNER_REFS + ".read_owner", side_effect=read_owner),
+        patch(_MOD + ".github.current_repo", return_value="o/r"),
+        patch(_MOD + ".git.run") as git_run,
+        patch(_MOD + "._push_branch") as push,
+        patch(_MOD + ".github.create_pr", return_value="https://github.com/o/r/pull/9") as create,
+        patch(_MOD + ".agent_gates.evaluate") as evaluate,
+    ):
+        yield {
+            "state": state,
+            "git_run": git_run,
+            "push": push,
+            "create": create,
+            "evaluate": evaluate,
+        }
+
+
+def _assert_refused_before_any_push_coordinated(
+    coordinated: dict[str, Any], text: str, opened: int
+) -> None:
+    assert f"{_COORD_MEMBER} (coordinated release task {_COORD_TASK})" in text
+    assert "it is unowned" in text
+    assert "Nothing was pushed and no PR was opened" in text
+    # Only a PR the guard passes reaches the gate evaluator, and a PR the gate passes is opened.
+    # The batch modes open one PR per branch: the standalone one is the only PR that goes on.
+    assert coordinated["evaluate"].call_count == opened
+    assert coordinated["create"].call_count == opened
+
+
+@pytest.mark.parametrize(
+    ("run", "opened"),
+    [
+        pytest.param(_run_template, 0, id="template"),
+        pytest.param(lambda p: _run_all_selection(p, ["--all"]), 1, id="all"),
+        pytest.param(lambda p: _run_all_selection(p, ["--select", "1,9"]), 1, id="select"),
+        pytest.param(_run_named_local, 0, id="named-branch-local"),
+        pytest.param(_run_named_relay, 0, id="named-branch-relay"),
+        pytest.param(_run_cli, 0, id="cli-emergency"),
+    ],
+)
+def test_submit_modes_refuse_unowned_coordinated_member(
+    run: Callable[[Path], int],
+    opened: int,
+    tmp_path: Path,
+    coordinated_gate: dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Issue 1 is a coordinated member of an unowned repo; issue 9 (in the batch modes) is standalone.
+    # Every mode but --push opens its PRs through _open_one, which runs the gate first.
+    coordinated_gate["state"]["lines"] = {_COORD_MEMBER: _coordinated_line(_COORD_TASK)}
+    with patch(_MOD + ".submission.record_submission"):
+        assert run(tmp_path) != 0
+    out = capsys.readouterr()
+    _assert_refused_before_any_push_coordinated(coordinated_gate, out.out + out.err, opened)
+
+
+def test_submit_allowed_when_owned_by_named_task(
+    tmp_path: Path, coordinated_gate: dict[str, Any]
+) -> None:
+    # The guard passes once the repo's owner names the member's task, and the gate runs on.
+    coordinated_gate["state"]["lines"] = {_COORD_MEMBER: _coordinated_line(_COORD_TASK)}
+    coordinated_gate["state"]["owner"] = _owned_by(_COORD_TASK)
+    with patch(_MOD + ".git.repo_root", return_value=tmp_path):
+        _REAL_RUN_GATES(_one_issue_submission())
+    coordinated_gate["evaluate"].assert_called_once()
+
+
+def test_coordinated_read_failure_refuses_submit(
+    tmp_path: Path, coordinated_gate: dict[str, Any]
+) -> None:
+    coordinated_gate["state"]["read_error"] = trust.TrustReadError(
+        "issue_body.read_body o/r#1", "the body is not text"
+    )
+    with (
+        patch(_MOD + ".git.repo_root", return_value=tmp_path),
+        pytest.raises(_SubmitFailedError, match="the coordinated release line could not be read"),
+    ):
+        _REAL_RUN_GATES(_one_issue_submission())
+    coordinated_gate["git_run"].assert_not_called()
+    coordinated_gate["evaluate"].assert_not_called()
+
+
+# --- push mode (epic vergil-project/.github#1664, spec §5.4)----------------------------
 
 _PUSH_PR = "https://github.com/o/r/pull/7"
 _PUSH_BRANCH = "feature/7-fix"
