@@ -20037,7 +20037,11 @@ of a group holds every member. It is enforced at <code>batch-start</code>,
 <code>report-ready</code>, <code>batch-check</code>, and on every path of the one PR path
 into <code>develop</code> (every mode of <code>vrg-submit-pr</code>, every re-arm, and every
 push to an open PR). A single-issue PR of a grouped task is refused,
-naming the group and the missing members. Members appear in the batch
+naming the group and the missing members. The coordinated-release guard
+applies on the same paths: a PR that closes a task whose <code>Coordinated
+release:</code> line names a coordinated release task is refused, naming that
+task and the repo's owner, unless the repo's ownership record names that
+task. Members appear in the batch
 in the group's build order, and a batch may also hold other whole
 groups and standalone tasks. <code>vrg-gh pr edit</code> refuses any body change
 that adds, removes or changes a <code>Closes</code> or <code>Ref</code> line of a PR into
