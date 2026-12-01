@@ -11,6 +11,7 @@ import json
 import shutil
 import socket
 import stat
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -593,21 +594,34 @@ def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """The bodies, owners and groups the group and member commands read, stubbed.
 
     A test sets ``bodies`` (by ref), ``owners`` (by repo) and ``groups`` (by coordinated
-    release task); ``writes`` collects each body the member command writes.
+    release task); ``writes`` collects each body the member command writes. ``scope`` is
+    the org the active ``target_org`` names, and ``io_scopes`` records the scope in effect
+    at each body read and write.
     """
-    env = SimpleNamespace(bodies={}, owners={}, groups={}, writes=[])
+    env = SimpleNamespace(bodies={}, owners={}, groups={}, writes=[], scope=None, io_scopes=[])
+
+    @contextlib.contextmanager
+    def target_org(org: str | None) -> Iterator[None]:
+        previous = env.scope
+        env.scope = org
+        try:
+            yield
+        finally:
+            env.scope = previous
 
     def read_body(owner: str, repo: str, number: int, *, authors: object = None) -> str:
+        env.io_scopes.append(env.scope)
         return env.bodies[f"{owner}/{repo}#{number}"]
 
     def write_body(owner: str, repo: str, number: int, body: str) -> None:
+        env.io_scopes.append(env.scope)
         env.bodies[f"{owner}/{repo}#{number}"] = body
         env.writes.append(body)
 
     def read_owner(repo: str) -> refs.OwnerState:
         return env.owners.get(repo, refs.OwnerState(sha=None, record=None, error=""))
 
-    monkeypatch.setattr(github, "target_org", lambda _org: contextlib.nullcontext())
+    monkeypatch.setattr(github, "target_org", target_org)
     monkeypatch.setattr(issue_body, "read_body", read_body)
     monkeypatch.setattr(issue_body, "write_body", write_body)
     monkeypatch.setattr(epics, "task_epic", lambda _task: SimpleNamespace(epic=_ref(_PRIMARY)))
@@ -639,6 +653,28 @@ def test_member_same_line_no_write(members: SimpleNamespace) -> None:
     rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
     assert rc == 0
     assert members.writes == []
+
+
+_FOREIGN_MEMBER = "other/tooling#10"
+
+
+def test_member_set_reads_and_writes_in_the_members_org_scope(members: SimpleNamespace) -> None:
+    # A member in another org is read and written with that org's token, not the cwd's.
+    members.bodies[_FOREIGN_MEMBER] = "Intro\n"
+    members.groups[_GROUP] = _group(members=(_FOREIGN_MEMBER,))
+    rc = vrg_repo_owner.main(["member", "--task", _FOREIGN_MEMBER, "--set", _GROUP])
+    assert rc == 0
+    assert members.writes == [f"Intro\n\n{_LINE}\n"]
+    assert members.io_scopes == ["other", "other"]
+
+
+def test_member_clear_reads_and_writes_in_the_members_org_scope(members: SimpleNamespace) -> None:
+    members.bodies[_FOREIGN_MEMBER] = f"Intro\n\n{_LINE}\n"
+    members.groups[_GROUP] = _group(members=(_FOREIGN_MEMBER,))
+    rc = vrg_repo_owner.main(["member", "--task", _FOREIGN_MEMBER, "--clear"])
+    assert rc == 0
+    assert members.writes == ["Intro\n"]
+    assert members.io_scopes == ["other", "other"]
 
 
 def test_member_refused_once_group_taken(

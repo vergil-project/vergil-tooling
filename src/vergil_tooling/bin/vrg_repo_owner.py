@@ -434,20 +434,21 @@ def _member(args: argparse.Namespace) -> int:
     member = epics.parse_issue_ref(args.task, default_repo="")
     wanted = None if args.clear else f"{coordinated_release.PREFIX} {args.coordinated}"
     try:
-        body = issue_body.read_body(member.owner, member.repo, member.number)
-        current = coordinated_release.line_in(body, member.slug)
-        if current == wanted:
-            action = "unchanged"
-        else:
-            tasks = {coordinated_release.target_of(line) for line in (current, wanted) if line}
-            for task in sorted(tasks):
-                refusal = _owned_refusal(task, member)
-                if refusal is not None:
-                    print(f"vrg-repo-owner: refused: {refusal}", file=sys.stderr)
-                    return EXIT_REFUSED
-            new_body = _with_line(body, wanted)
-            issue_body.write_body(member.owner, member.repo, member.number, new_body)
-            action = "cleared" if wanted is None else ("replaced" if current else "set")
+        with github.target_org(member.owner):
+            body = issue_body.read_body(member.owner, member.repo, member.number)
+            current = coordinated_release.line_in(body, member.slug)
+            if current == wanted:
+                action = "unchanged"
+            else:
+                tasks = {coordinated_release.target_of(line) for line in (current, wanted) if line}
+                for task in sorted(tasks):
+                    refusal = _owned_refusal(task, member)
+                    if refusal is not None:
+                        print(f"vrg-repo-owner: refused: {refusal}", file=sys.stderr)
+                        return EXIT_REFUSED
+                new_body = _with_line(body, wanted)
+                issue_body.write_body(member.owner, member.repo, member.number, new_body)
+                action = "cleared" if wanted is None else ("replaced" if current else "set")
     except coordinated_release.GroupError as exc:
         print(f"vrg-repo-owner: {exc}", file=sys.stderr)
         return EXIT_ERROR
