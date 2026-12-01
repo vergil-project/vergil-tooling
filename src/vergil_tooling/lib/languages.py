@@ -108,13 +108,16 @@ RUSTFMT_REPORT = "quality-rustfmt.log"
 PRETTIER_REPORT = "quality-prettier.log"
 BUILD_REPORT = "quality-build.log"
 
-# The workspace-root report files the Python gate commands emit. Exposed as a
-# single source of truth so consumers (and tests) can assert the contract
-# without re-deriving the individual filenames.
+# The workspace-root report files the Python gate commands emit: the TYPECHECK
+# gate's ty transcript, the BUILD gate's ``uv build`` transcript (epic
+# vergil-project/.github#1914, spec §6.2), and the rest. Exposed as a single
+# source of truth so consumers (and tests) can assert the contract without
+# re-deriving the individual filenames.
 PYTHON_REPORT_FILES = (
     RUFF_REPORT,
     MYPY_REPORT,
     TY_REPORT,
+    BUILD_REPORT,
     COVERAGE_REPORT,
     JUNIT_REPORT,
     PIP_AUDIT_REPORT,
@@ -203,6 +206,9 @@ _TRANSCRIPTS: dict[str, dict[CheckKind, tuple[Transcript, ...]]] = {
         CheckKind.TYPECHECK: (
             Transcript("ty", TY_REPORT, ("ty", "check"), (("ty", "--version"),)),
         ),
+        CheckKind.BUILD: (
+            Transcript("uv", BUILD_REPORT, (), (("uv", "--version"),)),
+        ),
     },
     "rust": {
         CheckKind.LINT: (
@@ -250,6 +256,7 @@ TOOL_EVIDENCE: dict[str, dict[CheckKind, dict[str, tuple[str, ...]]]] = {
     "python": {
         CheckKind.LINT: {"ruff": (RUFF_REPORT,)},
         CheckKind.TYPECHECK: {"mypy": (MYPY_REPORT,), "ty": (TY_REPORT,)},
+        CheckKind.BUILD: {"uv": (BUILD_REPORT,)},
         CheckKind.TEST: {"pytest": (JUNIT_REPORT,), "coverage.py": (COVERAGE_REPORT,)},
         CheckKind.AUDIT: {"pip-audit": (PIP_AUDIT_REPORT,), "pip-licenses": (LICENSES_REPORT,)},
     },
@@ -863,9 +870,15 @@ _REGISTRY: dict[str, Language] = {
             ],
         },
         ecosystem=EcosystemInfo(
+            # The release build, run by the release job and, as the BUILD
+            # check, by vrg-validate and CI, so a broken packaging build fails
+            # on the PR, not first at release (epic
+            # vergil-project/.github#1914, spec §6.2). vrg-validate records it
+            # without changing it, so the release job's build is unchanged.
             build_cmd=["uv", "build"],
             publish_cmd=["uv", "publish"],
             publish_env_var=None,
+            validate_build=True,
         ),
     ),
     "go": Language(

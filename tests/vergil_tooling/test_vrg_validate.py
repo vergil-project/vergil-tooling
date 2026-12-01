@@ -563,7 +563,7 @@ def test_run_all_executes_stages_in_order(tmp_path: Path) -> None:
         order.append("common")
         return 0
 
-    def mock_run(cmd: list[str], *, check: bool = True) -> int:
+    def mock_run(cmd: list[str], *, check: bool = True, **_kw: object) -> int:
         order.append(cmd[-1])
         return 0
 
@@ -2181,15 +2181,15 @@ def test_default_test_version_without_pytest_is_loud() -> None:
 # -- BUILD stage (epic vergil-project/.github#1174) ----------------------------
 
 
-def _python_with_build(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Turn BUILD on for Python, which leaves it off, with ``uv build``."""
-    entry = languages._REGISTRY["python"]
-    ecosystem = replace(entry.ecosystem, build_cmd=["uv", "build"], validate_build=True)
-    monkeypatch.setitem(languages._REGISTRY, "python", replace(entry, ecosystem=ecosystem))
-
-
 def test_check_build_nothing_to_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _write_config(tmp_path, "python")
+    # Go keeps BUILD off, so it has no build command to run (Python turns it on).
+    # The shared helper pins Python's versions, which Go's window rejects, so
+    # this config leaves [ci] unpinned and Go takes its window default.
+    (tmp_path / "vergil.toml").write_text(
+        '[project]\nrepository-type = "library"\nversioning-scheme = "semver"\n'
+        'branching-model = "library-release"\nrelease-model = "tagged-release"\n'
+        'primary-language = "go"\n[dependencies]\nvergil = "v2.0"\n\n[ci]\n'
+    )
     with (
         patch(_MOD + ".git.repo_root", return_value=tmp_path),
         patch(_MOD + ".progress.run_pipeline") as m_pipeline,
@@ -2197,7 +2197,7 @@ def test_check_build_nothing_to_run(tmp_path: Path, capsys: pytest.CaptureFixtur
         assert main(["--check", "build"]) == 0
     m_pipeline.assert_not_called()
     out = capsys.readouterr().out
-    assert "build: no build check for python — nothing to run\n" in out
+    assert "build: no build check for go — nothing to run\n" in out
     # A detected language names no repo root: only the no-language case does.
     assert "repo root" not in out
 
@@ -2237,10 +2237,7 @@ def test_check_build_no_language_names_repo_root(
     assert f"build: no build check for <not set> — nothing to run (repo root: {tmp_path})\n" in out
 
 
-def test_full_validate_runs_build_after_typecheck(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _python_with_build(monkeypatch)
+def test_full_validate_runs_build_after_typecheck(tmp_path: Path) -> None:
     with patch(_MOD + "._find_custom_validator", return_value=None):
         stages = _build_stages(None, "python", tmp_path)
     names = [s.name for s in stages]
@@ -2249,10 +2246,7 @@ def test_full_validate_runs_build_after_typecheck(
     assert next(s for s in stages if s.name == "build").mode == "fail_defer"
 
 
-def test_check_build_runs_install_then_build(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _python_with_build(monkeypatch)
+def test_check_build_runs_install_then_build(tmp_path: Path) -> None:
     _write_config(tmp_path, "python")
     with (
         patch(_MOD + ".git.repo_root", return_value=tmp_path),
@@ -2262,13 +2256,10 @@ def test_check_build_runs_install_then_build(
     assert [s.name for s in m_pipeline.call_args.args[1]] == ["install", "build"]
 
 
-def test_build_stage_runs_the_build_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _python_with_build(monkeypatch)
+def test_build_stage_runs_the_build_command(tmp_path: Path) -> None:
     ran: list[tuple[str, ...]] = []
 
-    def mock_run(cmd: Sequence[str], *, check: bool = True) -> int:
+    def mock_run(cmd: Sequence[str], *, check: bool = True, **_kw: object) -> int:
         ran.append(tuple(cmd))
         return 0
 
@@ -2605,6 +2596,57 @@ def test_rust_build_failure_fails_validate(
     assert record.not_passed == ("build",)
     assert "1 of 1 build command(s) failed" in capsys.readouterr().out
     assert (tmp_path / "quality-build.log").read_text().endswith("exit status: 101\n")
+
+
+# -- The Python BUILD check (epic vergil-project/.github#1914, spec §6.2) ------
+
+_PYTHON_BUILD = "uv build"
+
+
+def _run_python_build(tmp_path: Path, build_rc: int) -> tuple[int, list[str]]:
+    """Run ``--check build`` on a bootstrapped python repo; ``uv build`` exits *build_rc*."""
+    _write_config(tmp_path, "python")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\n')
+    (tmp_path / "uv.lock").write_text("version = 1\n")
+    ran: list[str] = []
+
+    def mock_run(cmd: Sequence[str], *, check: bool = True, **_kw: object) -> int:
+        ran.append(" ".join(cmd))
+        return build_rc if " ".join(cmd) == _PYTHON_BUILD else 0
+
+    with (
+        patch(_MOD + ".git.repo_root", return_value=tmp_path),
+        patch(_MOD + ".progress.run", side_effect=mock_run),
+        patch(_MOD + "._probe_version", return_value=("uv 0.9.0\n", True)),
+    ):
+        rc = main(["--check", "build"])
+    return rc, ran
+
+
+@pytest.mark.usefixtures("real_bootstrap_check")
+def test_python_build_runs_uv_build(tmp_path: Path) -> None:
+    rc, ran = _run_python_build(tmp_path, 0)
+    assert rc == 0
+    assert ran[-1] == _PYTHON_BUILD
+    assert read_record(tmp_path).passed == ("install", "build")
+    # The build's transcript is the BUILD gate's evidence (#4953).
+    transcript = (tmp_path / "quality-build.log").read_text()
+    assert "uv --version" in transcript
+    assert f"$ {_PYTHON_BUILD}\n" in transcript
+    assert transcript.endswith("exit status: 0\n")
+
+
+@pytest.mark.usefixtures("real_bootstrap_check")
+def test_python_build_failure_fails_validate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, ran = _run_python_build(tmp_path, 1)
+    assert rc == 1
+    assert ran[-1] == _PYTHON_BUILD
+    record = read_record(tmp_path)
+    assert record.not_passed == ("build",)
+    assert "1 of 1 build command(s) failed" in capsys.readouterr().out
+    assert (tmp_path / "quality-build.log").read_text().endswith("exit status: 1\n")
 
 
 # -- Cargo.lock is enforced (epic vergil-project/.github#1165, spec §6.1) -------
