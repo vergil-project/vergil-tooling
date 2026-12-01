@@ -162,11 +162,11 @@ def _give_back(bound: dict[str, tuple[str, OwnerRecord]], run: RunIdentity) -> t
     failed: list[str] = []
     for repo, (sha, rec) in sorted(bound.items()):
         try:
-            gone = refs.delete_owner(repo, expected=sha)
+            outcome = refs.delete_owner(repo, expected=sha)
         except OwnerWriteError as exc:
             failed.append(f"{repo} ({exc})")
             continue
-        if not gone:
+        if outcome is refs.DeleteOutcome.NOT_APPLIED:
             failed.append(f"{repo} (its ref moved before the give-back)")
             continue
         given.append(repo)
@@ -334,11 +334,11 @@ def give_up(
     failed: list[str] = []
     for repo, sha, record in to_delete:
         try:
-            gone = refs.delete_owner(repo, expected=sha)
+            outcome = refs.delete_owner(repo, expected=sha)
         except OwnerWriteError as exc:
             failed.append(f"{repo} ({exc})")
             continue
-        if not gone:
+        if outcome is refs.DeleteOutcome.NOT_APPLIED:
             failed.append(f"{repo} (its ref moved before the give-up)")
             continue
         try:

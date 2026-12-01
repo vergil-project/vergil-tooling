@@ -54,12 +54,24 @@ def test_take_owner_create_only_second_returns_none(origin: Origin) -> None:
     assert origin.sha(refs.OWNER_REF) == first
 
 
-def test_delete_owner_cas_mismatch_keeps_ref(origin: Origin) -> None:
+def test_delete_owner_reports_each_outcome(origin: Origin) -> None:
     sha = refs.take_owner(REPO, _record())
     assert sha is not None
-    assert refs.delete_owner(REPO, expected=_OTHER) is False
+    # A compare-and-swap mismatch deletes nothing.
+    assert refs.delete_owner(REPO, expected=_OTHER) is refs.DeleteOutcome.NOT_APPLIED
     assert origin.sha(refs.OWNER_REF) == sha
-    assert refs.delete_owner(REPO, expected=sha) is True
+    # The ref at the expected sha is deleted.
+    assert refs.delete_owner(REPO, expected=sha) is refs.DeleteOutcome.DELETED
+    assert origin.sha(refs.OWNER_REF) is None
+    # Once gone, a delete finds it absent, whatever it expected, and still leaves it absent.
+    assert refs.delete_owner(REPO, expected=sha) is refs.DeleteOutcome.ABSENT
+    assert refs.delete_owner(REPO, expected=_OTHER) is refs.DeleteOutcome.ABSENT
+    assert origin.sha(refs.OWNER_REF) is None
+
+
+def test_delete_owner_never_taken_is_absent(origin: Origin) -> None:
+    assert origin.sha(refs.OWNER_REF) is None
+    assert refs.delete_owner(REPO, expected=_OTHER) is refs.DeleteOutcome.ABSENT
     assert origin.sha(refs.OWNER_REF) is None
 
 
@@ -107,7 +119,7 @@ def test_applied_then_failed_push_reconciled_as_success(
     assert origin.sha(refs.OWNER_REF) == sha
 
     FlakyPush(monkeypatch, apply=True)
-    assert refs.delete_owner(REPO, expected=sha) is True
+    assert refs.delete_owner(REPO, expected=sha) is refs.DeleteOutcome.DELETED
     assert origin.sha(refs.OWNER_REF) is None
 
     FlakyPush(monkeypatch, apply=True)

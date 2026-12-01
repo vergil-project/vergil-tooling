@@ -177,7 +177,7 @@ def test_give_back_failure_names_repos_still_held(tmp_path: Path, monkeypatch) -
     real_delete = refs.delete_owner
     calls: list[str] = []
 
-    def flaky_delete(repo: str, *, expected: str) -> bool:
+    def flaky_delete(repo: str, *, expected: str) -> refs.DeleteOutcome:
         calls.append(repo)
         if len(calls) == 2:
             msg = "the push was refused"
@@ -201,7 +201,7 @@ def test_wait_retries_only_on_task_hold(tmp_path: Path, monkeypatch) -> None:
         sleeps.append(seconds)
         state = refs.read_owner(ALPHA)
         assert state.sha is not None
-        assert refs.delete_owner(ALPHA, expected=state.sha)
+        assert refs.delete_owner(ALPHA, expected=state.sha) is refs.DeleteOutcome.DELETED
 
     result = take.take_waiting(
         epic=EPIC,
@@ -276,6 +276,23 @@ def test_give_up_refuses_foreign_task(tmp_path: Path, monkeypatch) -> None:
 def test_give_up_unowned_counts_as_given_up(tmp_path: Path, monkeypatch) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     assert take.give_up(task=TASK, repos=[ALPHA], run=make_run(tmp_path, "r1")) == (ALPHA,)
+
+
+def test_give_up_ref_gone_at_the_delete_counts_as_given_up(tmp_path: Path, monkeypatch) -> None:
+    origins = make_origins(tmp_path, monkeypatch, GROUP)
+    mine = make_run(tmp_path, "r1")
+    _take(mine, (ALPHA,))
+    real_delete = refs.delete_owner
+
+    def vanish_then_delete(repo: str, *, expected: str) -> refs.DeleteOutcome:
+        # Another writer removes the ref between the give-up's read and its delete.
+        origins[repo].git("update-ref", "-d", refs.OWNER_REF)
+        return real_delete(repo, expected=expected)
+
+    monkeypatch.setattr(refs, "delete_owner", vanish_then_delete)
+    assert take.give_up(task=TASK, repos=[ALPHA], run=mine) == (ALPHA,)
+    assert origins[ALPHA].sha(refs.OWNER_REF) is None
+    assert history.read_history(ALPHA)[-1].action == "give-up"
 
 
 def test_give_up_no_repo_reads_taken_json(tmp_path: Path, monkeypatch) -> None:
@@ -438,9 +455,9 @@ def test_give_back_refused_compare_and_swap_is_named(tmp_path: Path, monkeypatch
     refs.take_owner(GAMMA, record(GROUP, make_run(tmp_path, "r2"), task=OTHER_TASK))
     real_delete = refs.delete_owner
 
-    def moved_for_beta(repo: str, *, expected: str) -> bool:
+    def moved_for_beta(repo: str, *, expected: str) -> refs.DeleteOutcome:
         if repo == BETA:
-            return False
+            return refs.DeleteOutcome.NOT_APPLIED
         return real_delete(repo, expected=expected)
 
     monkeypatch.setattr(refs, "delete_owner", moved_for_beta)
@@ -515,7 +532,7 @@ def test_give_up_delete_failures_are_named(tmp_path: Path, monkeypatch) -> None:
     mine = make_run(tmp_path, "r1")
     _take(mine, (ALPHA,))
 
-    def refused(repo: str, *, expected: str) -> bool:
+    def refused(repo: str, *, expected: str) -> refs.DeleteOutcome:
         del repo, expected
         msg = "the push was refused"
         raise OwnerWriteError(msg)
@@ -524,7 +541,8 @@ def test_give_up_delete_failures_are_named(tmp_path: Path, monkeypatch) -> None:
     with pytest.raises(take.GiveUpError, match="could not give up: org/alpha"):
         take.give_up(task=TASK, repos=[ALPHA], run=mine)
 
-    monkeypatch.setattr(refs, "delete_owner", lambda repo, *, expected: False)
+    not_applied = refs.DeleteOutcome.NOT_APPLIED
+    monkeypatch.setattr(refs, "delete_owner", lambda repo, *, expected: not_applied)
     with pytest.raises(take.GiveUpError, match="moved before the give-up"):
         take.give_up(task=TASK, repos=[ALPHA], run=mine)
 

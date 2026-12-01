@@ -19,6 +19,13 @@ still held.
 run's hand-off of the repos, bound to the run identity in ``run.json``, or with ``--check`` verifies
 it. Exit 0, or 1 naming what differs.
 
+``vrg-repo-owner break --repo <owner>/<repo> --reason "<why>"`` is the human's escape hatch: it
+records the old ownership and the reason in the history and on the owning task, then deletes the
+ownership ref (:mod:`vergil_tooling.lib.repo_owner.breaking`). It is human only: refused, before
+anything is read, under every agent identity and agent signal. It resolves no clone. Exit 0 once
+broken; 1 on any failure, including a delete that did not apply (nothing is deleted then, and the
+attempt is recorded).
+
 ``vrg-repo-owner status [--repo ...] [--root DIR ...] [--json]`` prints each repo's owner, age and
 staleness. With no ``--repo`` it covers the fleet's repos under the roots; with ``--repo`` it reads
 those alone without a clone, and ``--root`` is refused. Exit 0 on a complete read, 1 if any repo
@@ -37,17 +44,18 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import socket
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import in_flight, live_branches
+from vergil_tooling.lib import identity_mode, in_flight, live_branches
 from vergil_tooling.lib.build_dir import BuildDirError
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.merge_review.state import StateDirError
-from vergil_tooling.lib.repo_owner import clones, refs, run, stale, status, take
+from vergil_tooling.lib.repo_owner import breaking, clones, refs, run, stale, status, take
 from vergil_tooling.lib.repo_owner.model import RepoOwnerError
 
 if TYPE_CHECKING:
@@ -65,6 +73,14 @@ _LABEL = {"task": "held by another task", "run": "held by another run of this ta
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command == "break" and (identity_mode.is_agent() or identity_mode.any_agent_signal()):
+        # Fail closed, as vrg-release-lock break does: any agent signal refuses, whatever else.
+        print(
+            "vrg-repo-owner break: breaking a repo's ownership is a human maintainer action."
+            " Agents cannot run it.",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
     if args.command == "status" and args.repo and args.root:
         parser.error("--root is not used with --repo: the named repos are read without a clone")
     handlers: dict[str, Callable[[argparse.Namespace], int]] = {
@@ -72,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         "give-up": _give_up,
         "handoff": _handoff,
         "status": _status,
+        "break": _break,
     }
     try:
         return handlers[args.command](args)
@@ -144,6 +161,14 @@ def _parser() -> argparse.ArgumentParser:
     handoff_cmd.add_argument(
         "--check", action="store_true", help="verify the hand-off; write nothing"
     )
+
+    break_cmd = commands.add_parser(
+        "break", help="break a repo's ownership (human only): record why, delete it"
+    )
+    break_cmd.add_argument(
+        "--repo", type=_repo_arg, required=True, help="the repo whose ownership is broken"
+    )
+    break_cmd.add_argument("--reason", required=True, help="why the ownership is broken")
 
     status_cmd = commands.add_parser("status", help="print each repo's owner and staleness")
     status_cmd.add_argument(
@@ -247,6 +272,13 @@ def _handoff(args: argparse.Namespace) -> int:
         return EXIT_OK
     path = run.write_handoff(run_, args.repo, at=run.utc_now())
     print(f"hand-off recorded: {path}")
+    return EXIT_OK
+
+
+def _break(args: argparse.Namespace) -> int:
+    actor = f"{identity_mode.current_mode().value} on {socket.gethostname()}"
+    breaking.break_owner(args.repo, reason=args.reason, actor=actor)
+    print(f"broke {args.repo}'s ownership")
     return EXIT_OK
 
 
