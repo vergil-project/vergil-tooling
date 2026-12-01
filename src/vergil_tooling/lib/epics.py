@@ -2787,12 +2787,17 @@ def non_task_refusal_message(flag: str, ref: str, kind: str) -> str:
 
 
 # Labels marking a not-PR-workable *operational task* — one that is run and whose
-# acceptance is a recorded ``Outcome:`` comment, not a merged PR. Extended as new
-# operational kinds are added (e.g. ``deployment``, ``coordinated-release``). NOTE:
+# acceptance is a recorded ``Outcome:`` comment, not a merged PR — mapped to the
+# run skill that runs it. Extended as new operational kinds are added. NOTE:
 # ``retrospective`` is a labelled kind but is deliberately NOT operational — its
 # acceptance IS a merged docs PR (publishing ``retrospective.md``), so PR tooling
 # must accept it.
-_OPERATIONAL_LABELS: set[str] = {"validation", "deployment", "coordinated-release"}
+_OPERATIONAL_RUN_SKILLS: dict[str, str] = {
+    "validation": "issue-validate",
+    "deployment": "issue-deploy",
+    "coordinated-release": "issue-coordinated-release",
+}
+_OPERATIONAL_LABELS: set[str] = set(_OPERATIONAL_RUN_SKILLS)
 
 
 def is_operational(ref: IssueRef) -> bool:
@@ -2809,6 +2814,15 @@ def operational_kind(ref: IssueRef) -> str | None:
 def operational_labels() -> frozenset[str]:
     """The operational label set (validation, deployment, …) — the public view."""
     return frozenset(_OPERATIONAL_LABELS)
+
+
+def operational_run_skills() -> str:
+    """The run skills of the operational kinds, sorted and joined for a refusal message.
+
+    Built from the same map as :func:`operational_labels`, so a new operational
+    kind names its run skill in every refusal without a second list to edit.
+    """
+    return " / ".join(sorted(_OPERATIONAL_RUN_SKILLS.values()))
 
 
 def is_operational_task(ref: str, *, default_repo: str) -> bool:

@@ -948,6 +948,14 @@ def test_operational_kind_none_without_label() -> None:
         assert epics.operational_kind(TASK) is None
 
 
+def test_operational_run_skills_names_one_skill_per_operational_label() -> None:
+    # Every operational label has a run skill, and the refusal text lists them all.
+    assert epics.operational_run_skills() == (
+        "issue-coordinated-release / issue-deploy / issue-validate"
+    )
+    assert epics.operational_labels() == {"validation", "deployment", "coordinated-release"}
+
+
 def test_is_operational_task_true_for_operational() -> None:
     with patch("vergil_tooling.lib.epics.is_operational", return_value=True) as mock:
         assert epics.is_operational_task("org/repo#7", default_repo="org/repo") is True

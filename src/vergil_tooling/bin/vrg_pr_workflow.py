@@ -396,10 +396,11 @@ def _reject_operational_issue(issue_ref: str) -> None:
         return
     if is_operational:
         kinds = "/".join(sorted(epics.operational_labels()))
+        skills = epics.operational_run_skills()
         raise WorkflowError(
             f"--issue ({issue_ref}) is an operational task ({kinds}), which "
-            "is not PR-workable; record the Outcome as a comment (issue-validate / "
-            "issue-deploy) instead of preparing a PR."
+            f"is not PR-workable; record the Outcome as a comment ({skills}) "
+            "instead of preparing a PR."
         )
 
 

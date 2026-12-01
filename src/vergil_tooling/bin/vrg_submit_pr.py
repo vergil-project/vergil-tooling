@@ -1563,10 +1563,11 @@ def _reject_if_operational_task(issue_ref: str) -> None:
     """
     if epics.is_operational_task(issue_ref, default_repo=github.current_repo()):
         kinds = "/".join(sorted(epics.operational_labels()))
+        skills = epics.operational_run_skills()
         raise SystemExit(
             f"vrg-submit-pr: --issue is an operational task ({kinds}), "
-            "which is not PR-workable; run it with its run skill (issue-validate / "
-            "issue-deploy) and record the Outcome as a comment instead of opening a PR."
+            f"which is not PR-workable; run it with its run skill ({skills}) "
+            "and record the Outcome as a comment instead of opening a PR."
         )
 
 

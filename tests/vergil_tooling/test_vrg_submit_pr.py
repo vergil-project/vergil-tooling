@@ -3070,9 +3070,14 @@ def test_reject_if_operational_task_raises_for_operational() -> None:
     with (
         patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
         patch(f"{_MOD}.epics.is_operational", return_value=True),
-        pytest.raises(SystemExit, match="operational task"),
+        pytest.raises(SystemExit) as refusal,
     ):
         _reject_if_operational_task("org/repo#7")
+    message = str(refusal.value)
+    assert "operational task" in message
+    # The message names the run skill of every operational kind, not a fixed pair.
+    for skill in ("issue-validate", "issue-deploy", "issue-coordinated-release"):
+        assert skill in message
 
 
 def test_reject_if_operational_task_passes_for_plain_task() -> None:
