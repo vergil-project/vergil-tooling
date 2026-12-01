@@ -26,6 +26,7 @@ import pytest
 from tests.vergil_tooling.group_rule_stubs import GroupRule
 from vergil_tooling.lib import (
     agent_gates,
+    coordinated_release,
     design_guard,
     finalize_watch,
     github,
@@ -60,6 +61,9 @@ from vergil_tooling.lib.release_lock.model import (
     RefWriteError,
 )
 from vergil_tooling.lib.release_lock.refs import LockState
+from vergil_tooling.lib.repo_owner import refs as owner_refs
+from vergil_tooling.lib.repo_owner.model import OwnerRecord, RunIdentity
+from vergil_tooling.lib.repo_owner.refs import OwnerState
 from vergil_tooling.lib.trusted_authors import TrustedAuthors, TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
@@ -1908,7 +1912,149 @@ def test_push_closing_read_failure_raises_naming_the_pr(
     assert push.calls == []
 
 
-# --- the open-PR lookup behind the tooling's other pushes -------------------------
+# --- the coordinated-release guard on both PR paths (epic vergil-project/.github#1818, spec §5.5)
+
+_COORD_TASK = "o/r#100"
+_COORD_LINE = f"Coordinated release: {_COORD_TASK}"
+
+
+def _stub_owner(monkeypatch: pytest.MonkeyPatch, state: OwnerState) -> list[str]:
+    """Answer every ownership read with *state*; the returned list records each repo read."""
+    reads: list[str] = []
+
+    def read_owner(repo: str) -> OwnerState:
+        reads.append(repo)
+        return state
+
+    monkeypatch.setattr(owner_refs, "read_owner", read_owner)
+    return reads
+
+
+def _owned_by(task: str) -> OwnerState:
+    record = OwnerRecord(
+        epic="o/r#1818",
+        task=task,
+        group=("o/r",),
+        run=RunIdentity(identity="human", host="host-a", run_dir="/runs/one", token="t1"),
+        taken_at="2026-11-29T10:00:00Z",
+    )
+    return OwnerState(sha="a" * 40, record=record, error="")
+
+
+def _member_of_unowned_repo(monkeypatch: pytest.MonkeyPatch, group_rule: GroupRule) -> list[str]:
+    """PR 7 closes #900, a coordinated member of task o/r#100, in a repo nobody owns."""
+    group_rule.closes = [("o/r", 900)]
+    monkeypatch.setattr(
+        coordinated_release, "line_of", lambda ref: _COORD_LINE if ref == "o/r#900" else None
+    )
+    return _stub_owner(monkeypatch, OwnerState(sha=None, record=None, error=""))
+
+
+def test_arm_and_push_paths_run_guard(
+    fake: FakeGitHub,
+    group_rule: GroupRule,
+    lock: FakeLock,
+    gates: Gates,
+    clone: Path,
+    push: Pushes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = _member_of_unowned_repo(monkeypatch, group_rule)
+
+    armed = arm(PR, clone=clone)
+
+    assert armed.outcome == "refused"
+    assert armed.detail.startswith("the coordinated-release guard refuses it: ")
+    assert f"o/r#900 (coordinated release task {_COORD_TASK})" in armed.detail
+    assert "it is unowned" in armed.detail
+    assert fake.mutations == []
+    assert lock.events == []
+    assert gates.calls == []
+
+    pushed = push_to_open_pr(BRANCH, head=OTHER_HEAD, lease=None)
+
+    assert not pushed.pushed
+    assert pushed.pr_url == PR
+    assert pushed.detail.startswith("the coordinated-release guard refuses it: ")
+    assert pushed.detail.endswith("; it was not pushed")
+    assert push.calls == []
+    assert gates.calls == []
+    assert reads == ["o/r", "o/r"]
+
+
+def test_push_allowed_when_owned_by_named_task(
+    fake: FakeGitHub,
+    group_rule: GroupRule,
+    gates: Gates,
+    push: Pushes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _member_of_unowned_repo(monkeypatch, group_rule)
+    _stub_owner(monkeypatch, _owned_by(_COORD_TASK))
+
+    result = push_to_open_pr(BRANCH, head=OTHER_HEAD, lease=None)
+
+    assert result.pushed
+    assert push.calls == [("push", "origin", f"{OTHER_HEAD}:refs/heads/{BRANCH}")]
+
+
+def test_ordinary_pr_reads_no_ownership(
+    fake: FakeGitHub,
+    gates: Gates,
+    push: Pushes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No issue is closed, so no line is read and the repo's ownership is never read.
+    def no_line(ref: str) -> None:
+        raise AssertionError(f"no line is read for an ordinary PR: {ref}")
+
+    monkeypatch.setattr(coordinated_release, "line_of", no_line)
+    reads = _stub_owner(monkeypatch, OwnerState(sha=None, record=None, error=""))
+
+    result = push_to_open_pr(BRANCH, head=OTHER_HEAD, lease=None)
+
+    assert result.pushed
+    assert reads == []
+
+
+def test_arm_coordinated_read_failure_raises(
+    fake: FakeGitHub,
+    group_rule: GroupRule,
+    lock: FakeLock,
+    gates: Gates,
+    clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group_rule.closes = [("o/r", 900)]
+
+    def unreadable(ref: str) -> None:
+        raise trust.TrustReadError(f"issue_body.read_body {ref}", "the body is not text")
+
+    monkeypatch.setattr(coordinated_release, "line_of", unreadable)
+
+    with pytest.raises(PRPathError, match=f"{PR}: the coordinated-release guard cannot judge it"):
+        arm(PR, clone=clone)
+    assert fake.mutations == []
+    assert lock.events == []
+    assert gates.calls == []
+
+
+def test_push_coordinated_read_failure_raises(
+    fake: FakeGitHub, group_rule: GroupRule, push: Pushes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group_rule.closes = [("o/r", 900)]
+
+    def unreadable(ref: str) -> None:
+        raise trust.TrustReadError(f"issue_body.read_body {ref}", "the body is not text")
+
+    monkeypatch.setattr(coordinated_release, "line_of", unreadable)
+
+    with pytest.raises(PRPathError, match=f"{PR}: the coordinated-release guard cannot judge it"):
+        push_to_open_pr(BRANCH, head=OTHER_HEAD, lease=None)
+    assert push.calls == []
+
+
+# --- the open-PR lookup behind the tooling's other pushes-------------------------
 
 
 def test_open_develop_pr_url_names_the_open_pr(

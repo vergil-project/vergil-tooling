@@ -39,7 +39,10 @@ just created and a brief 404 then means "not readable yet". At that head it
 runs :func:`accepts`, the provenance check
 (:func:`pr_provenance.check_pr`), the whole-group rule
 (:func:`pr_check.check_pr_whole_groups`, spec §5.2: a PR that closes part of a
-release group is refused) and, for an agent-involved PR only
+release group is refused), the coordinated-release guard
+(:func:`coordinated_guard.check`, spec §5.5: a PR closing a coordinated release
+member is refused unless its repo is owned by that member's task) and, for an
+agent-involved PR only
 (:func:`finalize_watch.agent_involvement`), the agent gates
 (:func:`agent_gates.evaluate`, through :func:`finalize_watch.gates_at_head`).
 The gates judge local git objects, so they run in a clone of the PR's own
@@ -47,9 +50,11 @@ repository: the caller's *clone*, checked as
 :func:`finalize_watch.require_clone_of` checks it, or else a fresh one the
 path makes itself, so an arm run from a clone of another repo still judges.
 A PR with no agent involvement (the back-merge, a dependency-update PR, a
-mechanized sync PR) is armed on :func:`accepts`, the provenance check and the
-whole-group rule alone. The whole-group rule is one of the judgments for every
-PR, agent involved or not; a PR that closes no issue reads no group record.
+mechanized sync PR) is armed on :func:`accepts`, the provenance check, the
+whole-group rule and the coordinated-release guard alone. The whole-group rule
+and the coordinated-release guard are judgments for every PR, agent involved or
+not; a PR that closes no issue reads no group record, and one that closes no
+coordinated release member reads no ownership record.
 
 The path then turns auto-merge on with that method, pinned to that head
 (``expectedHeadOid``). GitHub refuses that for a PR that can already merge
@@ -138,6 +143,8 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from vergil_tooling.lib import (
     auto_merge,
+    coordinated_guard,
+    coordinated_release,
     design_guard,
     finalize_watch,
     git,
@@ -379,6 +386,29 @@ def _whole_group_refusal(pr: _PR) -> str | None:
     return None
 
 
+def _coordinated_refusal(pr: _PR) -> str | None:
+    """Why the coordinated-release guard (spec §5.5) refuses *pr*, ``None`` when it does not.
+
+    The guard reads each issue *pr* closes for its ``Coordinated release:`` line, and a PR that
+    closes no member is not read against ownership at all. A member whose repo its task does not
+    own, or two members naming different tasks, is refused. A failure to read the PR's closing
+    data or a coordinated line, or a failed ownership read, raises :class:`PRPathError`: the guard
+    cannot judge the PR, so the path never allows it.
+    """
+    try:
+        closing = pr_check.closing_of_pr(pr.repo, pr.number)
+        coordinated_guard.check(pr.repo, [ref.slug for ref in closing])
+    except coordinated_guard.OutsideWindowError as exc:
+        return f"the coordinated-release guard refuses it: {exc}"
+    except (*_STEP_ERRORS, coordinated_release.GroupError, github.GitHubAPIError) as exc:
+        msg = (
+            f"{pr.snap.url}: the coordinated-release guard cannot judge it: reading its closing "
+            f"references or coordinated release lines or ownership failed: {error_text(exc)}"
+        )
+        raise PRPathError(msg) from exc
+    return None
+
+
 def is_design_home(repo: str) -> bool:
     """Whether *repo* is an org's ``.github``, the epics' home that the design guard watches."""
     return repo.split("/", 1)[-1] == ".github"
@@ -515,7 +545,9 @@ def arm(
     Every judgment completes before the handshake starts, so no fetch or
     gate run happens while the PR's arming ref exists. The whole-group rule
     (spec §5.2) is one of the judgments, for every PR: one that closes part of
-    a release group is ``refused``, naming the missing members. Returns ``armed``,
+    a release group is ``refused``, naming the missing members. So is one that
+    closes a coordinated release member its repo's owner does not name
+    (the coordinated-release guard, spec §5.5). Returns ``armed``,
     ``merged`` (GitHub refused auto-merge at clean status and the path
     merged it directly), ``held`` (a release holds the lock, or the lock
     cannot be read; nothing turned on, and *detail* says which) or
@@ -542,6 +574,9 @@ def arm(
     group = _whole_group_refusal(pr)
     if group is not None:
         return refused(group)
+    coordinated = _coordinated_refusal(pr)
+    if coordinated is not None:
+        return refused(coordinated)
     try:
         method = _method(pr)
     except PRPathError as exc:
@@ -938,8 +973,8 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
     branch's worktree), which holds *head*. It finds the branch's open PR
     into ``develop``, reads it (the first read behind the known-resource
     retry, as :func:`arm` does), and runs :func:`accepts`, the provenance
-    check and the whole-group rule (spec §5.2, for every PR, agent involved or
-    not). At *head* it runs the agent gates
+    check, the whole-group rule (spec §5.2, for every PR, agent involved or
+    not) and the coordinated-release guard (spec §5.5, for every PR). At *head* it runs the agent gates
     (:func:`finalize_watch.gates_before_push`). A push by an agent identity
     makes the PR agent-involved, so its head is gated even on a PR no agent
     has acted on yet. Only then does it push: with
@@ -950,7 +985,8 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
     the PR.
 
     A branch with no open PR into ``develop``, a PR the path does not
-    accept, a PR that closes part of a release group, and a head that fails a
+    accept, a PR that closes part of a release group or a coordinated release
+    member its repo's owner does not name, and a head that fails a
     check or the design-source guard (spec 5.5, judged after the gates) give
     ``pushed=False`` with the reason. A step that cannot be
     completed (a read, the provenance check, the whole-group rule's read, the
@@ -982,6 +1018,9 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
     group = _whole_group_refusal(pr)
     if group is not None:
         return refused(f"{group}; it was not pushed")
+    coordinated = _coordinated_refusal(pr)
+    if coordinated is not None:
+        return refused(f"{coordinated}; it was not pushed")
     try:
         gates = finalize_watch.gates_before_push(
             pr.snap, branch, clone, head=head, pusher_is_agent=identity_mode.any_agent_signal()
