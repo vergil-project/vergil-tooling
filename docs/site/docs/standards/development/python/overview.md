@@ -19,6 +19,12 @@ and long-term survivability across repositories.
 - If a repository uses different tools, document the reason and equivalents.
 - Invoke Python as `python3` and use a project-specific environment for all
   Python commands. See `docs/development/environment-and-tooling.md`.
+- Release build: `vrg-validate` runs `uv build` in its build stage, after the
+  typecheck and before the tests, the command the release job runs, so a
+  packaging fault (the build backend, the packaging metadata, the files that
+  reach the sdist and wheel) fails on the PR rather than at release. A failing
+  build fails `vrg-validate`, as every other stage does. Run it alone with
+  `vrg-validate --check build`.
 
 ## Tool Ownership
 

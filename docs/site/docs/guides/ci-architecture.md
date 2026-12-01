@@ -96,7 +96,7 @@ typecheck, build, test and audit commands, the semgrep scan of the
 `docs / docs` gate when the repository has `docs/site/mkdocs.yml`,
 and last the repository's custom validator when it has one. The build
 stage runs the language's release build command, for a language that
-turns it on (Rust and TypeScript); `vrg-ci-resolve`'s `build-enabled` field says
+turns it on (Rust, TypeScript and Python); `vrg-ci-resolve`'s `build-enabled` field says
 whether it does. To run one stage, pass `--check common`, `lint`,
 `typecheck`, `build`, `test`, `audit`, `semgrep`, `trivy`, `docs` or
 `custom`. The
@@ -145,7 +145,7 @@ Triggers on `pull_request` events. Runs the full validation suite.
   --check common`), the repository's custom validator once
   (`vrg-validate --check custom`, as `quality / custom`), then lint and
   typecheck across the full version matrix, and, for a language that turns
-  it on (Rust and TypeScript), the release build once on the primary
+  it on (Rust, TypeScript and Python), the release build once on the primary
   version (`vrg-validate --check build`, as `quality / build / <version>`).
   The custom job's transcript is `quality-custom.log`, and
   `quality / evidence` needs the job, so a failing custom validator fails
@@ -548,7 +548,7 @@ language, so `quality / evidence` is required everywhere and `quality / common`,
 which still runs, is not required on its own. A failing custom validator
 therefore blocks the merge even in a repo with no primary language.
 `quality / evidence` also needs the `build` job, which runs only when
-`vrg-ci-resolve` reports `build-enabled` (Rust and TypeScript), and checks
+`vrg-ci-resolve` reports `build-enabled` (Rust, TypeScript and Python), and checks
 its result against that flag: a build skipped with the flag off passes, and
 a failed build, or one skipped with the flag on, fails the gate. The other
 non-matrixed checks (the security scanners, the version-bump gate,
