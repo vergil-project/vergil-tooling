@@ -206,9 +206,7 @@ _TRANSCRIPTS: dict[str, dict[CheckKind, tuple[Transcript, ...]]] = {
         CheckKind.TYPECHECK: (
             Transcript("ty", TY_REPORT, ("ty", "check"), (("ty", "--version"),)),
         ),
-        CheckKind.BUILD: (
-            Transcript("uv", BUILD_REPORT, (), (("uv", "--version"),)),
-        ),
+        CheckKind.BUILD: (Transcript("uv", BUILD_REPORT, (), (("uv", "--version"),)),),
     },
     "rust": {
         CheckKind.LINT: (
