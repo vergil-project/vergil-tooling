@@ -110,6 +110,17 @@ def test_reported_ready_reads_every_relay_before_it_answers(
         reported.reported_ready(REPO, TASK)
 
 
+def test_reported_ready_skips_a_ref_that_only_its_tail_matches(
+    github_answers: stubs.GitHubAnswers,
+) -> None:
+    # ls-remote matches a pattern by the tail of a ref: a branch named like a relay is not a relay,
+    # so its (untrusted) payload is never read.
+    stray = "refs/heads/refs/vergil/pr-workflow/feature/10-stray"
+    stubs.write_relay(REPO, stray, stubs.relay_state([TASK]))
+    github_answers.author = stubs.OUTSIDER
+    assert reported.reported_ready(REPO, TASK) is None
+
+
 def test_reported_ready_parses_every_issue_of_a_later_relay(
     github_answers: stubs.GitHubAnswers,
 ) -> None:
