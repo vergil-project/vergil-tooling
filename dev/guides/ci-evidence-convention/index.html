@@ -19975,7 +19975,7 @@ security SARIF are <strong>not</strong> per-version:</p>
 </tr>
 <tr>
 <td><code>quality</code></td>
-<td><code>quality-common.log</code>, <code>quality-custom.log</code>, <code>quality-ruff-&lt;ver&gt;.json</code>, <code>quality-mypy-&lt;ver&gt;.xml</code></td>
+<td><code>quality-common.log</code>, <code>quality-custom.log</code>, <code>quality-build.log</code>, <code>quality-ruff-&lt;ver&gt;.json</code>, <code>quality-mypy-&lt;ver&gt;.xml</code></td>
 </tr>
 <tr>
 <td><code>security</code></td>
@@ -20156,6 +20156,12 @@ root, whether the gate passes or fails:</p>
 <td><code>quality-ty.log</code></td>
 </tr>
 <tr>
+<td>Python</td>
+<td><code>quality</code> (build)</td>
+<td><code>uv</code></td>
+<td><code>quality-build.log</code></td>
+</tr>
+<tr>
 <td>Rust</td>
 <td><code>quality</code> (lint)</td>
 <td><code>rustfmt</code></td>
@@ -20204,7 +20210,7 @@ language's report files and its tools' evidence differ.</p>
 stage the transcripts into the bundle like any other report:
 <code>quality-ty.log</code> for the Python typecheck gate, <code>quality-rustfmt.log</code> for
 the Rust lint gate, <code>quality-prettier.log</code> for the TypeScript lint gate and
-<code>quality-build.log</code> for the Rust and TypeScript <code>build</code> gate. The expect
+<code>quality-build.log</code> for the Python, Rust and TypeScript <code>build</code> gate. The expect
 check requires each one. A run on an earlier vergil-tooling release, which
 writes no transcripts, passes without them, with a notice naming each one
 left out.</p>

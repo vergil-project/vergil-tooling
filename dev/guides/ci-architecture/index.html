@@ -19920,7 +19920,7 @@ typecheck, build, test and audit commands, the semgrep scan of the
 <code>docs / docs</code> gate when the repository has <code>docs/site/mkdocs.yml</code>,
 and last the repository's custom validator when it has one. The build
 stage runs the language's release build command, for a language that
-turns it on (Rust and TypeScript); <code>vrg-ci-resolve</code>'s <code>build-enabled</code> field says
+turns it on (Rust, TypeScript and Python); <code>vrg-ci-resolve</code>'s <code>build-enabled</code> field says
 whether it does. To run one stage, pass <code>--check common</code>, <code>lint</code>,
 <code>typecheck</code>, <code>build</code>, <code>test</code>, <code>audit</code>, <code>semgrep</code>, <code>trivy</code>, <code>docs</code> or
 <code>custom</code>. The
@@ -19965,7 +19965,7 @@ for the measured evidence.</p>
   --check common</code>), the repository's custom validator once
   (<code>vrg-validate --check custom</code>, as <code>quality / custom</code>), then lint and
   typecheck across the full version matrix, and, for a language that turns
-  it on (Rust and TypeScript), the release build once on the primary
+  it on (Rust, TypeScript and Python), the release build once on the primary
   version (<code>vrg-validate --check build</code>, as <code>quality / build / &lt;version&gt;</code>).
   The custom job's transcript is <code>quality-custom.log</code>, and
   <code>quality / evidence</code> needs the job, so a failing custom validator fails
@@ -20393,7 +20393,7 @@ language, so <code>quality / evidence</code> is required everywhere and <code>qu
 which still runs, is not required on its own. A failing custom validator
 therefore blocks the merge even in a repo with no primary language.
 <code>quality / evidence</code> also needs the <code>build</code> job, which runs only when
-<code>vrg-ci-resolve</code> reports <code>build-enabled</code> (Rust and TypeScript), and checks
+<code>vrg-ci-resolve</code> reports <code>build-enabled</code> (Rust, TypeScript and Python), and checks
 its result against that flag: a build skipped with the flag off passes, and
 a failed build, or one skipped with the flag on, fails the gate. The other
 non-matrixed checks (the security scanners, the version-bump gate,
