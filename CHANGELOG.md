@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.366] - 2026-12-01
+
+### Chores
+
+- uv lock --upgrade
+
+### Features
+
+- coordinated release runnability, the in-window state and the coordinated_release field (#5620)
+- add vrg-design-round to guard scratch-copy deletion and find round commits with no comment (#5621)
+- fetch origin start point before worktree add (#5623)
+- turn on the BUILD check (uv build) for Python (#5625)
+
 ## [2.1.365] - 2026-12-01
 
 ### Features
