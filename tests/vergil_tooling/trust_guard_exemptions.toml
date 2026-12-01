@@ -160,6 +160,16 @@ references trusted_closing_refs counts (a closing line of a body trust.judge_bod
 trusts, or a hand link whose every linker holds a role) mark the rest."""
 
 [[judged]]
+path = "lib/pr_workflow/reported.py"
+function = "_open_prs"
+fields = ["body", "closingIssuesReferences", "timelineItems", "userContentEdits"]
+judge = ["lib/pr_workflow/reported.py:_closes", "lib/pending_release.py:trusted_closing_refs"]
+reason = """A task is submitted only through a PR _closes counts: its head is in the repo \
+(trust.is_same_repo) and trust.judge_identity gives its author a role. Only then does \
+trusted_closing_refs, which judges the body through trust.judge_body, read its closing \
+references, so an untrusted body is never parsed."""
+
+[[judged]]
 path = "lib/intake_route.py"
 function = "_guard_open_closing_pr"
 fields = ["closedByPullRequestsReferences"]

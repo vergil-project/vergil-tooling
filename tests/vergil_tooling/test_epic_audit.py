@@ -14,6 +14,7 @@ import pytest
 from tests.vergil_tooling import trust_stubs
 from tests.vergil_tooling.subissue_fake import FakeSubIssueGraph
 from vergil_tooling.lib import (
+    coordinated_release,
     epic_audit,
     epic_chain,
     epic_docs,
@@ -796,6 +797,18 @@ def _dep_state(ref: epics.IssueRef) -> str:
 _LISTING = "vergil_tooling.lib.epics.child_states_with_blockers"
 
 
+@pytest.fixture
+def _no_labels(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Children with no operational label: the coordinated rules read no kind, so no ``gh`` call."""
+    monkeypatch.setattr(epics, "operational_kind", lambda _ref: None)
+
+
+@pytest.fixture
+def _no_coordinated_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Children with no ``Coordinated release:`` line: the listing reads each line, here none."""
+    monkeypatch.setattr(coordinated_release, "line_of", lambda _slug: None)
+
+
 def _listed(children: list[epics.ChildState]) -> list[epics.ChildState]:
     """*children* as the listing gives them: native children with no native blockers."""
     return [replace(child, native_blockers=()) for child in children]
@@ -808,6 +821,7 @@ def _native(*blockers: tuple[str, str, int, str]) -> tuple[epics.BlockerState, .
     )
 
 
+@pytest.mark.usefixtures("_no_labels")
 def test_child_status_counts_native_blockers() -> None:
     epic = epics.IssueRef("org", ".github", 99)
     runnable = epics.IssueRef("org", "repo", 10)
@@ -839,6 +853,7 @@ def test_child_status_counts_native_blockers() -> None:
     assert not wanted(epics.ChildState(runnable, "CLOSED"))
 
 
+@pytest.mark.usefixtures("_no_labels")
 def test_child_status_reads_a_reflink_childs_native_blockers() -> None:
     epic = epics.IssueRef("org", ".github", 99)
     blocked = epics.IssueRef("org", "repo", 10)
@@ -858,6 +873,7 @@ def test_child_status_reads_a_reflink_childs_native_blockers() -> None:
     assert status.blocked == (blocked,)
 
 
+@pytest.mark.usefixtures("_no_labels")
 def test_child_status_refuses_an_incomplete_native_list() -> None:
     epic = epics.IssueRef("org", ".github", 99)
     failure = epics.NativeBlockersReadError("org/repo#10 has 2 native blockers but only 1")
@@ -882,6 +898,7 @@ def _sub_issue(number: int, state: str, total: int) -> dict[str, Any]:
     }
 
 
+@pytest.mark.usefixtures("_no_labels")
 def test_child_status_through_the_listing_skips_only_a_closed_childs_list() -> None:
     # Wired through the real listing: a closed child's incomplete list is not
     # read, an open child's fails the whole status, never "runnable".
@@ -1055,6 +1072,7 @@ def test_operational_status_other_failures_still_raise() -> None:
         epic_audit.operational_status(epic, stops=trust.BatchStops())
 
 
+@pytest.mark.usefixtures("_no_labels")
 def test_child_status_classifies_every_open_child() -> None:
     epic = epics.IssueRef("org", ".github", 99)
     plain_runnable = epics.IssueRef("org", "repo", 10)
@@ -1094,6 +1112,7 @@ def test_child_status_empty_when_no_open_children() -> None:
     mock_blockers.assert_not_called()  # closed children are never queried
 
 
+@pytest.mark.usefixtures("_no_labels")
 def test_child_status_stops_only_the_untrusted_child() -> None:
     epic = epics.IssueRef("org", ".github", 99)
     children = [epics.ChildState(epics.IssueRef("org", "repo", n), "OPEN") for n in (7, 8, 10)]
@@ -2769,6 +2788,7 @@ def _blocker(owner: str, repo: str, number: int, state: str) -> epics.BlockerSta
     return epics.BlockerState(epics.IssueRef(owner, repo, number), state)
 
 
+@pytest.mark.usefixtures("_no_labels", "_no_coordinated_lines")
 def test_epic_children_with_blockers_reports_open_native_and_body_blockers() -> None:
     # An open child's open blockers are its native links not closed (a blocker
     # in another org included) and its Blocked-by: lines not closed, each once.
@@ -2814,6 +2834,7 @@ def test_epic_children_with_blockers_reports_open_native_and_body_blockers() -> 
     nb.assert_not_called()
 
 
+@pytest.mark.usefixtures("_no_labels", "_no_coordinated_lines")
 def test_epic_children_with_blockers_reads_a_reflink_childs_native_list() -> None:
     # A reflink-fallback child carries no native list, so it is read on its own.
     child = _child("vergil-project", "vergil-tooling", 1)
@@ -2831,6 +2852,7 @@ def test_epic_children_with_blockers_reads_a_reflink_childs_native_list() -> Non
     assert listed[0].open_blockers == (epics.IssueRef("vergil-project", "vergil-tooling", 5),)
 
 
+@pytest.mark.usefixtures("_no_labels", "_no_coordinated_lines")
 def test_epic_children_with_blockers_includes_proxy_tasks_under_their_token() -> None:
     own = replace(_child("vergil-project", "vergil-tooling", 1), native_blockers=())
     proxied = replace(_child("logical-minds-foundry", "mq-rest-admin", 7), native_blockers=())
@@ -2881,6 +2903,7 @@ def test_epic_children_with_blockers_proxy_naming_another_primary_fails() -> Non
     ],
     ids=["native", "body"],
 )
+@pytest.mark.usefixtures("_no_labels", "_no_coordinated_lines")
 def test_epic_children_with_blockers_incomplete_read_raises(failing: str, error: Exception) -> None:
     # A read that cannot complete fails the listing, never "no blockers".
     child = _child("vergil-project", "vergil-tooling", 1)
@@ -2914,6 +2937,8 @@ def test_render_epic_children_with_blockers_adds_the_new_fields() -> None:
             "state": "OPEN",
             "open_blockers": ["other-org/lib#131"],
             "blocked": True,
+            "coordinated_release": None,
+            "in_window": False,
         },
         {
             "repo": "vergil-project/vergil-tooling",
@@ -2922,6 +2947,8 @@ def test_render_epic_children_with_blockers_adds_the_new_fields() -> None:
             "state": "OPEN",
             "open_blockers": [],
             "blocked": False,
+            "coordinated_release": None,
+            "in_window": False,
         },
         {
             "repo": "vergil-project/vergil-tooling",
@@ -2930,6 +2957,8 @@ def test_render_epic_children_with_blockers_adds_the_new_fields() -> None:
             "state": "CLOSED",
             "open_blockers": [],
             "blocked": False,
+            "coordinated_release": None,
+            "in_window": False,
         },
     ]
 

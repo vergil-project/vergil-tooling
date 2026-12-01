@@ -313,6 +313,7 @@ def test_main_epic_enumerates_children_as_json(capsys: pytest.CaptureFixture[str
         patch(f"{_MOD}.epics._labels", return_value={"epic"}),
         patch(f"{_MOD}.epics.child_states_with_blockers", return_value=children) as cs,
         patch(f"{_MOD}.epics.blockers_of", return_value=[]),
+        patch("vergil_tooling.lib.coordinated_release.line_of", return_value=None),
     ):
         rc = main(["--epic", "vergil-project/.github#201"])
     assert rc == 0
@@ -370,6 +371,7 @@ def _patch_epic_listing(children: list[ChildState]) -> Generator[None]:
         patch(f"{_MOD}.epics._labels", return_value={"epic"}),
         patch(f"{_MOD}.epics.child_states_with_blockers", return_value=children),
         patch(f"{_MOD}.epics.blockers_of", return_value=[]),
+        patch("vergil_tooling.lib.coordinated_release.line_of", return_value=None),
     ):
         yield
 
@@ -1573,6 +1575,7 @@ def test_vrg_epic_audit_epic_lists_proxy_children(capsys: pytest.CaptureFixture[
         patch(f"{_MOD}.epics.child_states_with_blockers", side_effect=child_states),
         patch(f"{_MOD}.epics.blockers_of", return_value=[]),
         patch(f"{_MOD}.epics.native_blockers_of", return_value=()),
+        patch("vergil_tooling.lib.coordinated_release.line_of", return_value=None),
         patch(f"{_PX}.proxies_of", side_effect=lambda ref: (_PROXY,) if ref == _PRIMARY else ()),
         patch(f"{_PX}.primary_of", return_value=_PRIMARY),
         patch(f"{_PX}.is_proxy_ref", side_effect=lambda ref: ref == _PROXY),
@@ -1618,6 +1621,7 @@ def test_vrg_epic_audit_epic_on_proxy_reports_primary(capsys: pytest.CaptureFixt
         patch(f"{_MOD}.epics.child_states_with_blockers", return_value=children),
         patch(f"{_MOD}.epics.blockers_of", return_value=[]),
         patch(f"{_MOD}.epics.native_blockers_of", return_value=()),
+        patch("vergil_tooling.lib.coordinated_release.line_of", return_value=None),
         patch(f"{_PX}.proxies_of", side_effect=lambda ref: (_PROXY,) if ref == _PRIMARY else ()),
         patch(f"{_PX}.is_proxy_ref", side_effect=lambda ref: ref == _PROXY),
         patch(f"{_PX}.primary_of", return_value=_PRIMARY),
