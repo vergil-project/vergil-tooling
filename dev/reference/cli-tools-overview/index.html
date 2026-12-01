@@ -22521,7 +22521,7 @@ as one object: <code>repo</code>, <code>action</code> (<code>break</code>), <cod
 </tbody>
 </table>
 <h3 id="vrg-repo-owner">vrg-repo-owner<a class="headerlink" href="#vrg-repo-owner" title="Permanent link">&para;</a></h3>
-<p>Take, give up, hand off and read the ownership of repos for a coordinated
+<p>Take, give up, hand off, break and read the ownership of repos for a coordinated
 release (epic vergil-project/.github#1818). The ownership of each repo is the
 ref <code>refs/vergil/repo-owner</code> on its origin, with its history in
 <code>refs/vergil/repo-owner-history</code>; nothing else records it. <code>take</code> takes every
@@ -22533,7 +22533,14 @@ takes nothing. <code>--wait</code> retries every five minutes while the only hol
 other tasks. <code>give-up</code> gives up what the run holds for the task, refusing any
 record bound to another run or task. <code>handoff</code> records the run's hand-off of
 the repos in <code>handoff.json</code>, bound to the run identity in <code>run.json</code>, and
-<code>--check</code> verifies it. <code>take</code> creates <code>run.json</code> in its <code>--run-dir</code> with a fresh
+<code>--check</code> verifies it. <code>break --repo &lt;owner&gt;/&lt;repo&gt; --reason "&lt;why&gt;"</code> is the
+human's escape hatch: it refuses every agent identity and agent signal before
+anything is read, resolves no clone, records the old ownership and the reason in
+the history and on the owning task, then deletes the ref by compare-and-swap. A
+delete that does not apply deletes nothing: a compare-and-swap mismatch, or a
+ref already absent at the delete. It records a <code>break-not-applied</code> entry and a
+follow-up comment, and exits 1.
+<code>take</code> creates <code>run.json</code> in its <code>--run-dir</code> with a fresh
 token when it is absent, and reads it when present; a run directory whose levels
 fail the state checks is refused, never repaired. <code>give-up</code> and <code>handoff</code>
 read the identity and fail when <code>run.json</code> is absent. <code>status</code> is a read-only listing that needs no run identity and takes no <code>--run-dir</code>. <code>status</code> prints each repo's owner, age and staleness:
@@ -22554,7 +22561,7 @@ recorded in the history with its actor.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>take --epic &lt;ref&gt; --task &lt;ref&gt; --run-dir &lt;path&gt; --repo &lt;owner&gt;/&lt;repo&gt;</code> (repeatable), with <code>--root DIR</code> (repeatable), <code>--wait</code> and <code>--json</code>; <code>give-up --task &lt;ref&gt; --run-dir &lt;path&gt;</code> with <code>--repo</code> (repeatable; default: the repos <code>taken.json</code> lists); <code>handoff --run-dir &lt;path&gt; --repo &lt;owner&gt;/&lt;repo&gt;</code> (repeatable), with <code>--check</code>; <code>status</code> with <code>--repo</code> (repeatable), or <code>--root</code> and <code>--json</code> with no <code>--repo</code></td>
+<td><code>take --epic &lt;ref&gt; --task &lt;ref&gt; --run-dir &lt;path&gt; --repo &lt;owner&gt;/&lt;repo&gt;</code> (repeatable), with <code>--root DIR</code> (repeatable), <code>--wait</code> and <code>--json</code>; <code>give-up --task &lt;ref&gt; --run-dir &lt;path&gt;</code> with <code>--repo</code> (repeatable; default: the repos <code>taken.json</code> lists); <code>handoff --run-dir &lt;path&gt; --repo &lt;owner&gt;/&lt;repo&gt;</code> (repeatable), with <code>--check</code>; <code>status</code> with <code>--repo</code> (repeatable), or <code>--root</code> and <code>--json</code> with no <code>--repo</code>; <code>break --repo &lt;owner&gt;/&lt;repo&gt; --reason "&lt;why&gt;"</code> (human only)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -22566,7 +22573,7 @@ recorded in the history with its actor.</p>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td><code>take</code>: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. <code>give-up</code> and <code>handoff</code>: 0, or 1 naming what is still held or differs. <code>status</code>: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). 2 usage error</td>
+<td><code>take</code>: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. <code>give-up</code> and <code>handoff</code>: 0, or 1 naming what is still held or differs. <code>status</code>: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). <code>break</code>: 0 broken, 1 a refusal, a failed record or a delete that did not apply. 2 usage error</td>
 </tr>
 <tr>
 <td>Status</td>
