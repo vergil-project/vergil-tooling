@@ -174,6 +174,23 @@ def test_coordinated_task_waits_on_outside_blocker(scenario: _Scenario) -> None:
     assert _status().runnable == (_ref(COORD),)
 
 
+def test_coordinated_task_with_no_members_runnable_on_outside_blockers(
+    scenario: _Scenario,
+) -> None:
+    # No task names COORD, so its group has no members: only its outside blockers hold it.
+    scenario.tasks[COORD] = _Task(kind=COORD_KIND, blockers=(X,))
+    scenario.tasks[X] = _Task()
+    status = _status()
+    assert status.blocked == (_ref(COORD),)
+    assert status.runnable == ()
+    assert status.in_window == ()
+    scenario.tasks[X] = _Task(state="CLOSED")
+    status = _status()
+    assert status.runnable == (_ref(COORD),)
+    assert status.blocked == ()
+    assert status.in_window == ()
+
+
 def test_same_group_blocker_met_at_report_ready(scenario: _Scenario) -> None:
     # B is blocked by A, a member of the same group: A reported ready meets it.
     scenario.tasks.update(_coord())
