@@ -120,15 +120,25 @@ def find_group(epic: str, task: str) -> Group:
     The members are the tasks of *epic* and of its proxies (as
     :func:`~vergil_tooling.lib.epic_audit.epic_children` lists them), each read
     for its line. An untrusted or unreadable line raises, so a group is never
-    found short of a member.
+    found short of a member. A GitHub API error while listing the tasks or reading
+    a line is a :class:`GroupError` naming the epic and chained from the API error:
+    the group cannot be read, so it is never taken as having fewer members
+    (no silent failures).
     """
     primary = _ref(epic)
     coordinated = _ref(task)
     members: dict[str, str] = {}
-    for child in epic_audit.epic_children(primary):
-        line = line_of(child.ref.slug)
-        if line is not None and target_of(line).casefold() == coordinated.slug.casefold():
-            members[child.ref.slug.casefold()] = child.ref.slug
+    try:
+        for child in epic_audit.epic_children(primary):
+            line = line_of(child.ref.slug)
+            if line is not None and target_of(line).casefold() == coordinated.slug.casefold():
+                members[child.ref.slug.casefold()] = child.ref.slug
+    except github.GitHubAPIError as exc:
+        msg = (
+            f"{primary.slug}: its tasks and their lines cannot be read, so the group of"
+            f" {coordinated.slug} cannot be found: {exc}"
+        )
+        raise GroupError(msg) from exc
     return _group(coordinated.slug, sorted(members.values()))
 
 

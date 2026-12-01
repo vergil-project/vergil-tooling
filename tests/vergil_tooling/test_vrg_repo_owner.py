@@ -31,6 +31,7 @@ from tests.vergil_tooling.repo_owner_stubs import (
 from vergil_tooling.bin import vrg_repo_owner
 from vergil_tooling.lib import (
     coordinated_release,
+    epic_audit,
     epics,
     git,
     github,
@@ -860,3 +861,40 @@ def test_group_cli_untrusted_line_exits_1(
     with pytest.raises(SystemExit) as caught:
         vrg_repo_owner.main(["group", "--epic", _PRIMARY, "--task", _GROUP])
     assert caught.value.code == 1
+
+
+def _listing_api_error() -> github.GitHubAPIError:
+    return github.GitHubAPIError(1, ["gh", "api", "graphql"], "", "HTTP 502: Bad Gateway")
+
+
+def test_group_cli_api_error_exits_1_naming_the_epic(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The epic's tasks cannot be listed: a named error and exit 1, never a traceback.
+    def failing(_epic: epics.IssueRef) -> list[epics.ChildState]:
+        raise _listing_api_error()
+
+    monkeypatch.setattr(epic_audit, "epic_children", failing)
+    rc = vrg_repo_owner.main(["group", "--epic", _PRIMARY, "--task", _GROUP])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert _PRIMARY in err
+    assert "HTTP 502" in err
+
+
+def test_member_api_error_exits_1_naming_the_epic(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The owner check reads the group, and the group's tasks cannot be listed.
+    def failing(_epic: epics.IssueRef) -> list[epics.ChildState]:
+        raise _listing_api_error()
+
+    monkeypatch.setattr(github, "target_org", lambda _org: contextlib.nullcontext())
+    monkeypatch.setattr(issue_body, "read_body", lambda *_args, **_kwargs: "Intro\n")
+    monkeypatch.setattr(epics, "task_epic", lambda _task: SimpleNamespace(epic=_ref(_PRIMARY)))
+    monkeypatch.setattr(epic_audit, "epic_children", failing)
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert _PRIMARY in err
+    assert "HTTP 502" in err

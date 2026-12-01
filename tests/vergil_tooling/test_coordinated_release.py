@@ -167,6 +167,62 @@ def test_find_group_reads_primary_and_proxy_tasks(
     assert group.by_repo == {"org/other": (C,), "org/tooling": (A,)}
 
 
+def _api_error() -> cr.github.GitHubAPIError:
+    return cr.github.GitHubAPIError(1, ["gh", "api", "graphql"], "", "HTTP 502: Bad Gateway")
+
+
+def test_find_group_api_error_on_primary_epic_is_a_named_group_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api_error = _api_error()
+
+    def failing(_epic: IssueRef) -> list[epics.ChildState]:
+        raise api_error
+
+    monkeypatch.setattr(epic_audit, "epic_children", failing)
+    with pytest.raises(cr.GroupError, match=EPIC) as caught:
+        cr.find_group(EPIC, COORD)
+    assert "HTTP 502" in str(caught.value)
+    assert caught.value.__cause__ is api_error
+
+
+def test_find_group_api_error_on_a_proxy_read_is_a_named_group_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The primary's own children read, then its proxy's read fails inside epic_children.
+    api_error = _api_error()
+    proxy = _ref("org/other#50")
+
+    def child_states(epic: IssueRef) -> list[epics.ChildState]:
+        if epic.slug == proxy.slug:
+            raise api_error
+        return [epics.ChildState(ref=_ref(A), state="OPEN")]
+
+    monkeypatch.setattr(epic_audit.proxies, "proxies_of", lambda _primary: (proxy,))
+    monkeypatch.setattr(epic_audit.proxies, "primary_of", lambda _proxy: _ref(EPIC))
+    monkeypatch.setattr(epics, "child_states", child_states)
+    with pytest.raises(cr.GroupError, match=EPIC) as caught:
+        cr.find_group(EPIC, COORD)
+    assert "HTTP 502" in str(caught.value)
+    assert caught.value.__cause__ is api_error
+
+
+def test_find_group_api_error_reading_a_member_line_is_a_named_group_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api_error = _api_error()
+    _children(monkeypatch, A)
+
+    def read_body(owner: str, repo: str, number: int, *, authors: object = None) -> str:
+        raise api_error
+
+    monkeypatch.setattr(cr.issue_body, "read_body", read_body)
+    with pytest.raises(cr.GroupError, match=EPIC) as caught:
+        cr.find_group(EPIC, COORD)
+    assert "HTTP 502" in str(caught.value)
+    assert caught.value.__cause__ is api_error
+
+
 def test_check_group_standalone_task_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
     _groups_of(monkeypatch, {})
     cr.check_group(_group_of(A))
