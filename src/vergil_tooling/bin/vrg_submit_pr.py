@@ -183,6 +183,8 @@ from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import (
     agent_gates,
+    coordinated_guard,
+    coordinated_release,
     design_guard,
     epics,
     finalize_watch,
@@ -1126,6 +1128,34 @@ def _check_whole_groups(sub: _Submission) -> None:
         raise _SubmitFailedError(f"{exc}. Nothing was pushed and no PR was opened.") from exc
 
 
+def _check_coordinated(sub: _Submission) -> None:
+    """Hold *sub*'s issues to the coordinated-release guard (spec §5.5), before anything is pushed.
+
+    A PR closing no coordinated release member is not read against ownership. A member whose
+    repo its task does not own is refused, as is a set of members naming different tasks; both
+    raise :class:`_SubmitFailedError` with nothing pushed or opened. A failed read of a
+    coordinated release line fails closed the same way. The repo is this clone's, as the
+    whole-group rule takes it, and every issue is qualified the same way (see :func:`_qualified`).
+    """
+    repo = github.current_repo()
+    refs = [_qualified(ref) for ref in sub.issue_refs]
+    try:
+        coordinated_guard.check(repo, refs)
+    except coordinated_guard.OutsideWindowError as exc:
+        raise _SubmitFailedError(f"{exc}. Nothing was pushed and no PR was opened.") from exc
+    except (
+        trust.TrustReadError,
+        trust.UntrustedContentError,
+        coordinated_release.GroupError,
+        github.GitHubAPIError,
+    ) as exc:
+        msg = (
+            f"the coordinated release line could not be read: {exc}. "
+            "Nothing was pushed and no PR was opened."
+        )
+        raise _SubmitFailedError(msg) from exc
+
+
 def _check_design_guard(repo: Path, base: str, head: str, authors: TrustedAuthors) -> None:
     """Hold the change from *base* to *head* in *repo* to the design-source guard (spec 5.5).
 
@@ -1154,7 +1184,8 @@ def _run_gates(sub: _Submission) -> None:
     """Apply the merge-review gate to *sub* (spec §4.6), then the design-source guard (spec 5.5).
 
     Runs for every submission, before any push or ``gh pr create``. The
-    whole-group rule (:func:`_check_whole_groups`) runs first, before the fetch.
+    whole-group rule (:func:`_check_whole_groups`) runs first, then the coordinated-release
+    guard (:func:`_check_coordinated`), both before the fetch.
     ``origin/<base>`` is fetched, and the branch too when *sub.push* is false
     (a pushing submit must not move the ``--force-with-lease`` ref, and its
     head is the local commit); then :func:`agent_gates.evaluate` judges
@@ -1163,6 +1194,7 @@ def _run_gates(sub: _Submission) -> None:
     naming every reason, with nothing pushed or opened.
     """
     _check_whole_groups(sub)
+    _check_coordinated(sub)
     authors = load_trusted_authors()
     refs = (sub.base,) if sub.push else (sub.branch, sub.base)
     try:
