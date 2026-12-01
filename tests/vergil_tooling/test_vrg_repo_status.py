@@ -1627,6 +1627,17 @@ def test_repo_status_ownership_stale_unknown_error_appears_once(
     assert out.count("reading the issue failed: HTTP 502") == 1
 
 
+def test_repo_status_ownership_error_the_text_line_omits_is_still_shown(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A row whose text line does not carry its error keeps the separate ERROR line.
+    rc, _ = _run([], ownership=_held_row(stale=False, error="the issue read was partial"))
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert _ownership_section(out)[-1] == "ERROR: ownership: the issue read was partial"
+    assert out.count("the issue read was partial") == 1
+
+
 def test_repo_status_ownership_non_github_origin_is_error(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
