@@ -11,10 +11,10 @@ import json
 import shutil
 import socket
 import stat
-from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -42,6 +42,9 @@ from vergil_tooling.lib import (
 )
 from vergil_tooling.lib.repo_owner import refs, run, stale, status, take
 from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerRecord, RunIdentity
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 _STATUS_KEYS = {
     "repo",
@@ -601,7 +604,7 @@ def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     env = SimpleNamespace(bodies={}, owners={}, groups={}, writes=[], scope=None, io_scopes=[])
 
     @contextlib.contextmanager
-    def target_org(org: str | None) -> Iterator[None]:
+    def target_org(org: str | None) -> Generator[None]:
         previous = env.scope
         env.scope = org
         try:
