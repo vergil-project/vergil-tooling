@@ -19571,6 +19571,16 @@ run <code>/reload-plugins</code>, or restart, in every running Claude Code sessi
 <td>Release even though an open <code>dependency-update</code> PR blocks it. For urgent fixes only; the bypassed PRs are listed on the tracking issue</td>
 </tr>
 <tr>
+<td><code>--epic OWNER/REPO#N</code></td>
+<td>No</td>
+<td>The epic that owns the repo, given with <code>--task</code>. The release runs only when the repo's ownership (taken with <code>vrg-repo-owner take</code>) names this epic and task. <code>vrg-release</code> checks ownership and never takes it. Ignored by <code>--resume</code></td>
+</tr>
+<tr>
+<td><code>--task OWNER/REPO#N</code></td>
+<td>No</td>
+<td>The coordinated release task that holds the repo, given with <code>--epic</code>. With neither flag the repo must be unowned. Ignored by <code>--resume</code></td>
+</tr>
+<tr>
 <td><code>--resume [X.Y.Z]</code></td>
 <td>No</td>
 <td>Resume an interrupted release from its open tracking issue. Name the version when more than one release is in flight. Cannot be combined with <code>minor</code>/<code>major</code>. While <code>unlock</code> is not done, and before it, it adopts its own broken or stale <a href="../../../guides/releasing/#resuming-and-superseding-under-the-lock">release lock</a> or re-takes an absent one, and refuses a live one or another release's.</td>
@@ -19604,6 +19614,17 @@ once <code>promote</code> is done and <code>vX.Y</code> names the release. With 
 configured the stage line says <code>none configured</code>, which is not an
 error. The only stages a flag skips are <code>update-deps</code> (<code>--without-deps</code>)
 and <code>audit</code> (<code>--skip-audit</code>).</p>
+<p>A fresh start checks the repo's ownership (spec §5.3 of epic
+<code>vergil-project/.github#1818</code>) twice: first before the release lock is
+taken, and again once merges are disarmed, after the lock is taken. With
+<code>--epic</code> and <code>--task</code> the release runs only when the ownership record
+names that epic and task; with neither, only when the repo is unowned.
+An unreadable ownership ref refuses either way. A refusal names the
+owner, and tells the human to run <code>vrg-repo-owner status</code> and reconcile
+with the owner. <code>vrg-release</code> never takes or gives up ownership. The
+second check's refusal unlocks through the same path as any other
+refusal after the disarm, so <code>develop</code>'s PRs are re-armed. A resume does
+not check again.</p>
 <p><code>--no-promote</code>, <code>--no-install</code> and <code>--install</code> were removed. Each is
 still parsed, hidden from <code>--help</code>, only to exit 1 before any side
 effect with <code>vrg-release: --&lt;flag&gt; was removed; promote and install are
