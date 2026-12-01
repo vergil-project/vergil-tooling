@@ -288,7 +288,11 @@ A PR already open when a release takes the lock is left unarmed, and the merge w
     `report-ready`, `batch-check`, and on every path of the one PR path
     into `develop` (every mode of `vrg-submit-pr`, every re-arm, and every
     push to an open PR). A single-issue PR of a grouped task is refused,
-    naming the group and the missing members. Members appear in the batch
+    naming the group and the missing members. The coordinated-release guard
+    applies on the same paths: a PR that closes a task whose `Coordinated
+    release:` line names a coordinated release task is refused, naming that
+    task and the repo's owner, unless the repo's ownership record names that
+    task. Members appear in the batch
     in the group's build order, and a batch may also hold other whole
     groups and standalone tasks. `vrg-gh pr edit` refuses any body change
     that adds, removes or changes a `Closes` or `Ref` line of a PR into

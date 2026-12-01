@@ -48,7 +48,7 @@ advisory: then the home is listed anyway, and a failed read fails the view.
 The ad-hoc view is not a review queue: it is the open tasks under every live
 ``Epic (ad hoc): <repo>`` epic (``epic`` + ``ad-hoc``) in a home, grouped by
 repo and oldest first within each, each with its kind (``task``,
-``validation`` or ``deployment``), its open blockers (its ``Blocked-by:``
+``validation``, ``deployment`` or ``coordinated-release``), its open blockers (its ``Blocked-by:``
 refs and its native blocked-by relationships) and its state: ``in-flight``
 when any in-flight mark holds for it (see
 :mod:`vergil_tooling.lib.in_flight`; it outranks ``blocked``), else
@@ -135,6 +135,8 @@ from vergil_tooling.lib import (
     trusted_comments,
 )
 from vergil_tooling.lib.epics import IssueRef
+from vergil_tooling.lib.repo_owner import clones as owner_clones
+from vergil_tooling.lib.repo_owner import status as owner_status
 from vergil_tooling.lib.trusted_authors import load_trusted_authors
 
 if TYPE_CHECKING:
@@ -175,7 +177,8 @@ PLANNING_SORTS: tuple[PlanningSort, ...] = ("age", "size", "tasks")
 UNSIZED_FILTER = "unsized"
 
 # The labels that give an ad-hoc task an operational kind; any other is a "task".
-_OPERATIONAL_KINDS = ("validation", "deployment")
+# Built from the one operational label set, so a new kind joins every list at once.
+_OPERATIONAL_KINDS = tuple(sorted(epics.operational_labels()))
 
 
 class QueueNotFoundError(LookupError):
@@ -207,7 +210,8 @@ class QueueItem:
 class AdhocItem:
     """One open task under an ad-hoc epic, as ``vrg-queue adhoc`` renders it.
 
-    ``kind`` is ``task``, ``validation`` or ``deployment``. ``blocked_by``
+    ``kind`` is ``task``, ``validation``, ``deployment`` or ``coordinated-release``.
+    ``blocked_by``
     holds only the blockers still open; ``marks`` names what shows the task in
     flight (:data:`in_flight.MARKS`, in that order), and ``disposition`` ranks
     them (``None`` when there are none).
@@ -736,7 +740,12 @@ def _adhoc_epics(home: str, bare: str | None) -> list[IssueRef]:
 
 
 def _adhoc_kind(labels: set[str]) -> str:
-    """``validation`` or ``deployment`` when the task carries that label, else ``task``."""
+    """The operational kind (``validation``, ``deployment`` or ``coordinated-release``) the task
+    carries, else ``task``.
+
+    Read from the operational label set, so the first match in sorted order wins if
+    a task carries more than one.
+    """
     for kind in _OPERATIONAL_KINDS:
         if kind in labels:
             return kind
@@ -1067,3 +1076,69 @@ def adhoc_to_json(items: Sequence[AdhocItem]) -> list[dict[str, Any]]:
         row["marks"] = list(row["marks"])
         out.append(row)
     return out
+
+
+def owned_repos(
+    repo: str | None, roots: Sequence[Path] | None, *, now: datetime
+) -> list[owner_status.RepoStatus]:
+    """The repos the hoshin view shows as owned: held, or whose ownership could not be read.
+
+    With *repo* (``owner/name``), that one repo; otherwise every fleet repo under
+    *roots* (the platform's repo roots when None). Each is read by
+    :func:`repo_owner.status.gather`, which resolves no clone; a row whose
+    ``owned`` is False (unowned) is left out. A failed fleet discovery raises
+    :class:`~vergil_tooling.lib.repo_owner.model.RepoOwnerError`.
+    """
+    if repo is not None:
+        repos = [repo]
+    else:
+        search = live_branches.default_repo_roots() if roots is None else list(roots)
+        repos = owner_clones.fleet_repos(search)
+    return [row for row in owner_status.gather(repos, now=now) if row.owned is not False]
+
+
+def owned_to_json(rows: Sequence[owner_status.RepoStatus]) -> list[dict[str, Any]]:
+    """The owned repos as the ``owned_repos`` JSON list: exactly the documented fields."""
+    return [
+        {
+            "repo": row.repo,
+            "epic": row.epic,
+            "task": row.task,
+            "age_secs": row.age_secs,
+            "stale": row.stale,
+            "stale_reason": row.stale_reason,
+            "error": row.error,
+        }
+        for row in rows
+    ]
+
+
+def _duration(secs: int) -> str:
+    """An age in seconds, humanised: ``45s``, ``12m``, ``3h`` or ``2d`` (never negative)."""
+    if secs < 60:
+        return f"{max(secs, 0)}s"
+    if secs < 3600:
+        return f"{secs // 60}m"
+    if secs < 86400:
+        return f"{secs // 3600}h"
+    return f"{secs // 86400}d"
+
+
+def _owned_line(row: owner_status.RepoStatus) -> str:
+    """One text line: ``!`` before a stale, unknown-stale or unreadable row, else two spaces."""
+    flag = "! " if row.stale is not False or row.error else "  "
+    if row.owned is None:
+        return f"{flag}{row.repo}: error: {row.error}"
+    if not row.epic:
+        return f"{flag}{row.repo}: held, unreadable: {row.error}"
+    age = "-" if row.age_secs is None else _duration(row.age_secs)
+    if row.stale is None:
+        verdict = f"stale: unknown ({row.error})"
+    else:
+        verdict = f"stale: {'yes' if row.stale else 'no'} ({row.stale_reason})"
+    return f"{flag}{row.repo}: owned by {row.epic} for {row.task}, age {age}, {verdict}"
+
+
+def render_owned_text(rows: Sequence[owner_status.RepoStatus]) -> str:
+    """One line per owned repo (see :func:`_owned_line`), in the order given."""
+    return "\n".join(_owned_line(row) for row in rows)

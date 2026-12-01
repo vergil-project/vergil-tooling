@@ -192,9 +192,24 @@ def test_preflight_stage_populates_ctx() -> None:
         allow_pending_deps=False,
         stages=[stage.name for stage in build_stages()],
         supersede=None,
+        epic=None,
+        task=None,
         guard=state.unlock_guard,
     )
     assert state.ctx is ctx
+
+
+def test_preflight_stage_passes_epic_and_task() -> None:
+    state = ReleaseState(
+        version_override=None,
+        repo_root=Path("/tmp/repo"),  # noqa: S108
+        epic="owner/epic-repo#1818",
+        task="owner/release-repo#5356",
+    )
+    with patch(_MOD + ".preflight", return_value=_ctx()) as m_preflight:
+        _preflight_stage(state)
+    kwargs = m_preflight.call_args.kwargs
+    assert (kwargs["epic"], kwargs["task"]) == ("owner/epic-repo#1818", "owner/release-repo#5356")
 
 
 def test_preflight_stage_renders_the_checklist_the_issue_is_created_with() -> None:

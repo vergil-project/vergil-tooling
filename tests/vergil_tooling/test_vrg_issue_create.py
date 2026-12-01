@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
@@ -10,8 +11,18 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests.vergil_tooling.subissue_fake import FakeSubIssueGraph
-from vergil_tooling.bin.vrg_issue_create import _render_scaffold_body, main, parse_args
-from vergil_tooling.lib import epic_chain, epics, github
+from vergil_tooling.bin import vrg_issue_create, vrg_pr_workflow, vrg_submit_pr
+from vergil_tooling.bin.vrg_issue_create import (
+    _OPERATIONAL_KINDS,
+    _SCAFFOLD_INTRO,
+    _parse_operational_sections,
+    _render_scaffold_body,
+    main,
+    parse_args,
+)
+from vergil_tooling.lib import epic_chain, epics, github, labels, queue_view
+from vergil_tooling.lib.coordinated_release import GroupError
+from vergil_tooling.lib.pr_workflow import batch_rules
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -1222,3 +1233,182 @@ def test_issue_create_refuses_deferred_epic_number(
     queue_kind.assert_called_once_with(EPIC)
     mock_create.assert_not_called()
     assert graph.mutations == []
+
+
+_KIND = "coordinated-release"
+
+
+def test_kind_in_every_operational_list() -> None:
+    # One test reads every place that lists the operational kinds, so a place
+    # forgotten for a new kind fails it: the label set, the --kind choices and
+    # the scaffold maps, queue_view, the label registry and the scaffold file.
+    assert _KIND in epics.operational_labels()
+    assert _KIND in _OPERATIONAL_KINDS
+    assert _KIND in queue_view._OPERATIONAL_KINDS
+    assert _KIND in _SCAFFOLD_INTRO
+    assert _KIND in vrg_issue_create._SLOT_PLACEHOLDERS
+    assert parse_args(["--epic", "adhoc", "--title", "T", "--kind", _KIND]).kind == _KIND
+    assert _KIND in {label["name"] for label in labels.load_labels()["labels"]}
+    scaffold = resources.files("vergil_tooling.data").joinpath(f"{_KIND}_task_body.md")
+    assert scaffold.is_file()
+
+
+def test_kind_messages_built_from_operational_labels(capsys: pytest.CaptureFixture[str]) -> None:
+    names = "/".join(sorted(epics.operational_labels()))
+    assert _KIND in names
+    # The refusal names the kinds it is built from.
+    rc = main(
+        [
+            "--epic",
+            "adhoc",
+            "--repo",
+            "org/repo",
+            "--kind",
+            "retrospective",
+            "--title",
+            "R",
+            "--blocked-by",
+            "org/repo#5",
+        ]
+    )
+    assert rc == 1
+    assert f"({names})" in capsys.readouterr().err
+    # No message of the four files holds a hand-written list of the kinds.
+    for module in (batch_rules, vrg_pr_workflow, vrg_submit_pr, vrg_issue_create):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        assert "validation/deployment" not in source, module.__name__
+        assert '("validation", "deployment")' not in source, module.__name__
+
+
+def test_kind_coordinated_release_applies_label_and_scaffold() -> None:
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(f"{_MOD}.github.create_issue", return_value=_URL) as mock_create,
+    ):
+        rc = main(["--epic", "adhoc", "--kind", _KIND, "--title", "Release"])
+    assert rc == 0
+    kwargs = mock_create.call_args.kwargs
+    assert _KIND in kwargs["labels"]
+    assert "## Procedure" in kwargs["body"]
+    assert "issue-coordinated-release" in kwargs["body"]
+
+
+def test_coordinated_release_scaffold_sections_and_release_order() -> None:
+    plain = _render_scaffold_body(kind=_KIND, intro="", deps=[], sections=None)
+    for heading in ("## Preconditions", "## Procedure", "## Acceptance"):
+        assert heading in plain
+    assert "## Release order" not in plain
+    text = (
+        "## Intro\n\nThe group.\n\n## Preconditions\n\n- every batch report-ready\n\n"
+        "## Procedure\n\n- run it\n\n## Acceptance\n\n- both released\n\n"
+        "## Release order\n\n- plugin before tooling: the plugin needs the tooling\n"
+    )
+    sections = _parse_operational_sections(text, kind=_KIND)
+    assert set(sections) == {"Intro", "Preconditions", "Procedure", "Acceptance", "Release order"}
+    body = _render_scaffold_body(kind=_KIND, intro="", deps=[], sections=sections)
+    assert "## Release order" in body
+    assert "plugin before tooling: the plugin needs the tooling" in body
+    # An optional Release order the file lacks is dropped, heading and all.
+    without = _parse_operational_sections(text.split("## Release order")[0], kind=_KIND)
+    assert "## Release order" not in _render_scaffold_body(
+        kind=_KIND, intro="", deps=[], sections=without
+    )
+    # The required sections stay required.
+    with pytest.raises(ValueError, match="## Procedure"):
+        _parse_operational_sections(
+            "## Intro\n\nx\n\n## Preconditions\n\ny\n\n## Acceptance\n\nz\n", kind=_KIND
+        )
+
+
+def test_coordinated_release_body_file_unknown_section_refused() -> None:
+    with pytest.raises(ValueError, match="unknown section '## Human-run steps'"):
+        _parse_operational_sections("## Intro\n\nx\n\n## Human-run steps\n\ny\n", kind=_KIND)
+
+
+def test_coordinated_task_blocked_by_lined_task_refused(
+    dep_kind: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A member's Coordinated release: line is the link to the group, so a
+    # coordinated release task blocked by a lined task is refused, nothing created.
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(
+            "vergil_tooling.lib.coordinated_release.line_of",
+            return_value="Coordinated release: org/repo#9",
+        ) as mock_line,
+        patch(f"{_MOD}.github.create_issue") as mock_create,
+    ):
+        rc = main(
+            [
+                "--epic",
+                "adhoc",
+                "--kind",
+                _KIND,
+                "--title",
+                "Release",
+                "--blocked-by",
+                "org/repo#5",
+            ]
+        )
+    assert rc == 1
+    mock_line.assert_called_once_with("org/repo#5")
+    mock_create.assert_not_called()
+    err = capsys.readouterr().err
+    assert "org/repo#5" in err
+    assert "Coordinated release: org/repo#9" in err
+
+
+def test_coordinated_task_blocked_by_malformed_line_refused(
+    dep_kind: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A dependency whose line cannot be read as one line is refused, never taken as unlined.
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(
+            "vergil_tooling.lib.coordinated_release.line_of",
+            side_effect=GroupError("org/repo#5 has 2 'Coordinated release:' lines"),
+        ),
+        patch(f"{_MOD}.github.create_issue") as mock_create,
+    ):
+        rc = main(
+            [
+                "--epic",
+                "adhoc",
+                "--kind",
+                _KIND,
+                "--title",
+                "Release",
+                "--blocked-by",
+                "org/repo#5",
+            ]
+        )
+    assert rc == 1
+    mock_create.assert_not_called()
+    assert "2 'Coordinated release:' lines" in capsys.readouterr().err
+
+
+def test_coordinated_task_blocked_by_unlined_task_accepted(dep_kind: MagicMock) -> None:
+    # A task outside the group (a deployment, say) carries no line and is a valid block.
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch("vergil_tooling.lib.coordinated_release.line_of", return_value=None),
+        patch(f"{_MOD}.github.create_issue", return_value=_URL) as mock_create,
+    ):
+        rc = main(
+            [
+                "--epic",
+                "adhoc",
+                "--kind",
+                _KIND,
+                "--title",
+                "Release",
+                "--blocked-by",
+                "org/repo#5",
+            ]
+        )
+    assert rc == 0
+    mock_create.assert_called_once()

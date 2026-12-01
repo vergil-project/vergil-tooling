@@ -16,6 +16,8 @@ from vergil_tooling.lib import epic_chain, epics, github, in_flight, queue_view,
 from vergil_tooling.lib.epic_size import SizeRecord
 from vergil_tooling.lib.epics import ChildState, IssueRef
 from vergil_tooling.lib.queue_view import AdvisoryHold, Deferral, PlanningMarkers, QueueItem
+from vergil_tooling.lib.repo_owner import status as owner_status
+from vergil_tooling.lib.repo_owner.model import RepoOwnerError
 from vergil_tooling.lib.security_records import Advisory
 
 if TYPE_CHECKING:
@@ -1851,6 +1853,153 @@ def test_adhoc_items_never_mutate() -> None:
     ensure.assert_not_called()
     create.assert_not_called()
     run.assert_not_called()
+
+
+# -- owned_repos (the hoshin view's owned repos) -------------------------------------
+
+
+def _owned(repo: str, **changes: Any) -> owner_status.RepoStatus:
+    """A held, readable ownership row for *repo*, three days old, with its task open."""
+    row: dict[str, Any] = {
+        "repo": repo,
+        "owned": True,
+        "epic": "org/.github#1818",
+        "task": f"{repo}#7",
+        "group": (repo,),
+        "run": None,
+        "taken_at": "2026-11-26T12:00:00Z",
+        "age_secs": 259200,
+        "stale": False,
+        "stale_reason": "task and epic open",
+        "error": "",
+    }
+    row.update(changes)
+    return owner_status.RepoStatus(**row)
+
+
+_UNOWNED = owner_status.RepoStatus(
+    repo="org/free",
+    owned=False,
+    epic="",
+    task="",
+    group=(),
+    run=None,
+    taken_at="",
+    age_secs=None,
+    stale=False,
+    stale_reason="not owned",
+    error="",
+)
+
+
+def test_owned_repos_reads_the_fleet_under_roots_and_keeps_owned_rows() -> None:
+    rows = [_owned("org/a"), _UNOWNED, _owned("org/b", owned=None, error="HTTP 502")]
+    with (
+        patch(f"{_MOD}.owner_clones.fleet_repos", return_value=["org/a", "org/b"]) as fleet,
+        patch(f"{_MOD}.owner_status.gather", return_value=rows) as gather,
+    ):
+        found = queue_view.owned_repos(None, [Path("/roots")], now=_NOW)
+    fleet.assert_called_once_with([Path("/roots")])
+    gather.assert_called_once_with(["org/a", "org/b"], now=_NOW)
+    # Unowned is left out; a row whose ownership could not be read stays.
+    assert found == [rows[0], rows[2]]
+
+
+def test_owned_repos_default_roots_when_none_given() -> None:
+    with (
+        patch(f"{_MOD}.live_branches.default_repo_roots", return_value=[Path("/home")]),
+        patch(f"{_MOD}.owner_clones.fleet_repos", return_value=[]) as fleet,
+        patch(f"{_MOD}.owner_status.gather", return_value=[]),
+    ):
+        assert queue_view.owned_repos(None, None, now=_NOW) == []
+    fleet.assert_called_once_with([Path("/home")])
+
+
+def test_owned_repos_one_repo_reads_no_fleet() -> None:
+    with (
+        patch(f"{_MOD}.owner_clones.fleet_repos") as fleet,
+        patch(f"{_MOD}.owner_status.gather", return_value=[_owned("org/a")]) as gather,
+    ):
+        found = queue_view.owned_repos("org/a", None, now=_NOW)
+    fleet.assert_not_called()
+    gather.assert_called_once_with(["org/a"], now=_NOW)
+    assert [row.repo for row in found] == ["org/a"]
+
+
+def test_owned_repos_fleet_failure_propagates() -> None:
+    failure = RepoOwnerError("cannot check for org/.github, the org's home: HTTP 500")
+    with (
+        patch(f"{_MOD}.owner_clones.fleet_repos", side_effect=failure),
+        patch(f"{_MOD}.owner_status.gather") as gather,
+        pytest.raises(RepoOwnerError, match="HTTP 500"),
+    ):
+        queue_view.owned_repos(None, [Path("/roots")], now=_NOW)
+    gather.assert_not_called()
+
+
+def test_owned_to_json_is_exactly_the_documented_fields() -> None:
+    row = _owned("org/a", stale=True, stale_reason="task closed", age_secs=60)
+    assert queue_view.owned_to_json([row]) == [
+        {
+            "repo": "org/a",
+            "epic": "org/.github#1818",
+            "task": "org/a#7",
+            "age_secs": 60,
+            "stale": True,
+            "stale_reason": "task closed",
+            "error": "",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("age_secs", "text"),
+    [(-5, "0s"), (45, "45s"), (720, "12m"), (7200, "2h"), (259200, "3d")],
+)
+def test_render_owned_text_humanises_the_age(age_secs: int, text: str) -> None:
+    rendered = queue_view.render_owned_text([_owned("org/a", age_secs=age_secs)])
+    assert f", age {text}, " in rendered
+
+
+def test_render_owned_text_flags_stale_unknown_and_error_rows() -> None:
+    rows = [
+        _owned("org/fresh"),
+        _owned("org/stale", stale=True, stale_reason="epic closed"),
+        _owned("org/unknown", stale=None, stale_reason="", error="no state"),
+        _owned(
+            "org/held",
+            epic="",
+            task="",
+            group=(),
+            run=None,
+            age_secs=None,
+            stale=False,
+            stale_reason="unreadable",
+            error="not JSON",
+        ),
+        _owned(
+            "org/broken",
+            owned=None,
+            epic="",
+            task="",
+            group=(),
+            run=None,
+            age_secs=None,
+            stale=None,
+            stale_reason="",
+            error="HTTP 502",
+        ),
+    ]
+    lines = queue_view.render_owned_text(rows).splitlines()
+    assert [line[:2] for line in lines] == ["  ", "! ", "! ", "! ", "! "]
+    assert lines[0] == (
+        "  org/fresh: owned by org/.github#1818 for org/fresh#7, age 3d, "
+        "stale: no (task and epic open)"
+    )
+    assert lines[1].endswith("stale: yes (epic closed)")
+    assert lines[2].endswith("stale: unknown (no state)")
+    assert lines[3] == "! org/held: held, unreadable: not JSON"
+    assert lines[4] == "! org/broken: error: HTTP 502"
 
 
 # -- hoshin_items ----------------------------------------------------------------

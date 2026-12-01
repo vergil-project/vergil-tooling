@@ -55,6 +55,12 @@ class ReleaseContext:
     # vergil-project/.github#1440). Unset on a resume, whose state block
     # records the superseded version.
     superseded: Superseded | None = None
+    # The epic and coordinated release task whose ownership of the repo the
+    # ownership checks (spec §5.3 of epic vergil-project/.github#1818) matched,
+    # from vrg-release --epic and --task. Unset when neither was given. A
+    # resume rebuilds nothing from them.
+    epic: str | None = None
+    task: str | None = None
     # The tracking issue's state block as last read or written by this run.
     state: StateBlock | None = None
     # The identity-rule warnings (foreign traces on the tracking issue) this

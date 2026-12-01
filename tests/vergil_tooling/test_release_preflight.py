@@ -6,7 +6,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -20,6 +20,7 @@ from vergil_tooling.lib.release import checklist, state
 from vergil_tooling.lib.release import preflight as preflight_module
 from vergil_tooling.lib.release.context import ReleaseError
 from vergil_tooling.lib.release.lock_guard import UnlockGuard
+from vergil_tooling.lib.release.ownership import OwnershipRefusedError
 from vergil_tooling.lib.release.preflight import (
     PendingDepsPr,
     _check_branch_and_tree,
@@ -170,6 +171,17 @@ def release_contents() -> Iterator[MagicMock]:
     """
     with patch(_MOD + "._release_contents", return_value=(_CUT, _PENDING, _ISSUES)) as contents:
         yield contents
+
+
+@pytest.fixture(autouse=True)
+def ownership_check() -> Iterator[MagicMock]:
+    """Stub the ownership check, which reads the ownership ref, out of every preflight run.
+
+    Its own tests are in test_release_ownership.py. The lock-run tests below
+    log its calls as events, through :func:`_logged_checks`.
+    """
+    with patch(_MOD + ".ownership.check") as check:
+        yield check
 
 
 def test_preflight_fresh_start_records_the_cut_and_contents(
@@ -3104,6 +3116,8 @@ class _LockRun:
         resume: bool = False,
         resume_version: str | None = None,
         resume_issue_number: int | None = None,
+        epic: str | None = None,
+        task: str | None = None,
     ) -> ReleaseContext:
         return preflight(
             version_override=None,
@@ -3112,6 +3126,8 @@ class _LockRun:
             resume=resume,
             resume_version=resume_version,
             resume_issue_number=resume_issue_number,
+            epic=epic,
+            task=task,
         )
 
 
@@ -3464,6 +3480,79 @@ def test_take_failure_refuses_with_nothing_disarmed(lock_run: _LockRun) -> None:
         lock_run.run()
     assert "quiesce" not in lock_run.names()
     assert "release" not in lock_run.names()
+
+
+_EPIC = "owner/epic-repo#1818"
+_TASK = "owner/release-repo#5356"
+
+
+def _logged_checks(
+    lock_run: _LockRun,
+    ownership_check: MagicMock,
+    *,
+    errors: list[Exception | None] | None = None,
+) -> None:
+    """Log each ownership check as a ``check`` event; *errors* raise in call order (None passes)."""
+    results = list(errors or [])
+
+    def check(repo: str, *, epic: str | None, task: str | None) -> None:
+        lock_run.events.append(("check", epic, task))
+        error = results.pop(0) if results else None
+        if error is not None:
+            raise error
+
+    ownership_check.side_effect = check
+
+
+def test_first_check_before_lock_taken(lock_run: _LockRun, ownership_check: MagicMock) -> None:
+    refusal = OwnershipRefusedError(phase="preflight", command="check", message="owned by another")
+    _logged_checks(lock_run, ownership_check, errors=[refusal])
+    with pytest.raises(OwnershipRefusedError, match="owned by another"):
+        lock_run.run()
+    # Refused before anything else: nothing is taken, quiesced, reclaimed or cut.
+    assert lock_run.names() == ["sync", "check"]
+    assert lock_run.taken == []
+
+
+def test_taken_between_checks_aborts_through_unlock(
+    lock_run: _LockRun, ownership_check: MagicMock
+) -> None:
+    refusal = OwnershipRefusedError(phase="preflight", command="check", message="taken since")
+    _logged_checks(lock_run, ownership_check, errors=[None, refusal])
+    with pytest.raises(OwnershipRefusedError, match="taken since"):
+        lock_run.run()
+    names = lock_run.names()
+    assert names.count("check") == 2
+    # The second check runs once the disarm is done, and its refusal unlocks through the guard.
+    assert names[-3:] == ["check", "rearm", "release"]
+    first, second = (i for i, name in enumerate(names) if name == "check")
+    assert names.index("quiesce") < second
+    assert first < names.index("take")
+    assert "cut" not in names
+
+
+def test_fresh_start_checks_twice_with_epic_and_task(
+    lock_run: _LockRun, ownership_check: MagicMock
+) -> None:
+    _logged_checks(lock_run, ownership_check)
+    ctx = lock_run.run(epic=_EPIC, task=_TASK)
+    assert ownership_check.call_args_list == [call(_LOCK_REPO, epic=_EPIC, task=_TASK)] * 2
+    assert lock_run.names().count("check") == 2
+    assert (ctx.epic, ctx.task) == (_EPIC, _TASK)
+
+
+def test_fresh_start_without_epic_and_task_passes_none(
+    lock_run: _LockRun, ownership_check: MagicMock
+) -> None:
+    ctx = lock_run.run()
+    assert ownership_check.call_args_list == [call(_LOCK_REPO, epic=None, task=None)] * 2
+    assert (ctx.epic, ctx.task) == (None, None)
+
+
+def test_resume_does_not_check(lock_run: _LockRun, ownership_check: MagicMock) -> None:
+    with patch(_MOD + "._resume_context", return_value=MagicMock()):
+        lock_run.run(resume=True, resume_version="2.1.0", resume_issue_number=42)
+    ownership_check.assert_not_called()
 
 
 def test_develop_head_reads_rev_parse() -> None:

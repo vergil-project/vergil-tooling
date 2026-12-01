@@ -18,6 +18,7 @@ Failures raise this package's own errors (:class:`OwnerReadError`,
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib.ref_store import transport
@@ -46,6 +47,8 @@ class OwnerState:
     sha: str | None  # None when the ref is absent
     record: OwnerRecord | None  # None when absent or unreadable
     error: str  # non-empty when present but unreadable
+    #: The ownership file's text as read, parsed or not; ``""`` when absent or not readable.
+    text: str = ""
 
     @property
     def held(self) -> bool:
@@ -57,19 +60,24 @@ def read_owner(repo: str) -> OwnerState:
     """Read *repo*'s ownership, with no trusted-author check.
 
     A ref that is present but cannot be fetched, read or parsed is held:
-    ``sha`` set, ``record`` ``None`` and ``error`` naming why. When whether the
-    ref is present cannot be told, :class:`OwnerReadError` is raised.
+    ``sha`` set, ``record`` ``None`` and ``error`` naming why. ``text`` is the
+    file's text whenever it could be read, parsed or not, so a break can record
+    an unparseable ownership as it was. When whether the ref is present cannot
+    be told, :class:`OwnerReadError` is raised.
     """
     with transport.scratch(repo, OwnerReadError) as where:
         sha = transport.remote_sha(where, OWNER_REF, read_error=OwnerReadError)
         if sha is None:
             return OwnerState(sha=None, record=None, error="")
+        text = ""
         try:
             sha = transport.fetch(where, OWNER_REF, read_error=OwnerReadError)
             text = transport.read_file(where, sha, OWNER_FILE, read_error=OwnerReadError)
-            return OwnerState(sha=sha, record=from_json(text), error="")
+            return OwnerState(sha=sha, record=from_json(text), error="", text=text)
         except (OwnerReadError, OwnerParseError) as exc:
-            return OwnerState(sha=sha, record=None, error=f"{OWNER_REF} is unreadable: {exc}")
+            return OwnerState(
+                sha=sha, record=None, error=f"{OWNER_REF} is unreadable: {exc}", text=text
+            )
 
 
 def _build(where: Path, rec: OwnerRecord) -> str:
@@ -93,10 +101,33 @@ def take_owner(repo: str, rec: OwnerRecord) -> str | None:
         return sha if written else None
 
 
-def delete_owner(repo: str, *, expected: str) -> bool:
-    """Give up *repo*'s ownership if it is at *expected*: True once gone, False on a mismatch."""
+class DeleteOutcome(Enum):
+    """What :func:`delete_owner` found and did. Only ``DELETED`` removed the ref."""
+
+    #: The ref was at the expected sha and this delete removed it.
+    DELETED = "deleted"
+    #: The ref was already absent: nothing was deleted, and nothing was held.
+    ABSENT = "absent"
+    #: The ref is present at a value other than the expected one (a compare-and-swap mismatch),
+    #: or it moved before the delete landed: nothing was deleted.
+    NOT_APPLIED = "not applied"
+
+
+def delete_owner(repo: str, *, expected: str) -> DeleteOutcome:
+    """Give up *repo*'s ownership if it is at *expected*, and say what happened.
+
+    The ref is read first: absent gives ``ABSENT`` and present at another value gives
+    ``NOT_APPLIED``, both without pushing. Otherwise a compare-and-swap delete runs: ``DELETED``
+    once it lands, ``NOT_APPLIED`` when the ref moved first. A failure that leaves the ref held
+    raises :class:`OwnerWriteError`.
+    """
     with transport.scratch(repo, OwnerWriteError) as where:
-        return transport.write_ref(
+        now = transport.remote_sha(where, OWNER_REF, read_error=OwnerWriteError)
+        if now is None:
+            return DeleteOutcome.ABSENT
+        if now != expected:
+            return DeleteOutcome.NOT_APPLIED
+        applied = transport.write_ref(
             where,
             OWNER_REF,
             new=None,
@@ -104,3 +135,4 @@ def delete_owner(repo: str, *, expected: str) -> bool:
             read_error=OwnerReadError,
             write_error=OwnerWriteError,
         )
+        return DeleteOutcome.DELETED if applied else DeleteOutcome.NOT_APPLIED

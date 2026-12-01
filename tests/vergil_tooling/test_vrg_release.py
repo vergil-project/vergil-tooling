@@ -465,3 +465,46 @@ def test_removed_flag_refused_with_other_args(
     capsys: pytest.CaptureFixture[str], argv: list[str], flag: str
 ) -> None:
     _assert_refused(capsys, argv, flag)
+
+
+_EPIC = "owner/epic-repo#1818"
+_TASK = "owner/release-repo#5356"
+
+
+@pytest.mark.parametrize("flag", ["--epic", "--task"])
+def test_epic_and_task_must_be_given_together(
+    capsys: pytest.CaptureFixture[str], flag: str
+) -> None:
+    value = _EPIC if flag == "--epic" else _TASK
+    with pytest.raises(SystemExit) as info:
+        parse_args([flag, value])
+    assert info.value.code == 2
+    assert "--epic and --task are given together or not at all" in capsys.readouterr().err
+
+
+def test_epic_and_task_given_together_parse() -> None:
+    args = parse_args(["--epic", _EPIC, "--task", _TASK])
+    assert (args.epic, args.task) == (_EPIC, _TASK)
+
+
+def test_neither_epic_nor_task_parses() -> None:
+    args = parse_args([])
+    assert (args.epic, args.task) == (None, None)
+
+
+@pytest.mark.parametrize("value", ["repo#5", "owner/repo", "owner/repo#0", "owner/repo#x", "/r#1"])
+def test_malformed_epic_ref_rejected(capsys: pytest.CaptureFixture[str], value: str) -> None:
+    with pytest.raises(SystemExit) as info:
+        parse_args(["--epic", value, "--task", _TASK])
+    assert info.value.code == 2
+    assert "is not an OWNER/REPO#N issue reference" in capsys.readouterr().err
+
+
+def test_main_passes_epic_and_task_to_release_state() -> None:
+    with (
+        patch(_MOD + ".git"),
+        patch(_MOD + ".progress.run_pipeline", return_value=0) as m_pipeline,
+    ):
+        assert main(["--epic", _EPIC, "--task", _TASK, "--output-format", "plain"]) == 0
+    state = m_pipeline.call_args.args[0]
+    assert (state.epic, state.task) == (_EPIC, _TASK)

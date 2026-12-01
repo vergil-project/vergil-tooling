@@ -193,7 +193,7 @@ def _open_task_drift(entry: Any, pr_repo: str, ref: str) -> TaskDrift | None:
         # (issue #2259, Fix A).
         return None
     if labels & epics.operational_labels():
-        # An operational task (validation/deployment) closes on a recorded
+        # An operational task (validation/deployment/coordinated-release) closes on a recorded
         # ``Outcome:`` comment — a merged PR ``Ref``ing it is not the
         # slipped-task drift this sweep closes.
         return None
@@ -368,7 +368,7 @@ class OperationalStatus:
     epic: epics.IssueRef
     runnable: tuple[epics.IssueRef, ...]  # open operational children, all blockers closed
     blocked: tuple[epics.IssueRef, ...]  # open operational children, a blocker still open
-    by_kind: dict[epics.IssueRef, str]  # each pending child -> its kind (validation/deployment)
+    by_kind: dict[epics.IssueRef, str]  # each pending child -> its operational kind
     stopped: tuple[epics.IssueRef, ...] = ()  # open operational children, body not trusted
 
     @property
@@ -405,7 +405,7 @@ def _blockers_closed(child: epics.ChildState, blockers: list[epics.IssueRef]) ->
 def operational_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> OperationalStatus:
     """Classify *epic*'s open operational children as runnable vs blocked, by kind.
 
-    An operational child (validation, deployment, …) is runnable when every
+    An operational child (validation, deployment, coordinated-release, …) is runnable when every
     issue it is blocked by, through a ``Blocked-by:`` line or a native
     relationship (:func:`_blockers_closed`), is closed; otherwise it is
     blocked. This runnable-vs-blocked split, tagged by kind, is the honest
@@ -503,7 +503,8 @@ def operational_pending(org: str, *, stops: trust.BatchStops) -> list[Operationa
 
     Reports the "code-complete, operation-pending" state that keeps an epic
     honestly not-done: its code tasks may all be merged, but until its
-    operational tasks (validations, deployments, …) run the epic is not finished.
+    operational tasks (validations, deployments, coordinated releases, …) run the epic is not
+    finished.
     Only epics with at least one open operational child appear, a stopped one
     included; each stop is added to *stops*. Scoped to ``<org>/.github``, the
     home of every epic.
@@ -2137,7 +2138,7 @@ def render(
     stating the run is read-only, so the output is never mistaken for a list of
     actions the tool took. ``epics_outside`` and ``stray`` are the invariant
     violations (epic #85). ``pending_operational`` lists epics still gated on
-    operational tasks (validations/deployments, runnable vs blocked);
+    operational tasks (validations/deployments/coordinated-releases, runnable vs blocked);
     ``closed_operational_no_success`` is the operational invariant (a closed
     operational task with no recorded success comment). ``closed_epic_open_children``
     is the closed-epic-with-open-child invariant (issue #2259).

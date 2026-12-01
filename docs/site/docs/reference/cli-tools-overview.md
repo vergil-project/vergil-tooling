@@ -566,7 +566,7 @@ and the [Releasing guide](../guides/releasing.md).
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_release` |
-| Args | `minor`/`major` (optional positional), `--without-deps`, `--allow-pending-deps`, `--resume [X.Y.Z]`, `--supersede X.Y.Z` (not with `--resume`), `--skip-audit`, `--output-window`, `--output-format`. `--no-promote`, `--no-install` and `--install` are removed and are an error |
+| Args | `minor`/`major` (optional positional), `--without-deps`, `--allow-pending-deps`, `--epic OWNER/REPO#N` and `--task OWNER/REPO#N` (given together or not at all; the repo's ownership must name them, or be unowned with neither), `--resume [X.Y.Z]`, `--supersede X.Y.Z` (not with `--resume`), `--skip-audit`, `--output-window`, `--output-format`. `--no-promote`, `--no-install` and `--install` are removed and are an error |
 | Preconditions | Human identity; `gh` authenticated and a reachable container runtime (docker or nerdctl) for `vrg-container-run`, which runs `git-cliff`. A fresh start also needs the root checkout on a clean `develop` that has not diverged from `origin/develop` (one that is only behind is fast-forwarded); a `--resume` runs only the host, auth and config checks |
 | Failure mode | Fail-fast stages stop the run; deferred stages (including `update-deps`) record the failure, let later stages run except those the hold rule holds back, and are summarized at the end, with the tracking issue left open for `--resume` |
 | Exit codes | 0 success, 1 any failure or refusal, 2 usage error (such as `--supersede` with `--resume`), 130 interrupted (Ctrl-C), 128 + the signal number when a stop signal ends the run (143 SIGTERM, 129 SIGHUP) |
@@ -679,7 +679,7 @@ as one object: `repo`, `action` (`break`), `old_sha`, `tracking_issue`,
 
 ### vrg-repo-owner
 
-Take, give up, hand off and read the ownership of repos for a coordinated
+Take, give up, hand off, break and read the ownership of repos for a coordinated
 release (epic vergil-project/.github#1818). The ownership of each repo is the
 ref `refs/vergil/repo-owner` on its origin, with its history in
 `refs/vergil/repo-owner-history`; nothing else records it. `take` takes every
@@ -691,7 +691,14 @@ takes nothing. `--wait` retries every five minutes while the only holds are by
 other tasks. `give-up` gives up what the run holds for the task, refusing any
 record bound to another run or task. `handoff` records the run's hand-off of
 the repos in `handoff.json`, bound to the run identity in `run.json`, and
-`--check` verifies it. `take` creates `run.json` in its `--run-dir` with a fresh
+`--check` verifies it. `break --repo <owner>/<repo> --reason "<why>"` is the
+human's escape hatch: it refuses every agent identity and agent signal before
+anything is read, resolves no clone, records the old ownership and the reason in
+the history and on the owning task, then deletes the ref by compare-and-swap. A
+delete that does not apply deletes nothing: a compare-and-swap mismatch, or a
+ref already absent at the delete. It records a `break-not-applied` entry and a
+follow-up comment, and exits 1.
+`take` creates `run.json` in its `--run-dir` with a fresh
 token when it is absent, and reads it when present; a run directory whose levels
 fail the state checks is refused, never repaired. `give-up` and `handoff`
 read the identity and fail when `run.json` is absent. `status` is a read-only listing that needs no run identity and takes no `--run-dir`. `status` prints each repo's owner, age and staleness:
@@ -702,10 +709,10 @@ recorded in the history with its actor.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_repo_owner` (`lib/repo_owner/`: `run.py`, `clones.py`, `take.py`, `stale.py`, `status.py`) |
-| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo` |
+| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo`; `break --repo <owner>/<repo> --reason "<why>"` (human only) |
 | Preconditions | `gh` authenticated and `git` able to read the origins over HTTPS; `take` and status without `--repo` also need the repos' main clones under the roots (default: the platform's repo roots) |
 | Failure mode | A ref that cannot be read or parsed is held and reported, never read as free: `take` reports it as `unreadable` and `status` as an error for that repo. A failed give-back names each repo still held. A failed read prints `vrg-repo-owner:` on stderr |
-| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). 2 usage error |
+| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). `break`: 0 broken, 1 a refusal, a failed record or a delete that did not apply. 2 usage error |
 | Status | Active |
 
 ### vrg-release-record
@@ -1881,12 +1888,24 @@ step of `epic-implement adhoc`, as the other queues are of `epic-review`.
 `vrg-queue hoshin` lists the open tasks under the org's hoshin epic
 (`Epic (hoshin): <org>`, labelled `epic` + `hoshin`), the `Logbook:` tasks
 `/vergil:hoshin` files, with the same lines, kinds, states, marks,
-dispositions, order, `--json` output and `--root` as `vrg-queue adhoc` (the
-two share one body). Its home is the org's `.github`, and the epic is looked
+dispositions, order and `--root` as `vrg-queue adhoc` (the two share one
+body; its `--json` output is an object, see below). Its home is the org's `.github`, and the epic is looked
 up, never created: an org with none gives
 an empty list. With `--repo`, only the epic's tasks in that repo are listed.
 It is not a review queue, so a bare `vrg-queue` never shows it. It is the
 listing for `/vergil:hoshin`'s stale-task check.
+
+It also lists its `owned_repos`: each fleet repo under the roots (or the
+`--repo` repo alone) whose repo-ownership ref is held or cannot be read, with
+its epic, task, age and staleness. Each is read by
+`vergil_tooling.lib.repo_owner.status` with no clone resolved, and a row for
+an unowned repo is left out. A text run prints `owned repos: <N>` and one line
+per owned repo after the tasks, `!` before a stale, unknown-stale or
+unreadable one; there is no such line when none is owned. With `--json`,
+hoshin prints the object `{"tasks": [...], "owned_repos": [...]}`, each owned
+repo `{repo, epic, task, age_secs, stale, stale_reason, error}`, while
+`adhoc` still prints a bare list. A failed fleet discovery or ownership read
+is reported as a failed task read and exits 1.
 
 In both task views a task's `Blocked-by:` lines count only from a body the
 trust layer trusts. A task whose body is untrusted (an outsider opened or
@@ -1904,7 +1923,7 @@ exits 1.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_queue` (views: `lib/queue_view.py`) |
-| Args | `{intake,planning,deferred,adhoc,hoshin}` (optional; default: intake, planning and deferred); `--repo OWNER/NAME` (that repo's org's `.github` queues, for `adhoc` the repo's own ad-hoc epic, and for `hoshin` the org's hoshin epic narrowed to the repo's tasks; default: the current org's `.github` queues); `--root DIR` (`adhoc` and `hoshin` only, repeatable: where to find each repo's main clone; default: the platform's repo roots); `--sort age\|size\|tasks` and `--size LIST` (`planning` only; refused with any other queue or with none); `--json` (a list of items; with no queue named, an object keyed by queue, `null` for a missing one) |
+| Args | `{intake,planning,deferred,adhoc,hoshin}` (optional; default: intake, planning and deferred); `--repo OWNER/NAME` (that repo's org's `.github` queues, for `adhoc` the repo's own ad-hoc epic, and for `hoshin` the org's hoshin epic narrowed to the repo's tasks; default: the current org's `.github` queues); `--root DIR` (`adhoc` and `hoshin` only, repeatable: where to find each repo's main clone; default: the platform's repo roots); `--sort age\|size\|tasks` and `--size LIST` (`planning` only; refused with any other queue or with none); `--json` (a list of items; with no queue named, an object keyed by queue, `null` for a missing one; `hoshin` an object `{tasks, owned_repos}`) |
 | Preconditions | GitHub App credentials for the target org. The intake, planning and deferred views read the configured trusted authors (the VM's `trusted-authors.toml`, else the host's `identities.toml` stanza). The planning view also reads the org's advisories when its `.github` exists, or when a planning item has an advisory line: the identity needs Repository security advisories access |
 | Failure mode | A named queue whose home has no live queue epic exits 1 naming the missing epic; with no queue named, a missing queue prints `<queue> queue for <name> in <home>: no queue yet` and the run exits 0. A queue that cannot be read (a failed GitHub call, including the advisory read; an advisory line naming another org; a malformed response; trusted authors not configured or invalid) is named on stderr as `vrg-queue: <queue> queue for <name> in <home> could not be read: <reason>` and the run exits 1; with no queue named, a text run still lists the other queues and prints `<queue> queue for <name> in <home>: not shown (failed; see stderr)` in its place, and a `--json` run prints nothing on stdout. An item whose comments the trust layer cannot read in full is **stopped**, not its queue (a batch run stops the item, not the run): a text run lists the rest, the header reads `<N> open item(s), <K> stopped` (`<N>` counting the stopped items; a filtered planning header then adds `, <M> shown`), each stopped item follows the listed ones as `<ref>  stopped: its comments could not be read (see stderr)`, and after every listing each stop is named on stderr as `stopped on a read failure: <ref> on comments: <reason>` (under GitHub Actions, `stopped <K> item(s) (read-failure: <K>)` and `stopped on a read failure: <ref>`); the run exits 1. A planning item whose body the trust layer does not trust is stopped the same way, shown as `<ref>  stopped: its body is untrusted (see stderr)` and named on stderr as `stopped: <ref> <kind> <login> at <time> on body (<cause>)` (`<kind>` is `issue`, or `edit` for an untrusted editor); under GitHub Actions it is counted (`stopped <K> item(s) (untrusted: <K>)`) and never named, on stdout or stderr. A `--json` run with any stopped item, named queue or bare, prints nothing on stdout, names every stop on stderr, adds `vrg-queue: <queue> queue for <name> in <home>: <K> item(s) stopped, so no JSON is printed (a list without them is not the whole queue)`, and exits 1. For `adhoc` and `hoshin`, a task whose body is untrusted or cannot be read in full is **stopped**, as above, never the view. For `adhoc`, a failed read of the epics, a task's sub-issues, a task or a blocker's state, an epic search that reaches its listing limit, two live ad-hoc epics for one repo, a failed read of any in-flight source (the open PRs, the remote refs, a relay payload, a clone's branches or remotes), a malformed relay payload, repo roots that cannot be determined (no `--root` on a physical host) or do not exist, or a repo with open ad-hoc tasks and no clone, or two, under the repo roots is reported the same way (`adhoc queue for <name> in <home> could not be read`) and exits 1; no ad-hoc epic is an empty list and exit 0. For `hoshin`, the same task, blocker and in-flight failures, a hoshin epic search that reaches its listing limit, or two live hoshin epics, are reported as `hoshin queue for <name> in <home> could not be read`; no hoshin epic is an empty list and exit 0. When every queue was read but an item's sizing is in error, the full listing is printed (`--json` included), each such item is named on stderr as `vrg-queue: <ref>: <error>`, and the run exits 2. `--sort` or `--size` with a queue other than `planning`, or with none, and an unknown `--size` token exit 1. Nothing is created |
 | Exit codes | 0 success; 2 every queue read in full, one or more items' sizing in error; 1 a queue could not be read, an item or task was stopped, or bad arguments (every usage error exits 1, never 2). 1 wins over 2, so 2 always means a complete listing |
@@ -2880,8 +2899,8 @@ automation identity. Other invariant violations stay report-only.
 Show every worktree git knows about in the current repo, grouped by
 kind, so nothing with code on disk goes unseen (issue #3386), then the
 open PRs on `origin` that no worktree shows (issue #4581), then the
-release lock, then what the integration branch holds that `main` does
-not. Read-only — it never fetches into the clone or writes a ref (the
+release lock, then the repo's ownership, then what the integration branch
+holds that `main` does not. Read-only — it never fetches into the clone or writes a ref (the
 release lock is read through a scratch repository), cleanup stays
 `vrg-finalize-pr`'s job, and
 finalize and sweep still act only on development worktrees. Local
@@ -2909,7 +2928,9 @@ branches with no worktree are not shown. The sections, in order:
    head branch no linked worktree holds, described below. Always shown.
 6. **Release lock** — whether a release holds `develop`'s release lock,
    described below. Always shown.
-7. **Pending release** — every change on the integration branch that is
+7. **Ownership** — whether an epic's coordinated release owns the repo,
+   described below. Always shown.
+8. **Pending release** — every change on the integration branch that is
    not yet on `main`, described below. Shown only in a repo that
    publishes.
 
@@ -3025,6 +3046,23 @@ lock held": the section prints its heading and
 `ERROR: release lock: <reason>` alone. The rest of the output still
 prints, then the command exits 1.
 
+**Ownership.** The section follows the Release lock section. It reads the
+repo's ownership ref (`refs/vergil/repo-owner`) on `origin`: the record an
+epic's coordinated release takes to hold the repo (epic
+vergil-project/.github#1818). An unowned repo prints `<repo>: unowned`. An
+owned one prints its epic, task, group, run, when it was taken, and whether it
+is stale and why. The read is through the ref alone, with no clone.
+
+```text
+Ownership
+vergil-project/vergil-tooling: owned by vergil-project/.github#1818 for vergil-project/vergil-tooling#5361 (group vergil-project/vergil-tooling), run human on mac.local, taken 2026-11-27T11:00:00Z (3600s ago), stale: no (task and epic open)
+```
+
+A ref that cannot be read, a held ownership whose record cannot be read, or
+one whose task's or epic's state cannot be read, is an error: the section
+prints its `ERROR: ownership: <reason>` line (after the row, where there is
+one) and the command exits 1 after the rest of the output.
+
 **Pending release.** The section follows the Release lock section and
 comes before the summary lines. It is shown only when `vergil.toml` sets
 `[publish].release = true`; with the flag false or absent, nothing is
@@ -3095,11 +3133,11 @@ PR     BRANCH                      TYPE     MERGED  TITLE
 
 | Attribute | Value |
 |---|---|
-| Source | `vergil_tooling.bin.vrg_repo_status` (open PRs: `lib/open_prs.py`; release lock: `lib/release_lock/status.py`; pending release: `lib/pending_release.py`) |
+| Source | `vergil_tooling.bin.vrg_repo_status` (open PRs: `lib/open_prs.py`; release lock: `lib/release_lock/status.py`; ownership: `lib/repo_owner/status.py`; pending release: `lib/pending_release.py`) |
 | Args | `--target-branch` (default: develop) — the branch AHEAD is measured against |
-| Preconditions | Git repo; `gh` CLI on PATH for PR state; for the open-PR, Release lock and Pending release sections, a github.com `origin` and GitHub credentials |
-| Failure mode | None for classification — a failed PR lookup is reported as an `unknown` row and a failed branch-gone check as a note, never a crash. A malformed `vergil.toml` exits 1 with the reason. A failed or incomplete open-PR, release-lock or pending-release lookup prints `ERROR:` in its section and exits 1 after the rest of the output |
-| Exit codes | 0 success, 1 malformed `vergil.toml`, or an open-PR, release-lock or pending-release lookup error |
+| Preconditions | Git repo; `gh` CLI on PATH for PR state; for the open-PR, Release lock, Ownership and Pending release sections, a github.com `origin` and GitHub credentials |
+| Failure mode | None for classification — a failed PR lookup is reported as an `unknown` row and a failed branch-gone check as a note, never a crash. A malformed `vergil.toml` exits 1 with the reason. A failed or incomplete open-PR, release-lock, ownership or pending-release lookup prints `ERROR:` in its section and exits 1 after the rest of the output |
+| Exit codes | 0 success, 1 malformed `vergil.toml`, or an open-PR, release-lock, ownership or pending-release lookup error |
 | Status | Active |
 
 ### vrg-whoami
@@ -3279,7 +3317,13 @@ is an `invariant-breach`; while a lock is held the audit is quiet on it.
 A lock free at the first read is read again once the PRs are listed, so
 a release that takes the lock in between raises no breach. Every open draft PR into `develop` is a `draft-pr`, a stale lock a
 `stale-lock` and a lock that cannot be read or parsed an
-`unreadable-lock`, naming its read error; the audit never deletes it. An
+`unreadable-lock`, naming its read error; the audit never deletes it. The repo's
+own ownership (epic vergil-project/.github#1818) is checked the same way and
+report-only: a `stale-ownership` when its epic or task is closed (only a human
+breaks it, with `vrg-repo-owner break --repo <owner>/<repo> --reason "<why>"`;
+the audit never does) and an `unreadable-ownership` naming its read error. These read the
+ownership ref and the issues its record names, with no `status` and no clone,
+so the audit runs in CI, and it never takes, gives up or breaks an ownership. An
 open PR the path does not accept (a fork's or an outsider's) is reported
 on an `outsider-pr:` line of its own, never a finding, and does not
 change the exit status. The output ends with
