@@ -2668,9 +2668,11 @@ def test_recreate_copies_the_trusted_body_read_before_the_move(env: Env) -> None
     env.issue_view = {**env.issue_view, "body": "changed since the read"}
     with patch("vergil_tooling.lib.github.graphql", side_effect=graphql):
         route(ITEM, OneOff(repo="org/tool"), today=TODAY)
-    # Every read comes before the move: the outsider-opened check, the trusted
-    # comments the size is read from, then the body.
-    assert reads == 3
+    # The outsider-opened check, the trusted comments the size is read from, and
+    # the body are read before the move. The trusted comments are read once more
+    # only on the failed-transfer path, for the sizing check that decides whether
+    # the recreate is refused.
+    assert reads == 4
     body = env.create_issue.call_args.kwargs["body"]
     assert body.startswith(f"{trusted_body}\n\n")
     assert "changed since the read" not in body
@@ -3779,15 +3781,25 @@ def test_one_off_removes_every_size_label_in_one_edit(env: Env) -> None:
     )
 
 
-def test_one_off_recreate_drops_size_label(env: Env) -> None:
-    _sized_item(env)
+@pytest.mark.parametrize("label", [True, False], ids=["label", "comment-only"])
+def test_one_off_sized_item_refused_when_transfer_refused(env: Env, label: bool) -> None:
+    # A recreate copies no comments, so a sized one-off is refused, as a planning move is:
+    # named, left where it was, and nothing is created or closed. Sized by label or by comment.
+    _sized_item(env, label=label)
     _transfer_fails(env)
-    result = route(ITEM, OneOff(repo="org/tool"), today=TODAY)
-    assert result == RouteResult(final=IssueRef("org", "tool", 901), moved_by="recreate")
-    assert env.create_issue.call_args.kwargs["labels"] == ["bug"]
-    env.ensure_labels.assert_called_once_with("org/tool", ["bug"])
-    # Only the original's close: no label edit and no cleared marker.
-    assert [c[:2] for c in _sizing_calls(env)] == [("issue", "close")]
+    with pytest.raises(RouteRefusedError) as raised:
+        route(ITEM, OneOff(repo="org/tool"), today=TODAY)
+    message = str(raised.value)
+    assert ITEM.slug in message
+    assert "org/tool" in message
+    assert "sizing comment record" in message
+    assert "comments are not copied" in message
+    assert ("epic-size:M" if label else "a sizing comment") in message
+    env.create_issue.assert_not_called()
+    assert not [c for c in env.run.call_args_list if c.args[:2] == ("issue", "close")]
+    assert not [c for c in _sizing_calls(env) if c[:2] == ("issue", "close")]
+    # The unlink before the refused transfer is undone, so the item stays under its parent.
+    assert env.native_parent[ITEM] == PLANNING
 
 
 def test_one_off_unsized_item_untouched(env: Env) -> None:
