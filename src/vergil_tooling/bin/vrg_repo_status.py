@@ -643,8 +643,9 @@ def _print_ownership() -> bool:
     An unowned repo prints its ``unowned`` line. A failed read, or an
     ``origin`` that names no GitHub repository, prints the heading and the
     ``ERROR:`` line alone, never "unowned". A held ownership that is
-    unreadable, or whose issue read failed, is shown and then named on its
-    ``ERROR:`` line.
+    unreadable, or whose issue read failed, is shown by its text line, which
+    already names the error, so the ``ERROR:`` line is printed only when that
+    text line does not carry the error: the error appears exactly once.
     """
     print()
     print(_OWNERSHIP_HEADING)
@@ -660,11 +661,11 @@ def _print_ownership() -> bool:
     if row.owned is None:
         print(f"ERROR: ownership: {row.error}")
         return False
-    print(owner_status.text_line(row))
-    if row.error:
+    line = owner_status.text_line(row)
+    print(line)
+    if row.error and row.error not in line:
         print(f"ERROR: ownership: {row.error}")
-        return False
-    return True
+    return not row.error
 
 
 def _gather(raw: RawWorktree, *, target: str) -> WorktreeStatus:

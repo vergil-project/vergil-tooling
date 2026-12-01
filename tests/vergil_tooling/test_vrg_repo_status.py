@@ -1601,10 +1601,30 @@ def test_repo_status_ownership_unreadable_record_is_error(
     )
     rc, _ = _run([], ownership=held)
     assert rc == 1
-    assert _ownership_section(capsys.readouterr().out) == [
+    out = capsys.readouterr().out
+    assert _ownership_section(out) == [
         f"{_LOCK_REPO}: held, error: the ownership record is not JSON",
-        "ERROR: ownership: the ownership record is not JSON",
     ]
+    assert out.count("the ownership record is not JSON") == 1
+
+
+def test_repo_status_ownership_stale_unknown_error_appears_once(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    unknown = _held_row(
+        stale=None,
+        stale_reason="",
+        error="reading the issue failed: HTTP 502",
+    )
+    rc, _ = _run([], ownership=unknown)
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert _ownership_section(out) == [
+        f"{_LOCK_REPO}: owned by {_LOCK_REPO}#1818 for {_LOCK_REPO}#5361 "
+        f"(group {_LOCK_REPO}), run human on mac.local, taken 2026-11-27T11:00:00Z "
+        "(3600s ago), stale: unknown (reading the issue failed: HTTP 502)",
+    ]
+    assert out.count("reading the issue failed: HTTP 502") == 1
 
 
 def test_repo_status_ownership_non_github_origin_is_error(
