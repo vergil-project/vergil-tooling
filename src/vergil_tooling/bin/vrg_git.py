@@ -338,6 +338,11 @@ def _run(argv: list[str]) -> int:
             if add_err:
                 print(f"vrg-git: {add_err}", file=sys.stderr)
                 return 1
+            # Fetch only after every check passes, so a refused add never
+            # touches the network (#5552).
+            fetch_rc = _fetch_worktree_start(argv[2:])
+            if fetch_rc:
+                return fetch_rc
 
         result = subprocess.run(["git", *argv], check=False)  # noqa: S603, S607
         return result.returncode
@@ -1044,6 +1049,29 @@ def _parse_worktree_add_path(args: list[str]) -> str | None:
     return None
 
 
+def _parse_worktree_add_start(args: list[str]) -> str | None:
+    """Return the ``<commit-ish>`` start point from ``worktree add`` *args*, or None.
+
+    *args* are the tokens after ``add``. The start point is the positional that
+    follows the ``<path>`` positional; None when there is none (or no path).
+    """
+    positionals: list[str] = []
+    skip_next = False
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in _WORKTREE_ADD_VALUE_OPTS:
+            skip_next = True
+            continue
+        if arg.startswith("-"):
+            continue
+        positionals.append(arg)
+        if len(positionals) == 2:
+            return positionals[1]
+    return None
+
+
 def _parse_new_branch(create_flags: tuple[str, ...], args: list[str]) -> str | None:
     """Return the branch name a ``-b``/``-B``/``-c``/``-C`` flag creates, or None.
 
@@ -1122,6 +1150,39 @@ def _check_worktree_add(args: list[str]) -> str | None:
             f"branch, and issue number stay in lockstep (issue #2550)."
         )
     return _check_issue_is_open_task(new_branch)
+
+
+def _fetch_worktree_start(args: list[str]) -> int:
+    """Fetch a remote-tracking start point before ``worktree add`` creates from it.
+
+    When the start point is ``origin/<branch>``, run ``git fetch origin <branch>``
+    so the new worktree starts from the current remote ref, not a stale one
+    (#5552). Returns 0 when there is nothing to fetch or the fetch succeeded.
+    On a failed fetch it shows the fetch's error and returns its non-zero code;
+    the caller then refuses the add, so no worktree or branch is created. The
+    ref is never used as it stands after a failed fetch.
+
+    Any other start point (a SHA, a local branch, or none) is left alone.
+    """
+    start = _parse_worktree_add_start(args)
+    if start is None or not start.startswith("origin/"):
+        return 0
+    branch = start.removeprefix("origin/")
+    token = github.get_installation_token()
+    env = _git_auth_env(token) if token is not None else None
+    result = _run_network_with_retry(["fetch", "origin", branch], env)
+    if result.returncode == 0:
+        return 0
+    if result.stdout:
+        sys.stdout.write(result.stdout)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    print(
+        f"vrg-git: worktree add is refused: git fetch origin {branch} failed, so "
+        f"{start} may be stale and no worktree was created. Fix the fetch and retry.",
+        file=sys.stderr,
+    )
+    return result.returncode
 
 
 # `git branch` options that select a mode naming no new branch: listing (and the
