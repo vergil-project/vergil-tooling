@@ -38,6 +38,8 @@ from vergil_tooling.lib.release_lock.model import LockRecord, RefReadError
 from vergil_tooling.lib.release_lock.refs import LockState
 from vergil_tooling.lib.release_lock.stale import Staleness
 from vergil_tooling.lib.release_lock.status import HeldPR, LockStatus
+from vergil_tooling.lib.repo_owner.model import RunIdentity
+from vergil_tooling.lib.repo_owner.status import RepoStatus
 from vergil_tooling.lib.worktrees import (
     MainCheckoutStatus,
     RawWorktree,
@@ -126,6 +128,23 @@ def _no_lock() -> LockStatus:
     )
 
 
+def _unowned() -> RepoStatus:
+    """The ownership row for a repo no epic holds, as ``repo_owner.status`` gives it."""
+    return RepoStatus(
+        repo=_LOCK_REPO,
+        owned=False,
+        epic="",
+        task="",
+        group=(),
+        run=None,
+        taken_at="",
+        age_secs=None,
+        stale=False,
+        stale_reason="not owned",
+        error="",
+    )
+
+
 def _raws(statuses: list[WorktreeStatus]) -> list[RawWorktree]:
     """Mirror a list of branched statuses as the RawWorktree records
     discovery would return for them."""
@@ -147,6 +166,7 @@ def _run(
     merge: Any = None,
     lock: LockStatus | Exception | None = None,
     lock_repo: str | Exception | None = "vergil-project/vergil-tooling",
+    ownership: RepoStatus | Exception | None = None,
     argv: list[str] | None = None,
 ) -> tuple[int, dict[str, MagicMock]]:
     """Run main() against a mocked repo: main checkout at /repo plus *linked*.
@@ -157,7 +177,9 @@ def _run(
     PR's merge-state read (``pr_await.standing_block``) gives: ``None`` (can
     still merge, the default), an ``AwaitResult``, or an exception it raises.
     ``lock`` is what the release-lock read gives (no lock held by default), or
-    an exception it raises; ``lock_repo`` is the repo ``origin`` names.
+    an exception it raises; ``lock_repo`` is the repo ``origin`` names, and
+    ``ownership`` what the ownership gather gives (unowned by default), or an
+    exception it raises.
     ``integration=None`` means no
     ``vergil.toml``; a string is the integration branch of a stub branching
     model, whose ``[publish].release`` is ``publish``.
@@ -213,6 +235,10 @@ def _run(
             _patch("lock_status.gather", side_effect=lock)
         else:
             _patch("lock_status.gather", return_value=lock or _no_lock())
+        if isinstance(ownership, Exception):
+            _patch("owner_status.gather", side_effect=ownership)
+        else:
+            _patch("owner_status.gather", return_value=[ownership or _unowned()])
         rc = main(argv or [])
     return rc, mocks
 
@@ -1482,3 +1508,153 @@ def test_repo_status_lock_origin_read_failure_is_error(
     assert rc == 1
     section = _lock_section(capsys.readouterr().out)
     assert section[0].startswith("ERROR: release lock: could not read the origin remote")
+
+
+# -- the Ownership section ----------------------------------------------------------
+
+
+def _ownership_section(out: str) -> list[str]:
+    lines = out.splitlines()
+    start = lines.index("Ownership")
+    end = next((i for i in range(start + 1, len(lines)) if not lines[i]), len(lines))
+    return lines[start + 1 : end]
+
+
+def _held_row(**changes: Any) -> RepoStatus:
+    row = {
+        "repo": _LOCK_REPO,
+        "owned": True,
+        "epic": f"{_LOCK_REPO}#1818",
+        "task": f"{_LOCK_REPO}#5361",
+        "group": (_LOCK_REPO,),
+        "run": RunIdentity(identity="human", host="mac.local", run_dir="/r", token="t"),
+        "taken_at": "2026-11-27T11:00:00Z",
+        "age_secs": 3600,
+        "stale": False,
+        "stale_reason": "task and epic open",
+        "error": "",
+    }
+    row.update(changes)
+    return RepoStatus(**row)
+
+
+def test_repo_status_ownership_section(capsys: pytest.CaptureFixture[str]) -> None:
+    rc, mocks = _run([], ownership=_held_row())
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert _ownership_section(out) == [
+        f"{_LOCK_REPO}: owned by {_LOCK_REPO}#1818 for {_LOCK_REPO}#5361 "
+        f"(group {_LOCK_REPO}), run human on mac.local, taken 2026-11-27T11:00:00Z "
+        "(3600s ago), stale: no (task and epic open)"
+    ]
+    call = mocks["owner_status.gather"].call_args
+    assert call.args == ([_LOCK_REPO],)
+    assert call.kwargs["now"].utcoffset() is not None
+    # Beside the release lock: after it, before the summary line.
+    assert out.index("Release lock") < out.index("Ownership") < out.rindex("1 worktree:")
+
+
+def test_repo_status_unowned_says_so(capsys: pytest.CaptureFixture[str]) -> None:
+    rc, _ = _run([])
+    assert rc == 0
+    assert _ownership_section(capsys.readouterr().out) == [f"{_LOCK_REPO}: unowned"]
+
+
+def test_repo_status_ownership_stale_is_shown_not_an_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc, _ = _run([], ownership=_held_row(stale=True, stale_reason="task closed", age_secs=7200))
+    assert rc == 0
+    assert "stale: yes (task closed)" in _ownership_section(capsys.readouterr().out)[0]
+
+
+def test_repo_status_ownership_read_failure_is_error(capsys: pytest.CaptureFixture[str]) -> None:
+    failed = _held_row(
+        owned=None,
+        epic="",
+        task="",
+        group=(),
+        run=None,
+        age_secs=None,
+        stale=None,
+        stale_reason="",
+        error="reading refs/vergil/repo-owner failed: HTTP 502",
+    )
+    rc, _ = _run([], ownership=failed)
+    assert rc == 1
+    assert _ownership_section(capsys.readouterr().out) == [
+        "ERROR: ownership: reading refs/vergil/repo-owner failed: HTTP 502"
+    ]
+
+
+def test_repo_status_ownership_unreadable_record_is_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    held = _held_row(
+        epic="",
+        task="",
+        group=(),
+        run=None,
+        age_secs=None,
+        stale_reason="unreadable",
+        error="the ownership record is not JSON",
+    )
+    rc, _ = _run([], ownership=held)
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert _ownership_section(out) == [
+        f"{_LOCK_REPO}: held, error: the ownership record is not JSON",
+    ]
+    assert out.count("the ownership record is not JSON") == 1
+
+
+def test_repo_status_ownership_stale_unknown_error_appears_once(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    unknown = _held_row(
+        stale=None,
+        stale_reason="",
+        error="reading the issue failed: HTTP 502",
+    )
+    rc, _ = _run([], ownership=unknown)
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert _ownership_section(out) == [
+        f"{_LOCK_REPO}: owned by {_LOCK_REPO}#1818 for {_LOCK_REPO}#5361 "
+        f"(group {_LOCK_REPO}), run human on mac.local, taken 2026-11-27T11:00:00Z "
+        "(3600s ago), stale: unknown (reading the issue failed: HTTP 502)",
+    ]
+    assert out.count("reading the issue failed: HTTP 502") == 1
+
+
+def test_repo_status_ownership_error_the_text_line_omits_is_still_shown(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # A row whose text line does not carry its error keeps the separate ERROR line.
+    rc, _ = _run([], ownership=_held_row(stale=False, error="the issue read was partial"))
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert _ownership_section(out)[-1] == "ERROR: ownership: the issue read was partial"
+    assert out.count("the issue read was partial") == 1
+
+
+def test_repo_status_ownership_non_github_origin_is_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc, mocks = _run([], lock_repo=None)
+    assert rc == 1
+    assert _ownership_section(capsys.readouterr().out) == [
+        "ERROR: ownership: origin is not a github.com remote"
+    ]
+    mocks["owner_status.gather"].assert_not_called()
+
+
+def test_repo_status_ownership_origin_read_failure_is_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    failure = subprocess.CalledProcessError(2, ["git", "remote", "get-url"], stderr="no origin")
+    rc, mocks = _run([], lock_repo=failure)
+    assert rc == 1
+    section = _ownership_section(capsys.readouterr().out)
+    assert section[0].startswith("ERROR: ownership: could not read the origin remote")
+    mocks["owner_status.gather"].assert_not_called()

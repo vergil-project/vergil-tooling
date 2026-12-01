@@ -94,6 +94,18 @@ stands, the open PRs into ``develop`` and the lock, apart from any landing:
 - ``unreadable-lock``: a lock that is present but cannot be read or parsed,
   with its read error. The audit never deletes or rewrites it: only
   ``vrg-release-lock break`` does.
+- ``stale-ownership``: the repo's own ownership (epic vergil-project/.github#1818,
+  spec §5.6) that :func:`~.repo_owner.stale.judge` finds stale, naming its epic,
+  task and reason. Only a human breaks it, with
+  ``vrg-repo-owner break --repo <owner>/<repo> --reason "<why>"``; the audit
+  never does.
+- ``unreadable-ownership``: an ownership present but unreadable, with its read
+  error. The audit never deletes or rewrites it.
+
+The two ownership checks are report-only and read the repo's ownership ref and
+the issues its record names, through :mod:`~.repo_owner.refs` and
+:mod:`~.repo_owner.stale` directly: no ``status``, no clone, so they run in CI.
+The audit never takes, gives up or breaks an ownership.
 - An open PR the path does not accept (a fork's or an outsider's) is an
   :class:`OutsiderPR`, reported on a line of its own and never a finding.
 
@@ -123,6 +135,9 @@ from vergil_tooling.lib.release_lock import refs as lock_refs
 from vergil_tooling.lib.release_lock import stale as lock_stale
 from vergil_tooling.lib.release_lock import status as lock_status
 from vergil_tooling.lib.release_lock.model import ReleaseLockError, rearm_command
+from vergil_tooling.lib.repo_owner import refs as owner_refs
+from vergil_tooling.lib.repo_owner import stale as owner_stale
+from vergil_tooling.lib.repo_owner.model import RepoOwnerError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -189,12 +204,16 @@ INVARIANT_BREACH = "invariant-breach"
 DRAFT_PR = "draft-pr"
 STALE_LOCK = "stale-lock"
 UNREADABLE_LOCK = "unreadable-lock"
+# The repo ownership's kinds (spec §5.6 of epic vergil-project/.github#1818).
+STALE_OWNERSHIP = "stale-ownership"
+UNREADABLE_OWNERSHIP = "unreadable-ownership"
 #: The kind on an outsider PR's line: reported, never a finding.
 OUTSIDER_PR = "outsider-pr"
 
 #: The branch the release lock guards, and the one the backstop reports on.
 _LOCKED_BRANCH = "develop"
 _LOCK_SUBJECT = "the release lock"
+_OWNERSHIP_SUBJECT = "the repo ownership"
 
 # Timeline events whose actor is not the one who acted on the PR: GitHub
 # names the mentioned or subscribed account, or the PR was referenced from
@@ -1074,6 +1093,42 @@ def _lock_findings(repo: str, *, now: datetime) -> tuple[bool | None, list[Findi
     return True, [finding(STALE_LOCK, detail)]
 
 
+def _ownership_findings(repo: str) -> list[Finding]:
+    """*repo*'s own repo ownership: its stale and unreadable findings, read and never written.
+
+    Only the ownership ref and the issues its record names are read: no status,
+    no clone, so it runs in CI. The audit never deletes or rewrites the ref.
+    """
+
+    def finding(kind: str, detail: str) -> Finding:
+        return Finding(kind, repo, _LOCKED_BRANCH, _OWNERSHIP_SUBJECT, detail)
+
+    try:
+        state = owner_refs.read_owner(repo)
+    except RepoOwnerError as exc:
+        return [finding(READ_FAILURE, f"cannot read the repo ownership: {exc}")]
+    if not state.held:
+        return []
+    sha = (state.sha or "")[:12]
+    rec = state.record
+    if rec is None:
+        detail = f"the ownership at {sha} cannot be read: {state.error}; the audit never deletes it"
+        return [finding(UNREADABLE_OWNERSHIP, detail)]
+    try:
+        verdict = owner_stale.judge(state)
+    except RepoOwnerError as exc:
+        return [finding(READ_FAILURE, f"cannot judge whether the ownership is stale: {exc}")]
+    if not verdict.stale:
+        return []
+    detail = (
+        f"the ownership at {sha}, held for {rec.task} by epic {rec.epic} (taken by run"
+        f" {rec.run.identity} on {rec.run.host} at {rec.taken_at}) is stale: {verdict.reason};"
+        " only a human breaks it, with"
+        f' `vrg-repo-owner break --repo {repo} --reason "<why>"`; the audit never does'
+    )
+    return [finding(STALE_OWNERSHIP, detail)]
+
+
 def _lock_held_again(repo: str) -> tuple[bool | None, list[Finding]]:
     """Whether *repo*'s release lock is held at a second read (``None`` when unknown).
 
@@ -1098,6 +1153,7 @@ def backstop(repo: str, *, now: datetime | None = None) -> Backstop:
     when = now if now is not None else datetime.now(UTC)
     result = Backstop()
     held, result.findings = _lock_findings(repo, now=when)
+    result.findings.extend(_ownership_findings(repo))
     try:
         prs = lock_status.develop_prs(repo)
     except ReleaseLockError as exc:

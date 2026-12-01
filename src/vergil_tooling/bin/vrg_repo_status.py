@@ -30,7 +30,13 @@ on ``origin`` that no linked worktree shows, then the Pending release section:
    epic vergil-project/.github#1664). Always shown; a failed read prints
    ``ERROR:``, never "no release lock held", and the command exits non-zero
    after the rest of the output.
-7. **Pending release** — every change the integration branch holds that
+7. **Ownership** — whether the repo is owned by an epic's coordinated
+   release, from the repo-ownership ref on ``origin``, in the text form of
+   :func:`vergil_tooling.lib.repo_owner.status.text_line` (epic
+   vergil-project/.github#1818, spec §5.6). An unowned repo says so. Always
+   shown; a failed read prints ``ERROR:``, never "unowned", and the command
+   exits non-zero after the rest of the output.
+8. **Pending release** — every change the integration branch holds that
    ``main`` does not, mapped to its PR by commit SHA, in merge order, with
    the latest release and rolling tags (epic vergil-project/.github#1049).
    Shown only when ``vergil.toml`` sets ``[publish].release``. Read from the
@@ -76,6 +82,7 @@ from vergil_tooling.lib.pending_release import (
 from vergil_tooling.lib.process_errors import error_text, failure_message
 from vergil_tooling.lib.release_lock import status as lock_status
 from vergil_tooling.lib.release_lock.model import ReleaseLockError
+from vergil_tooling.lib.repo_owner import status as owner_status
 from vergil_tooling.lib.worktrees import (
     MainCheckoutStatus,
     RawWorktree,
@@ -133,6 +140,8 @@ _OPEN_COLUMNS = ("PR", "BRANCH", "BASE", "TYPE", "AUTHOR", "CI", "OPENED", "TITL
 _OPEN_HEADING = "Open PRs on origin with no local worktree"
 
 _LOCK_HEADING = "Release lock"
+
+_OWNERSHIP_HEADING = "Ownership"
 
 # A longer TITLE is cut to this width, its last character an ellipsis, to
 # keep each pending-release row on one line.
@@ -226,6 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     # pending (spec §5.4 of epic vergil-project/.github#1049, issue #4581).
     open_ok = _print_open_prs(sections, now)
     lock_ok = _print_release_lock()
+    ownership_ok = _print_ownership()
     pending_ok = _print_pending(integration, now) if show_pending else True
 
     print()
@@ -234,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     if gone_error is not None:
         print(f"  note: branch-gone check failed: {gone_error}")
     _print_vanished(vanished)
-    return 0 if open_ok and lock_ok and pending_ok else 1
+    return 0 if open_ok and lock_ok and ownership_ok and pending_ok else 1
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -625,6 +635,37 @@ def _print_release_lock() -> bool:
     for line in lock_status.text_lines(status):
         print(line)
     return True
+
+
+def _print_ownership() -> bool:
+    """Print the Ownership section; return False only on an error.
+
+    An unowned repo prints its ``unowned`` line. A failed read, or an
+    ``origin`` that names no GitHub repository, prints the heading and the
+    ``ERROR:`` line alone, never "unowned". A held ownership that is
+    unreadable, or whose issue read failed, is shown by its text line, which
+    already names the error, so the ``ERROR:`` line is printed only when that
+    text line does not carry the error: the error appears exactly once.
+    """
+    print()
+    print(_OWNERSHIP_HEADING)
+    try:
+        repo = lock_status.origin_repo()
+    except subprocess.CalledProcessError as exc:
+        print(f"ERROR: ownership: could not read the origin remote: {error_text(exc)}")
+        return False
+    if repo is None:
+        print("ERROR: ownership: origin is not a github.com remote")
+        return False
+    [row] = owner_status.gather([repo], now=datetime.datetime.now(datetime.UTC))
+    if row.owned is None:
+        print(f"ERROR: ownership: {row.error}")
+        return False
+    line = owner_status.text_line(row)
+    print(line)
+    if row.error and row.error not in line:
+        print(f"ERROR: ownership: {row.error}")
+    return not row.error
 
 
 def _gather(raw: RawWorktree, *, target: str) -> WorktreeStatus:

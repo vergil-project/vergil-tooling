@@ -78,6 +78,17 @@ same flags (``--json``, ``--repo``, ``--root``). Its home is the org's
 An org with no hoshin epic yet gives an empty
 list. A bare ``vrg-queue`` never shows it.
 
+``vrg-queue hoshin`` also lists the repos it owns, ``owned_repos``: every
+fleet repo under the roots (or the ``--repo`` repo alone) whose repo-ownership
+ref is held or cannot be read, each with its epic, task, age and staleness
+(:func:`~vergil_tooling.lib.queue_view.owned_repos`, read by
+:mod:`vergil_tooling.lib.repo_owner`, no clone resolved). A text run prints
+``owned repos: <N>`` after the tasks and one line per owned repo, ``!`` before
+a stale or unreadable one, and only when there is one. Its ``--json`` output
+is an object, ``{"tasks": [...], "owned_repos": [...]}``, with each owned repo
+``{repo, epic, task, age_secs, stale, stale_reason, error}``; ``adhoc``'s stays
+a bare list. A repo whose ownership cannot be read is listed, never dropped.
+
 In both task views, a task whose body the trust layer does not trust, or
 cannot read in full, is **stopped**, not the view (#4971): its
 ``Blocked-by:`` lines count only from a trusted body. A text run lists the
@@ -110,11 +121,13 @@ from vergil_tooling.lib import (
     trusted_authors,
 )
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.repo_owner.model import RepoOwnerError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
     from vergil_tooling.lib.queue_view import QueueItem
+    from vergil_tooling.lib.repo_owner.status import RepoStatus
 
 # The one view ``--sort`` and ``--size`` apply to.
 _PLANNING = "planning"
@@ -148,13 +161,15 @@ _VIEW_ERRORS = (
 )
 
 # What the task views can raise besides: a native blocked-by list they cannot read
-# in full, an in-flight source they cannot read or a repo with no main clone, and
-# repo roots they cannot determine.
+# in full, an in-flight source they cannot read or a repo with no main clone, repo
+# roots they cannot determine, and (hoshin's owned repos) a repo-ownership read or
+# fleet discovery that fails.
 _TASK_ERRORS = (
     *_VIEW_ERRORS,
     epics.NativeBlockersReadError,
     in_flight.InFlightError,
     live_branches.RepoSetError,
+    RepoOwnerError,
 )
 
 
@@ -301,12 +316,15 @@ def _tasks(
     platform's repo roots for the clones the in-flight marks are read from.
     """
     stops = trust.BatchStops()
+    owned: list[RepoStatus] = []
     with github.target_org(owner):
         home = epics.require_org_home(owner)
         name = owner if repo is None else repo.split("/", 1)[1]
         try:
             read = queue_view.hoshin_items if view == _HOSHIN else queue_view.adhoc_items
             items = read(home, repo=repo, roots=roots, stops=stops)
+            if view == _HOSHIN:
+                owned = queue_view.owned_repos(repo, roots, now=datetime.now(UTC))
         except github.MissingGitHubTokenError:
             raise
         except _TASK_ERRORS as exc:
@@ -317,7 +335,12 @@ def _tasks(
             # Never a partial list: one without its stopped tasks is not the whole view.
             _report_stops(view, home, name, stops, as_json=True)
             return 1
-        print(json.dumps(queue_view.adhoc_to_json(items), indent=2))
+        tasks = queue_view.adhoc_to_json(items)
+        if view == _HOSHIN:
+            payload: object = {"tasks": tasks, "owned_repos": queue_view.owned_to_json(owned)}
+        else:
+            payload = tasks
+        print(json.dumps(payload, indent=2))
         return 0
     header = f"{view} queue for {name} in {home}: {len(items) + len(stops.stopped)} open task(s)"
     if stops.stopped:
@@ -327,6 +350,9 @@ def _tasks(
         print(queue_view.render_adhoc_text(items, now=datetime.now(UTC)))
     for item in stops.named:
         print(_stopped_line(item))
+    if owned:
+        print(f"owned repos: {len(owned)}")
+        print(queue_view.render_owned_text(owned))
     _report_stops(view, home, name, stops, as_json=False)
     return stops.exit_code()
 
@@ -446,8 +472,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=(
             "Emit a JSON list of queue items; with no queue named, an object "
-            "keyed by queue (null for a queue that does not exist yet). Nothing is "
-            "printed when a queue cannot be read or an item is stopped"
+            "keyed by queue (null for a queue that does not exist yet); hoshin emits "
+            "an object with its tasks and its owned_repos. Nothing is printed when a "
+            "queue cannot be read or an item is stopped"
         ),
     )
     return parser.parse_args(argv)
