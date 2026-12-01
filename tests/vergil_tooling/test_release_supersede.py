@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -403,6 +403,7 @@ def _fresh_preflight(
         patch(_PREFLIGHT + ".git.run"),
         patch(_PREFLIGHT + ".git.read_output", side_effect=git_read) as m_git,
         patch(_PREFLIGHT + "._check_no_open_release") as m_open,
+        patch(_PREFLIGHT + ".ownership.check") as m_own,
         patch(_PREFLIGHT + "._check_packages_unpublished"),
         patch(_PREFLIGHT + ".pending_deps_prs", return_value=[]),
         patch(_PREFLIGHT + "._develop_cd_gate"),
@@ -426,6 +427,7 @@ def _fresh_preflight(
     return ctx, {
         "load": m_load,
         "open": m_open,
+        "own": m_own,
         "worktree": m_worktree,
         "git": m_git,
         "lock": m_lock,
@@ -453,6 +455,14 @@ def test_supersede_untagged_takes_next_patch_and_passes_branch_check() -> None:
     # The main-ahead check excluded the superseded release commit, and passed.
     log_calls = [c.args for c in mocks["git"].call_args_list if c.args[0] == "log"]
     assert log_calls[-1][-1] == f"^{_MAIN_COMMIT}"
+
+
+def test_supersede_runs_the_ownership_check_before_and_after_the_lock() -> None:
+    superseded = _superseded(untagged=True)
+    ahead = f"{_MAIN_COMMIT[:7]} Merge pull request #50 from {_REPO}/release/{_OLD}"
+    _ctx, mocks = _fresh_preflight(_OLD, superseded, ahead=ahead)
+    # Both checks run for a supersede, with no epic or task given.
+    assert mocks["own"].call_args_list == [call(_REPO, epic=None, task=None)] * 2
 
 
 @pytest.mark.parametrize(("bump", "expected"), [("minor", "2.2.0"), ("major", "3.0.0")])
@@ -988,6 +998,7 @@ def test_supersede_takeover_then_preflight_failure_leaves_no_false_lock_claim(
         patch(_PREFLIGHT + ".version.show", return_value=_OLD),
         patch(_PREFLIGHT + ".load_superseded", return_value=_superseded(untagged=False)),
         patch(_PREFLIGHT + "._check_no_open_release"),
+        patch(_PREFLIGHT + ".ownership.check"),
         patch(_PREFLIGHT + "._head_gates"),
         patch(_PREFLIGHT + ".pending_deps_prs", return_value=[]),
         patch(_PREFLIGHT + "._develop_cd_gate"),

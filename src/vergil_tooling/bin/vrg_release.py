@@ -20,6 +20,7 @@ from vergil_tooling.lib.release.resume import find_resume_target
 # "unrecognized arguments".
 REMOVED_FLAGS = ("--no-promote", "--no-install", "--install")
 _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+_OWNER_REF_RE = re.compile(r"^[\w.-]+/[\w.-]+#[1-9][0-9]*$")
 
 
 @cli_main
@@ -89,6 +90,8 @@ def main(argv: list[str] | None = None) -> int:
         resume_version=resume_version,
         resume_issue_number=resume_issue_number,
         supersede=args.supersede,
+        epic=args.epic,
+        task=args.task,
     )
 
     def success_label() -> str | None:
@@ -141,6 +144,14 @@ def _version(value: str) -> str:
     return value
 
 
+def _owner_ref(value: str) -> str:
+    """An ``OWNER/REPO#N`` epic or release task argument."""
+    if not _OWNER_REF_RE.match(value):
+        msg = f"{value!r} is not an OWNER/REPO#N issue reference"
+        raise argparse.ArgumentTypeError(msg)
+    return value
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
@@ -171,6 +182,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Release even though a dependency-update PR is open (urgent fixes "
             "only); the bypass is logged on the tracking issue."
+        ),
+    )
+    parser.add_argument(
+        "--epic",
+        type=_owner_ref,
+        default=None,
+        metavar="OWNER/REPO#N",
+        help=(
+            "The epic that owns the repo, given with --task: the release runs only "
+            "when the repo's ownership (taken with `vrg-repo-owner take`) names this "
+            "epic and task. vrg-release checks ownership and never takes it. With "
+            "neither --epic nor --task the repo must be unowned. Ignored by --resume."
+        ),
+    )
+    parser.add_argument(
+        "--task",
+        type=_owner_ref,
+        default=None,
+        metavar="OWNER/REPO#N",
+        help=(
+            "The coordinated release task that holds the repo, given with --epic: "
+            "see --epic. Ignored by --resume."
         ),
     )
     for flag in REMOVED_FLAGS:
@@ -206,7 +239,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     progress.add_progress_args(parser, build_stages())
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if (args.epic is None) != (args.task is None):
+        parser.error("--epic and --task are given together or not at all")
+    return args
 
 
 if __name__ == "__main__":

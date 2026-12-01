@@ -97,6 +97,10 @@ class ReleaseState:
     allow_pending_deps: bool = False
     # The open release a fresh start supersedes (vrg-release --supersede X.Y.Z).
     supersede: str | None = None
+    # The epic and coordinated release task that own the repo (vrg-release
+    # --epic and --task), which preflight's ownership check matches.
+    epic: str | None = None
+    task: str | None = None
     # The early-exit unlock path (spec §5.3 step 1 of epic
     # vergil-project/.github#1664): armed by preflight when it takes the lock,
     # spent once prepare records the tracking issue in it. It spans two
@@ -118,6 +122,8 @@ def _preflight_stage(state: ReleaseState) -> None:
         allow_pending_deps=state.allow_pending_deps,
         stages=_stage_names(),
         supersede=state.supersede,
+        epic=state.epic,
+        task=state.task,
         guard=state.unlock_guard,
     )
     ctx.resume = state.resume
