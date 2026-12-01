@@ -695,8 +695,9 @@ the repos in `handoff.json`, bound to the run identity in `run.json`, and
 human's escape hatch: it refuses every agent identity and agent signal before
 anything is read, resolves no clone, records the old ownership and the reason in
 the history and on the owning task, then deletes the ref by compare-and-swap. A
-delete that does not apply deletes nothing: it records a `break-not-applied`
-entry and a follow-up comment, and exits 1.
+delete that does not apply deletes nothing: a compare-and-swap mismatch, or a
+ref already absent at the delete. It records a `break-not-applied` entry and a
+follow-up comment, and exits 1.
 `take` creates `run.json` in its `--run-dir` with a fresh
 token when it is absent, and reads it when present; a run directory whose levels
 fail the state checks is refused, never repaired. `give-up` and `handoff`
