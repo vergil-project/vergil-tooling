@@ -51,7 +51,9 @@ def _members(issues: Sequence[str]) -> dict[str, str]:
 
 
 def _named(members: dict[str, str]) -> str:
-    return ", ".join(f"{issue} (coordinated release task {task})" for issue, task in members.items())
+    return ", ".join(
+        f"{issue} (coordinated release task {task})" for issue, task in members.items()
+    )
 
 
 def _refusal(repo: str, members: dict[str, str], reason: str) -> OutsideWindowError:
