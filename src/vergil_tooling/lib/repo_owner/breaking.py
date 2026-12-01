@@ -6,11 +6,12 @@ the old record's file text (parsed or not) and the reason, comments on the ownin
 record parses, then deletes the ref by compare-and-swap. It records first, so a break never lands
 unrecorded.
 
-A delete that does not apply, by a compare-and-swap mismatch or any other failure (a transport error
-included), deletes nothing: the ref is re-read, a ``break-not-applied`` entry records what is there
-now, a follow-up comment on the task says the break did not apply, and :class:`BreakNotAppliedError`
-is raised. If that entry or that comment cannot be written, :class:`BreakError` names the ref as
-still held. An unreadable ref is broken like any other, with no comment.
+A delete that does not apply, by a compare-and-swap mismatch, a ref already absent or any other
+failure (a transport error included), deletes nothing: the ref is re-read, a ``break-not-applied``
+entry records what is there now, a follow-up comment on the task says the break did not apply, and
+:class:`BreakNotAppliedError` is raised. If that entry or that comment cannot be written,
+:class:`BreakError` names the ref as still held. An unreadable ref is broken like any other, with no
+comment.
 """
 
 from __future__ import annotations
@@ -210,7 +211,7 @@ def break_owner(repo: str, *, reason: str, actor: str) -> None:
             )
         commented = True
     try:
-        gone = refs.delete_owner(repo, expected=state.sha)
+        outcome = refs.delete_owner(repo, expected=state.sha)
     except RepoOwnerError as exc:
         _not_applied(
             repo,
@@ -221,13 +222,19 @@ def break_owner(repo: str, *, reason: str, actor: str) -> None:
             commented=commented,
             cause=exc,
         )
-    if not gone:
-        _not_applied(
-            repo,
-            state,
-            actor=actor,
-            reason=reason,
-            why="the ref moved before the delete (a compare-and-swap mismatch)",
-            commented=commented,
-            cause=None,
-        )
+    if outcome is refs.DeleteOutcome.DELETED:
+        return
+    # An absent ref is not a break that landed: the break deleted nothing, so it is recorded too.
+    if outcome is refs.DeleteOutcome.ABSENT:
+        why = "the ref was already absent at the delete"
+    else:
+        why = "the ref moved before the delete (a compare-and-swap mismatch)"
+    _not_applied(
+        repo,
+        state,
+        actor=actor,
+        reason=reason,
+        why=why,
+        commented=commented,
+        cause=None,
+    )

@@ -18,6 +18,7 @@ Failures raise this package's own errors (:class:`OwnerReadError`,
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib.ref_store import transport
@@ -100,10 +101,33 @@ def take_owner(repo: str, rec: OwnerRecord) -> str | None:
         return sha if written else None
 
 
-def delete_owner(repo: str, *, expected: str) -> bool:
-    """Give up *repo*'s ownership if it is at *expected*: True once gone, False on a mismatch."""
+class DeleteOutcome(Enum):
+    """What :func:`delete_owner` found and did. Only ``DELETED`` removed the ref."""
+
+    #: The ref was at the expected sha and this delete removed it.
+    DELETED = "deleted"
+    #: The ref was already absent: nothing was deleted, and nothing was held.
+    ABSENT = "absent"
+    #: The ref is present at a value other than the expected one (a compare-and-swap mismatch),
+    #: or it moved before the delete landed: nothing was deleted.
+    NOT_APPLIED = "not applied"
+
+
+def delete_owner(repo: str, *, expected: str) -> DeleteOutcome:
+    """Give up *repo*'s ownership if it is at *expected*, and say what happened.
+
+    The ref is read first: absent gives ``ABSENT`` and present at another value gives
+    ``NOT_APPLIED``, both without pushing. Otherwise a compare-and-swap delete runs: ``DELETED``
+    once it lands, ``NOT_APPLIED`` when the ref moved first. A failure that leaves the ref held
+    raises :class:`OwnerWriteError`.
+    """
     with transport.scratch(repo, OwnerWriteError) as where:
-        return transport.write_ref(
+        now = transport.remote_sha(where, OWNER_REF, read_error=OwnerWriteError)
+        if now is None:
+            return DeleteOutcome.ABSENT
+        if now != expected:
+            return DeleteOutcome.NOT_APPLIED
+        applied = transport.write_ref(
             where,
             OWNER_REF,
             new=None,
@@ -111,3 +135,4 @@ def delete_owner(repo: str, *, expected: str) -> bool:
             read_error=OwnerReadError,
             write_error=OwnerWriteError,
         )
+        return DeleteOutcome.DELETED if applied else DeleteOutcome.NOT_APPLIED

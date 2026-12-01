@@ -67,7 +67,7 @@ def _held(
 
 
 def _fail_delete(monkeypatch: pytest.MonkeyPatch, detail: str = "the push was refused") -> None:
-    def delete(repo: str, *, expected: str) -> bool:
+    def delete(repo: str, *, expected: str) -> refs.DeleteOutcome:
         msg = f"deleting {refs.OWNER_REF} failed: {detail}"
         raise OwnerWriteError(msg)
 
@@ -135,7 +135,7 @@ def test_break_records_history_then_comments_then_deletes(
         actions = [entry.action for entry in history.read_history(ALPHA)]
         events.append(f"comment {task} after {actions}: {body}")
 
-    def delete(repo: str, *, expected: str) -> bool:
+    def delete(repo: str, *, expected: str) -> refs.DeleteOutcome:
         events.append("delete")
         return real_delete(repo, expected=expected)
 
@@ -232,7 +232,7 @@ def test_break_cas_mismatch_deletes_nothing(
     moved_sha = origins[ALPHA].commit(refs.OWNER_FILE, to_json(moved))
     real_delete = refs.delete_owner
 
-    def race(repo: str, *, expected: str) -> bool:
+    def race(repo: str, *, expected: str) -> refs.DeleteOutcome:
         # Another writer takes the ref between the read and the delete.
         origins[repo].set_ref(refs.OWNER_REF, moved_sha)
         return real_delete(repo, expected=expected)
@@ -307,7 +307,7 @@ def test_break_history_failure_deletes_nothing(
 
 
 def _no_delete(monkeypatch: pytest.MonkeyPatch) -> None:
-    def delete(repo: str, *, expected: str) -> bool:
+    def delete(repo: str, *, expected: str) -> refs.DeleteOutcome:
         msg = f"{repo} was deleted"
         raise AssertionError(msg)
 
@@ -414,7 +414,7 @@ def test_break_ref_gone_at_a_failed_delete_records_absent(
 ) -> None:
     origins, _sha = _held(tmp_path, monkeypatch)
 
-    def gone_then_fail(repo: str, *, expected: str) -> bool:
+    def gone_then_fail(repo: str, *, expected: str) -> refs.DeleteOutcome:
         origins[repo].git("update-ref", "-d", refs.OWNER_REF)
         msg = "the push failed after the ref was removed"
         raise OwnerWriteError(msg)
@@ -426,6 +426,38 @@ def test_break_ref_gone_at_a_failed_delete_records_absent(
     assert [entry.action for entry in entries] == ["break", "break-not-applied"]
     assert entries[1].record == f"{refs.OWNER_REF} is absent"
     assert [task for task, _body in posted] == [TASK, TASK]
+
+
+def _vanish_then_delete(monkeypatch: pytest.MonkeyPatch, origin: Origin) -> None:
+    """The ref is removed between the break's read and its delete, by another writer."""
+    real_delete = refs.delete_owner
+
+    def vanish(repo: str, *, expected: str) -> refs.DeleteOutcome:
+        origin.git("update-ref", "-d", refs.OWNER_REF)
+        return real_delete(repo, expected=expected)
+
+    monkeypatch.setattr(refs, "delete_owner", vanish)
+
+
+def test_break_ref_already_absent_at_the_delete_records_not_applied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posted: list[tuple[str, str]]
+) -> None:
+    origins, _sha = _held(tmp_path, monkeypatch)
+    _vanish_then_delete(monkeypatch, origins[ALPHA])
+    with pytest.raises(BreakNotAppliedError, match="already absent at the delete") as exc:
+        breaking.break_owner(ALPHA, reason=REASON, actor=ACTOR)
+    assert "Nothing was deleted" in str(exc.value)
+    assert f"{refs.OWNER_REF} is absent" in str(exc.value)
+    assert origins[ALPHA].sha(refs.OWNER_REF) is None
+    entries = history.read_history(ALPHA)
+    assert [entry.action for entry in entries] == ["break", "break-not-applied"]
+    assert entries[1].record == f"{refs.OWNER_REF} is absent"
+    assert entries[1].actor == ACTOR
+    assert "the ref was already absent at the delete" in entries[1].reason
+    assert [task for task, _body in posted] == [TASK, TASK]
+    follow_up = posted[1][1]
+    assert "did not apply" in follow_up
+    assert f"What is there now: {refs.OWNER_REF} is absent." in follow_up
 
 
 def test_break_unreadable_ref_not_applied_records_failure_no_comment(
@@ -524,6 +556,28 @@ def test_break_cli_not_applied_exit_1(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert f"vrg-repo-owner: the break of {ALPHA} did not apply" in captured.err
+
+
+@pytest.mark.usefixtures("human")
+def test_break_cli_ref_already_absent_exit_1_and_follow_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    posted: list[tuple[str, str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    origins, _sha = _held(tmp_path, monkeypatch)
+    _vanish_then_delete(monkeypatch, origins[ALPHA])
+    rc = vrg_repo_owner.main(["break", "--repo", ALPHA, "--reason", REASON])
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"vrg-repo-owner: the break of {ALPHA} did not apply" in captured.err
+    assert "already absent at the delete" in captured.err
+    assert [entry.action for entry in history.read_history(ALPHA)] == [
+        "break",
+        "break-not-applied",
+    ]
+    assert [task for task, _body in posted] == [TASK, TASK]
 
 
 @pytest.mark.usefixtures("human")
