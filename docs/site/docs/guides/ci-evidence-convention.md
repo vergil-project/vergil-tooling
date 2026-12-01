@@ -223,7 +223,7 @@ security SARIF are **not** per-version:
 | --------- | ------------------------------------------------------------------- |
 | `test`    | `coverage-<ver>.xml`, `junit-<ver>.xml`                             |
 | `audit`   | `pip-audit-<ver>.json`, `licenses-<ver>.json`                       |
-| `quality` | `quality-common.log`, `quality-custom.log`, `quality-ruff-<ver>.json`, `quality-mypy-<ver>.xml` |
+| `quality` | `quality-common.log`, `quality-custom.log`, `quality-build.log`, `quality-ruff-<ver>.json`, `quality-mypy-<ver>.xml` |
 | `security`| `python.sarif`, `trivy-results.sarif`, `semgrep-results.sarif`      |
 
 A Rust repository's gates write their reports at the workspace root under
@@ -319,6 +319,7 @@ root, whether the gate passes or fails:
 | Language   | Gate                   | Tool       | Transcript             |
 | ---------- | ---------------------- | ---------- | ---------------------- |
 | Python     | `quality` (typecheck)  | `ty`       | `quality-ty.log`       |
+| Python     | `quality` (build)      | `uv`       | `quality-build.log`    |
 | Rust       | `quality` (lint)       | `rustfmt`  | `quality-rustfmt.log`  |
 | Rust       | `quality` (build)      | `cargo`    | `quality-build.log`    |
 | TypeScript | `quality` (lint)       | `prettier` | `quality-prettier.log` |
@@ -349,7 +350,7 @@ From vergil-tooling v2.1.349, vergil-actions' evidence actions
 stage the transcripts into the bundle like any other report:
 `quality-ty.log` for the Python typecheck gate, `quality-rustfmt.log` for
 the Rust lint gate, `quality-prettier.log` for the TypeScript lint gate and
-`quality-build.log` for the Rust and TypeScript `build` gate. The expect
+`quality-build.log` for the Python, Rust and TypeScript `build` gate. The expect
 check requires each one. A run on an earlier vergil-tooling release, which
 writes no transcripts, passes without them, with a notice naming each one
 left out.

@@ -49,7 +49,7 @@ def test_cli_json_is_the_default(tmp_path: Path, capsys: pytest.CaptureFixture[s
         "primary-container-tag": "3.14",
         "container-tags": {"3.14": "3.14", "3.13": "3.13", "3.12": "3.12"},
         "container-suffixes": {"3.14": "python", "3.13": "python", "3.12": "python"},
-        "build-enabled": "false",
+        "build-enabled": "true",
     }
 
 
@@ -94,10 +94,10 @@ def test_cli_no_language_emits_latest(
     }
 
 
-def _python_with_build(monkeypatch: pytest.MonkeyPatch) -> None:
-    entry = languages._REGISTRY["python"]
+def _go_with_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = languages._REGISTRY["go"]
     ecosystem = replace(entry.ecosystem, validate_build=True)
-    monkeypatch.setitem(languages._REGISTRY, "python", replace(entry, ecosystem=ecosystem))
+    monkeypatch.setitem(languages._REGISTRY, "go", replace(entry, ecosystem=ecosystem))
 
 
 @pytest.mark.parametrize("fmt", ["json", "github-output"])
@@ -105,8 +105,9 @@ def test_ci_resolve_build_enabled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fmt: str
 ) -> None:
     # The field is read from the registry, the one source CI's build job uses:
-    # "false" while Python's BUILD is off, "true" once a spec turns it on.
-    _write_config(tmp_path, language="python")
+    # "false" while Go's BUILD is off, "true" once a spec turns it on. Go is
+    # the language still off; Python and TypeScript turn BUILD on.
+    _write_config(tmp_path, language="go")
 
     def build_enabled() -> str:
         assert main(["--format", fmt, "--repo-root", str(tmp_path)]) == 0
@@ -115,15 +116,15 @@ def test_ci_resolve_build_enabled(
         return str(parsed["build-enabled"])
 
     assert build_enabled() == "false"
-    _python_with_build(monkeypatch)
+    _go_with_build(monkeypatch)
     assert build_enabled() == "true"
 
 
-def test_ci_resolve_build_enabled_for_typescript(
+def test_ci_resolve_build_enabled_for_python(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # TypeScript turns BUILD on, so CI's build job runs for it (spec §6.5).
-    _write_config(tmp_path, language="typescript")
+    # Python turns BUILD on, so CI's build job runs for it (spec §6.2).
+    _write_config(tmp_path, language="python")
     assert main(["--format", "github-output", "--repo-root", str(tmp_path)]) == 0
     assert _lines(capsys.readouterr().out)["build-enabled"] == "true"
 

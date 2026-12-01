@@ -327,6 +327,7 @@ def test_python_report_files_contract() -> None:
         "quality-ruff.json",
         "quality-mypy.xml",
         "quality-ty.log",
+        "quality-build.log",
         "coverage.xml",
         "junit.xml",
         "pip-audit.json",
@@ -1303,7 +1304,7 @@ def test_command_transcript_matches_by_prefix() -> None:
 
 def test_build_transcript_records_the_release_build_unchanged() -> None:
     """BUILD's transcript records the ecosystem's build command, as the release job runs it."""
-    for language in ("rust", "typescript"):
+    for language in ("rust", "typescript", "python"):
         (cmd,) = language_commands(language, CheckKind.BUILD)
         assert cmd == ecosystem_metadata(language).build_cmd
         transcript = command_transcript(language, CheckKind.BUILD, cmd)
@@ -1379,8 +1380,13 @@ def test_build_on_for_typescript() -> None:
     assert language_commands("typescript", CheckKind.BUILD) == [
         ["sh", "-c", "npm ci --ignore-scripts && npm run build"]
     ]
-    for lang in ("python", "go", "cpp"):
+    for lang in ("go", "cpp"):
         assert language_commands(lang, CheckKind.BUILD) == []
+
+
+def test_python_build_check_enabled() -> None:
+    assert ecosystem_metadata("python").validate_build is True
+    assert language_commands("python", CheckKind.BUILD) == [["uv", "build"]]
 
 
 def test_typescript_cardinality_typecheck_lint_audit_run_once() -> None:
@@ -1516,9 +1522,9 @@ def test_build_kind_value() -> None:
 
 
 def test_build_kind_off_for_every_other_language() -> None:
-    # On for Rust and TypeScript only (their own tests above): each other
-    # language turns it on in its own task, with a fixture run.
-    for lang in ("python", "go", "cpp"):
+    # On for Rust, TypeScript and Python only (their own tests above): each
+    # other language turns it on in its own task, with a fixture run.
+    for lang in ("go", "cpp"):
         assert ecosystem_metadata(lang).validate_build is False
         assert language_commands(lang, CheckKind.BUILD) == []
     assert language_commands(None, CheckKind.BUILD) == []
