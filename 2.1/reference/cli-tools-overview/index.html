@@ -1528,6 +1528,8 @@
       
         
       
+        
+      
     
     
     
@@ -1580,6 +1582,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.366/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.366
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -16044,6 +16074,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-design-round" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-design-round
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-audit" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -21053,6 +21094,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-design-round" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-design-round
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-audit" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -25440,6 +25492,80 @@ file. The ledger is created mode 600.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="vrg-design-round">vrg-design-round<a class="headerlink" href="#vrg-design-round" title="Permanent link">&para;</a></h3>
+<p>Guard the design-review round record of <code>epic-create</code>. A round's findings are
+kept in a scratch copy, <code>build/.vergil-state/design-review/&lt;M&gt;/&lt;ID&gt;/</code> in the docs
+repository's main clone, where <code>&lt;M&gt;</code> is the planning issue and <code>&lt;ID&gt;</code> the round:
+<code>S</code> (spec pushback), <code>P</code> (plan pushback) or <code>A</code> (alignment), then digits. The
+round is committed to the docs branch and its comment is posted on the planning
+issue. A <strong>round comment</strong> is a trusted comment whose first line starts
+<code>Design review: &lt;stage&gt; round &lt;n&gt;</code> and then <code>:</code>, so round 1 never matches round 10.
+Two subcommands:</p>
+<ul>
+<li><code>clear --issue OWNER/NAME#M --round ID</code> removes the round's scratch copy, and
+  only when a trusted round comment for <code>ID</code> is on the planning issue and none of
+  the matching comments says <code>scratch copy kept</code>. With no matching comment it
+  refuses, exit 3, and says the round comment must be posted and confirmed first:
+  the copy is the only copy of the round's findings, so nothing is deleted. A
+  matching comment that says <code>scratch copy kept</code> keeps the copy until the human
+  rules, also exit 3. When the round's directory is absent there is nothing to
+  clear: a note on stderr, exit 0. Only the round's own directory is removed; the
+  <code>&lt;M&gt;/</code> seal and the other rounds are never touched. Each level down to the round
+  must be a real directory, not a symlink or a file, or the command refuses, exit 1.</li>
+<li><code>orphans --issue OWNER/NAME#M --epic N --worktree PATH [--base REF]</code> lists the
+  commits of <code>REF..HEAD</code> in the docs worktree whose subject starts <code>docs(epic-N)</code>
+  that no trusted round comment names, and that were committed after the latest
+  round comment. A round comment names a commit by a hex token of 7 to 40
+  characters that is a prefix of the commit's full SHA, so a full or short SHA
+  both count. A commit committed before the latest round comment is not flagged,
+  so the spec and plan commits that come before the first round pass. Each orphan
+  is one line on stdout, its SHA, its commit time and its subject, tab separated,
+  and the command exits 3 with a message to stop: show the human each commit, and do
+  not reconstruct the round's findings from memory. <code>--base</code> defaults to
+  <code>origin/develop</code>. With no round comment on the planning issue there are no
+  orphans, since no round is recorded to check a commit against; the check cannot
+  see a round commit that was made before any round comment was posted.</li>
+</ul>
+<p><code>clear</code> reads the planning issue's comments through the trust layer, so only
+trusted comments count, and it checks the docs repository's clone as the design
+review does. <code>orphans</code> reads the same comments and the worktree's commits with
+<code>git log -z</code>, so a git or comment read failure is an error, exit 1, never a
+silent pass. The <code>epic-create</code> skill that calls these subcommands lives in another
+repository and is not changed by this tool.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_design_round</code> (library: <code>lib/design_round.py</code>, <code>lib/git.py</code> <code>commit_records</code>, <code>lib/merge_review/state.py</code>)</td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>clear --issue OWNER/NAME#M --round ID</code>, or <code>orphans --issue OWNER/NAME#M --epic N --worktree PATH [--base REF]</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>clear</code> runs in a clone of the docs repository (<code>&lt;owner&gt;/.github</code>); <code>orphans</code> runs where the planning issue's trusted comments can be read, with a worktree whose <code>REF..HEAD</code> holds the epic's commits</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td><code>vrg-design-round: &lt;reason&gt;</code> on stderr; for <code>orphans</code>, the orphan lines on stdout before the stop message</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 success (or nothing to clear, or no orphan), 1 a refusal or error, 2 bad arguments, 3 the check found a problem: the copy was kept, or an orphan was found</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
 <h3 id="vrg-epic-audit">vrg-epic-audit<a class="headerlink" href="#vrg-epic-audit" title="Permanent link">&para;</a></h3>
 <p>Report epic/task drift and invariant violations for an org, as Markdown on
 stdout. It is read-only by default. <strong>Drift</strong> is a task still open although
@@ -27026,7 +27152,7 @@ markdownlint, yamllint) are available on PATH.</p>
 <p>The unified validation driver. It reads <code>[project].primary-language</code>
 from <code>vergil.toml</code> and runs the stages in order: common checks, the
 language's install, lint, typecheck, build, test and audit commands
-(build only for a language that turns it on: Rust and TypeScript), the
+(build only for a language that turns it on: Rust, TypeScript and Python), the
 semgrep scan of PR CI's <code>security / semgrep</code> gate, the Trivy
 vulnerability scan of its <code>security / trivy</code> gate, the strict mkdocs
 build of its <code>docs / docs</code> gate (a notice and a pass when there is no

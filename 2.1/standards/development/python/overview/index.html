@@ -1530,6 +1530,8 @@
       
         
       
+        
+      
     
     
     
@@ -1582,6 +1584,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../releases/v2.1.366/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.366
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19473,6 +19503,12 @@ and long-term survivability across repositories.</p>
 <li>If a repository uses different tools, document the reason and equivalents.</li>
 <li>Invoke Python as <code>python3</code> and use a project-specific environment for all
   Python commands. See <code>docs/development/environment-and-tooling.md</code>.</li>
+<li>Release build: <code>vrg-validate</code> runs <code>uv build</code> in its build stage, after the
+  typecheck and before the tests, the command the release job runs, so a
+  packaging fault (the build backend, the packaging metadata, the files that
+  reach the sdist and wheel) fails on the PR rather than at release. A failing
+  build fails <code>vrg-validate</code>, as every other stage does. Run it alone with
+  <code>vrg-validate --check build</code>.</li>
 </ul>
 <h2 id="tool-ownership">Tool Ownership<a class="headerlink" href="#tool-ownership" title="Permanent link">&para;</a></h2>
 <p>Where each tool lives follows the
