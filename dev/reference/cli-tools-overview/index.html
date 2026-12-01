@@ -24326,12 +24326,23 @@ step of <code>epic-implement adhoc</code>, as the other queues are of <code>epic
 <p><code>vrg-queue hoshin</code> lists the open tasks under the org's hoshin epic
 (<code>Epic (hoshin): &lt;org&gt;</code>, labelled <code>epic</code> + <code>hoshin</code>), the <code>Logbook:</code> tasks
 <code>/vergil:hoshin</code> files, with the same lines, kinds, states, marks,
-dispositions, order, <code>--json</code> output and <code>--root</code> as <code>vrg-queue adhoc</code> (the
-two share one body). Its home is the org's <code>.github</code>, and the epic is looked
+dispositions, order and <code>--root</code> as <code>vrg-queue adhoc</code> (the two share one
+body; its <code>--json</code> output is an object, see below). Its home is the org's <code>.github</code>, and the epic is looked
 up, never created: an org with none gives
 an empty list. With <code>--repo</code>, only the epic's tasks in that repo are listed.
 It is not a review queue, so a bare <code>vrg-queue</code> never shows it. It is the
 listing for <code>/vergil:hoshin</code>'s stale-task check.</p>
+<p>It also lists its <code>owned_repos</code>: each fleet repo under the roots (or the
+<code>--repo</code> repo alone) whose repo-ownership ref is held or cannot be read, with
+its epic, task, age and staleness. Each is read by
+<code>vergil_tooling.lib.repo_owner.status</code> with no clone resolved, and a row for
+an unowned repo is left out. A text run prints <code>owned repos: &lt;N&gt;</code> and one line
+per owned repo after the tasks, <code>!</code> before a stale, unknown-stale or
+unreadable one; there is no such line when none is owned. With <code>--json</code>,
+hoshin prints the object <code>{"tasks": [...], "owned_repos": [...]}</code>, each owned
+repo <code>{repo, epic, task, age_secs, stale, stale_reason, error}</code>, while
+<code>adhoc</code> still prints a bare list. A failed fleet discovery or ownership read
+is reported as a failed task read and exits 1.</p>
 <p>In both task views a task's <code>Blocked-by:</code> lines count only from a body the
 trust layer trusts. A task whose body is untrusted (an outsider opened or
 edited it) or cannot be read in full is <strong>stopped</strong>, not the view: a text run
@@ -24358,7 +24369,7 @@ exits 1.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>{intake,planning,deferred,adhoc,hoshin}</code> (optional; default: intake, planning and deferred); <code>--repo OWNER/NAME</code> (that repo's org's <code>.github</code> queues, for <code>adhoc</code> the repo's own ad-hoc epic, and for <code>hoshin</code> the org's hoshin epic narrowed to the repo's tasks; default: the current org's <code>.github</code> queues); <code>--root DIR</code> (<code>adhoc</code> and <code>hoshin</code> only, repeatable: where to find each repo's main clone; default: the platform's repo roots); <code>--sort age\|size\|tasks</code> and <code>--size LIST</code> (<code>planning</code> only; refused with any other queue or with none); <code>--json</code> (a list of items; with no queue named, an object keyed by queue, <code>null</code> for a missing one)</td>
+<td><code>{intake,planning,deferred,adhoc,hoshin}</code> (optional; default: intake, planning and deferred); <code>--repo OWNER/NAME</code> (that repo's org's <code>.github</code> queues, for <code>adhoc</code> the repo's own ad-hoc epic, and for <code>hoshin</code> the org's hoshin epic narrowed to the repo's tasks; default: the current org's <code>.github</code> queues); <code>--root DIR</code> (<code>adhoc</code> and <code>hoshin</code> only, repeatable: where to find each repo's main clone; default: the platform's repo roots); <code>--sort age\|size\|tasks</code> and <code>--size LIST</code> (<code>planning</code> only; refused with any other queue or with none); <code>--json</code> (a list of items; with no queue named, an object keyed by queue, <code>null</code> for a missing one; <code>hoshin</code> an object <code>{tasks, owned_repos}</code>)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -25650,8 +25661,8 @@ automation identity. Other invariant violations stay report-only.</p>
 <p>Show every worktree git knows about in the current repo, grouped by
 kind, so nothing with code on disk goes unseen (issue #3386), then the
 open PRs on <code>origin</code> that no worktree shows (issue #4581), then the
-release lock, then what the integration branch holds that <code>main</code> does
-not. Read-only — it never fetches into the clone or writes a ref (the
+release lock, then the repo's ownership, then what the integration branch
+holds that <code>main</code> does not. Read-only — it never fetches into the clone or writes a ref (the
 release lock is read through a scratch repository), cleanup stays
 <code>vrg-finalize-pr</code>'s job, and
 finalize and sweep still act only on development worktrees. Local
@@ -25678,6 +25689,8 @@ branches with no worktree are not shown. The sections, in order:</p>
 <li><strong>Open PRs on origin with no local worktree</strong> — every open PR whose
    head branch no linked worktree holds, described below. Always shown.</li>
 <li><strong>Release lock</strong> — whether a release holds <code>develop</code>'s release lock,
+   described below. Always shown.</li>
+<li><strong>Ownership</strong> — whether an epic's coordinated release owns the repo,
    described below. Always shown.</li>
 <li><strong>Pending release</strong> — every change on the integration branch that is
    not yet on <code>main</code>, described below. Shown only in a repo that
@@ -25784,6 +25797,19 @@ an <code>origin</code> that is not on github.com, is an error, never "no release
 lock held": the section prints its heading and
 <code>ERROR: release lock: &lt;reason&gt;</code> alone. The rest of the output still
 prints, then the command exits 1.</p>
+<p><strong>Ownership.</strong> The section follows the Release lock section. It reads the
+repo's ownership ref (<code>refs/vergil/repo-owner</code>) on <code>origin</code>: the record an
+epic's coordinated release takes to hold the repo (epic
+vergil-project/.github#1818). An unowned repo prints <code>&lt;repo&gt;: unowned</code>. An
+owned one prints its epic, task, group, run, when it was taken, and whether it
+is stale and why. The read is through the ref alone, with no clone.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>Ownership
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>vergil-project/vergil-tooling: owned by vergil-project/.github#1818 for vergil-project/vergil-tooling#5361 (group vergil-project/vergil-tooling), run human on mac.local, taken 2026-11-27T11:00:00Z (3600s ago), stale: no (task and epic open)
+</code></pre></div>
+<p>A ref that cannot be read, a held ownership whose record cannot be read, or
+one whose task's or epic's state cannot be read, is an error: the section
+prints its <code>ERROR: ownership: &lt;reason&gt;</code> line (after the row, where there is
+one) and the command exits 1 after the rest of the output.</p>
 <p><strong>Pending release.</strong> The section follows the Release lock section and
 comes before the summary lines. It is shown only when <code>vergil.toml</code> sets
 <code>[publish].release = true</code>; with the flag false or absent, nothing is
@@ -25794,12 +25820,12 @@ read from the remote without fetching: the current refs and tags, the
 first-parent commits from the GitHub compare API, and each commit's
 merged PR into the integration branch, by commit SHA (so a batch PR
 rebase-merged as several commits is one row).</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>Pending release (develop → main): latest release v2.1.303, main moved 4h ago; rolling tag v2.1 → v2.1.303
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>PR     BRANCH                      TYPE     MERGED  TITLE
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>#4251  release/post-2.1.303        release  4h ago  chore(release): back-merge 2.1.303 and bump to 2.1.304
-<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>#4258  deps/update-2.1.304         deps     4h ago  chore(deps): dependency update for 2.1.304
-<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>#4252  feature/4249-refuse-ubuntu  feat     1h ago  feat(validate): refuse ubuntu-latest runner labels
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>3 changes pending release: 1 dependency update, 1 release back-merge, 0 automation PRs, 0 lifecycle PRs, 1 other PR.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Pending release (develop → main): latest release v2.1.303, main moved 4h ago; rolling tag v2.1 → v2.1.303
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>PR     BRANCH                      TYPE     MERGED  TITLE
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>#4251  release/post-2.1.303        release  4h ago  chore(release): back-merge 2.1.303 and bump to 2.1.304
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>#4258  deps/update-2.1.304         deps     4h ago  chore(deps): dependency update for 2.1.304
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>#4252  feature/4249-refuse-ubuntu  feat     1h ago  feat(validate): refuse ubuntu-latest runner labels
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>3 changes pending release: 1 dependency update, 1 release back-merge, 0 automation PRs, 0 lifecycle PRs, 1 other PR.
 </code></pre></div>
 <ul>
 <li><strong>Release line.</strong> It follows the section heading on the same line,
@@ -25860,7 +25886,7 @@ rebase-merged as several commits is one row).</p>
 <tbody>
 <tr>
 <td>Source</td>
-<td><code>vergil_tooling.bin.vrg_repo_status</code> (open PRs: <code>lib/open_prs.py</code>; release lock: <code>lib/release_lock/status.py</code>; pending release: <code>lib/pending_release.py</code>)</td>
+<td><code>vergil_tooling.bin.vrg_repo_status</code> (open PRs: <code>lib/open_prs.py</code>; release lock: <code>lib/release_lock/status.py</code>; ownership: <code>lib/repo_owner/status.py</code>; pending release: <code>lib/pending_release.py</code>)</td>
 </tr>
 <tr>
 <td>Args</td>
@@ -25868,15 +25894,15 @@ rebase-merged as several commits is one row).</p>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>Git repo; <code>gh</code> CLI on PATH for PR state; for the open-PR, Release lock and Pending release sections, a github.com <code>origin</code> and GitHub credentials</td>
+<td>Git repo; <code>gh</code> CLI on PATH for PR state; for the open-PR, Release lock, Ownership and Pending release sections, a github.com <code>origin</code> and GitHub credentials</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>None for classification — a failed PR lookup is reported as an <code>unknown</code> row and a failed branch-gone check as a note, never a crash. A malformed <code>vergil.toml</code> exits 1 with the reason. A failed or incomplete open-PR, release-lock or pending-release lookup prints <code>ERROR:</code> in its section and exits 1 after the rest of the output</td>
+<td>None for classification — a failed PR lookup is reported as an <code>unknown</code> row and a failed branch-gone check as a note, never a crash. A malformed <code>vergil.toml</code> exits 1 with the reason. A failed or incomplete open-PR, release-lock, ownership or pending-release lookup prints <code>ERROR:</code> in its section and exits 1 after the rest of the output</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success, 1 malformed <code>vergil.toml</code>, or an open-PR, release-lock or pending-release lookup error</td>
+<td>0 success, 1 malformed <code>vergil.toml</code>, or an open-PR, release-lock, ownership or pending-release lookup error</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -26146,7 +26172,13 @@ is an <code>invariant-breach</code>; while a lock is held the audit is quiet on 
 A lock free at the first read is read again once the PRs are listed, so
 a release that takes the lock in between raises no breach. Every open draft PR into <code>develop</code> is a <code>draft-pr</code>, a stale lock a
 <code>stale-lock</code> and a lock that cannot be read or parsed an
-<code>unreadable-lock</code>, naming its read error; the audit never deletes it. An
+<code>unreadable-lock</code>, naming its read error; the audit never deletes it. The repo's
+own ownership (epic vergil-project/.github#1818) is checked the same way and
+report-only: a <code>stale-ownership</code> when its epic or task is closed (only a human
+breaks it, with <code>vrg-repo-owner break --repo &lt;owner&gt;/&lt;repo&gt; --reason "&lt;why&gt;"</code>;
+the audit never does) and an <code>unreadable-ownership</code> naming its read error. These read the
+ownership ref and the issues its record names, with no <code>status</code> and no clone,
+so the audit runs in CI, and it never takes, gives up or breaks an ownership. An
 open PR the path does not accept (a fork's or an outsider's) is reported
 on an <code>outsider-pr:</code> line of its own, never a finding, and does not
 change the exit status. The output ends with

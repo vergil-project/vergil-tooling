@@ -21773,7 +21773,8 @@ tracking issue, and re-arms the PRs the lock held. A release whose lock was
 broken finds out at its next write and stops; finish it with
 <code>vrg-release --resume</code>, which re-takes the lock. The daily agent audit reports a
 <code>stale-lock</code>, an <code>unreadable-lock</code>, and any PR left unarmed while no lock is
-held (an <code>invariant-breach</code>); see
+held (an <code>invariant-breach</code>), and a stale or unreadable repo ownership
+(<code>stale-ownership</code>, <code>unreadable-ownership</code>); see
 <a href="../../reference/cli-tools-overview/#vrg-agent-audit"><code>vrg-agent-audit</code></a>.</p>
 <h3 id="agents-during-a-release">Agents during a release<a class="headerlink" href="#agents-during-a-release" title="Permanent link">&para;</a></h3>
 <p>While a release holds the repository's lock, the release's open PRs into
