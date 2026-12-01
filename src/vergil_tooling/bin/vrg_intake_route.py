@@ -25,7 +25,8 @@ not at all (``--confidence`` needs ``--tasks``), and applies it once the item
 is in planning, printing the ``Sized`` line after ``Routed``; a bad sizing is
 refused before anything changes. Without it the item keeps any size it has.
 The planning epic lives in the org's ``.github`` repo, so a member-repo item is
-moved there first (transferred, or recreated when GitHub refuses the transfer);
+moved there first (transferred, or recreated when GitHub refuses the transfer,
+unless it is sized: then the move is refused and nothing changes);
 the ``Routed`` line then names the moved item.
 
 A bare ``#N`` item ref reads against the current repo; a bare ``--into`` ref

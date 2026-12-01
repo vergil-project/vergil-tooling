@@ -19,7 +19,9 @@ routes each container allows:
   repo's ad-hoc epic (or a named finite epic). A move *transfers* the issue,
   keeping its history; when GitHub refuses the transfer it falls back to
   recreating the item in the target repo with a link back and closing the
-  original with a pointer — and says so on stderr. Before a transfer the item
+  original with a pointer — and says so on stderr — unless the item is sized,
+  when it is refused instead (a recreate copies no comments, so the sizing
+  record would be lost; nothing is created or closed). Before a transfer the item
   is unlinked from its queue epic, so no link is left for the transfer to
   carry over minutes after the route reported success (#4291); a refused
   transfer links it back before the recreate. A transfer can still carry the
@@ -985,8 +987,7 @@ def _move_to(
     except subprocess.CalledProcessError as exc:
         if unlinked is not None:
             _relink_after_failed_transfer(ref, unlinked, dest, exc)
-        if planning:
-            _refuse_sized_recreate(ref, dest, exc)
+        _refuse_sized_recreate(ref, dest, exc)
         new = _recreate(ref, dest, exc, tracked, body, keep_size=planning)
         # A recreated issue has no parent to carry over: link it, then check.
         _link_and_check(ref, epic, new, None)
@@ -1039,22 +1040,24 @@ def _carry_labels(ref: IssueRef, dest: str) -> None:
 
 
 def _refuse_sized_recreate(ref: IssueRef, dest: str, exc: subprocess.CalledProcessError) -> None:
-    """Refuse a planning move's recreate of a sized *ref*: a copy would lose its sizing record.
+    """Refuse a move's recreate of a sized *ref*: a copy would lose its sizing record.
 
-    A recreate copies no comments, so the dated sizing comment would stay
-    behind with nothing in *dest* to carry it. Only labels are read here;
-    nothing is created or closed, and the refusal names the item.
+    Applies to the planning and one-off routes alike. A recreate copies no
+    comments, so the dated sizing comment would stay behind with nothing in
+    *dest* to carry it. Sized means :func:`has_size` (an ``epic-size:*`` label or
+    a trusted ``Sized …`` comment). Nothing is created or closed here, and the
+    refusal names the item.
     """
-    sized = sorted(
-        name for name in _label_names(_view(ref, "labels")) if name.startswith(LABEL_PREFIX)
-    )
-    if not sized:
+    labels = _label_names(_view(ref, "labels"))
+    if not has_size(labels, trusted_comments.bodies(ref)):
         return
+    sized = sorted(name for name in labels if name.startswith(LABEL_PREFIX))
+    carried = ", ".join(sized) if sized else "a sizing comment"
     detail = " ".join(error_text(exc).split())
     raise RouteRefusedError(
         f"cannot move {ref.slug} to {dest}: the transfer was refused ({detail}), and recreating "
         f"it would lose its sizing comment record, as comments are not copied; it carries "
-        f"{', '.join(sized)}. Nothing was created or closed; {ref.slug} stays where it was"
+        f"{carried}. Nothing was created or closed; {ref.slug} stays where it was"
     )
 
 
