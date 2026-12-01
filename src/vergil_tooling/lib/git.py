@@ -549,6 +549,37 @@ def commits_ahead(base: str, branch: str) -> int:
     return int(read_output("rev-list", "--count", f"{base}..{branch}"))
 
 
+def commit_records(
+    base: str, head: str = "HEAD", repo: Path | None = None
+) -> list[tuple[str, str, str]]:
+    """Return ``(sha, committer date, subject)`` for each commit of ``base..head``, oldest first.
+
+    Read with ``log -z`` and ``%H``, ``%cI`` and ``%s``: NUL ends each
+    commit's record, and a newline separates its three fields, since a
+    subject is one line. *repo* runs git in that repository. A record that
+    does not split into three fields raises ``ValueError``, never a guess.
+    """
+    _check_revs(base, head)
+    listing = read_output(
+        *_in_repo(repo),
+        "log",
+        "-z",
+        "--reverse",
+        "--format=%H%n%cI%n%s",
+        f"{base}..{head}",
+    )
+    records: list[tuple[str, str, str]] = []
+    for raw in listing.split("\0"):
+        if not raw:
+            continue
+        fields = raw.split("\n", 2)
+        if len(fields) != 3:
+            msg = f"git log gave a record that is not sha, date and subject: {raw!r}"
+            raise ValueError(msg)
+        records.append((fields[0], fields[1], fields[2]))
+    return records
+
+
 def _check_revs(*revs: str) -> None:
     """Refuse an empty revision, or one git would read as an option."""
     for rev in revs:

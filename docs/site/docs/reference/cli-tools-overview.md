@@ -2646,6 +2646,57 @@ file. The ledger is created mode 600.
 | Exit codes | 0 success, 1 a refusal or error, 2 bad arguments |
 | Status | Active |
 
+### vrg-design-round
+
+Guard the design-review round record of `epic-create`. A round's findings are
+kept in a scratch copy, `build/.vergil-state/design-review/<M>/<ID>/` in the docs
+repository's main clone, where `<M>` is the planning issue and `<ID>` the round:
+`S` (spec pushback), `P` (plan pushback) or `A` (alignment), then digits. The
+round is committed to the docs branch and its comment is posted on the planning
+issue. A **round comment** is a trusted comment whose first line starts
+`Design review: <stage> round <n>` and then `:`, so round 1 never matches round 10.
+Two subcommands:
+
+- `clear --issue OWNER/NAME#M --round ID` removes the round's scratch copy, and
+  only when a trusted round comment for `ID` is on the planning issue and none of
+  the matching comments says `scratch copy kept`. With no matching comment it
+  refuses, exit 3, and says the round comment must be posted and confirmed first:
+  the copy is the only copy of the round's findings, so nothing is deleted. A
+  matching comment that says `scratch copy kept` keeps the copy until the human
+  rules, also exit 3. When the round's directory is absent there is nothing to
+  clear: a note on stderr, exit 0. Only the round's own directory is removed; the
+  `<M>/` seal and the other rounds are never touched. Each level down to the round
+  must be a real directory, not a symlink or a file, or the command refuses, exit 1.
+- `orphans --issue OWNER/NAME#M --epic N --worktree PATH [--base REF]` lists the
+  commits of `REF..HEAD` in the docs worktree whose subject starts `docs(epic-N)`
+  that no trusted round comment names, and that were committed after the latest
+  round comment. A round comment names a commit by a hex token of 7 to 40
+  characters that is a prefix of the commit's full SHA, so a full or short SHA
+  both count. A commit committed before the latest round comment is not flagged,
+  so the spec and plan commits that come before the first round pass. Each orphan
+  is one line on stdout, its SHA, its commit time and its subject, tab separated,
+  and the command exits 3 with a message to stop: show the human each commit, and do
+  not reconstruct the round's findings from memory. `--base` defaults to
+  `origin/develop`. With no round comment on the planning issue there are no
+  orphans, since no round is recorded to check a commit against; the check cannot
+  see a round commit that was made before any round comment was posted.
+
+`clear` reads the planning issue's comments through the trust layer, so only
+trusted comments count, and it checks the docs repository's clone as the design
+review does. `orphans` reads the same comments and the worktree's commits with
+`git log -z`, so a git or comment read failure is an error, exit 1, never a
+silent pass. The `epic-create` skill that calls these subcommands lives in another
+repository and is not changed by this tool.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_design_round` (library: `lib/design_round.py`, `lib/git.py` `commit_records`, `lib/merge_review/state.py`) |
+| Args | `clear --issue OWNER/NAME#M --round ID`, or `orphans --issue OWNER/NAME#M --epic N --worktree PATH [--base REF]` |
+| Preconditions | `clear` runs in a clone of the docs repository (`<owner>/.github`); `orphans` runs where the planning issue's trusted comments can be read, with a worktree whose `REF..HEAD` holds the epic's commits |
+| Failure mode | `vrg-design-round: <reason>` on stderr; for `orphans`, the orphan lines on stdout before the stop message |
+| Exit codes | 0 success (or nothing to clear, or no orphan), 1 a refusal or error, 2 bad arguments, 3 the check found a problem: the copy was kept, or an orphan was found |
+| Status | Active |
+
 ### vrg-epic-audit
 
 Report epic/task drift and invariant violations for an org, as Markdown on
