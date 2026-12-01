@@ -432,8 +432,9 @@ def _render_scaffold_body(
     """Build a scaffolded issue body from the *kind*'s template.
 
     Each scaffolded kind has its own ``<kind>_task_body.md`` template. The
-    operational kinds (validation, deployment) render a precondition self-check,
-    the procedure, acceptance criteria, and a SUCCESS/FAILURE results template;
+    operational kinds (validation, deployment, coordinated-release) render a
+    precondition self-check, the procedure, acceptance criteria, and a SUCCESS/FAILURE
+    results template;
     ``retrospective`` renders the backward-looking epic-retrospective outline.
     *deps* (operational only) are rendered as machine-parseable ``Blocked-by:``
     reflinks under a Dependencies heading (or omitted entirely when there are
