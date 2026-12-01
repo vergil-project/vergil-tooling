@@ -96,15 +96,17 @@ class Outcome:
 class _Spy:
     """Stand-in for ``subprocess.run``: stub the forwarded command, run the rest."""
 
-    def __init__(self, forwarded: list[str]) -> None:
+    def __init__(self, forwarded: list[str], stubbed_extra: list[list[str]] | None = None) -> None:
         self.forwarded = forwarded
+        self.stubbed = [forwarded, *(stubbed_extra or [])]
         self.forwarded_cwd: Path | None = None
         self.forwarded_env: dict[str, str] | None = None
 
     def __call__(self, cmd: Any, *args: Any, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-        if list(cmd) == self.forwarded:
-            self.forwarded_cwd = Path(kwargs.get("cwd") or Path.cwd()).resolve()
-            self.forwarded_env = kwargs.get("env")
+        if list(cmd) in self.stubbed:
+            if list(cmd) == self.forwarded:
+                self.forwarded_cwd = Path(kwargs.get("cwd") or Path.cwd()).resolve()
+                self.forwarded_env = kwargs.get("env")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         return _REAL_RUN(cmd, *args, **kwargs)
 
@@ -113,7 +115,12 @@ class _Spy:
 def run_vrg_git(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     def _run(start: Path, argv: list[str], *, frozen: bool = False) -> Outcome:
         _, rest = _split_dash_c(argv)
-        spy = _Spy(["git", *rest])
+        # A worktree add from a remote-tracking start point fetches it first (#5552).
+        # Stub that fetch so the test never reaches the network.
+        fetches: list[list[str]] = []
+        if rest[:2] == ["worktree", "add"] and rest[-1].startswith("origin/"):
+            fetches.append(["git", "fetch", "origin", rest[-1].removeprefix("origin/")])
+        spy = _Spy(["git", *rest], fetches)
         issue_read_cwds: list[Path] = []
         freeze_roots: list[Path] = []
         repo_lookup_cwds: list[Path] = []

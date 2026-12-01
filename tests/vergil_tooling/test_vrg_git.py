@@ -2949,7 +2949,8 @@ class TestWorktreeAddFetch:
             return fetch_result
 
         def fake_run(git_argv: list[str], **_kwargs: object) -> MagicMock:
-            order.append("git:" + " ".join(git_argv[:3]))
+            # git_argv is ["git", "worktree", "add", ...]; record the subcommand pair.
+            order.append("git:" + " ".join(git_argv[1:3]))
             result = MagicMock()
             result.returncode = 0
             return result
@@ -2970,7 +2971,7 @@ class TestWorktreeAddFetch:
         argv = ["worktree", "add", "-b", "feature/1-x", ".worktrees/issue-1-x", "origin/develop"]
         rc, order, _ = self._run(tmp_path, monkeypatch, argv)
         assert rc == 0
-        assert order == ["fetch:fetch origin develop", "git:worktree add -b"]
+        assert order == ["fetch:fetch origin develop", "git:worktree add"]
 
     def test_origin_start_with_slash_branch_fetches_that_branch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2978,7 +2979,7 @@ class TestWorktreeAddFetch:
         argv = ["worktree", "add", ".worktrees/issue-1-x", "origin/feature/1-x"]
         rc, order, _ = self._run(tmp_path, monkeypatch, argv)
         assert rc == 0
-        assert order == ["fetch:fetch origin feature/1-x", "git:worktree add ."]
+        assert order == ["fetch:fetch origin feature/1-x", "git:worktree add"]
 
     def test_failed_fetch_refuses_add_and_creates_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -2995,6 +2996,50 @@ class TestWorktreeAddFetch:
         assert "git fetch origin develop failed" in err
         assert "no worktree was created" in err
 
+    @pytest.mark.parametrize(
+        ("stdout", "stderr"),
+        [("fetch out\n", ""), ("", "fatal: could not read from remote\n")],
+    )
+    def test_failed_fetch_shows_whatever_output_it_gave(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        stdout: str,
+        stderr: str,
+    ) -> None:
+        failed = subprocess.CompletedProcess([], 1, stdout, stderr)
+        argv = ["worktree", "add", ".worktrees/issue-1-x", "origin/develop"]
+        rc, order, _ = self._run(tmp_path, monkeypatch, argv, fetch=failed)
+        assert rc == 1
+        assert order == ["fetch:fetch origin develop"]
+        captured = capsys.readouterr()
+        assert captured.out == stdout
+        assert stderr in captured.err
+
+    def test_fetch_uses_the_installation_token(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = tmp_path / "repo"
+        (root / ".worktrees").mkdir(parents=True)
+        monkeypatch.chdir(root)
+        seen: list[object] = []
+
+        def fake_fetch(git_argv: list[str], env: object) -> subprocess.CompletedProcess[str]:
+            seen.append(env)
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        with (
+            patch("vergil_tooling.bin.vrg_git.main_worktree_root", return_value=root),
+            patch("vergil_tooling.bin.vrg_git.github.get_installation_token", return_value="tok"),
+            patch("vergil_tooling.bin.vrg_git._run_network_with_retry", side_effect=fake_fetch),
+            patch("vergil_tooling.bin.vrg_git.subprocess.run") as mock_run,
+        ):
+            mock_run.return_value.returncode = 0
+            rc = main(["worktree", "add", ".worktrees/issue-1-x", "origin/develop"])
+        assert rc == 0
+        assert seen == [vrg_git._git_auth_env("tok")]
+
     def test_sha_start_does_not_fetch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -3002,7 +3047,7 @@ class TestWorktreeAddFetch:
         argv = ["worktree", "add", "-b", "feature/1-x", ".worktrees/issue-1-x", sha]
         rc, order, _ = self._run(tmp_path, monkeypatch, argv)
         assert rc == 0
-        assert order == ["git:worktree add -b"]
+        assert order == ["git:worktree add"]
 
     def test_local_branch_start_does_not_fetch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3010,7 +3055,7 @@ class TestWorktreeAddFetch:
         argv = ["worktree", "add", ".worktrees/issue-1-x", "feature/1-x"]
         rc, order, _ = self._run(tmp_path, monkeypatch, argv)
         assert rc == 0
-        assert order == ["git:worktree add ."]
+        assert order == ["git:worktree add"]
 
     def test_no_start_point_does_not_fetch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3018,9 +3063,11 @@ class TestWorktreeAddFetch:
         argv = ["worktree", "add", ".worktrees/issue-1-x"]
         rc, order, _ = self._run(tmp_path, monkeypatch, argv)
         assert rc == 0
-        assert order == ["git:worktree add ."]
+        assert order == ["git:worktree add"]
 
-    def test_refused_add_never_fetches(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_refused_add_never_fetches(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # Wrong directory for the branch: refused by the lockstep check before any fetch.
         argv = ["worktree", "add", "-b", "feature/1-x", ".worktrees/other", "origin/develop"]
         rc, order, mock_run = self._run(tmp_path, monkeypatch, argv)
