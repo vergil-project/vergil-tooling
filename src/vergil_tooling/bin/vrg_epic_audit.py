@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import (
+    coordinated_release,
     epic_audit,
     epic_chain,
     epics,
@@ -25,8 +26,10 @@ from vergil_tooling.lib import (
 )
 from vergil_tooling.lib.automation_identity import AutomationIdentityError
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.pr_workflow import reported
 from vergil_tooling.lib.release_groups import audit as group_audit
 from vergil_tooling.lib.release_groups import record as group_record
+from vergil_tooling.lib.repo_owner.model import OwnerReadError
 from vergil_tooling.lib.trusted_authors import (
     GITHUB_ACTIONS_ENV,
     TrustedAuthorsNotConfiguredError,
@@ -172,6 +175,13 @@ def _epic_listing(epic: epics.IssueRef) -> int:
     native blocked-by list that cannot be read in full, fails the listing the
     same way: never "no blockers".
 
+    Each child carries ``coordinated_release``, the ref its ``Coordinated
+    release:`` line names (or null), and ``in_window``, true while a coordinated
+    release task owns a repo of its group (spec §5.4). A child whose line is
+    untrusted, unreadable or malformed fails the listing the same way: never null.
+    A group or report that cannot be read, or an ownership ref that is held
+    but unreadable, fails it too.
+
     The JSON's ``containers`` key counts *epic*'s chain of containers, the
     head included (epic vergil-project/.github#1609). A chain that breaks a
     rule of spec §4.1 fails the listing: the drift (the epic, the container
@@ -209,6 +219,9 @@ def _epic_listing(epic: epics.IssueRef) -> int:
         trust.TrustReadError,
         epics.NativeBlockersReadError,
         group_record.GroupRecordError,
+        coordinated_release.GroupError,
+        reported.ReportError,
+        OwnerReadError,
     ) as exc:
         print(f"vrg-epic-audit: {exc}", file=sys.stderr)
         return 1

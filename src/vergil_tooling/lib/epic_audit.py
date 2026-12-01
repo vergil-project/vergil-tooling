@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -55,11 +55,15 @@ from vergil_tooling.lib import (
 )
 from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.labels import RETIRED_LABELS
+from vergil_tooling.lib.pr_workflow import reported
+from vergil_tooling.lib.repo_owner import refs as owner_refs
+from vergil_tooling.lib.repo_owner.model import OwnerReadError
 from vergil_tooling.lib.trusted_authors import load_trusted_authors
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from vergil_tooling.lib import coordinated_release
     from vergil_tooling.lib.release_groups.audit import GroupStatus
     from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
@@ -366,10 +370,14 @@ class OperationalStatus:
     """
 
     epic: epics.IssueRef
-    runnable: tuple[epics.IssueRef, ...]  # open operational children, all blockers closed
+    runnable: tuple[epics.IssueRef, ...]  # open operational children, nothing holding them back
     blocked: tuple[epics.IssueRef, ...]  # open operational children, a blocker still open
     by_kind: dict[epics.IssueRef, str]  # each pending child -> its operational kind
     stopped: tuple[epics.IssueRef, ...] = ()  # open operational children, body not trusted
+    # Runnable coordinated release tasks that own a repo of their group (spec §5.4).
+    in_window: tuple[epics.IssueRef, ...] = ()
+    # (task, member) pairs: a coordinated release task blocked by its own group's member (drift).
+    self_blocks: tuple[tuple[epics.IssueRef, epics.IssueRef], ...] = ()
 
     @property
     def pending(self) -> tuple[epics.IssueRef, ...]:
@@ -381,8 +389,16 @@ def _is_open(child: epics.ChildState) -> bool:
     return child.state == "OPEN"
 
 
-def _blockers_closed(child: epics.ChildState, blockers: list[epics.IssueRef]) -> bool:
-    """True iff every issue *child* is blocked by is closed, body and native alike.
+#: The operational kind of a coordinated release task (spec §5.4); its group's members name it.
+COORDINATED_KIND = "coordinated-release"
+
+
+def _sort_key(ref: epics.IssueRef) -> tuple[str, str, int]:
+    return (ref.owner, ref.repo, ref.number)
+
+
+def _states(child: epics.ChildState, blockers: list[epics.IssueRef]) -> dict[epics.IssueRef, str]:
+    """The state of every issue *child* is blocked by, native and ``Blocked-by:`` alike.
 
     *blockers* are its ``Blocked-by:`` refs, already read
     (:func:`epics.blockers_or_stop`). Its native blocked-by relationships, a
@@ -397,9 +413,189 @@ def _blockers_closed(child: epics.ChildState, blockers: list[epics.IssueRef]) ->
         if child.native_blockers is not None
         else epics.native_blockers_of(child.ref)
     )
-    if any(blocker.state != "CLOSED" for blocker in native):
-        return False
-    return epics.all_blockers_closed(blockers)
+    states = {blocker.ref: blocker.state for blocker in native}
+    for ref in blockers:
+        if ref not in states:
+            states[ref] = epics.issue_state(ref)
+    return states
+
+
+def _open_blockers(
+    child: epics.ChildState, blockers: list[epics.IssueRef]
+) -> tuple[epics.IssueRef, ...]:
+    """Every issue not closed that *child* is blocked by, native and ``Blocked-by:``, sorted."""
+    states = _states(child, blockers)
+    return tuple(sorted((ref for ref, state in states.items() if state != "CLOSED"), key=_sort_key))
+
+
+def _met(ref: epics.IssueRef) -> bool:
+    """Whether a member of a coordinated group is met (spec §5.4).
+
+    Met when it is reported ready (its relay), submitted (an open PR closes it,
+    read from GitHub) or closed. Each read that fails raises.
+    """
+    repo = f"{ref.owner}/{ref.repo}"
+    if reported.reported_ready(repo, ref.slug) is not None:
+        return True
+    if reported.submitted(repo, ref.slug) is not None:
+        return True
+    return epics.issue_state(ref) == "CLOSED"
+
+
+def _in_window(group: coordinated_release.Group) -> bool:
+    """Whether the coordinated release task of *group* owns a repo of its group (spec §5.4).
+
+    An ownership ref that is present but cannot be read is held, so it raises:
+    the window cannot be told, and a task is never read as not owned.
+    """
+    for repo in group.repos:
+        state = owner_refs.read_owner(repo)
+        if state.error:
+            msg = (
+                f"{repo}: its ownership cannot be read, so the window of {group.task}"
+                f" cannot be told: {state.error}"
+            )
+            raise OwnerReadError(msg)
+        if state.record is not None and state.record.task.casefold() == group.task.casefold():
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class _Row:
+    """An open child, as the coordinated rules read it: its operational kind and its blockers.
+
+    *blockers* are its ``Blocked-by:`` refs; *stopped* marks a body that is untrusted or
+    cannot be read in full, whose blockers are then unknown (the child is a stop, never classified).
+    """
+
+    child: epics.ChildState
+    kind: str | None
+    blockers: list[epics.IssueRef]
+    stopped: bool = False
+
+
+@dataclass(frozen=True)
+class _Coordination:
+    """An epic's coordinated release groups, by task and by member, keyed casefolded."""
+
+    groups: dict[str, coordinated_release.Group]
+    member_of: dict[str, coordinated_release.Group]
+
+
+@dataclass(frozen=True)
+class _Ruling:
+    """What the coordinated rules say of one open child: what holds it back, and its window."""
+
+    open_blockers: tuple[epics.IssueRef, ...] = ()
+    in_window: bool = False
+    self_blocks: tuple[epics.IssueRef, ...] = ()
+
+
+@dataclass
+class _Classified:
+    """The open children of an epic, as the rules classify them, in listing order."""
+
+    runnable: list[epics.IssueRef] = field(default_factory=list)
+    blocked: list[epics.IssueRef] = field(default_factory=list)
+    stopped: list[epics.IssueRef] = field(default_factory=list)
+    in_window: list[epics.IssueRef] = field(default_factory=list)
+    self_blocks: list[tuple[epics.IssueRef, epics.IssueRef]] = field(default_factory=list)
+    rulings: dict[epics.IssueRef, _Ruling] = field(default_factory=dict)
+
+
+def _refs_of(group: coordinated_release.Group) -> tuple[epics.IssueRef, ...]:
+    """The members of *group*, as issue refs, in the group's order."""
+    return tuple(epics.parse_issue_ref(slug, default_repo="") for slug in group.members)
+
+
+def _coordination(epic: epics.IssueRef, rows: Sequence[_Row]) -> _Coordination:
+    """The coordinated release groups among *rows*, each by :func:`coordinated_release.find_group`.
+
+    Only an open child of kind :data:`COORDINATED_KIND` is looked for, so an epic with
+    none reads no ``Coordinated release:`` line. A group is found from the primary
+    epic *epic*, whose tasks and proxies' tasks name it.
+    """
+    from vergil_tooling.lib import coordinated_release  # it imports this module, so not at the top
+
+    groups: dict[str, coordinated_release.Group] = {}
+    for row in rows:
+        if row.kind == COORDINATED_KIND:
+            task = row.child.ref.slug
+            groups[task.casefold()] = coordinated_release.find_group(epic.slug, task)
+    member_of: dict[str, coordinated_release.Group] = {}
+    for group in groups.values():
+        for member in group.members:
+            member_of[member.casefold()] = group
+    return _Coordination(groups=groups, member_of=member_of)
+
+
+def _task_ruling(
+    child: epics.ChildState, blockers: list[epics.IssueRef], group: coordinated_release.Group
+) -> _Ruling:
+    """The ruling on coordinated release task *child* of *group* (spec §5.4).
+
+    A ``Blocked-by:`` (or native blocker) to a member of its own group is a self-block:
+    the task is stopped, never runnable. While it owns a repo of its group it is in its
+    window, runnable. Otherwise it waits: every member must be met, and every blocker
+    outside the group closed. The members not met are named as open blockers.
+    """
+    members = {slug.casefold() for slug in group.members}
+    self_blocks = tuple(ref for ref in _states(child, blockers) if ref.slug.casefold() in members)
+    if self_blocks:
+        return _Ruling(open_blockers=self_blocks, self_blocks=self_blocks)
+    if _in_window(group):
+        return _Ruling(in_window=True)
+    unmet = tuple(ref for ref in _refs_of(group) if not _met(ref))
+    return _Ruling(open_blockers=unmet + _open_blockers(child, blockers))
+
+
+def _ruling(row: _Row, coord: _Coordination) -> _Ruling:
+    """The coordinated rules' ruling on *row*, an open child whose blockers were read."""
+    key = row.child.ref.slug.casefold()
+    group = coord.groups.get(key)
+    if group is not None:
+        return _task_ruling(row.child, row.blockers, group)
+    open_refs = _open_blockers(row.child, row.blockers)
+    member = coord.member_of.get(key)
+    if member is not None:
+        # A blocker of the same group counts met once it is met (spec §5.4).
+        same_group = {slug.casefold() for slug in member.members}
+        open_refs = tuple(
+            ref for ref in open_refs if ref.slug.casefold() not in same_group or not _met(ref)
+        )
+    return _Ruling(open_blockers=open_refs)
+
+
+def _classify(epic: epics.IssueRef, rows: Sequence[_Row]) -> _Classified:
+    """Classify *rows*, the open children of *epic*, as runnable, blocked or stopped."""
+    coord = _coordination(epic, rows)
+    out = _Classified()
+    for row in rows:
+        ref = row.child.ref
+        if row.stopped:
+            out.stopped.append(ref)
+            continue
+        ruling = _ruling(row, coord)
+        out.rulings[ref] = ruling
+        if ruling.self_blocks:
+            out.stopped.append(ref)
+            out.self_blocks += [(ref, member) for member in ruling.self_blocks]
+        elif ruling.open_blockers:
+            out.blocked.append(ref)
+        else:
+            out.runnable.append(ref)
+            if ruling.in_window:
+                out.in_window.append(ref)
+    return out
+
+
+def _row(child: epics.ChildState, kind: str | None, stops: trust.BatchStops) -> _Row:
+    """*child*'s row, its blockers read; an untrusted or unreadable body is a stop on that child."""
+    blockers = epics.blockers_or_stop(child.ref, stops)
+    if blockers is None:
+        return _Row(child, kind, [], stopped=True)
+    return _Row(child, kind, blockers)
 
 
 def operational_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> OperationalStatus:
@@ -407,10 +603,16 @@ def operational_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> Oper
 
     An operational child (validation, deployment, coordinated-release, …) is runnable when every
     issue it is blocked by, through a ``Blocked-by:`` line or a native
-    relationship (:func:`_blockers_closed`), is closed; otherwise it is
+    relationship (:func:`_open_blockers`), is closed; otherwise it is
     blocked. This runnable-vs-blocked split, tagged by kind, is the honest
     "what still has to run" signal — and the seed of a future automator that
     runs operational tasks as their dependencies land.
+
+    The coordinated release rules apply (spec §5.4, :func:`_ruling`): a coordinated
+    release task is runnable once its group's members are met, or listed ``in_window``
+    while it owns a repo of its group; a task blocked by a member of its own group
+    counts that blocker met once it is met; a coordinated task blocked by a member of its
+    group is a ``self_blocks`` drift finding, and stopped.
 
     A child whose body is untrusted, or cannot be read in full, is a stop on
     that child only (:func:`epics.blockers_or_stop`): it is added to *stops*,
@@ -419,10 +621,6 @@ def operational_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> Oper
     :class:`epics.NativeBlockersReadError`, never "runnable"; only an open
     operational child's list is checked, so no other child fails the read.
     """
-    runnable: list[epics.IssueRef] = []
-    blocked: list[epics.IssueRef] = []
-    stopped: list[epics.IssueRef] = []
-    by_kind: dict[epics.IssueRef, str] = {}
     kinds: dict[epics.IssueRef, str | None] = {}
 
     def kind_of(child: epics.ChildState) -> str | None:
@@ -433,23 +631,20 @@ def operational_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> Oper
             kinds[child.ref] = epics.operational_kind(child.ref)
         return kinds[child.ref]
 
-    for child in epics.child_states_with_blockers(epic, wanted=lambda c: kind_of(c) is not None):
-        kind = kind_of(child)
-        if kind is None:
-            continue
-        by_kind[child.ref] = kind
-        blockers = epics.blockers_or_stop(child.ref, stops)
-        if blockers is None:
-            stopped.append(child.ref)
-            continue
-        target = runnable if _blockers_closed(child, blockers) else blocked
-        target.append(child.ref)
+    rows = [
+        _row(child, kind_of(child), stops)
+        for child in epics.child_states_with_blockers(epic, wanted=lambda c: kind_of(c) is not None)
+        if kind_of(child) is not None
+    ]
+    classified = _classify(epic, rows)
     return OperationalStatus(
         epic=epic,
-        runnable=tuple(runnable),
-        blocked=tuple(blocked),
-        by_kind=by_kind,
-        stopped=tuple(stopped),
+        runnable=tuple(classified.runnable),
+        blocked=tuple(classified.blocked),
+        by_kind={row.child.ref: row.kind for row in rows if row.kind is not None},
+        stopped=tuple(classified.stopped),
+        in_window=tuple(classified.in_window),
+        self_blocks=tuple(classified.self_blocks),
     )
 
 
@@ -462,9 +657,11 @@ class ChildStatus:
     """
 
     epic: epics.IssueRef
-    runnable: tuple[epics.IssueRef, ...]  # open children, all blockers closed
+    runnable: tuple[epics.IssueRef, ...]  # open children, nothing holding them back
     blocked: tuple[epics.IssueRef, ...]  # open children, a blocker still open
     stopped: tuple[epics.IssueRef, ...] = ()  # open children, body not trusted
+    in_window: tuple[epics.IssueRef, ...] = ()  # runnable coordinated tasks in their window
+    self_blocks: tuple[tuple[epics.IssueRef, epics.IssueRef], ...] = ()  # (task, member) drift
 
 
 def child_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> ChildStatus:
@@ -473,28 +670,28 @@ def child_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> ChildStatu
     Where :func:`operational_status` is scoped to operational children (its
     runnable/blocked split feeds the "operation-pending" report), this classifies
     *all* open children — plain tasks included — by their ``Blocked-by:``
-    lines and native blocked-by relationships (:func:`_blockers_closed`). It
+    lines and native blocked-by relationships (:func:`_open_blockers`). It
     makes an epic driver's plain-task frontier (the open tasks whose every
     dependency is closed) machine-derivable instead of inferred from plan
     prose (#2269). A child whose body is untrusted, or cannot be read in full,
     is added to *stops* and listed as ``stopped``, never as runnable; the rest
     are classified. An open child's native list that cannot be read in full
-    raises :class:`epics.NativeBlockersReadError`, never "runnable".
+    raises :class:`epics.NativeBlockersReadError`, never "runnable". The
+    coordinated release rules of :func:`operational_status` apply too.
     """
-    runnable: list[epics.IssueRef] = []
-    blocked: list[epics.IssueRef] = []
-    stopped: list[epics.IssueRef] = []
-    for child in epics.child_states_with_blockers(epic, wanted=_is_open):
-        if not _is_open(child):
-            continue
-        blockers = epics.blockers_or_stop(child.ref, stops)
-        if blockers is None:
-            stopped.append(child.ref)
-            continue
-        target = runnable if _blockers_closed(child, blockers) else blocked
-        target.append(child.ref)
+    rows = [
+        _row(child, epics.operational_kind(child.ref), stops)
+        for child in epics.child_states_with_blockers(epic, wanted=_is_open)
+        if _is_open(child)
+    ]
+    classified = _classify(epic, rows)
     return ChildStatus(
-        epic=epic, runnable=tuple(runnable), blocked=tuple(blocked), stopped=tuple(stopped)
+        epic=epic,
+        runnable=tuple(classified.runnable),
+        blocked=tuple(classified.blocked),
+        stopped=tuple(classified.stopped),
+        in_window=tuple(classified.in_window),
+        self_blocks=tuple(classified.self_blocks),
     )
 
 
@@ -1402,12 +1599,39 @@ class ListedChild:
 
     ``open_blockers`` holds every issue not closed that the child is blocked
     by, through a native blocked-by relationship or a trusted ``Blocked-by:``
-    body line, deduplicated and sorted. A closed child's blockers are not
-    read, so it holds none.
+    body line, deduplicated and sorted; the coordinated rules apply
+    (:func:`_ruling`), so a coordinated release task's list holds its unmet
+    members, and a same-group blocker that is met is not in it. A closed
+    child's blockers are not read, so it holds none. ``blocked`` is true iff
+    the list is not empty.
+
+    ``coordinated_release`` is the ref its ``Coordinated release:`` line names
+    (:func:`coordinated_release.line_of`), or ``None`` when it has no line.
+    ``in_window`` is true while a coordinated release task owns a repo of its
+    group: it is then never blocked, and ``open_blockers`` is empty.
     """
 
     child: epics.ChildState
     open_blockers: tuple[epics.IssueRef, ...] = ()
+    coordinated_release: str | None = None
+    in_window: bool = False
+
+
+def _child_of(entry: epics.ChildState | ListedChild) -> epics.ChildState:
+    """The child an entry of a listing is, whether it carries the listed fields or not."""
+    return entry.child if isinstance(entry, ListedChild) else entry
+
+
+def _coordinated_release_of(ref: epics.IssueRef) -> str | None:
+    """The ref the ``Coordinated release:`` line of task *ref* names, or ``None`` when it has none.
+
+    The body is read through the trust layer (:func:`coordinated_release.line_of`):
+    an untrusted body raises, so it is never read as ``None``.
+    """
+    from vergil_tooling.lib import coordinated_release  # it imports this module, so not at the top
+
+    line = coordinated_release.line_of(ref.slug)
+    return None if line is None else coordinated_release.target_of(line)
 
 
 def epic_children_with_blockers(epic: epics.IssueRef) -> list[ListedChild]:
@@ -1425,35 +1649,34 @@ def epic_children_with_blockers(epic: epics.IssueRef) -> list[ListedChild]:
     layer does not trust raises
     :class:`~vergil_tooling.lib.trust.UntrustedContentError`, one it cannot
     read in full :class:`~vergil_tooling.lib.trust.TrustReadError`, and a
-    blocker whose state cannot be read raises the read's error.
+    blocker whose state cannot be read raises the read's error. Each child's
+    ``Coordinated release:`` line is read the same way (spec §5.4, :class:`ListedChild`).
     """
 
-    def listed(of: epics.IssueRef) -> list[ListedChild]:
-        return [
-            ListedChild(child, _open_blockers(child) if _is_open(child) else ())
-            for child in epics.child_states_with_blockers(of, checked=_is_open)
-        ]
+    def rows_of(of: epics.IssueRef) -> list[_Row]:
+        rows: list[_Row] = []
+        for child in epics.child_states_with_blockers(of, checked=_is_open):
+            if _is_open(child):
+                kind = epics.operational_kind(child.ref)
+                rows.append(_Row(child, kind, epics.blockers_of(child.ref)))
+            else:
+                rows.append(_Row(child, None, []))
+        return rows
 
-    return _walk_epic_and_proxies(epic, listed)
-
-
-def _open_blockers(child: epics.ChildState) -> tuple[epics.IssueRef, ...]:
-    """Every issue not closed that open *child* is blocked by, native and body alike."""
-    native = (
-        child.native_blockers
-        if child.native_blockers is not None
-        else epics.native_blockers_of(child.ref)
-    )
-    states = {blocker.ref: blocker.state for blocker in native}
-    for ref in epics.blockers_of(child.ref):
-        if ref not in states:
-            states[ref] = epics.issue_state(ref)
-    return tuple(
-        sorted(
-            (ref for ref, state in states.items() if state != "CLOSED"),
-            key=lambda r: (r.owner, r.repo, r.number),
+    rows = _walk_epic_and_proxies(epic, rows_of)
+    classified = _classify(epic, [row for row in rows if _is_open(row.child)])
+    listed: list[ListedChild] = []
+    for row in rows:
+        ruling = classified.rulings.get(row.child.ref)
+        listed.append(
+            ListedChild(
+                row.child,
+                open_blockers=ruling.open_blockers if ruling is not None else (),
+                coordinated_release=_coordinated_release_of(row.child.ref),
+                in_window=ruling is not None and ruling.in_window,
+            )
         )
-    )
+    return listed
 
 
 def _walk_epic_and_proxies[T](
@@ -2063,7 +2286,9 @@ def render_epic_children(
     carries ``open_blockers``, the ``owner/repo#N`` refs of the issues not
     closed that it is blocked by (native and ``Blocked-by:`` alike, sorted),
     and ``blocked``, true iff that list is not empty (#5124). A closed
-    child's list is always empty.
+    child's list is always empty. It also carries ``coordinated_release`` (the
+    ref its ``Coordinated release:`` line names, or null) and ``in_window``
+    (spec §5.4).
 
     *groups* are the epic's live release groups (:func:`release_groups.audit.group_status`),
     in ID order. The payload's ``groups`` key, after ``children``, lists each one as
@@ -2072,25 +2297,26 @@ def render_epic_children(
     members outside the group is closed) and ``blocked_by`` (the open outside blockers'
     slugs, sorted). It is ``[]`` when no group is given.
     """
-    entries: list[tuple[epics.ChildState, tuple[epics.IssueRef, ...] | None]] = [
-        (c.child, c.open_blockers) if isinstance(c, ListedChild) else (c, None) for c in children
-    ]
-    entries.sort(key=lambda e: (e[0].ref.owner, e[0].ref.repo, e[0].ref.number))
+    entries: list[epics.ChildState | ListedChild] = list(children)
+    entries.sort(key=lambda e: _sort_key(_child_of(e).ref))
     payload: dict[str, object] = {"epic": epic.slug}
     if primary is not None:
         payload["primary"] = primary.slug
     payload["containers"] = containers
     rendered: list[dict[str, object]] = []
-    for child, blockers in entries:
+    for entry_of in entries:
+        child = _child_of(entry_of)
         entry: dict[str, object] = {
             "repo": f"{child.ref.owner}/{child.ref.repo}",
             "number": child.ref.number,
             "title": child.title,
             "state": child.state,
         }
-        if blockers is not None:
-            entry["open_blockers"] = [ref.slug for ref in blockers]
-            entry["blocked"] = bool(blockers)
+        if isinstance(entry_of, ListedChild):
+            entry["open_blockers"] = [ref.slug for ref in entry_of.open_blockers]
+            entry["blocked"] = bool(entry_of.open_blockers)
+            entry["coordinated_release"] = entry_of.coordinated_release
+            entry["in_window"] = entry_of.in_window
         rendered.append(entry)
     payload["children"] = rendered
     payload["groups"] = [
@@ -2104,6 +2330,36 @@ def render_epic_children(
         for status in groups
     ]
     return json.dumps(payload, indent=2)
+
+
+def _pending_name(status: OperationalStatus, ref: epics.IssueRef) -> str:
+    """A pending child's slug, its kind, and ``in-window`` while it owns its group's repos."""
+    window = ", in-window" if ref in status.in_window else ""
+    return f"{ref.slug} ({status.by_kind.get(ref, '?')}{window})"
+
+
+def render_pending_operational(pending_operational: Sequence[OperationalStatus]) -> list[str]:
+    """The "operational tasks pending" section, one line per epic; none when nothing is pending.
+
+    A coordinated release task owning its group's repos is named ``in-window``. A
+    coordinated task blocked by its own group's member is a drift finding, named
+    ``coordinated-self-block`` on its epic's line (spec §5.4).
+    """
+    if not pending_operational:
+        return []
+    lines = ["", "## Operational tasks pending (epic not done until they run)", ""]
+    for status in sorted(pending_operational, key=lambda s: s.epic.number):
+        runnable = ", ".join(_pending_name(status, ref) for ref in status.runnable) or "none"
+        blocked = ", ".join(_pending_name(status, ref) for ref in status.blocked) or "none"
+        line = f"- {status.epic.slug} — runnable: {runnable}; blocked: {blocked}"
+        if status.stopped:
+            # A count only: under GitHub Actions an untrusted-content stop is
+            # never named (spec §5.3); stderr names each one where it may.
+            line += f"; stopped: {len(status.stopped)} (see stderr)"
+        for task, member in status.self_blocks:
+            line += f"; coordinated-self-block: {task.slug} is blocked by its group's {member.slug}"
+        lines.append(line)
+    return lines
 
 
 def render(
@@ -2210,23 +2466,7 @@ def render(
             )
     else:
         lines.append("- _none_")
-    if pending_operational:
-        lines += ["", "## Operational tasks pending (epic not done until they run)", ""]
-        for status in sorted(pending_operational, key=lambda s: s.epic.number):
-            runnable = (
-                ", ".join(f"{ref.slug} ({status.by_kind.get(ref, '?')})" for ref in status.runnable)
-                or "none"
-            )
-            blocked = (
-                ", ".join(f"{ref.slug} ({status.by_kind.get(ref, '?')})" for ref in status.blocked)
-                or "none"
-            )
-            line = f"- {status.epic.slug} — runnable: {runnable}; blocked: {blocked}"
-            if status.stopped:
-                # A count only: under GitHub Actions an untrusted-content stop is
-                # never named (spec §5.3); stderr names each one where it may.
-                line += f"; stopped: {len(status.stopped)} (see stderr)"
-            lines.append(line)
+    lines += render_pending_operational(pending_operational or [])
     lines += _render_proxy_closures(proxy_closures)
     lines += _render_proxy_errors(proxy_errors)
     lines += _render_orphan_pass(orphans, retired_labels, body_only)
