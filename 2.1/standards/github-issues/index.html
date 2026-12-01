@@ -1528,6 +1528,8 @@
       
         
       
+        
+      
     
     
     
@@ -1580,6 +1582,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.365/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.365
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -21366,7 +21396,10 @@ with the same lines, states and marks as <code>vrg-queue adhoc</code>. Its home 
 the org's <code>.github</code>, and the epic is looked up, never created: an org with
 none gives an empty list. With <code>--repo</code>, only the epic's tasks in that repo
 are listed. Like <code>adhoc</code>, it appears only when named. It is the listing for
-<code>/vergil:hoshin</code>'s stale-task check.</p>
+<code>/vergil:hoshin</code>'s stale-task check. With <code>--json</code> it prints an object,
+<code>{"tasks": [...], "owned_repos": [...]}</code>: the tasks, and the repos the fleet
+owns through a coordinated release, each with its staleness. The
+<a href="../../reference/cli-tools-overview/#vrg-queue">CLI reference</a> gives the fields.</p>
 <h3 id="routing-vrg-intake-route">Routing: <code>vrg-intake-route</code><a class="headerlink" href="#routing-vrg-intake-route" title="Permanent link">&para;</a></h3>
 <p>Intake is reviewed oldest first, in small batches (<code>epic-review intake</code>).
 For each item the reviewer checks its current state and recommends a route; the
