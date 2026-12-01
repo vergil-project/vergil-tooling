@@ -1,4 +1,4 @@
-"""Tests for the coordinated-release submit guard: a member's PR ships only while its task owns the repo.
+"""Tests for the coordinated-release submit guard: a member's PR ships only while its task owns it.
 
 The guard reads each closed issue's ``Coordinated release:`` line (stubbed here at
 :func:`coordinated_release.line_of`, so the real line parse runs) and the repo's ownership
@@ -152,9 +152,8 @@ def test_guard_refuses_on_unreadable_owner(lines: dict[str, str], owner: _Owner)
     with pytest.raises(OutsideWindowError) as info:
         check(REPO, [MEMBER])
 
-    assert (
-        "its ownership is unreadable (refs/vergil/repo-owner is unreadable: bad json)"
-        in str(info.value)
+    assert "its ownership is unreadable (refs/vergil/repo-owner is unreadable: bad json)" in str(
+        info.value
     )
 
 

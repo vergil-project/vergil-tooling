@@ -974,7 +974,8 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
     into ``develop``, reads it (the first read behind the known-resource
     retry, as :func:`arm` does), and runs :func:`accepts`, the provenance
     check, the whole-group rule (spec §5.2, for every PR, agent involved or
-    not) and the coordinated-release guard (spec §5.5, for every PR). At *head* it runs the agent gates
+    not) and the coordinated-release guard (spec §5.5, for every PR). At *head*
+    it runs the agent gates
     (:func:`finalize_watch.gates_before_push`). A push by an agent identity
     makes the PR agent-involved, so its head is gated even on a PR no agent
     has acted on yet. Only then does it push: with

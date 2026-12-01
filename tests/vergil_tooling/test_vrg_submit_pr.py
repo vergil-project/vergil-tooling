@@ -55,8 +55,8 @@ from vergil_tooling.bin.vrg_submit_pr import (
     _run_submit_batch,
     _select_batch_worktrees,
     _Submission,
-    _SubmitFailedError,
     _submit_all,
+    _SubmitFailedError,
     _target_branch,
     _task_linkage,
     _verify_origin_tip,
@@ -75,7 +75,6 @@ from vergil_tooling.bin.vrg_submit_pr import (
 from vergil_tooling.lib import (
     agent_gates,
     coordinated_guard,
-    coordinated_release,
     epics,
     finalize_watch,
     git,
@@ -5598,7 +5597,7 @@ def test_submit_modes_refuse_unowned_coordinated_member(
     coordinated_gate: dict[str, Any],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # Issue 1 is a coordinated member of an unowned repo; issue 9 (in the batch modes) is standalone.
+    # Issue 1 is a coordinated member of an unowned repo; issue 9 (batch modes) is standalone.
     # Every mode but --push opens its PRs through _open_one, which runs the gate first.
     coordinated_gate["state"]["lines"] = {_COORD_MEMBER: _coordinated_line(_COORD_TASK)}
     with patch(_MOD + ".submission.record_submission"):
