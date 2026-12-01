@@ -238,8 +238,9 @@ def test_main_sync_provisions_all_labels() -> None:
     # 31 after adding the 'proxy' epic label (issue #4799);
     # 33 after adding 'epic-development' and 'epic-management' (issue #4861);
     # 35 after adding 'operations' and 'ops-report' (issue #4962);
-    # 36 after adding the 'continuation' epic label (issue #5157).
-    assert len(label_calls) == 36
+    # 36 after adding the 'continuation' epic label (issue #5157);
+    # 37 after adding the 'coordinated-release' operational label (epic #1818, issue #5358).
+    assert len(label_calls) == 37
 
 
 def test_main_sync_uses_force_with_color_description() -> None:

@@ -48,7 +48,7 @@ advisory: then the home is listed anyway, and a failed read fails the view.
 The ad-hoc view is not a review queue: it is the open tasks under every live
 ``Epic (ad hoc): <repo>`` epic (``epic`` + ``ad-hoc``) in a home, grouped by
 repo and oldest first within each, each with its kind (``task``,
-``validation`` or ``deployment``), its open blockers (its ``Blocked-by:``
+``validation``, ``deployment`` or ``coordinated-release``), its open blockers (its ``Blocked-by:``
 refs and its native blocked-by relationships) and its state: ``in-flight``
 when any in-flight mark holds for it (see
 :mod:`vergil_tooling.lib.in_flight`; it outranks ``blocked``), else
@@ -177,7 +177,8 @@ PLANNING_SORTS: tuple[PlanningSort, ...] = ("age", "size", "tasks")
 UNSIZED_FILTER = "unsized"
 
 # The labels that give an ad-hoc task an operational kind; any other is a "task".
-_OPERATIONAL_KINDS = ("validation", "deployment")
+# Built from the one operational label set, so a new kind joins every list at once.
+_OPERATIONAL_KINDS = tuple(sorted(epics.operational_labels()))
 
 
 class QueueNotFoundError(LookupError):
@@ -209,7 +210,8 @@ class QueueItem:
 class AdhocItem:
     """One open task under an ad-hoc epic, as ``vrg-queue adhoc`` renders it.
 
-    ``kind`` is ``task``, ``validation`` or ``deployment``. ``blocked_by``
+    ``kind`` is ``task``, ``validation``, ``deployment`` or ``coordinated-release``.
+    ``blocked_by``
     holds only the blockers still open; ``marks`` names what shows the task in
     flight (:data:`in_flight.MARKS`, in that order), and ``disposition`` ranks
     them (``None`` when there are none).
@@ -738,7 +740,12 @@ def _adhoc_epics(home: str, bare: str | None) -> list[IssueRef]:
 
 
 def _adhoc_kind(labels: set[str]) -> str:
-    """``validation`` or ``deployment`` when the task carries that label, else ``task``."""
+    """The operational kind (``validation``, ``deployment`` or ``coordinated-release``) the task
+    carries, else ``task``.
+
+    Read from the operational label set, so the first match in sorted order wins if
+    a task carries more than one.
+    """
     for kind in _OPERATIONAL_KINDS:
         if kind in labels:
             return kind

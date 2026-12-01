@@ -322,7 +322,11 @@ def test_report_ready_rejects_operational_task(
             ]
         )
     assert rc == 1
-    assert "operational task" in capsys.readouterr().err.lower()
+    err = capsys.readouterr().err
+    assert "operational task" in err.lower()
+    # The refusal names the run skill of every operational kind.
+    for skill in ("issue-validate", "issue-deploy", "issue-coordinated-release"):
+        assert skill in err
 
 
 _REPORT_READY_ARGS = [

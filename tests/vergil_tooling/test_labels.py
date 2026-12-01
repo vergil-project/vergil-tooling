@@ -120,6 +120,16 @@ def test_registry_includes_deployment_label() -> None:
     assert entry["description"], "deployment label needs a description"
 
 
+def test_registry_includes_coordinated_release_label() -> None:
+    # Coordinated release task (epic vergil-project/.github#1818): an operational
+    # task that submits a cross-repo group inside an ownership window.
+    entries = {label["name"]: label for label in load_labels()["labels"]}
+    assert entries["coordinated-release"]["description"] == (
+        "Coordinated release task: submits a cross-repo group inside an ownership window;"
+        " never auto-closed"
+    )
+
+
 def test_registry_includes_retrospective_label() -> None:
     # Epic retrospective bookend (vergil-project/.github#201): a labelled kind
     # that — unlike validation/deployment — IS PR-workable; its docs PR publishes
