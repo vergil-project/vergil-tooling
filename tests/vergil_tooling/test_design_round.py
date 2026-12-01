@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.vergil_tooling.test_vrg_ruling import AUTHORS
 from vergil_tooling.bin import vrg_design_round
 from vergil_tooling.lib import git, github, trust
 from vergil_tooling.lib.design_round import (
@@ -87,6 +86,10 @@ def _no_org(_org: str | None) -> Generator[None]:
     yield
 
 
+def _no_authors() -> None:
+    """The fake read ignores the trusted-authors configuration, so none is loaded."""
+
+
 @pytest.fixture
 def planning(monkeypatch: pytest.MonkeyPatch) -> list[IssueComment]:
     """The planning issue's trusted comments: a test appends to the list it gets."""
@@ -97,7 +100,7 @@ def planning(monkeypatch: pytest.MonkeyPatch) -> list[IssueComment]:
         return Stream(comments=list(found), all_ids=frozenset(c.id for c in found))
 
     monkeypatch.setattr(comments, "read_stream", read)
-    monkeypatch.setattr(vrg_design_round, "load_trusted_authors", lambda: AUTHORS)
+    monkeypatch.setattr(vrg_design_round, "load_trusted_authors", _no_authors)
     monkeypatch.setattr(github, "target_org", _no_org)
     return found
 
@@ -267,7 +270,7 @@ def test_a_read_failure_on_the_comments_is_an_error_and_keeps_the_copy(
         raise trust.TrustReadError("gh api", "the comments could not be read in full")
 
     monkeypatch.setattr(comments, "read_stream", unreadable)
-    monkeypatch.setattr(vrg_design_round, "load_trusted_authors", lambda: AUTHORS)
+    monkeypatch.setattr(vrg_design_round, "load_trusted_authors", _no_authors)
     monkeypatch.setattr(github, "target_org", _no_org)
     code, out, err = _run(capsys, _clear_argv("S2"))
     assert (code, out) == (1, "")
@@ -440,7 +443,7 @@ def test_a_comment_read_failure_is_an_error(
         raise RulingError("the comment stream is malformed")
 
     monkeypatch.setattr(comments, "read_stream", unreadable)
-    monkeypatch.setattr(vrg_design_round, "load_trusted_authors", lambda: AUTHORS)
+    monkeypatch.setattr(vrg_design_round, "load_trusted_authors", _no_authors)
     monkeypatch.setattr(github, "target_org", _no_org)
     code, out, err = _run(capsys, _orphans_argv(base))
     assert (code, out) == (1, "")
