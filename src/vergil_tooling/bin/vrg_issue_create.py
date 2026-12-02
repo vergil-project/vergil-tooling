@@ -315,9 +315,7 @@ def _issue_ref_from_url(url: str) -> epics.IssueRef:
     match = _ISSUE_URL.fullmatch(url.rstrip("/"))
     if match is None:
         raise ValueError(f"unexpected issue URL shape: {url!r}")
-    return epics.IssueRef(
-        owner=match["owner"], repo=match["repo"], number=int(match["number"])
-    )
+    return epics.IssueRef(owner=match["owner"], repo=match["repo"], number=int(match["number"]))
 
 
 # The operational kinds — a not-PR-workable task run to completion and recorded
