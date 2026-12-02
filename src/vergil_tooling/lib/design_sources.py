@@ -4,8 +4,9 @@ An epic's design documents live in one directory of its home repo (the org's
 ``.github``): ``epics/<N>-<slug>/`` holds ``spec.md``, ``plan.md`` and
 ``retrospective.md``, with ``<N>`` the epic's own number and ``<slug>``
 matching ``[a-z0-9]+(-[a-z0-9]+)*``. The directory is found in the tree of the
-home's ``develop``, never from the epic body's Documents links, which are
-display only (see ``vrg-epic-docs``).
+home's ``develop`` (fetched), or, with ``--rev``, the tree of the local ref
+read in the current clone, never from the epic body's Documents links, which
+are display only (see ``vrg-epic-docs``).
 
 The plan's Evolution log, the section under :data:`EVOLUTION_HEADING`, is a
 record of the run and not part of the plan a review reads, so
