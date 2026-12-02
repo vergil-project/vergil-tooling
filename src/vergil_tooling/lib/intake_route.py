@@ -65,7 +65,11 @@ routes each container allows:
   by hand reaches the operations queue through intake review.
 - **planning** — reparent onto the planning epic of the same queue home,
   from intake, deferred or ad hoc (an ad-hoc task found too big for one PR,
-  #4598, refused while an open PR would close it), or an unparented issue.
+  #4598, refused while an open PR would close it), or an unparented issue, or
+  a member-repo item already in the planning epic (#5622: it moves into
+  ``.github`` and stays under the planning epic, refused while an open PR
+  would close it, as from ad hoc). An item already in the planning epic of
+  ``.github`` is still refused.
   The planning epic lives in the org's ``.github`` repo, and a PR closes only
   the issues in its own repo, so a member-repo item is first moved into that
   repo (#4995): the one-off machinery transfers it, settles its parent under
@@ -115,8 +119,8 @@ a recreate copies that same trusted body, read before the move.
 An item under the hoshin epic, an ops issue under the operations epic, a
 task in a development epic, an epic, and an unparented issue are refused
 (``planning`` alone accepts an unparented issue, the ``epic-create`` free-text
-path, and a follow-on brainstorm under a development epic), the refusal naming
-the parent. A planning item refuses drop, defer and
+path, a follow-on brainstorm under a development epic, and a member-repo item
+already in the planning epic, #5622), the refusal naming the parent. A planning item refuses drop, defer and
 one-off while any of its development epics is open (one an ``Epic:`` marker in a
 trusted comment names, as the trust layer judges it, or
 one whose body carries a ``Planning:`` line for it; #4001, #4170). An
@@ -293,7 +297,8 @@ RouteAction = Drop | Defer | OneOff | ToPlanning | ToIntake | Split | SizeItem
 
 # The routes each container allows, keyed by :func:`epics.container_kind` of the
 # item's parent; ``None`` is an unparented item. A parent of any other kind (a
-# development epic, an archive) allows nothing.
+# development epic, an archive) allows nothing. The planning route from planning
+# is not listed: _check_eligible allows it only for a member-repo item (#5622).
 ROUTES: dict[str | None, frozenset[type]] = {
     "intake": frozenset({Drop, Defer, OneOff, ToPlanning, Split}),
     "planning": frozenset({Defer, Drop, OneOff, SizeItem}),
@@ -393,7 +398,8 @@ def _route(ref: IssueRef, action: RouteAction, today: date) -> RouteResult:
         _apply_sizing(ref, action.sizing, today)
         return RouteResult(final=ref, moved_by="none")
     if isinstance(action, ToPlanning):
-        if kind == epics.ADHOC.key:
+        if kind in (epics.ADHOC.key, epics.PLANNING.key):
+            # A transfer of a member-repo item breaks any PR's closing reference to it.
             _guard_open_closing_pr(ref, "routing to planning")
         planning = epics.ensure_planning_epic(_repo_of(ref))
         result = _into_planning(ref, planning, parent)
@@ -426,6 +432,8 @@ def _into_planning(ref: IssueRef, planning: IssueRef, old_parent: IssueRef | Non
     the one-off machinery transfers it, settles its parent under *planning*,
     and retargets its advisories, or recreates it when GitHub refuses the
     transfer. An item already in that repo is only linked, as it always was.
+    An item already in the planning epic (a member-repo item, #5622) is moved
+    the same way and ends under *planning* again, its sizing kept with it.
     """
     home = _repo_of(planning)
     if home.lower() == _repo_of(ref).lower():
@@ -473,6 +481,11 @@ def _check_eligible(ref: IssueRef, action: RouteAction, parent: IssueRef | None)
             "ad hoc or deferred); a task in a development epic cannot be routed or "
             "deferred, since deferring one task in effect suspends its whole epic"
         )
+    if kind == epics.PLANNING.key and isinstance(action, ToPlanning):
+        if _repo_of(ref).lower() != _repo_of(parent).lower():
+            # A member-repo item already in the planning epic moves into its home,
+            # staying in it (#5622). An item already in that home is refused below.
+            return kind
     allowed = ROUTES[kind]
     if type(action) not in allowed:
         names = ", ".join(sorted(_ROUTE_NAMES[route_type] for route_type in allowed))
