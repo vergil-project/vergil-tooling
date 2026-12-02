@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.367] - 2026-12-02
+
+### Bug fixes
+
+- create a planning item in the planning epic's repo (#5543)
+- refuse the recreate fallback for a sized one-off item (#5549)
+- take the task ref casing from the created issue URL (#5633)
+- say the advisory listing does not return an unreadable advisory (#5634)
+
+### Features
+
+- add drift to compare the Ops artifact with render (#5450) (#5624)
+- route a member-repo planning item into .github under planning (#5635)
+- add the vrg-security-record show line to the template (#5564) (#5637)
+
 ## [2.1.366] - 2026-12-01
 
 ### Chores

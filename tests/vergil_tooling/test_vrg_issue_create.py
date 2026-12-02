@@ -334,6 +334,45 @@ def test_main_creates_issue_and_links_under_epic(graph: FakeSubIssueGraph) -> No
     _assert_linked(graph, EPIC, epics.IssueRef("org", "repo", 123))
 
 
+def test_main_miscased_repo_links_under_canonical_casing(graph: FakeSubIssueGraph) -> None:
+    """A --repo typed with other casing links the task under the repo's own casing (#5557)."""
+    with (
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(f"{_MOD}.github.create_issue", return_value=_URL) as mock_create,
+    ):
+        rc = main(["--repo", "Org/Repo", "--epic", "adhoc", "--title", "T", "--body", "B"])
+    assert rc == 0
+    assert mock_create.call_args.kwargs["repo"] == "Org/Repo"
+    _assert_linked(graph, EPIC, epics.IssueRef("org", "repo", 123))
+
+
+def test_issue_ref_from_url_keeps_url_casing() -> None:
+    assert vrg_issue_create._issue_ref_from_url(
+        "https://github.com/Org/.GitHub/issues/42"
+    ) == epics.IssueRef("Org", ".GitHub", 42)
+
+
+def test_issue_ref_from_url_tolerates_trailing_slash() -> None:
+    assert vrg_issue_create._issue_ref_from_url(_URL + "/") == TASK
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "not a url",
+        "https://github.com/org/repo/pull/123",
+        "https://github.com/org/repo/issues/",
+        "https://github.com/org/repo/issues/12x",
+        "https://github.com/org/issues/123",
+        "https://github.com/org/repo/issues/123?x=1",
+    ],
+)
+def test_issue_ref_from_url_bad_shape_raises(url: str) -> None:
+    with pytest.raises(ValueError, match="unexpected issue URL shape"):
+        vrg_issue_create._issue_ref_from_url(url)
+
+
 def test_kind_validation_applies_label_and_scaffold() -> None:
     with (
         patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
@@ -998,7 +1037,10 @@ def test_main_scopes_token_to_repo_owner(graph: FakeSubIssueGraph) -> None:
         patch(f"{_MOD}.github.target_org") as mock_scope,
         patch(f"{_MOD}.github.current_repo") as mock_cur,
         patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC) as mock_resolve,
-        patch(f"{_MOD}.github.create_issue", return_value=_URL),
+        patch(
+            f"{_MOD}.github.create_issue",
+            return_value="https://github.com/other-org/repo/issues/123",
+        ),
     ):
         rc = main(["--repo", "other-org/repo", "--epic", "adhoc", "--title", "T"])
     assert rc == 0
@@ -1140,25 +1182,111 @@ def test_main_accepts_every_standing_sentinel(epic_sentinel: str, graph: FakeSub
     _assert_linked(graph, EPIC, epics.IssueRef("org", "repo", 123))
 
 
-def test_main_planning_ensures_in_progress_label_in_target_repo(
-    label_gh: MagicMock, graph: FakeSubIssueGraph
+_HOME = epics.IssueRef("org", ".github", 124)
+_HOME_URL = "https://github.com/org/.github/issues/124"
+_PLANNING = epics.IssueRef("org", ".github", 439)
+_NOTE = (
+    "vrg-issue-create: creating the issue in org/.github instead of org/repo: "
+    "a planning item lives in the planning epic's repo\n"
+)
+
+
+def test_main_planning_member_repo_creates_in_home(
+    label_gh: MagicMock,
+    graph: FakeSubIssueGraph,
+    queue_kind: MagicMock,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Creating an issue into planning ensures 'in-progress' in its repo (#3520)."""
-    planning = graph.add_issue(
-        epics.IssueRef("org", ".github", 439), title="Planning", labels=["epic"]
-    )
+    """A planning item from a member repo is born in the planning home (#5543).
+
+    The item's own labels are ensured in the home only. 'in-progress' is
+    ensured in both repos by the planning-epic resolution (#3520). The item
+    links under the planning epic, and a stderr note names both repos.
+    """
+    queue_kind.return_value = "planning"
+    planning = graph.add_issue(_PLANNING, title="Planning", labels=["epic"])
+    graph.add_issue(_HOME, title="T")
     with (
         patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
         patch("vergil_tooling.lib.epics.resolve_epic_home", return_value="org/.github"),
         patch("vergil_tooling.lib.epics._find_epic_by_title", return_value=planning),
-        patch(f"{_MOD}.github.create_issue", return_value=_URL),
+        patch(f"{_MOD}.github.create_issue", return_value=_HOME_URL) as mock_create,
     ):
-        rc = main(["--epic", "planning", "--title", "T"])
+        rc = main(["--epic", "planning", "--title", "T", "--label", "bug"])
     assert rc == 0
+    assert mock_create.call_args.kwargs["repo"] == "org/.github"
+    assert capsys.readouterr().err == _NOTE
     ensured = [(c.args[2], c.args[4]) for c in label_gh.call_args_list]
+    assert ("bug", "org/.github") in ensured
+    assert ("bug", "org/repo") not in ensured
     assert ("in-progress", "org/.github") in ensured
     assert ("in-progress", "org/repo") in ensured
-    _assert_linked(graph, planning, epics.IssueRef("org", "repo", 123))
+    _assert_linked(graph, planning, _HOME)
+
+
+def test_main_planning_in_home_creates_there_without_note(
+    graph: FakeSubIssueGraph, queue_kind: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Planning with --repo already the home creates there, with no note (#5543)."""
+    queue_kind.return_value = "planning"
+    planning = graph.add_issue(_PLANNING, title="Planning", labels=["epic"])
+    graph.add_issue(_HOME, title="T")
+    with (
+        patch("vergil_tooling.lib.epics.resolve_epic_home", return_value="org/.github"),
+        patch("vergil_tooling.lib.epics._find_epic_by_title", return_value=planning),
+        patch(f"{_MOD}.github.create_issue", return_value=_HOME_URL) as mock_create,
+    ):
+        rc = main(["--repo", "org/.github", "--epic", "planning", "--title", "T"])
+    assert rc == 0
+    assert mock_create.call_args.kwargs["repo"] == "org/.github"
+    assert capsys.readouterr().err == ""
+    _assert_linked(graph, planning, _HOME)
+
+
+def test_main_planning_member_repo_with_blocked_by_creates_in_home(
+    graph: FakeSubIssueGraph,
+    dep_kind: MagicMock,
+    queue_kind: MagicMock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A planning item with a passing --blocked-by still lands in the home (#5543).
+
+    The dependency guard must not overwrite the queue kind: every dependency
+    passes, and the planning item from a member repo is still redirected.
+    """
+    queue_kind.return_value = "planning"
+    dep_kind.return_value = None
+    planning = graph.add_issue(_PLANNING, title="Planning", labels=["epic"])
+    graph.add_issue(_HOME, title="T")
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch("vergil_tooling.lib.epics.resolve_epic_home", return_value="org/.github"),
+        patch("vergil_tooling.lib.epics._find_epic_by_title", return_value=planning),
+        patch(f"{_MOD}.github.create_issue", return_value=_HOME_URL) as mock_create,
+    ):
+        rc = main(["--epic", "planning", "--title", "T", "--blocked-by", "org/repo#5"])
+    assert rc == 0
+    dep_kind.assert_called_once_with(epics.IssueRef("org", "repo", 5))
+    assert mock_create.call_args.kwargs["repo"] == "org/.github"
+    assert capsys.readouterr().err == _NOTE
+    _assert_linked(graph, planning, _HOME)
+
+
+def test_main_adhoc_member_repo_creates_in_member_repo(
+    graph: FakeSubIssueGraph, queue_kind: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A non-planning epic keeps the member repo as the create target (#5543)."""
+    queue_kind.return_value = None
+    with (
+        patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(f"{_MOD}.github.create_issue", return_value=_URL) as mock_create,
+    ):
+        rc = main(["--epic", "adhoc", "--title", "T"])
+    assert rc == 0
+    assert mock_create.call_args.kwargs["repo"] == "org/repo"
+    assert capsys.readouterr().err == ""
+    _assert_linked(graph, EPIC, TASK)
 
 
 def test_epic_help_names_every_standing_sentinel(capsys: pytest.CaptureFixture[str]) -> None:

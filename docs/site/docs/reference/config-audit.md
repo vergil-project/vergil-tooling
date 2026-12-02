@@ -194,9 +194,11 @@ In the org's own `.github` repository only, the same workflow's
 for the whole org, as the automation App: a missing, invalid or not
 `all`-visible `VRG_TRUSTED_AUTHORS` or `VRG_AUTOMATION_APP`, or a
 repository-level variable of either name, turns that run red. It uploads
-the values it read as the `trusted-authors-values` artifact, which the
-morning review compares with `vrg-trusted-authors render` (see
-[Trusted authors](../guides/account-setup.md#trusted-authors)).
+the values it read as the `trusted-authors-values` artifact. The morning
+review compares that artifact with the configuration by running
+`vrg-trusted-authors drift`, which agents can run: it fetches the artifact
+through the trust layer and prints each difference from what `render`
+implies (see [Trusted authors](../guides/account-setup.md#trusted-authors)).
 
 ### Settings the identity cannot read
 

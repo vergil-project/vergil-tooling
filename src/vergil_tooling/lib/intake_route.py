@@ -19,7 +19,9 @@ routes each container allows:
   repo's ad-hoc epic (or a named finite epic). A move *transfers* the issue,
   keeping its history; when GitHub refuses the transfer it falls back to
   recreating the item in the target repo with a link back and closing the
-  original with a pointer — and says so on stderr. Before a transfer the item
+  original with a pointer — and says so on stderr — unless the item is sized,
+  when it is refused instead (a recreate copies no comments, so the sizing
+  record would be lost; nothing is created or closed). Before a transfer the item
   is unlinked from its queue epic, so no link is left for the transfer to
   carry over minutes after the route reported success (#4291); a refused
   transfer links it back before the recreate. A transfer can still carry the
@@ -63,7 +65,11 @@ routes each container allows:
   by hand reaches the operations queue through intake review.
 - **planning** — reparent onto the planning epic of the same queue home,
   from intake, deferred or ad hoc (an ad-hoc task found too big for one PR,
-  #4598, refused while an open PR would close it), or an unparented issue.
+  #4598, refused while an open PR would close it), or an unparented issue, or
+  a member-repo item already in the planning epic (#5622: it moves into
+  ``.github`` and stays under the planning epic, refused while an open PR
+  would close it, as from ad hoc). An item already in the planning epic of
+  ``.github`` is still refused.
   The planning epic lives in the org's ``.github`` repo, and a PR closes only
   the issues in its own repo, so a member-repo item is first moved into that
   repo (#4995): the one-off machinery transfers it, settles its parent under
@@ -113,14 +119,15 @@ a recreate copies that same trusted body, read before the move.
 An item under the hoshin epic, an ops issue under the operations epic, a
 task in a development epic, an epic, and an unparented issue are refused
 (``planning`` alone accepts an unparented issue, the ``epic-create`` free-text
-path, and a follow-on brainstorm under a development epic), the refusal naming
-the parent. A planning item refuses drop, defer and
-one-off while any of its development epics is open (one an ``Epic:`` marker in a
-trusted comment names, as the trust layer judges it, or
-one whose body carries a ``Planning:`` line for it; #4001, #4170). An
-ad-hoc item refuses defer and planning while an open PR would close it by a
-reference the trust layer counts (:mod:`~vergil_tooling.lib.closing_refs`); an
-untrusted body or hand link never holds the route. The whole route runs under
+path, a follow-on brainstorm under a development epic, and a member-repo item
+already in the planning epic, #5622), the refusal naming the parent. A planning
+item refuses drop, defer and one-off while any of its development epics is
+open (one an ``Epic:`` marker in a trusted comment names, as the trust layer
+judges it, or one whose body carries a ``Planning:`` line for it; #4001,
+#4170). An ad-hoc item refuses defer and planning while an open PR would close
+it by a reference the trust layer counts
+(:mod:`~vergil_tooling.lib.closing_refs`); an untrusted body or hand link never
+holds the route. The whole route runs under
 the item owner's App token (:func:`github.target_org`).
 
 Every epic a route reads or writes may be a **chain** of containers past
@@ -291,7 +298,8 @@ RouteAction = Drop | Defer | OneOff | ToPlanning | ToIntake | Split | SizeItem
 
 # The routes each container allows, keyed by :func:`epics.container_kind` of the
 # item's parent; ``None`` is an unparented item. A parent of any other kind (a
-# development epic, an archive) allows nothing.
+# development epic, an archive) allows nothing. The planning route from planning
+# is not listed: _check_eligible allows it only for a member-repo item (#5622).
 ROUTES: dict[str | None, frozenset[type]] = {
     "intake": frozenset({Drop, Defer, OneOff, ToPlanning, Split}),
     "planning": frozenset({Defer, Drop, OneOff, SizeItem}),
@@ -391,7 +399,8 @@ def _route(ref: IssueRef, action: RouteAction, today: date) -> RouteResult:
         _apply_sizing(ref, action.sizing, today)
         return RouteResult(final=ref, moved_by="none")
     if isinstance(action, ToPlanning):
-        if kind == epics.ADHOC.key:
+        if kind in (epics.ADHOC.key, epics.PLANNING.key):
+            # A transfer of a member-repo item breaks any PR's closing reference to it.
             _guard_open_closing_pr(ref, "routing to planning")
         planning = epics.ensure_planning_epic(_repo_of(ref))
         result = _into_planning(ref, planning, parent)
@@ -424,6 +433,8 @@ def _into_planning(ref: IssueRef, planning: IssueRef, old_parent: IssueRef | Non
     the one-off machinery transfers it, settles its parent under *planning*,
     and retargets its advisories, or recreates it when GitHub refuses the
     transfer. An item already in that repo is only linked, as it always was.
+    An item already in the planning epic (a member-repo item, #5622) is moved
+    the same way and ends under *planning* again, its sizing kept with it.
     """
     home = _repo_of(planning)
     if home.lower() == _repo_of(ref).lower():
@@ -471,6 +482,14 @@ def _check_eligible(ref: IssueRef, action: RouteAction, parent: IssueRef | None)
             "ad hoc or deferred); a task in a development epic cannot be routed or "
             "deferred, since deferring one task in effect suspends its whole epic"
         )
+    # A member-repo item already in the planning epic moves into its home, staying
+    # in it (#5622). An item already in that home is refused below.
+    if (
+        kind == epics.PLANNING.key
+        and isinstance(action, ToPlanning)
+        and _repo_of(ref).lower() != _repo_of(parent).lower()
+    ):
+        return kind
     allowed = ROUTES[kind]
     if type(action) not in allowed:
         names = ", ".join(sorted(_ROUTE_NAMES[route_type] for route_type in allowed))
@@ -985,8 +1004,7 @@ def _move_to(
     except subprocess.CalledProcessError as exc:
         if unlinked is not None:
             _relink_after_failed_transfer(ref, unlinked, dest, exc)
-        if planning:
-            _refuse_sized_recreate(ref, dest, exc)
+        _refuse_sized_recreate(ref, dest, exc)
         new = _recreate(ref, dest, exc, tracked, body, keep_size=planning)
         # A recreated issue has no parent to carry over: link it, then check.
         _link_and_check(ref, epic, new, None)
@@ -1039,22 +1057,24 @@ def _carry_labels(ref: IssueRef, dest: str) -> None:
 
 
 def _refuse_sized_recreate(ref: IssueRef, dest: str, exc: subprocess.CalledProcessError) -> None:
-    """Refuse a planning move's recreate of a sized *ref*: a copy would lose its sizing record.
+    """Refuse a move's recreate of a sized *ref*: a copy would lose its sizing record.
 
-    A recreate copies no comments, so the dated sizing comment would stay
-    behind with nothing in *dest* to carry it. Only labels are read here;
-    nothing is created or closed, and the refusal names the item.
+    Applies to the planning and one-off routes alike. A recreate copies no
+    comments, so the dated sizing comment would stay behind with nothing in
+    *dest* to carry it. Sized means :func:`has_size` (an ``epic-size:*`` label or
+    a trusted ``Sized …`` comment). Nothing is created or closed here, and the
+    refusal names the item.
     """
-    sized = sorted(
-        name for name in _label_names(_view(ref, "labels")) if name.startswith(LABEL_PREFIX)
-    )
-    if not sized:
+    labels = _label_names(_view(ref, "labels"))
+    if not has_size(labels, trusted_comments.bodies(ref)):
         return
+    sized = sorted(name for name in labels if name.startswith(LABEL_PREFIX))
+    carried = ", ".join(sized) if sized else "a sizing comment"
     detail = " ".join(error_text(exc).split())
     raise RouteRefusedError(
         f"cannot move {ref.slug} to {dest}: the transfer was refused ({detail}), and recreating "
         f"it would lose its sizing comment record, as comments are not copied; it carries "
-        f"{', '.join(sized)}. Nothing was created or closed; {ref.slug} stays where it was"
+        f"{carried}. Nothing was created or closed; {ref.slug} stays where it was"
     )
 
 

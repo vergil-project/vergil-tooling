@@ -25,13 +25,16 @@ not at all (``--confidence`` needs ``--tasks``), and applies it once the item
 is in planning, printing the ``Sized`` line after ``Routed``; a bad sizing is
 refused before anything changes. Without it the item keeps any size it has.
 The planning epic lives in the org's ``.github`` repo, so a member-repo item is
-moved there first (transferred, or recreated when GitHub refuses the transfer);
+moved there first (transferred, or recreated when GitHub refuses the transfer,
+unless it is sized: then the move is refused and nothing changes);
 the ``Routed`` line then names the moved item.
 
 A bare ``#N`` item ref reads against the current repo; a bare ``--into`` ref
 reads against the item's repo. Which routes an item allows depends on the
 container epic it is in (:data:`intake_route.ROUTES`); ``planning`` also
-takes a follow-on brainstorm out of a development epic. A refused route (a
+takes a follow-on brainstorm out of a development epic, and moves a member-repo
+item already in the planning epic into ``.github``, keeping it under the planning
+epic (#5622). A refused route (a
 route its container does not allow, any other development-epic task,
 or cross-org) exits 1 with the reason on stderr. So
 does a one-off whose item does not end up under its target epic: the message
@@ -198,8 +201,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     planning = routes.add_parser(
         "planning",
         help="Put the item under the planning epic (intake, deferred, ad-hoc or unparented "
-        "item, or a follow-on brainstorm under a development epic), moving a member-repo "
-        "item into the org's .github repo first, optionally sizing it",
+        "item, a follow-on brainstorm under a development epic, or a member-repo item already "
+        "in the planning epic), moving a member-repo item into the org's .github repo first, "
+        "optionally sizing it",
     )
     _add_sizing_args(planning, required=False)
 

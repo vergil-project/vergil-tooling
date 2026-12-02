@@ -1094,7 +1094,7 @@ It is the sanctioned issue-creation path: `vrg-gh` denies raw
 (the org's hoshin epic, always in `<org>/.github`), `operations` (the org's
 operations epic, `Epic (operations): <org>`, also always in `<org>/.github`
 and created on first use), `#N` (read against the target repo's epic home) or
-`owner/repo#N`. `--kind` stamps an
+`owner/repo#N`. A `planning` item is created in the planning epic's home, `<org>/.github`, even when `--repo` names a member repo, because the planning epic's docs PR can close only an item in its own repo; a stderr note says so. `--kind` stamps an
 operational (`validation`, `deployment`) or `retrospective` label and body
 scaffold, and `--blocked-by` stamps a `Blocked-by:` reference. With
 `--kind validation` or `--kind deployment`, `--body-file` fills the scaffold
@@ -1671,7 +1671,12 @@ deferral or an estimated epic size — so no review skill hand-rolls them. Route
 - `planning` — reparent the item onto the planning epic of the same queue
   home. From an ad-hoc epic it takes a task found too big for one PR straight
   to planning, with no stop in the deferred queue; like `defer`, it is
-  refused while an open PR would close the item. It also takes a **follow-on brainstorm** out of a development epic: a
+  refused while an open PR would close the item. From the planning epic
+  itself, a member-repo item is moved into `.github` and stays under the
+  planning epic, keeping its comments and `epic-size:*` label (a transfer; a
+  sized item whose transfer GitHub refuses is refused, not recreated); the same
+  open-PR refusal applies. An item already in `.github`'s planning epic is
+  refused. It also takes a **follow-on brainstorm** out of a development epic: a
   task titled `Follow-on brainstorm: …` whose native parent is a development
   epic. A brainstorm never gates its epic's work, so moving it suspends
   nothing. The parent is replaced in one step, then the hand-off is recorded
@@ -1992,7 +1997,7 @@ GitHub Actions job with neither file, `$VRG_TRUSTED_AUTHORS`. It prints
 this command, never the logins. See
 [Trusted authors](../guides/account-setup.md#trusted-authors).
 
-Three subcommands handle the GitHub Actions copies, the org variables
+Four subcommands handle the GitHub Actions copies, the org variables
 `VRG_TRUSTED_AUTHORS` (the `--json` value) and `VRG_AUTOMATION_APP` (the
 org's own `automation_app`). Each takes `--org ORG`, or without it acts on
 every listed org:
@@ -2011,6 +2016,15 @@ every listed org:
   With `--org` it needs no configuration.
 - `render` prints the values the configuration implies, in that same shape,
   with no GitHub call, for comparison with the audit's values.
+- `drift` compares the `trusted-authors-values` artifact of each org's latest
+  Ops run on `develop` with `render`, the morning review's check. It fetches
+  the artifact through `gh run download`, from a run of the org's own
+  `.github/workflows/ops.yml` on `develop` by a `schedule` or
+  `workflow_dispatch` event, and prints that run, then `<org>: no drift`, or
+  a `DRIFT:` line and a unified diff per variable that differs (a value that
+  is JSON is pretty-printed; a difference only in formatting says so). It
+  reads the artifact only and runs in every identity mode, the agent modes
+  included, so agents can run it; it never refuses an agent mode.
 
 `app-secrets` checks that the automation App's Actions secrets,
 `APP_CLIENT_ID` and `APP_PRIVATE_KEY`, reach each repo that runs an
@@ -2038,10 +2052,10 @@ App or the human, and refuses the agent modes.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_trusted_authors` (config: `lib/trusted_authors.py`; Actions copies: `lib/trust_publish.py`; App secrets: `lib/app_secrets.py`) |
-| Args | `--json` (prints `{"human": [...], "agents": [...], "orgs": {"<org>": {"automation_app": "<slug>"}}}`); `publish [--org ORG]`; `check [--org ORG] [--values-out PATH]`; `render [--org ORG]`; `app-secrets [--org ORG \| --repo OWNER/NAME ...]` |
-| Preconditions | The VM file or the host stanzas exist, or, under GitHub Actions only, `$VRG_TRUSTED_AUTHORS` is set (not needed by `check --org`, `app-secrets --org` or `app-secrets --repo`). `publish`: an org admin's `gh` credential. `check`: read-only Variables permission at organization and repository level. `app-secrets`: read-only Secrets, Environments and Actions permission on each repo, and Metadata to list the org's repos |
-| Failure mode | Nothing configured, or an invalid configuration, prints the error on stderr and exits 1; it never prints a default. A GitHub API error stops `publish`, `check` and `app-secrets` with the failing call named; `app-secrets` never reports a failed read as present or missing. Its one read of absence is an HTTP 404 on the `automation` environment's secrets, read only after the repo's own secrets list has succeeded: the repo has no `automation` environment |
-| Exit codes | 0 success; 1 not configured or invalid, `publish` refused or failed, `check` findings, or `app-secrets` findings (a secret missing from the `automation` environment, or a forbidden repository or organization copy); 2 bad arguments, or `check` or `app-secrets` could not run (refused identity, API error, no configuration) |
+| Args | `--json` (prints `{"human": [...], "agents": [...], "orgs": {"<org>": {"automation_app": "<slug>"}}}`); `publish [--org ORG]`; `check [--org ORG] [--values-out PATH]`; `render [--org ORG]`; `drift [--org ORG]`; `app-secrets [--org ORG \| --repo OWNER/NAME ...]` |
+| Preconditions | The VM file or the host stanzas exist, or, under GitHub Actions only, `$VRG_TRUSTED_AUTHORS` is set (not needed by `check --org`, `app-secrets --org` or `app-secrets --repo`). `publish`: an org admin's `gh` credential. `check`: read-only Variables permission at organization and repository level. `drift`: read-only Actions permission on `<org>/.github` (to list and download the artifact and read its run), in any identity mode. `app-secrets`: read-only Secrets, Environments and Actions permission on each repo, and Metadata to list the org's repos |
+| Failure mode | Nothing configured, or an invalid configuration, prints the error on stderr and exits 1; it never prints a default. A GitHub API error stops `publish`, `check`, `drift` and `app-secrets` with the failing call named; `app-secrets` never reports a failed read as present or missing. `drift` never reads a missing source as no drift: no unexpired artifact from a `develop` run, a run that is not the org's `ops.yml` on `develop` by a schedule or dispatch, an artifact without `trusted-authors-values.json`, or a file that is not the `{"<org>": {"<name>": "<value>"}}` shape stops it with exit 2. Its one read of absence is an HTTP 404 on the `automation` environment's secrets, read only after the repo's own secrets list has succeeded: the repo has no `automation` environment |
+| Exit codes | 0 success, or `drift` with no drift in any org; 1 not configured or invalid, `publish` refused or failed, `check` findings, `drift` finding a difference in at least one org, or `app-secrets` findings (a secret missing from the `automation` environment, or a forbidden repository or organization copy); 2 bad arguments, or `check`, `drift` or `app-secrets` could not run (refused identity, API error, no configuration, no usable artifact) |
 | Status | Active |
 
 ### vrg-ruling

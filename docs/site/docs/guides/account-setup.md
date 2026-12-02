@@ -393,7 +393,10 @@ automation_app = "<automation-app-slug>"
   at organization and repository level: it flags a missing, invalid or
   not-`all`-visible variable and any repository-level variable of either
   name. `vrg-trusted-authors render` prints what the host file implies, to
-  compare with the audit's values.
+  compare with the audit's values, and `vrg-trusted-authors drift` fetches
+  the audit's `trusted-authors-values` artifact from the org's latest Ops
+  run on `develop` and prints each difference from `render` (it runs in any
+  identity mode, agents included).
 - **Read it through `vrg-trusted-authors`, never by hand.** It reads the VM
   file if present, else the host stanzas, and prints `human: <login>`,
   `agent: <login>` and `org: <org> automation: <slug>` lines (`--json`

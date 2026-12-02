@@ -1843,6 +1843,98 @@ def test_route_planning_member_item_refused_before_the_move_when_planning_is_clo
     env.ensure_labels.assert_not_called()
 
 
+# -- planning: a member-repo item already in the planning epic (#5622) -------
+
+
+def test_route_planning_member_item_in_planning_moves_home_under_planning(env: Env) -> None:
+    _member(env, parent=PLANNING)
+    result = route(MEMBER, ToPlanning(), today=TODAY)
+    assert result == RouteResult(final=MEMBER_MOVED, moved_by="transfer")
+    env.ensure_planning_epic.assert_called_once_with("org/tool")
+    assert _transfer_calls(env)[0].args == (
+        "issue",
+        "transfer",
+        "36",
+        "org/.github",
+        "--repo",
+        "org/tool",
+    )
+    # Unlinked from planning before the transfer, then settled under planning again.
+    assert env.calls("remove") == [(PLANNING, MEMBER)]
+    assert env.calls("reparent") == [(PLANNING, MEMBER_MOVED)]
+    assert env.native_parent[MEMBER_MOVED] == PLANNING
+    env.create_issue.assert_not_called()
+    env.run.assert_not_called()
+
+
+def test_route_planning_sized_member_item_in_planning_keeps_its_size(env: Env) -> None:
+    # A transfer keeps the sizing record: the labels are ensured in .github first, and
+    # no comment or label is written again, so the sizing stays on the moved issue.
+    _member(env, parent=PLANNING)
+    _sized_labels(env, "bug", "epic-size:M")
+    result = route(MEMBER, ToPlanning(), today=TODAY)
+    assert result == RouteResult(final=MEMBER_MOVED, moved_by="transfer")
+    env.ensure_labels.assert_called_once_with("org/.github", ["bug", "epic-size:M"])
+    assert env.calls("reparent") == [(PLANNING, MEMBER_MOVED)]
+    env.create_issue.assert_not_called()
+    env.run.assert_not_called()
+
+
+def test_route_planning_sized_member_item_in_planning_refused_when_transfer_refused(
+    env: Env,
+) -> None:
+    # A recreate copies no comments, so the sized item is refused, not recreated. The
+    # unlink before the refused transfer is undone: it stays under planning.
+    _member(env, parent=PLANNING)
+    _transfer_fails(env)
+    _sized_labels(env, "bug", "epic-size:M")
+    with pytest.raises(RouteRefusedError) as raised:
+        route(MEMBER, ToPlanning(), today=TODAY)
+    message = str(raised.value)
+    assert "org/tool#36" in message
+    assert "epic-size:M" in message
+    assert "Nothing was created or closed" in message
+    env.create_issue.assert_not_called()
+    env.run.assert_not_called()
+    assert env.calls("remove") == [(PLANNING, MEMBER)]
+    assert env.calls("add") == [(PLANNING, MEMBER)]
+    assert env.native_parent[MEMBER] == PLANNING
+
+
+def test_route_planning_unsized_member_item_in_planning_recreated_when_transfer_refused(
+    env: Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An unsized item has no sizing record to lose, so the recreate still runs, under planning.
+    _member(env, parent=PLANNING)
+    _transfer_fails(env)
+    env.created_url = MEMBER_RECREATED_URL
+    env.issue_view = {**env.issue_view, "labels": [{"name": "bug"}]}
+    result = route(MEMBER, ToPlanning(), today=TODAY)
+    assert result == RouteResult(final=MEMBER_RECREATED, moved_by="recreate")
+    assert env.create_issue.call_args.kwargs["labels"] == ["bug"]
+    # Relinked under planning, then the copy linked under planning once the original closed.
+    assert env.calls("add") == [(PLANNING, MEMBER), (PLANNING, MEMBER_RECREATED)]
+    assert env.native_parent[MEMBER_RECREATED] == PLANNING
+    assert "transfer failed (" in capsys.readouterr().err
+
+
+def test_route_planning_member_item_in_planning_refuses_open_closing_pr(env: Env) -> None:
+    # A PR closes only the issues in its own repo, so the closing PR is the member repo's.
+    member_pr = "https://github.com/org/tool/pull/42"
+    _member(env, parent=PLANNING)
+    env.closing_pr_answers[member_pr] = trust_stubs.closing_pr(
+        "org/tool", 42, ("org/tool", MEMBER.number, "OPEN"), state="OPEN"
+    )
+    with pytest.raises(RouteRefusedError) as excinfo:
+        route(MEMBER, ToPlanning(), today=TODAY)
+    message = str(excinfo.value)
+    assert member_pr in message
+    assert "routing to planning it would strand that work" in message
+    assert _transfer_calls(env) == []
+    assert env.calls("remove") == []
+    env.run.assert_not_called()
+
+
 # -- planning: a follow-on brainstorm out of a development epic (#4296) -------
 
 
@@ -2668,9 +2760,11 @@ def test_recreate_copies_the_trusted_body_read_before_the_move(env: Env) -> None
     env.issue_view = {**env.issue_view, "body": "changed since the read"}
     with patch("vergil_tooling.lib.github.graphql", side_effect=graphql):
         route(ITEM, OneOff(repo="org/tool"), today=TODAY)
-    # Every read comes before the move: the outsider-opened check, the trusted
-    # comments the size is read from, then the body.
-    assert reads == 3
+    # The outsider-opened check, the trusted comments the size is read from, and
+    # the body are read before the move. The trusted comments are read once more
+    # only on the failed-transfer path, for the sizing check that decides whether
+    # the recreate is refused.
+    assert reads == 4
     body = env.create_issue.call_args.kwargs["body"]
     assert body.startswith(f"{trusted_body}\n\n")
     assert "changed since the read" not in body
@@ -3779,15 +3873,25 @@ def test_one_off_removes_every_size_label_in_one_edit(env: Env) -> None:
     )
 
 
-def test_one_off_recreate_drops_size_label(env: Env) -> None:
-    _sized_item(env)
+@pytest.mark.parametrize("label", [True, False], ids=["label", "comment-only"])
+def test_one_off_sized_item_refused_when_transfer_refused(env: Env, label: bool) -> None:
+    # A recreate copies no comments, so a sized one-off is refused, as a planning move is:
+    # named, left where it was, and nothing is created or closed. Sized by label or by comment.
+    _sized_item(env, label=label)
     _transfer_fails(env)
-    result = route(ITEM, OneOff(repo="org/tool"), today=TODAY)
-    assert result == RouteResult(final=IssueRef("org", "tool", 901), moved_by="recreate")
-    assert env.create_issue.call_args.kwargs["labels"] == ["bug"]
-    env.ensure_labels.assert_called_once_with("org/tool", ["bug"])
-    # Only the original's close: no label edit and no cleared marker.
-    assert [c[:2] for c in _sizing_calls(env)] == [("issue", "close")]
+    with pytest.raises(RouteRefusedError) as raised:
+        route(ITEM, OneOff(repo="org/tool"), today=TODAY)
+    message = str(raised.value)
+    assert ITEM.slug in message
+    assert "org/tool" in message
+    assert "sizing comment record" in message
+    assert "comments are not copied" in message
+    assert ("epic-size:M" if label else "a sizing comment") in message
+    env.create_issue.assert_not_called()
+    assert not [c for c in env.run.call_args_list if c.args[:2] == ("issue", "close")]
+    assert not [c for c in _sizing_calls(env) if c[:2] == ("issue", "close")]
+    # The unlink before the refused transfer is undone, so the item stays under its parent.
+    assert env.native_parent[ITEM] == PLANNING
 
 
 def test_one_off_unsized_item_untouched(env: Env) -> None:

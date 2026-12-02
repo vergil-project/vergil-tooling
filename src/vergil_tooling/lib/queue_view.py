@@ -32,8 +32,9 @@ alone, and fails closed:
   whether or not its body names that advisory;
 - an advisory a ``security``-labelled issue's ``Security advisory:`` line
   names that the listing does not return cannot be read, and holds it too:
-  absence is never "not tracking". The note says to re-run with a token
-  that can read the repository's advisories, or have the human check it;
+  absence is never "not tracking". The note says the listing does not
+  return it, to check its GHSA ID on the ``Security advisory:`` line, and
+  to have the human check it;
 - a ``Security advisory:`` line on an issue without the ``security``
   label, with nothing tracking the issue, is a broken pair: the note
   reports it, and it does not hold the issue.
@@ -538,6 +539,19 @@ def advisory_hold(
     return AdvisoryHold(tracking=tracking, unreadable=unreadable, broken=broken)
 
 
+def _cannot_read_advice(n: int) -> str:
+    """What to do about *n* advisories the listing does not return, chosen by count."""
+    if n == 1:
+        return (
+            "the advisory listing does not return it; check the GHSA ID on the "
+            "Security advisory: line, and have the human check the advisory"
+        )
+    return (
+        "the advisory listing does not return them; check the GHSA IDs on the "
+        "Security advisory: lines, and have the human check the advisories"
+    )
+
+
 def hold_reason(ref: IssueRef, hold: AdvisoryHold, *, subject: str) -> str:
     """What holds *ref* (*subject* names it in the text) and the command that hands it on."""
     parts: list[str] = []
@@ -550,8 +564,7 @@ def hold_reason(ref: IssueRef, hold: AdvisoryHold, *, subject: str) -> str:
         what = "advisory" if n == 1 else "advisories"
         parts.append(
             f"{n} {what} {subject} names cannot be read ({', '.join(hold.unreadable)}): "
-            "re-run with a token that can read the repository's advisories, or have the "
-            "human check it"
+            f"{_cannot_read_advice(n)}"
         )
     command = security_records.retarget_command("<GHSA>", ref, ())
     return (
