@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.368] - 2026-12-02
+
+### Chores
+
+- uv lock --upgrade
+
+### Documentation
+
+- name the vrg-security-record show line in the CLAUDE.md template descriptions (#5643)
+
+### Features
+
+- add --rev to vrg-design-sources fetch (#5644)
+
 ## [2.1.367] - 2026-12-02
 
 ### Bug fixes

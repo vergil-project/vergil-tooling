@@ -37,7 +37,7 @@ def resolve() -> Generator[MagicMock]:
         patch(f"{_MOD}.design_sources.resolve") as mock_resolve,
         patch(f"{_MOD}.design_sources.read_sources") as read,
     ):
-        mock_resolve.return_value = Resolution(EPIC, (SPEC, PLAN))
+        mock_resolve.return_value = Resolution(EPIC, (SPEC, PLAN), "FETCH_HEAD")
         read.return_value = [(SPEC, b"# Spec\r\n"), (PLAN, b"# Plan\n")]
         yield mock_resolve
 
@@ -61,7 +61,55 @@ def test_writes_each_source_and_prints_the_list(
 
 def test_resolves_the_issue_ref(resolve: MagicMock, tmp_path: Path) -> None:
     main(_fetch(tmp_path))
-    resolve.assert_called_once_with(REF)
+    resolve.assert_called_once_with(REF, rev=None)
+
+
+def test_rev_is_passed_to_resolve(
+    resolve: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*_fetch(tmp_path), "--rev", "feature/5598"]) == 0
+    resolve.assert_called_once_with(REF, rev="feature/5598")
+    assert (tmp_path / "design-0-spec.md").read_bytes() == b"# Spec\r\n"
+    assert len(json.loads(capsys.readouterr().out)) == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ValueError("'nope' does not resolve to a commit in this clone"),
+        ValueError(
+            "--rev 'main' reads this clone, whose origin is other/fork, not org/.github, "
+            "the epic's home"
+        ),
+    ],
+)
+def test_rev_refused_exit_1_names_the_problem(
+    resolve: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str], failure: ValueError
+) -> None:
+    resolve.side_effect = failure
+    assert main([*_fetch(tmp_path), "--rev", "main"]) == 1
+    assert f"vrg-design-sources: {failure}" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (design_sources.NoDesignSourceError("org/repo#42 has no design source yet"), 3),
+        (design_sources.UndeterminedSourcesError("org/.github has 2 directories for epic 12"), 4),
+    ],
+)
+def test_rev_keeps_exits_3_and_4(
+    resolve: MagicMock,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+    code: int,
+) -> None:
+    resolve.side_effect = failure
+    assert main([*_fetch(tmp_path), "--rev", "main"]) == code
+    assert str(failure) in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_ad_hoc_task_exit_3(
@@ -182,4 +230,9 @@ def test_bad_arguments_exit_2(argv: list[str]) -> None:
 
 def test_parse_args_fetch() -> None:
     args = parse_args(["fetch", "--issue", REF, "--out", "d"])
-    assert (args.command, args.issue, args.out) == ("fetch", REF, "d")
+    assert (args.command, args.issue, args.out, args.rev) == ("fetch", REF, "d", None)
+
+
+def test_parse_args_fetch_rev() -> None:
+    args = parse_args(["fetch", "--issue", REF, "--out", "d", "--rev", "feature/x"])
+    assert args.rev == "feature/x"
