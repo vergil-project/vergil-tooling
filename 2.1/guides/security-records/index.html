@@ -1530,6 +1530,8 @@
       
         
       
+        
+      
     
     
     
@@ -1582,6 +1584,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.367/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.367
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20262,8 +20292,9 @@ of them until the plan exists.</p>
   - <strong>An advisory that cannot be read</strong> holds it too: an advisory a
     <code>security</code>-labelled planning issue names on a <code>Security advisory:</code>
     line, which the advisory listing does not return. A missing
-    advisory is never read as "not tracking". Re-run with a token that
-    can read the repository's advisories, or have the human check the
+    advisory is never read as "not tracking". The note says the listing
+    does not return the named advisory, and sends you to check its GHSA
+    ID on the <code>Security advisory:</code> line and to have the human check the
     advisory.
   - <strong>A <code>Security advisory:</code> line on an issue without the <code>security</code>
     label</strong>, with no advisory tracking the issue, is a broken pair. The
@@ -20282,7 +20313,7 @@ of them until the plan exists.</p>
   each one on:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>held: 1 advisory still tracks this planning issue (GHSA-xxxx-xxxx-xxxx) — retarget each to the task or tasks that fix it with vrg-security-record retarget &lt;GHSA&gt; --from 'vergil-project/.github#500' --to &lt;task&gt;
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>held: 2 advisories still track this planning issue (GHSA-xxxx-xxxx-xxxx, GHSA-yyyy-yyyy-yyyy) — retarget each to the task or tasks that fix it with vrg-security-record retarget &lt;GHSA&gt; --from 'vergil-project/.github#500' --to &lt;task&gt;
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>held: 1 advisory this planning issue names cannot be read (GHSA-zzzz-zzzz-zzzz): re-run with a token that can read the repository's advisories, or have the human check it — retarget each to the task or tasks that fix it with vrg-security-record retarget &lt;GHSA&gt; --from 'vergil-project/.github#500' --to &lt;task&gt;
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>held: 1 advisory this planning issue names cannot be read (GHSA-zzzz-zzzz-zzzz): the advisory listing does not return it; check the GHSA ID on the Security advisory: line, and have the human check the advisory — retarget each to the task or tasks that fix it with vrg-security-record retarget &lt;GHSA&gt; --from 'vergil-project/.github#500' --to &lt;task&gt;
 </code></pre></div>
 <p>When an advisory both tracks the planning issue and another one cannot
   be read, the note gives both, joined by a semicolon.</p>

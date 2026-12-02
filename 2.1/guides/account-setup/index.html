@@ -1530,6 +1530,8 @@
       
         
       
+        
+      
     
     
     
@@ -1582,6 +1584,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.367/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.367
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20208,7 +20238,10 @@ App, the App that runs its fully mechanized workflows.</p>
   at organization and repository level: it flags a missing, invalid or
   not-<code>all</code>-visible variable and any repository-level variable of either
   name. <code>vrg-trusted-authors render</code> prints what the host file implies, to
-  compare with the audit's values.</li>
+  compare with the audit's values, and <code>vrg-trusted-authors drift</code> fetches
+  the audit's <code>trusted-authors-values</code> artifact from the org's latest Ops
+  run on <code>develop</code> and prints each difference from <code>render</code> (it runs in any
+  identity mode, agents included).</li>
 <li><strong>Read it through <code>vrg-trusted-authors</code>, never by hand.</strong> It reads the VM
   file if present, else the host stanzas, and prints <code>human: &lt;login&gt;</code>,
   <code>agent: &lt;login&gt;</code> and <code>org: &lt;org&gt; automation: &lt;slug&gt;</code> lines (<code>--json</code>

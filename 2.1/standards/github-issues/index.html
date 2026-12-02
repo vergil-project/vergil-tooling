@@ -1532,6 +1532,8 @@
       
         
       
+        
+      
     
     
     
@@ -1584,6 +1586,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.367/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.367
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -21468,7 +21498,7 @@ planning and deferred reviews' decisions. From intake:</p>
 <tr>
 <td>To planning</td>
 <td><code>vrg-intake-route &lt;ref&gt; planning [--tasks N [--confidence high\|med\|low] --reason TEXT]</code></td>
-<td>Reparent from the intake epic to the planning epic of the same queue home, and with <code>--tasks</code> and <code>--reason</code> record its <a href="#epic-size">epic size</a> in the same step. An item in a member repo is first moved into the org's <code>.github</code> repo, where the planning epic lives, so the docs PR can close it (the move is a transfer, or a recreate when GitHub refuses it; an item carrying an <code>epic-size:*</code> label is refused instead, since a recreate copies no comments and would lose its sizing record).</td>
+<td>Reparent from the intake epic to the planning epic of the same queue home, and with <code>--tasks</code> and <code>--reason</code> record its <a href="#epic-size">epic size</a> in the same step. An item in a member repo is first moved into the org's <code>.github</code> repo, where the planning epic lives, so the docs PR can close it (the move is a transfer, or a recreate when GitHub refuses it; an item carrying an <code>epic-size:*</code> label is refused instead, since a recreate copies no comments and would lose its sizing record). A member-repo item already in the planning epic is moved the same way and stays under it; an item already in <code>.github</code>'s planning epic is refused.</td>
 </tr>
 </tbody>
 </table>

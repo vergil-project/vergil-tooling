@@ -1530,6 +1530,8 @@
       
         
       
+        
+      
     
     
     
@@ -1582,6 +1584,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.367/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.367
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20167,9 +20197,11 @@ configuration has drifted cannot release until it is reconciled.</p>
 for the whole org, as the automation App: a missing, invalid or not
 <code>all</code>-visible <code>VRG_TRUSTED_AUTHORS</code> or <code>VRG_AUTOMATION_APP</code>, or a
 repository-level variable of either name, turns that run red. It uploads
-the values it read as the <code>trusted-authors-values</code> artifact, which the
-morning review compares with <code>vrg-trusted-authors render</code> (see
-<a href="../../guides/account-setup/#trusted-authors">Trusted authors</a>).</p>
+the values it read as the <code>trusted-authors-values</code> artifact. The morning
+review compares that artifact with the configuration by running
+<code>vrg-trusted-authors drift</code>, which agents can run: it fetches the artifact
+through the trust layer and prints each difference from what <code>render</code>
+implies (see <a href="../../guides/account-setup/#trusted-authors">Trusted authors</a>).</p>
 <h3 id="settings-the-identity-cannot-read">Settings the identity cannot read<a class="headerlink" href="#settings-the-identity-cannot-read" title="Permanent link">&para;</a></h3>
 <p>Several GitHub reads need the <code>administration=read</code> repository
 permission: <code>vulnerability-alerts</code>, the three <code>actions/permissions</code>

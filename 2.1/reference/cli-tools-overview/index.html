@@ -1530,6 +1530,8 @@
       
         
       
+        
+      
     
     
     
@@ -1582,6 +1584,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.367/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.367
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -23262,7 +23292,7 @@ It is the sanctioned issue-creation path: <code>vrg-gh</code> denies raw
 (the org's hoshin epic, always in <code>&lt;org&gt;/.github</code>), <code>operations</code> (the org's
 operations epic, <code>Epic (operations): &lt;org&gt;</code>, also always in <code>&lt;org&gt;/.github</code>
 and created on first use), <code>#N</code> (read against the target repo's epic home) or
-<code>owner/repo#N</code>. <code>--kind</code> stamps an
+<code>owner/repo#N</code>. A <code>planning</code> item is created in the planning epic's home, <code>&lt;org&gt;/.github</code>, even when <code>--repo</code> names a member repo, because the planning epic's docs PR can close only an item in its own repo; a stderr note says so. <code>--kind</code> stamps an
 operational (<code>validation</code>, <code>deployment</code>) or <code>retrospective</code> label and body
 scaffold, and <code>--blocked-by</code> stamps a <code>Blocked-by:</code> reference. With
 <code>--kind validation</code> or <code>--kind deployment</code>, <code>--body-file</code> fills the scaffold
@@ -24135,7 +24165,12 @@ deferral or an estimated epic size — so no review skill hand-rolls them. Route
 - <code>planning</code> — reparent the item onto the planning epic of the same queue
   home. From an ad-hoc epic it takes a task found too big for one PR straight
   to planning, with no stop in the deferred queue; like <code>defer</code>, it is
-  refused while an open PR would close the item. It also takes a <strong>follow-on brainstorm</strong> out of a development epic: a
+  refused while an open PR would close the item. From the planning epic
+  itself, a member-repo item is moved into <code>.github</code> and stays under the
+  planning epic, keeping its comments and <code>epic-size:*</code> label (a transfer; a
+  sized item whose transfer GitHub refuses is refused, not recreated); the same
+  open-PR refusal applies. An item already in <code>.github</code>'s planning epic is
+  refused. It also takes a <strong>follow-on brainstorm</strong> out of a development epic: a
   task titled <code>Follow-on brainstorm: …</code> whose native parent is a development
   epic. A brainstorm never gates its epic's work, so moving it suspends
   nothing. The parent is replaced in one step, then the hand-off is recorded
@@ -24583,7 +24618,7 @@ GitHub Actions job with neither file, <code>$VRG_TRUSTED_AUTHORS</code>. It prin
 <code>org: &lt;org&gt; automation: &lt;slug&gt;</code> for each Vergil org. Skills and doctrine name
 this command, never the logins. See
 <a href="../../guides/account-setup/#trusted-authors">Trusted authors</a>.</p>
-<p>Three subcommands handle the GitHub Actions copies, the org variables
+<p>Four subcommands handle the GitHub Actions copies, the org variables
 <code>VRG_TRUSTED_AUTHORS</code> (the <code>--json</code> value) and <code>VRG_AUTOMATION_APP</code> (the
 org's own <code>automation_app</code>). Each takes <code>--org ORG</code>, or without it acts on
 every listed org:</p>
@@ -24602,6 +24637,15 @@ every listed org:</p>
   With <code>--org</code> it needs no configuration.</li>
 <li><code>render</code> prints the values the configuration implies, in that same shape,
   with no GitHub call, for comparison with the audit's values.</li>
+<li><code>drift</code> compares the <code>trusted-authors-values</code> artifact of each org's latest
+  Ops run on <code>develop</code> with <code>render</code>, the morning review's check. It fetches
+  the artifact through <code>gh run download</code>, from a run of the org's own
+  <code>.github/workflows/ops.yml</code> on <code>develop</code> by a <code>schedule</code> or
+  <code>workflow_dispatch</code> event, and prints that run, then <code>&lt;org&gt;: no drift</code>, or
+  a <code>DRIFT:</code> line and a unified diff per variable that differs (a value that
+  is JSON is pretty-printed; a difference only in formatting says so). It
+  reads the artifact only and runs in every identity mode, the agent modes
+  included, so agents can run it; it never refuses an agent mode.</li>
 </ul>
 <p><code>app-secrets</code> checks that the automation App's Actions secrets,
 <code>APP_CLIENT_ID</code> and <code>APP_PRIVATE_KEY</code>, reach each repo that runs an
@@ -24638,19 +24682,19 @@ App or the human, and refuses the agent modes.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--json</code> (prints <code>{"human": [...], "agents": [...], "orgs": {"&lt;org&gt;": {"automation_app": "&lt;slug&gt;"}}}</code>); <code>publish [--org ORG]</code>; <code>check [--org ORG] [--values-out PATH]</code>; <code>render [--org ORG]</code>; <code>app-secrets [--org ORG \| --repo OWNER/NAME ...]</code></td>
+<td><code>--json</code> (prints <code>{"human": [...], "agents": [...], "orgs": {"&lt;org&gt;": {"automation_app": "&lt;slug&gt;"}}}</code>); <code>publish [--org ORG]</code>; <code>check [--org ORG] [--values-out PATH]</code>; <code>render [--org ORG]</code>; <code>drift [--org ORG]</code>; <code>app-secrets [--org ORG \| --repo OWNER/NAME ...]</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>The VM file or the host stanzas exist, or, under GitHub Actions only, <code>$VRG_TRUSTED_AUTHORS</code> is set (not needed by <code>check --org</code>, <code>app-secrets --org</code> or <code>app-secrets --repo</code>). <code>publish</code>: an org admin's <code>gh</code> credential. <code>check</code>: read-only Variables permission at organization and repository level. <code>app-secrets</code>: read-only Secrets, Environments and Actions permission on each repo, and Metadata to list the org's repos</td>
+<td>The VM file or the host stanzas exist, or, under GitHub Actions only, <code>$VRG_TRUSTED_AUTHORS</code> is set (not needed by <code>check --org</code>, <code>app-secrets --org</code> or <code>app-secrets --repo</code>). <code>publish</code>: an org admin's <code>gh</code> credential. <code>check</code>: read-only Variables permission at organization and repository level. <code>drift</code>: read-only Actions permission on <code>&lt;org&gt;/.github</code> (to list and download the artifact and read its run), in any identity mode. <code>app-secrets</code>: read-only Secrets, Environments and Actions permission on each repo, and Metadata to list the org's repos</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Nothing configured, or an invalid configuration, prints the error on stderr and exits 1; it never prints a default. A GitHub API error stops <code>publish</code>, <code>check</code> and <code>app-secrets</code> with the failing call named; <code>app-secrets</code> never reports a failed read as present or missing. Its one read of absence is an HTTP 404 on the <code>automation</code> environment's secrets, read only after the repo's own secrets list has succeeded: the repo has no <code>automation</code> environment</td>
+<td>Nothing configured, or an invalid configuration, prints the error on stderr and exits 1; it never prints a default. A GitHub API error stops <code>publish</code>, <code>check</code>, <code>drift</code> and <code>app-secrets</code> with the failing call named; <code>app-secrets</code> never reports a failed read as present or missing. <code>drift</code> never reads a missing source as no drift: no unexpired artifact from a <code>develop</code> run, a run that is not the org's <code>ops.yml</code> on <code>develop</code> by a schedule or dispatch, an artifact without <code>trusted-authors-values.json</code>, or a file that is not the <code>{"&lt;org&gt;": {"&lt;name&gt;": "&lt;value&gt;"}}</code> shape stops it with exit 2. Its one read of absence is an HTTP 404 on the <code>automation</code> environment's secrets, read only after the repo's own secrets list has succeeded: the repo has no <code>automation</code> environment</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success; 1 not configured or invalid, <code>publish</code> refused or failed, <code>check</code> findings, or <code>app-secrets</code> findings (a secret missing from the <code>automation</code> environment, or a forbidden repository or organization copy); 2 bad arguments, or <code>check</code> or <code>app-secrets</code> could not run (refused identity, API error, no configuration)</td>
+<td>0 success, or <code>drift</code> with no drift in any org; 1 not configured or invalid, <code>publish</code> refused or failed, <code>check</code> findings, <code>drift</code> finding a difference in at least one org, or <code>app-secrets</code> findings (a secret missing from the <code>automation</code> environment, or a forbidden repository or organization copy); 2 bad arguments, or <code>check</code>, <code>drift</code> or <code>app-secrets</code> could not run (refused identity, API error, no configuration, no usable artifact)</td>
 </tr>
 <tr>
 <td>Status</td>
