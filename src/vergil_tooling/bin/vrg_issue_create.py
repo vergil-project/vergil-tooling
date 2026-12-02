@@ -44,7 +44,7 @@ from vergil_tooling.lib.process_errors import error_text
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo = args.repo or github.current_repo()
-    owner, name = repo.split("/", 1)
+    owner = repo.split("/", 1)[0]
     # The deferred queue is entered only through vrg-intake-route, which records
     # the deferral (#3673). Refused before resolving: resolving the sentinel
     # would create the epic.
@@ -217,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 repo = home
-                owner, name = epic.owner, epic.repo
+                owner = epic.owner
 
             # Ensure every applied label exists in the target repo first: gh
             # refuses a label the repo lacks ('validation' not found) (#3373).
@@ -232,7 +232,9 @@ def main(argv: list[str] | None = None) -> int:
                 labels=labels,
                 assignees=args.assignee,
             )
-            task = epics.IssueRef(owner=owner, repo=name, number=_issue_number_from_url(url))
+            # The task ref comes from the URL GitHub reports, so its casing is the
+            # repo's own, not whatever --repo was typed as (#5557).
+            task = _issue_ref_from_url(url)
 
             try:
                 container = epic_chain.link_into(epic, task)
@@ -301,8 +303,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _issue_number_from_url(url: str) -> int:
-    return int(url.rstrip("/").rsplit("/", 1)[-1])
+_ISSUE_URL = re.compile(r"https://[^/]+/(?P<owner>[^/]+)/(?P<repo>[^/]+)/issues/(?P<number>[0-9]+)")
+
+
+def _issue_ref_from_url(url: str) -> epics.IssueRef:
+    """The issue a ``https://<host>/<owner>/<repo>/issues/<N>`` URL names.
+
+    The owner and repo keep the casing GitHub reports in the URL. Any other
+    shape is an error, never a guess.
+    """
+    match = _ISSUE_URL.fullmatch(url.rstrip("/"))
+    if match is None:
+        raise ValueError(f"unexpected issue URL shape: {url!r}")
+    return epics.IssueRef(owner=match["owner"], repo=match["repo"], number=int(match["number"]))
 
 
 # The operational kinds — a not-PR-workable task run to completion and recorded
