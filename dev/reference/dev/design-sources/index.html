@@ -19451,7 +19451,7 @@ tree of the home's <code>develop</code> branch, never from the epic body's Docum
 links, which are display only. A proxy task reads its primary's sources, from
 the primary's home.</p>
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>vrg-design-sources fetch --issue &lt;owner&gt;/&lt;repo&gt;#&lt;N&gt; --out &lt;dir&gt;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>vrg-design-sources fetch --issue &lt;owner&gt;/&lt;repo&gt;#&lt;N&gt; --out &lt;dir&gt; [--rev &lt;ref&gt;]
 </code></pre></div>
 <table>
 <thead>
@@ -19469,8 +19469,15 @@ the primary's home.</p>
 <td><code>--out</code></td>
 <td>The directory to write the sources into</td>
 </tr>
+<tr>
+<td><code>--rev</code></td>
+<td>Read the sources from <code>&lt;ref&gt;</code>'s tree in the current clone, with no fetch, instead of the home's <code>develop</code>. The clone's <code>origin</code> must be the epic's home</td>
+</tr>
 </tbody>
 </table>
+<p><code>--rev</code> is for a rebase task's merge review, where the design sources are the
+spec and plan of the branch under review, which the task's own diff replaces on
+<code>develop</code>. Without <code>--rev</code> the command is unchanged.</p>
 <h2 id="what-is-written">What is written<a class="headerlink" href="#what-is-written" title="Permanent link">&para;</a></h2>
 <p>Each source is written into <code>--out</code> as <code>design-&lt;n&gt;-&lt;basename&gt;</code>, <code>&lt;n&gt;</code> its
 index from 0 in the list below:</p>
@@ -19528,6 +19535,12 @@ heading twice is refused with exit 4, since its section is ambiguous.</p>
 <p>The sources are fetched into <code>FETCH_HEAD</code> in the current repo, with
 <code>git fetch --no-tags &lt;home&gt; develop</code>, and listed with <code>ls-tree</code>. The archive
 (<code>epics/archive/</code>) is never read.</p>
+<p>With <code>--rev &lt;ref&gt;</code> nothing is fetched. <code>&lt;ref&gt;</code> is resolved in the current clone
+(<code>git rev-parse --verify --quiet &lt;ref&gt;^{commit}</code>), and the sources are listed and
+read from that commit instead of <code>FETCH_HEAD</code>. The clone's <code>origin</code> must be the
+epic's home, so the sources are read from the home's own tree. Everything else,
+the paths, the names, the JSON listing and the Evolution log, is the same as
+without <code>--rev</code>.</p>
 <h2 id="exit-codes">Exit codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -19551,7 +19564,7 @@ heading twice is refused with exit 4, since its section is ambiguous.</p>
 </tr>
 <tr>
 <td>1</td>
-<td>A bad ref, a failed read or fetch, a plan that cannot be read as UTF-8, or a failed write</td>
+<td>A bad ref, a failed read or fetch, a plan that cannot be read as UTF-8, or a failed write. With <code>--rev</code>: a <code>&lt;ref&gt;</code> that does not resolve to a commit, or a clone whose <code>origin</code> is not the epic's home (the message names both the origin repo and the home)</td>
 </tr>
 <tr>
 <td>2</td>
