@@ -23262,7 +23262,7 @@ It is the sanctioned issue-creation path: <code>vrg-gh</code> denies raw
 (the org's hoshin epic, always in <code>&lt;org&gt;/.github</code>), <code>operations</code> (the org's
 operations epic, <code>Epic (operations): &lt;org&gt;</code>, also always in <code>&lt;org&gt;/.github</code>
 and created on first use), <code>#N</code> (read against the target repo's epic home) or
-<code>owner/repo#N</code>. <code>--kind</code> stamps an
+<code>owner/repo#N</code>. A <code>planning</code> item is created in the planning epic's home, <code>&lt;org&gt;/.github</code>, even when <code>--repo</code> names a member repo, because the planning epic's docs PR can close only an item in its own repo; a stderr note says so. <code>--kind</code> stamps an
 operational (<code>validation</code>, <code>deployment</code>) or <code>retrospective</code> label and body
 scaffold, and <code>--blocked-by</code> stamps a <code>Blocked-by:</code> reference. With
 <code>--kind validation</code> or <code>--kind deployment</code>, <code>--body-file</code> fills the scaffold
