@@ -8,6 +8,11 @@ index from 0. It prints a JSON list of ``{kind, path, file}``: the kind, the
 repo-relative path in the home, and the file written. Sources are never read
 from the epic body's Documents links.
 
+With ``--rev <ref>`` the tree is the commit ``<ref>`` names in the current clone,
+read with no fetch, and the clone's ``origin`` must be the epic's home. A
+merge review of a rebase task uses it: the spec and plan of the branch under
+review are the sources, not the ones on ``develop``.
+
 The task is ``owner/repo#N``, or ``#N`` in the current repo.
 
 Exits 0 with the sources written; 3 when there is no design source (an ad-hoc
@@ -15,9 +20,10 @@ task, or an epic with no spec or plan yet); 4 when the sources cannot be
 determined (a proxy task whose primary cannot be resolved or has no spec or
 plan, an epic with more than one directory, chain drift while resolving the
 task's epic, or a plan with its Evolution heading more than once), so nothing
-may be reviewed without them; 1 on a bad ref, a failed read or fetch, a plan
-that is not UTF-8, or a failed write; 2 on bad arguments. Every refusal is
-named on stderr.
+may be reviewed without them; 1 on a bad ref, a ``--rev`` that does not resolve
+or whose clone's origin is not the home, a failed read or fetch, a plan that is
+not UTF-8, or a failed write; 2 on bad arguments. Every refusal is named on
+stderr.
 """
 
 from __future__ import annotations
@@ -43,7 +49,7 @@ _PROG = "vrg-design-sources"
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        files = design_sources.read_sources(design_sources.resolve(args.issue))
+        files = design_sources.read_sources(design_sources.resolve(args.issue, rev=args.rev))
     except design_sources.NoDesignSourceError as exc:
         print(f"{_PROG}: {exc}", file=sys.stderr)
         return 3
@@ -104,6 +110,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     fetch.add_argument("--issue", required=True, help="the task: owner/repo#N, or #N here")
     fetch.add_argument("--out", required=True, metavar="DIR", help="the directory to write into")
+    fetch.add_argument(
+        "--rev",
+        metavar="REF",
+        default=None,
+        help="read the sources from REF's tree in this clone, with no fetch "
+        "(the clone's origin must be the epic's home)",
+    )
     return parser.parse_args(argv)
 
 
