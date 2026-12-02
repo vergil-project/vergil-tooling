@@ -334,6 +334,45 @@ def test_main_creates_issue_and_links_under_epic(graph: FakeSubIssueGraph) -> No
     _assert_linked(graph, EPIC, epics.IssueRef("org", "repo", 123))
 
 
+def test_main_miscased_repo_links_under_canonical_casing(graph: FakeSubIssueGraph) -> None:
+    """A --repo typed with other casing links the task under the repo's own casing (#5557)."""
+    with (
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(f"{_MOD}.github.create_issue", return_value=_URL) as mock_create,
+    ):
+        rc = main(["--repo", "Org/Repo", "--epic", "adhoc", "--title", "T", "--body", "B"])
+    assert rc == 0
+    assert mock_create.call_args.kwargs["repo"] == "Org/Repo"
+    _assert_linked(graph, EPIC, epics.IssueRef("org", "repo", 123))
+
+
+def test_issue_ref_from_url_keeps_url_casing() -> None:
+    assert vrg_issue_create._issue_ref_from_url(
+        "https://github.com/Org/.GitHub/issues/42"
+    ) == epics.IssueRef("Org", ".GitHub", 42)
+
+
+def test_issue_ref_from_url_tolerates_trailing_slash() -> None:
+    assert vrg_issue_create._issue_ref_from_url(_URL + "/") == TASK
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "not a url",
+        "https://github.com/org/repo/pull/123",
+        "https://github.com/org/repo/issues/",
+        "https://github.com/org/repo/issues/12x",
+        "https://github.com/org/issues/123",
+        "https://github.com/org/repo/issues/123?x=1",
+    ],
+)
+def test_issue_ref_from_url_bad_shape_raises(url: str) -> None:
+    with pytest.raises(ValueError, match="unexpected issue URL shape"):
+        vrg_issue_create._issue_ref_from_url(url)
+
+
 def test_kind_validation_applies_label_and_scaffold() -> None:
     with (
         patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
