@@ -1037,7 +1037,10 @@ def test_main_scopes_token_to_repo_owner(graph: FakeSubIssueGraph) -> None:
         patch(f"{_MOD}.github.target_org") as mock_scope,
         patch(f"{_MOD}.github.current_repo") as mock_cur,
         patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC) as mock_resolve,
-        patch(f"{_MOD}.github.create_issue", return_value=_URL),
+        patch(
+            f"{_MOD}.github.create_issue",
+            return_value="https://github.com/other-org/repo/issues/123",
+        ),
     ):
         rc = main(["--repo", "other-org/repo", "--epic", "adhoc", "--title", "T"])
     assert rc == 0
