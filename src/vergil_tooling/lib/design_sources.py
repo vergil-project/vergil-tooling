@@ -211,9 +211,7 @@ def resolve(issue_ref: str, rev: str | None = None) -> Resolution:
         home = _primary(epic) if proxied else epic
     with github.target_org(home.owner):
         if rev is None:
-            git.run(
-                "fetch", "--no-tags", f"https://github.com/{home.owner}/{home.repo}", "develop"
-            )
+            git.run("fetch", "--no-tags", f"https://github.com/{home.owner}/{home.repo}", "develop")
             tree = "FETCH_HEAD"
         else:
             _check_origin(home, rev)
