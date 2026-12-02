@@ -657,7 +657,7 @@ These commands read or move records as part of their own work:
 
   ```text
   held: <k> advisories still track this planning issue (<GHSA-id>[, …]) — retarget each to the task or tasks that fix it with vrg-security-record retarget <GHSA> --from '<owner>/<repo>#<N>' --to <task>
-  held: <k> advisories this planning issue names cannot be read (<GHSA-id>[, …]): re-run with a token that can read the repository's advisories, or have the human check it — retarget each to the task or tasks that fix it with vrg-security-record retarget <GHSA> --from '<owner>/<repo>#<N>' --to <task>
+  held: <k> advisories this planning issue names cannot be read (<GHSA-id>[, …]): the advisory listing does not return them; check the GHSA IDs on the Security advisory: lines, and have the human check the advisories — retarget each to the task or tasks that fix it with vrg-security-record retarget <GHSA> --from '<owner>/<repo>#<N>' --to <task>
   ```
 
   An item held both ways gives both parts, joined by a semicolon. A

@@ -519,8 +519,9 @@ of them until the plan exists.
   - **An advisory that cannot be read** holds it too: an advisory a
     `security`-labelled planning issue names on a `Security advisory:`
     line, which the advisory listing does not return. A missing
-    advisory is never read as "not tracking". Re-run with a token that
-    can read the repository's advisories, or have the human check the
+    advisory is never read as "not tracking". The note says the listing
+    does not return the named advisory, and sends you to check its GHSA
+    ID on the `Security advisory:` line and to have the human check the
     advisory.
   - **A `Security advisory:` line on an issue without the `security`
     label**, with no advisory tracking the issue, is a broken pair. The
@@ -542,7 +543,7 @@ of them until the plan exists.
   ```text
   held: 1 advisory still tracks this planning issue (GHSA-xxxx-xxxx-xxxx) — retarget each to the task or tasks that fix it with vrg-security-record retarget <GHSA> --from 'vergil-project/.github#500' --to <task>
   held: 2 advisories still track this planning issue (GHSA-xxxx-xxxx-xxxx, GHSA-yyyy-yyyy-yyyy) — retarget each to the task or tasks that fix it with vrg-security-record retarget <GHSA> --from 'vergil-project/.github#500' --to <task>
-  held: 1 advisory this planning issue names cannot be read (GHSA-zzzz-zzzz-zzzz): re-run with a token that can read the repository's advisories, or have the human check it — retarget each to the task or tasks that fix it with vrg-security-record retarget <GHSA> --from 'vergil-project/.github#500' --to <task>
+  held: 1 advisory this planning issue names cannot be read (GHSA-zzzz-zzzz-zzzz): the advisory listing does not return it; check the GHSA ID on the Security advisory: line, and have the human check the advisory — retarget each to the task or tasks that fix it with vrg-security-record retarget <GHSA> --from 'vergil-project/.github#500' --to <task>
   ```
 
   When an advisory both tracks the planning issue and another one cannot
