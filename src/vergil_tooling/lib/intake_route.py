@@ -122,11 +122,12 @@ task in a development epic, an epic, and an unparented issue are refused
 path, a follow-on brainstorm under a development epic, and a member-repo item
 already in the planning epic, #5622), the refusal naming the parent. A planning
 item refuses drop, defer and one-off while any of its development epics is
-open (one an ``Epic:`` marker in a
-trusted comment names, as the trust layer judges it, or one whose body carries
-a ``Planning:`` line for it; #4001, #4170). An ad-hoc item refuses defer and planning while an open PR would close it by a
-reference the trust layer counts (:mod:`~vergil_tooling.lib.closing_refs`); an
-untrusted body or hand link never holds the route. The whole route runs under
+open (one an ``Epic:`` marker in a trusted comment names, as the trust layer
+judges it, or one whose body carries a ``Planning:`` line for it; #4001,
+#4170). An ad-hoc item refuses defer and planning while an open PR would close
+it by a reference the trust layer counts
+(:mod:`~vergil_tooling.lib.closing_refs`); an untrusted body or hand link never
+holds the route. The whole route runs under
 the item owner's App token (:func:`github.target_org`).
 
 Every epic a route reads or writes may be a **chain** of containers past
