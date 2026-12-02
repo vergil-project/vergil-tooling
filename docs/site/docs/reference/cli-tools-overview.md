@@ -1671,7 +1671,12 @@ deferral or an estimated epic size — so no review skill hand-rolls them. Route
 - `planning` — reparent the item onto the planning epic of the same queue
   home. From an ad-hoc epic it takes a task found too big for one PR straight
   to planning, with no stop in the deferred queue; like `defer`, it is
-  refused while an open PR would close the item. It also takes a **follow-on brainstorm** out of a development epic: a
+  refused while an open PR would close the item. From the planning epic
+  itself, a member-repo item is moved into `.github` and stays under the
+  planning epic, keeping its comments and `epic-size:*` label (a transfer; a
+  sized item whose transfer GitHub refuses is refused, not recreated); the same
+  open-PR refusal applies. An item already in `.github`'s planning epic is
+  refused. It also takes a **follow-on brainstorm** out of a development epic: a
   task titled `Follow-on brainstorm: …` whose native parent is a development
   epic. A brainstorm never gates its epic's work, so moving it suspends
   nothing. The parent is replaced in one step, then the hand-off is recorded
