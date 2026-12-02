@@ -646,7 +646,12 @@ _RETARGET = (
 )
 _HELD_NOTE = f"held: 1 advisory still tracks this planning issue ({_GHSA}){_RETARGET}"
 _CANNOT_READ = (
-    "re-run with a token that can read the repository's advisories, or have the human check it"
+    "the advisory listing does not return it; check the GHSA ID on the Security advisory: line, "
+    "and have the human check the advisory"
+)
+_CANNOT_READ_MANY = (
+    "the advisory listing does not return them; check the GHSA IDs on the Security advisory: "
+    "lines, and have the human check the advisories"
 )
 _TWO_ADVISORY_BODY = f"{_ADVISORY_BODY}\nSecurity advisory: org/.github {_OTHER_GHSA}"
 
@@ -803,7 +808,7 @@ def test_planning_items_holds_only_unreadable() -> None:
     assert item.state == "in-progress"
     assert item.note == (
         "held: 2 advisories this planning issue names cannot be read "
-        f"({_GHSA}, {_OTHER_GHSA}): {_CANNOT_READ}{_RETARGET}"
+        f"({_GHSA}, {_OTHER_GHSA}): {_CANNOT_READ_MANY}{_RETARGET}"
     )
 
 

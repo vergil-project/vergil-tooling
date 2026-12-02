@@ -351,8 +351,9 @@ def test_planning_close_skips_unreadable(
     result = planning_close.find(TASK)
     assert result is not None
     assert result.skipped == (
-        "1 advisory it names cannot be read (GHSA-cccc-cccc-cccc): re-run with a token that "
-        "can read the repository's advisories, or have the human check it — " + _RETARGET_HINT
+        "1 advisory it names cannot be read (GHSA-cccc-cccc-cccc): the advisory listing does "
+        "not return it; check the GHSA ID on the Security advisory: line, and have the human "
+        "check the advisory — " + _RETARGET_HINT
     )
 
 
