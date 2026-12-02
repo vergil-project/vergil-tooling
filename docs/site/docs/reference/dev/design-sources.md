@@ -16,13 +16,18 @@ the primary's home.
 ## Usage
 
 ```text
-vrg-design-sources fetch --issue <owner>/<repo>#<N> --out <dir>
+vrg-design-sources fetch --issue <owner>/<repo>#<N> --out <dir> [--rev <ref>]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--issue` | The task: `owner/repo#N`, or `#N` in the current repo |
 | `--out` | The directory to write the sources into |
+| `--rev` | Read the sources from `<ref>`'s tree in the current clone, with no fetch, instead of the home's `develop`. The clone's `origin` must be the epic's home |
+
+`--rev` is for a rebase task's merge review, where the design sources are the
+spec and plan of the branch under review, which the task's own diff replaces on
+`develop`. Without `--rev` the command is unchanged.
 
 ## What is written
 
@@ -56,6 +61,13 @@ The sources are fetched into `FETCH_HEAD` in the current repo, with
 `git fetch --no-tags <home> develop`, and listed with `ls-tree`. The archive
 (`epics/archive/`) is never read.
 
+With `--rev <ref>` nothing is fetched. `<ref>` is resolved in the current clone
+(`git rev-parse --verify --quiet <ref>^{commit}`), and the sources are listed and
+read from that commit instead of `FETCH_HEAD`. The clone's `origin` must be the
+epic's home, so the sources are read from the home's own tree. Everything else,
+the paths, the names, the JSON listing and the Evolution log, is the same as
+without `--rev`.
+
 ## Exit codes
 
 | Exit | Meaning |
@@ -63,5 +75,5 @@ The sources are fetched into `FETCH_HEAD` in the current repo, with
 | 0 | The sources were written |
 | 3 | No design source: an ad-hoc task, a task with no parent epic, a parent that is not an epic or an archived epic, or an epic whose directory has no spec or plan yet. The message names which |
 | 4 | The sources cannot be determined, so nothing may be reviewed without them: a proxy task whose primary cannot be resolved (a link that drifted, or a body that cannot be read or is untrusted) or whose primary has no spec or plan, an epic with more than one directory, chain drift while resolving the task's epic (`chain drift:` on stderr), or a plan with the Evolution heading more than once (the stderr message names the path and the ambiguous Evolution log). The message names which |
-| 1 | A bad ref, a failed read or fetch, a plan that cannot be read as UTF-8, or a failed write |
+| 1 | A bad ref, a failed read or fetch, a plan that cannot be read as UTF-8, or a failed write. With `--rev`: a `<ref>` that does not resolve to a commit, or a clone whose `origin` is not the epic's home (the message names both the origin repo and the home) |
 | 2 | Bad arguments |

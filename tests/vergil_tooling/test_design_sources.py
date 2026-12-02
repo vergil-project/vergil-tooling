@@ -181,14 +181,20 @@ class _World:
         self.primary: IssueRef | Exception = PRIMARY
         self.names: list[str] = []
         self.blobs: dict[str, bytes] = {}
+        self.rev_error: Exception | None = None
         self.git = MagicMock()
         self.git.read_output.side_effect = self._read_output
+        self.git.remote_url.return_value = "https://github.com/org/.github"
         self.git.blob_bytes.side_effect = lambda sha: self.blobs[sha.removeprefix("sha:")]
         self.read_issue = MagicMock()
 
     def _read_output(self, *args: str) -> str:
         if args[0] == "ls-tree":
             return "\0".join(self.names) + "\0"
+        if args[-1].endswith("^{commit}"):
+            if self.rev_error is not None:
+                raise self.rev_error
+            return "c0ffee"
         return f"sha:{args[-1].split(':', 1)[1]}"
 
     def primary_of(self, _proxy: IssueRef) -> IssueRef:
@@ -223,10 +229,56 @@ def test_development_epic_sources_from_tree(world: _World) -> None:
         Source("spec", "epics/12-x/spec.md"),
         Source("plan", "epics/12-x/plan.md"),
     )
+    assert resolution.tree == "FETCH_HEAD"
     world.git.run.assert_called_once_with(
         "fetch", "--no-tags", "https://github.com/org/.github", "develop"
     )
     world.read_issue.assert_not_called()
+
+
+def test_rev_reads_the_same_sources_without_a_fetch(world: _World) -> None:
+    world.names = ["epics/12-x/spec.md", "epics/12-x/plan.md", "epics/12-x/retrospective.md"]
+    resolution = design_sources.resolve(TASK.slug, rev="feature/5598")
+    assert resolution.epic == EPIC
+    assert resolution.tree == "c0ffee"
+    assert resolution.sources == (
+        Source("spec", "epics/12-x/spec.md"),
+        Source("plan", "epics/12-x/plan.md"),
+    )
+    world.git.run.assert_not_called()
+    world.git.read_output.assert_any_call(
+        "rev-parse", "--verify", "--quiet", "feature/5598^{commit}"
+    )
+    world.git.read_output.assert_any_call("ls-tree", "-r", "-z", "--name-only", "c0ffee", "epics/")
+
+
+def test_rev_origin_match_ignores_case_and_suffix(world: _World) -> None:
+    world.names = ["epics/12-x/spec.md"]
+    world.git.remote_url.return_value = "git@github.com:ORG/.github.git"
+    resolution = design_sources.resolve(TASK.slug, rev="main")
+    assert resolution.tree == "c0ffee"
+
+
+def test_rev_origin_of_another_repo_is_a_value_error(world: _World) -> None:
+    world.names = ["epics/12-x/spec.md"]
+    world.git.remote_url.return_value = "https://github.com/other/fork.git"
+    with pytest.raises(ValueError, match="other/fork.*org/.github"):
+        design_sources.resolve(TASK.slug, rev="main")
+    world.git.run.assert_not_called()
+
+
+def test_rev_origin_not_on_github_is_a_value_error(world: _World) -> None:
+    world.git.remote_url.return_value = "/srv/git/org-github.git"
+    with pytest.raises(ValueError, match="not a github.com remote.*org/.github"):
+        design_sources.resolve(TASK.slug, rev="main")
+    world.git.read_output.assert_not_called()
+
+
+def test_rev_that_does_not_resolve_is_a_value_error(world: _World) -> None:
+    world.rev_error = subprocess.CalledProcessError(128, ["git", "rev-parse"])
+    with pytest.raises(ValueError, match="'nope' does not resolve to a commit"):
+        design_sources.resolve(TASK.slug, rev="nope")
+    world.git.run.assert_not_called()
 
 
 def test_sources_from_tree_not_documents(world: _World) -> None:
@@ -362,8 +414,8 @@ def test_fetch_failure_propagates(world: _World) -> None:
 # --- the sources as written ---------------------------------------------------
 
 
-def _resolution(*sources: Source) -> design_sources.Resolution:
-    return design_sources.Resolution(EPIC, sources)
+def _resolution(*sources: Source, tree: str = "FETCH_HEAD") -> design_sources.Resolution:
+    return design_sources.Resolution(EPIC, sources, tree)
 
 
 def test_read_sources_writes_spec_as_is(world: _World) -> None:
@@ -407,3 +459,14 @@ def test_read_sources_reads_the_fetched_head(world: _World) -> None:
     world.git.read_output.assert_called_with(
         "rev-parse", "--verify", "FETCH_HEAD:epics/12-x/spec.md"
     )
+
+
+def test_read_sources_reads_the_resolved_rev(world: _World) -> None:
+    plan = f"# Plan\n\n{EVO}\n\nlog\n"
+    world.blobs = {"epics/12-x/plan.md": plan.encode("utf-8")}
+    [(source, data)] = design_sources.read_sources(
+        _resolution(Source("plan", "epics/12-x/plan.md"), tree="c0ffee")
+    )
+    world.git.read_output.assert_called_with("rev-parse", "--verify", "c0ffee:epics/12-x/plan.md")
+    assert source.kind == "plan"
+    assert data == b"# Plan\n\n"

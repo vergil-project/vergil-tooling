@@ -4,8 +4,9 @@ An epic's design documents live in one directory of its home repo (the org's
 ``.github``): ``epics/<N>-<slug>/`` holds ``spec.md``, ``plan.md`` and
 ``retrospective.md``, with ``<N>`` the epic's own number and ``<slug>``
 matching ``[a-z0-9]+(-[a-z0-9]+)*``. The directory is found in the tree of the
-home's ``develop``, never from the epic body's Documents links, which are
-display only (see ``vrg-epic-docs``).
+home's ``develop`` (fetched), or, with ``--rev``, the tree of the local ref
+read in the current clone, never from the epic body's Documents links, which
+are display only (see ``vrg-epic-docs``).
 
 The plan's Evolution log, the section under :data:`EVOLUTION_HEADING`, is a
 record of the run and not part of the plan a review reads, so
@@ -16,6 +17,7 @@ read from the primary's home. The archive is never read.
 from __future__ import annotations
 
 import re
+import subprocess
 from dataclasses import dataclass
 
 from vergil_tooling.lib import epic_chain, epics, git, github, proxies, trust
@@ -70,11 +72,14 @@ class Resolution:
     """The epic whose home holds the sources, and the sources in its one directory.
 
     *epic* is the task's epic, or its primary for a proxy task; its home is
-    ``epic.owner``/``epic.repo``, fetched at ``FETCH_HEAD``.
+    ``epic.owner``/``epic.repo``. *tree* is the tree-ish the sources are read
+    from: ``FETCH_HEAD`` for the home's fetched ``develop``, or the commit a
+    ``--rev`` names in this clone.
     """
 
     epic: epics.IssueRef
     sources: tuple[Source, ...]
+    tree: str
 
 
 class EvolutionLogError(ValueError):
@@ -176,8 +181,13 @@ def epic_dirs(tree_paths: list[str], epic: int) -> list[str]:
     return sorted(dirs)
 
 
-def resolve(issue_ref: str) -> Resolution:
-    """Resolve *issue_ref*'s design sources, fetching the home's ``develop`` to ``FETCH_HEAD``.
+def resolve(issue_ref: str, rev: str | None = None) -> Resolution:
+    """Resolve *issue_ref*'s design sources, from the home's ``develop`` or from *rev*.
+
+    Without *rev* the home's ``develop`` is fetched to ``FETCH_HEAD``. With
+    *rev* nothing is fetched: the sources are read from *rev*'s commit in this
+    clone, which must have the home as its ``origin``. A clone whose origin is
+    another repo, or a *rev* that does not resolve, raises :class:`ValueError`.
 
     Raises :class:`NoDesignSourceError` for an ad-hoc task, or an epic with no
     spec or plan yet, and :class:`UndeterminedSourcesError` for a proxy task
@@ -201,10 +211,13 @@ def resolve(issue_ref: str) -> Resolution:
         proxied = proxies.is_proxy_ref(epic)
         home = _primary(epic) if proxied else epic
     with github.target_org(home.owner):
-        git.run("fetch", "--no-tags", f"https://github.com/{home.owner}/{home.repo}", "develop")
-        names = _tree_names(
-            git.read_output("ls-tree", "-r", "-z", "--name-only", "FETCH_HEAD", "epics/")
-        )
+        if rev is None:
+            git.run("fetch", "--no-tags", f"https://github.com/{home.owner}/{home.repo}", "develop")
+            tree = "FETCH_HEAD"
+        else:
+            _check_origin(home, rev)
+            tree = _rev_commit(rev)
+        names = _tree_names(git.read_output("ls-tree", "-r", "-z", "--name-only", tree, "epics/"))
     dirs = epic_dirs(names, home.number)
     if len(dirs) > 1:
         raise UndeterminedSourcesError(
@@ -213,7 +226,7 @@ def resolve(issue_ref: str) -> Resolution:
         )
     sources = _sources_in(dirs[0], names) if len(dirs) == 1 else ()
     if sources:
-        return Resolution(home, sources)
+        return Resolution(home, sources, tree)
     if proxied:
         raise UndeterminedSourcesError(
             f"proxy {epic.slug}'s primary {home.slug} has no design source "
@@ -223,6 +236,33 @@ def resolve(issue_ref: str) -> Resolution:
         f"{epic.slug} has no design source yet: no spec or plan in its "
         f"epics/{home.number}-<slug>/ directory"
     )
+
+
+def _check_origin(home: epics.IssueRef, rev: str) -> None:
+    """Raise :class:`ValueError` unless this clone's ``origin`` is *home*'s repo.
+
+    The URL itself is never echoed, since it can carry credentials.
+    """
+    home_repo = f"{home.owner}/{home.repo}"
+    origin = github.github_remote_repo(git.remote_url("origin"))
+    if origin is None:
+        raise ValueError(
+            f"--rev {rev!r} reads this clone, whose origin is not a github.com remote, "
+            f"so it is not {home_repo}, the epic's home"
+        )
+    if origin.lower() != home_repo.lower():
+        raise ValueError(
+            f"--rev {rev!r} reads this clone, whose origin is {origin}, not {home_repo}, "
+            "the epic's home"
+        )
+
+
+def _rev_commit(rev: str) -> str:
+    """The commit *rev* names in this clone; a *rev* that does not resolve raises ValueError."""
+    try:
+        return git.read_output("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"{rev!r} does not resolve to a commit in this clone") from exc
 
 
 def _primary(proxy: epics.IssueRef) -> epics.IssueRef:
@@ -250,7 +290,7 @@ def _sources_in(directory: str, names: list[str]) -> tuple[Source, ...]:
 
 
 def read_sources(resolution: Resolution) -> list[tuple[Source, bytes]]:
-    """Each source's bytes at ``FETCH_HEAD``: the spec as it is, the plan without its Evolution log.
+    """Each source's bytes at the resolution's tree: the spec as it is, the plan without Evolution.
 
     The bytes come from the object store unstripped (``rev-parse`` then
     ``cat-file``), so a source is exactly the committed file. A plan whose
@@ -259,7 +299,7 @@ def read_sources(resolution: Resolution) -> list[tuple[Source, bytes]]:
     """
     written: list[tuple[Source, bytes]] = []
     for source in resolution.sources:
-        sha = git.read_output("rev-parse", "--verify", f"FETCH_HEAD:{source.path}")
+        sha = git.read_output("rev-parse", "--verify", f"{resolution.tree}:{source.path}")
         data = git.blob_bytes(sha)
         if source.kind == "plan":
             try:
