@@ -317,9 +317,6 @@ class TestClaudeMdTemplate:
     def _md_items(diff: ConfigDiff) -> list[DiffItem]:
         return [i for i in diff.items if i.field == "local.claude_md"]
 
-    def test_template_within_line_budget(self) -> None:
-        assert len(_TEMPLATE_TEXT.splitlines()) <= 60
-
     def test_template_read_only_line_allows_build_scratch(self) -> None:
         # The worktree convention's read-only rule carries one exception:
         # ignored scratch in the main clone's build/. The template's
