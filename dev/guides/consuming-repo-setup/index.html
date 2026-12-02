@@ -20495,10 +20495,11 @@ between the markers <code>&lt;!-- vergil:template:claude-md:begin --&gt;</code> 
 <code>&lt;!-- vergil:template:claude-md:end --&gt;</code>. The template region holds the
 fleet-wide agent policy: worktrees, <code>vrg-git</code>/<code>vrg-gh</code>, the validation
 command, the PR handoff and freeze, the memory rule, the local-settings
-rule, the engineering principles and the paad policy pointer. Don't edit
-it by hand. Add what an agent needs for your repo (overview, commands,
-constraints) after the end marker, and link reference material from your
-site docs rather than copying it in.</p>
+rule, the engineering principles, the paad policy pointer and the
+<code>vrg-security-record show</code> line for reading a security item's advisories.
+Don't edit it by hand. Add what an agent needs for your repo (overview,
+commands, constraints) after the end marker, and link reference material
+from your site docs rather than copying it in.</p>
 <p>The config audit requires the region to match the template
 verbatim and the whole file to stay at or under <strong>200 lines</strong>. The repo
 has no <code>AGENTS.md</code>: <code>CLAUDE.md</code> is the one instruction file. Keep
