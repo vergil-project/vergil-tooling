@@ -120,11 +120,11 @@ An item under the hoshin epic, an ops issue under the operations epic, a
 task in a development epic, an epic, and an unparented issue are refused
 (``planning`` alone accepts an unparented issue, the ``epic-create`` free-text
 path, a follow-on brainstorm under a development epic, and a member-repo item
-already in the planning epic, #5622), the refusal naming the parent. A planning item refuses drop, defer and
-one-off while any of its development epics is open (one an ``Epic:`` marker in a
-trusted comment names, as the trust layer judges it, or
-one whose body carries a ``Planning:`` line for it; #4001, #4170). An
-ad-hoc item refuses defer and planning while an open PR would close it by a
+already in the planning epic, #5622), the refusal naming the parent. A planning
+item refuses drop, defer and one-off while any of its development epics is
+open (one an ``Epic:`` marker in a
+trusted comment names, as the trust layer judges it, or one whose body carries
+a ``Planning:`` line for it; #4001, #4170). An ad-hoc item refuses defer and planning while an open PR would close it by a
 reference the trust layer counts (:mod:`~vergil_tooling.lib.closing_refs`); an
 untrusted body or hand link never holds the route. The whole route runs under
 the item owner's App token (:func:`github.target_org`).
@@ -481,11 +481,14 @@ def _check_eligible(ref: IssueRef, action: RouteAction, parent: IssueRef | None)
             "ad hoc or deferred); a task in a development epic cannot be routed or "
             "deferred, since deferring one task in effect suspends its whole epic"
         )
-    if kind == epics.PLANNING.key and isinstance(action, ToPlanning):
-        if _repo_of(ref).lower() != _repo_of(parent).lower():
-            # A member-repo item already in the planning epic moves into its home,
-            # staying in it (#5622). An item already in that home is refused below.
-            return kind
+    # A member-repo item already in the planning epic moves into its home, staying
+    # in it (#5622). An item already in that home is refused below.
+    if (
+        kind == epics.PLANNING.key
+        and isinstance(action, ToPlanning)
+        and _repo_of(ref).lower() != _repo_of(parent).lower()
+    ):
+        return kind
     allowed = ROUTES[kind]
     if type(action) not in allowed:
         names = ", ".join(sorted(_ROUTE_NAMES[route_type] for route_type in allowed))
