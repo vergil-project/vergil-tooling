@@ -19620,7 +19620,8 @@ which is the complete list of entry points. The
   primary's trusted <code>Proxy:</code> comments (<code>epics.is_proxy</code> is the label test every development-epic check skips).</li>
 <li><strong><code>epic_audit.py</code></strong>, <strong><code>intake_route.py</code></strong> and <strong><code>queue_view.py</code></strong> build
   on <code>epics.py</code>: the <code>vrg-epic-audit</code> drift report and orphan pass, the
-  <code>vrg-intake-route</code> mechanics and route table, and the <code>vrg-queue</code> views.</li>
+  <code>vrg-intake-route</code> mechanics and route table, and the <code>vrg-queue</code> views
+  (the operations view is read by <code>ops_queue.py</code>).</li>
 <li><strong><code>epic_size.py</code></strong>: the epic-size scale, the sizing comment and cleared
   marker formats, and an item's size record, shared by the
   <code>vrg-intake-route</code> <code>size</code> route and the <code>vrg-queue</code> size column.</li>
@@ -19628,6 +19629,11 @@ which is the complete list of entry points. The
   unattended job, the lookup of its open ops issue through the trust layer
   (<code>trust.py</code>), and the failure, cancel and recovery reports. It never
   closes an issue.</li>
+<li><strong><code>ops_queue.py</code></strong>: reads the operations queue behind <code>vrg-queue operations</code>:
+  the open ops issues of an org as rows, the hand-filed children of its
+  operations epic, and the flags for anything a human must look at, every read
+  through the trust layer (<code>trust.py</code>), with an org that could not be read
+  named and never taken for an empty one.</li>
 <li><strong><code>security_records.py</code></strong>: <code>vrg-security-record</code>, including the
   security-records pass of <code>vrg-security-record sync</code> (previewed by the
   read-only <code>vrg-epic-audit</code>).</li>
