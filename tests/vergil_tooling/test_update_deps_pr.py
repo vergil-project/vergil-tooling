@@ -960,7 +960,12 @@ def _read_issue(repo: str, number: int) -> trust.IssueContent:
     )
     role = None if body is None else trust.Role.AUTOMATION
     return trust.IssueContent(
-        body=body, body_role=role, author_role=role, comments=(), skipped=skipped
+        body=body,
+        body_role=role,
+        author_role=role,
+        comments=(),
+        skipped=skipped,
+        created_at="2026-11-01T09:30:00Z",
     )
 
 

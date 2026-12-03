@@ -111,7 +111,12 @@ class World:
             for index, body in enumerate(item.comments)
         )
         return trust.IssueContent(
-            body="", body_role=None, author_role=None, comments=comments, skipped=()
+            body="",
+            body_role=None,
+            author_role=None,
+            comments=comments,
+            skipped=(),
+            created_at="2026-11-01T09:30:00Z",
         )
 
 

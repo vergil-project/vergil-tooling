@@ -42,6 +42,7 @@ CONTENT = IssueContent(
     author_role=Role.HUMAN,
     comments=(TrustedComment("11", "a trusted comment", Role.AGENTS, AT),),
     skipped=(SPAM_SKIP,),
+    created_at="2026-11-01T09:30:00Z",
 )
 REVIEWS = PRReviewContent(
     reviews=(TrustedComment("21", "a trusted review", Role.HUMAN, AT),),
@@ -141,6 +142,7 @@ def test_allow_untrusted_body_omits_body_and_reports(
         author_role=None,
         comments=CONTENT.comments,
         skipped=(BODY_SKIP,),
+        created_at="2026-11-01T09:30:00Z",
     )
     assert main([f"{REPO}#7", "--allow-untrusted-body"]) == 0
     captured = capsys.readouterr()
@@ -208,7 +210,9 @@ def test_pr_reviews(layer: Calls, capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_empty_bodies_are_marked(layer: Calls, capsys: pytest.CaptureFixture[str]) -> None:
-    layer.answers["read_issue"] = IssueContent("", Role.HUMAN, Role.HUMAN, (), ())
+    layer.answers["read_issue"] = IssueContent(
+        "", Role.HUMAN, Role.HUMAN, (), (), "2026-11-01T09:30:00Z"
+    )
     assert main([f"{REPO}#7"]) == 0
     assert capsys.readouterr().out == "== acme/widgets#7 body by human\n(empty)\n"
 
@@ -421,3 +425,9 @@ def test_parse_args_rejects(argv: list[str]) -> None:
 def test_search_may_mention_scope_words_unqualified() -> None:
     args = parse_args(["--repo", REPO, "--search", "the repo owner is:open"])
     assert args.search == "the repo owner is:open"
+
+
+def test_json_serialises_created_at(layer: Calls, capsys: pytest.CaptureFixture[str]) -> None:
+    layer.answers["read_issue"] = CONTENT
+    assert main([f"{REPO}#7", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["issue"]["created_at"] == CONTENT.created_at
