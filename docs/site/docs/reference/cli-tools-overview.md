@@ -680,7 +680,8 @@ as one object: `repo`, `action` (`break`), `old_sha`, `tracking_issue`,
 ### vrg-repo-owner
 
 Take, give up, hand off, break and read the ownership of repos for a coordinated
-release (epic vergil-project/.github#1818). The ownership of each repo is the
+release, and read a coordinated release task's group and set its members'
+`Coordinated release:` lines (epic vergil-project/.github#1818). The ownership of each repo is the
 ref `refs/vergil/repo-owner` on its origin, with its history in
 `refs/vergil/repo-owner-history`; nothing else records it. `take` takes every
 repo of a coordinated group for one release task, all or nothing, in sorted
@@ -706,13 +707,39 @@ with no `--repo` it covers the fleet's repos under the roots, and with
 `--repo` it reads those alone, needing no clone. Every take and give-up is
 recorded in the history with its actor.
 
+`group --epic <ref> --task <ref> [--json]` is read-only. It prints a coordinated
+release task's group as its members' `Coordinated release:` lines show it, checked
+for one share per repo: each member with its line, then each repo with its
+members. Exit 0, or 1 naming what refuses the group. `member --task <ref>
+(--set <ref> | --clear) [--json]` sets, replaces or clears a task's one
+`Coordinated release:` line. It is the only writer of that line. It refuses with
+exit 3, naming the repo, when a repo of the group is owned by the group's task,
+or when a repo's ownership ref cannot be read. When the task already carries the
+line it exits 0 with no write.
+
+**Reading the ownership history.** `status` shows only each repo's current owner,
+and no command prints the history. The history is the ref
+`refs/vergil/repo-owner-history` on the repo's origin, with one commit per entry,
+each on the entry before it. Each commit holds one file, `repo-owner-history.json`,
+with the keys `action` (`take`, `give-up`, `break` or `break-not-applied`),
+`record`, `actor`, `at` and `reason`. To read it, fetch the ref, then list and
+show its commits:
+
+```bash
+vrg-git fetch origin refs/vergil/repo-owner-history
+vrg-git log FETCH_HEAD
+vrg-git show <commit>:repo-owner-history.json
+```
+
+This reads the history with no trusted-author check.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_repo_owner` (`lib/repo_owner/`: `run.py`, `clones.py`, `take.py`, `stale.py`, `status.py`) |
-| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo`; `break --repo <owner>/<repo> --reason "<why>"` (human only) |
+| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo`; `break --repo <owner>/<repo> --reason "<why>"` (human only); `group --epic <ref> --task <ref>` with `--json`; `member --task <ref>` with `--set <ref>` or `--clear`, and `--json` |
 | Preconditions | `gh` authenticated and `git` able to read the origins over HTTPS; `take` and status without `--repo` also need the repos' main clones under the roots (default: the platform's repo roots) |
 | Failure mode | A ref that cannot be read or parsed is held and reported, never read as free: `take` reports it as `unreadable` and `status` as an error for that repo. A failed give-back names each repo still held. A failed read prints `vrg-repo-owner:` on stderr |
-| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). `break`: 0 broken, 1 a refusal, a failed record or a delete that did not apply. 2 usage error |
+| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). `break`: 0 broken, 1 a refusal, a failed record or a delete that did not apply. `group`: 0, or 1 naming what refuses the group. `member`: 0 (set, replaced, cleared, or unchanged), 3 refused naming the repo, 1 a line or group that cannot be read. 2 usage error |
 | Status | Active |
 
 ### vrg-release-record
