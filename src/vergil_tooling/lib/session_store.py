@@ -120,10 +120,6 @@ class SessionStore(Protocol):
         """Resolve ``name`` to one session (or ``None``); fails loud on ambiguity."""
         ...  # pragma: no cover
 
-    def rename(self, session_id: str, new_name: str) -> None:
-        """Rename a (possibly detached) session — the backend's supported path."""
-        ...  # pragma: no cover
-
     def reserve_name(self, session_id: str, name: str, cwd: str = "") -> None:
         """Record a just-created session's name *synchronously*, before it registers.
 
@@ -144,11 +140,6 @@ class ScrapeStore:
     :mod:`vergil_tooling.bin.vrg_vm_resolve_session` (``name_by_session`` / ``read_roster``
     and friends) — the *only* place transcript/roster parsing is allowed — and
     adapts their output into :class:`SessionInfo` rows.
-
-    ``rename`` appends a ``custom-title`` naming event to the session's transcript.
-    Hand-writing a naming event is the isolated hack that is legitimate **only**
-    here, inside the seam's scrape backend; every other code path renames via a
-    supported interface.
 
     ``reserve_name`` adds a third, eager name source — a vrg-owned reservation file
     written synchronously at ``--label`` create time — that the union in
@@ -321,14 +312,6 @@ class ScrapeStore:
 
     def resolve_name(self, name: str) -> SessionInfo | None:
         return resolve_over(self.list_sessions(), name)
-
-    def rename(self, session_id: str, new_name: str) -> None:
-        from vergil_tooling.bin import vrg_vm_resolve_session as res
-
-        transcript = res.projects_glob(self._projects_dir, session_id)
-        entry = {"type": "custom-title", "customTitle": new_name, "sessionId": session_id}
-        with transcript.open("a") as fh:
-            fh.write(json.dumps(entry) + "\n")
 
     def reserve_name(self, session_id: str, name: str, cwd: str = "") -> None:
         """Persist a name reservation keyed by the session id claude will adopt.

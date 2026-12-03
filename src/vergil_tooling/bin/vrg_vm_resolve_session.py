@@ -2,13 +2,13 @@
 
 Runs **inside** the identity VM (vergil-tooling is installed there). It reads the
 VM-local roster (``~/.claude/sessions/*.json``) and the shared transcripts
-(``~/.claude/projects/*/*.jsonl``), classifies the sessions for an identity +
-workspace path, applies the slot-selection rules, and execs Claude Code. In
-``--list-json`` mode it instead emits every named session's state for the host's
-``vrg-vm list --sessions``.
+(``~/.claude/projects/*/*.jsonl``), resolves a ``--label`` or ``--resume`` name to a
+session, and execs Claude Code. In ``--list-json`` mode it instead emits every named
+session's state for the host's ``vrg-vm list --sessions``.
 
 Reading the store from inside the VM is what makes detection correct: the roster
 is VM-local, so every ``pid`` belongs to this VM and liveness is checkable here.
+Vergil writes into no transcript: a session is named at creation and never renamed.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ import json
 import os
 import sys
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
@@ -28,13 +27,9 @@ from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.session import (
     Create,
-    Decision,
     LabelSpec,
-    Refuse,
-    build_slots,
     make_label_name,
-    parse_name,
-    plan_session,
+    parse_session_name,
     validate_instance,
     validate_label,
 )
@@ -49,9 +44,7 @@ from vergil_tooling.lib.session_store import (
 @cli_main
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vrg-vm-resolve-session")
-    parser.add_argument("--identity")
     parser.add_argument("--path")
-    parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--resume-name", dest="resume_name", default=None)
     parser.add_argument("--label", dest="label", default=None)
     parser.add_argument("--instance", dest="instance", default=None)
@@ -62,17 +55,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.list_json:
         return list_json()
 
-    if not args.identity or not args.path:
-        print("ERROR: --identity and --path are required", file=sys.stderr)
+    if not args.path:
+        print("ERROR: --path is required", file=sys.stderr)
         return 1
 
     extra = args.extra
     if extra and extra[0] == "--":
         extra = extra[1:]
     return resolve(
-        args.identity,
         args.path,
-        args.fresh,
         extra,
         args.resume_name,
         args.label,
@@ -403,25 +394,6 @@ def _store(slug: str | None = None) -> ScrapeStore:
     return ScrapeStore(_claude_dir(), slug)
 
 
-def _read_state(
-    slug: str | None = None,
-) -> tuple[dict[str, str], set[str], dict[str, float]]:
-    """Enumerate sessions through the ``SessionStore`` seam.
-
-    The transcript/roster scrape now lives behind :class:`ScrapeStore`; this
-    adapter collapses the seam's :class:`SessionInfo` rows back into the
-    ``(name_by_session, active_ids, last_active)`` tuple the slot machinery still
-    consumes. A ``name=None`` row (a live-but-unnamed session) contributes to the
-    active set and last-activity map but not to the name map — exactly as the
-    prior direct read did.
-    """
-    rows = _store(slug).list_sessions()
-    names = {row.session_id: row.name for row in rows if row.name is not None}
-    active = {row.session_id for row in rows if row.active}
-    last_active = {row.session_id: row.last_active for row in rows if row.last_active is not None}
-    return names, active, last_active
-
-
 def _exec_claude(args: list[str]) -> int:
     exec_replace("claude", ["claude", *args])
     return 0  # reached only when execvp is stubbed (tests)
@@ -442,30 +414,19 @@ def _note(message: str) -> None:
     print(message, file=sys.stderr)
 
 
-def _execute(action: Decision, extra: list[str], session_id: str | None = None) -> int:
-    """Carry out a ``--fresh`` plan action.
+def _execute(action: Create, extra: list[str], session_id: str | None = None) -> int:
+    """Launch the ``--label`` create: a new session named ``action.name``.
 
-    With ``--slot`` and the auto-resume-most-recent default gone (#2607), the only
-    actions that still reach here are ``Create`` (``--fresh`` creating a fresh
-    session in the target slot) and ``Refuse`` (``--fresh`` over a live or
-    exhausted slot). Exact-name attach (``--resume``) resolves through the seam in
+    Exact-name attach (``--resume``) resolves through the seam in
     :func:`_resume_by_name`, not here.
 
     ``session_id`` pins the created session to a specific id via ``--session-id``.
-    The ``--label`` create paths pass the id they reserved the name against (#2654)
-    so the reservation and the real session are one; the legacy slot ``Create`` path
-    passes ``None`` and keeps letting claude mint the id.
+    The ``--label`` create path passes the id it reserved the name against (#2654)
+    so the reservation and the real session are one.
     """
-    if isinstance(action, Refuse):
-        print(f"ERROR: {action.message}", file=sys.stderr)
-        return 1
-    if isinstance(action, Create):
-        _note(f"Creating session {action.name}")
-        prefix = ["--session-id", session_id] if session_id is not None else []
-        return _exec_claude([*prefix, "-n", action.name, *extra])
-    # Resume was the other slot-selection outcome; it is not reachable now that
-    # selection is by exact name. Guard loudly rather than mis-exec.
-    raise RuntimeError(f"unexpected session action {type(action).__name__}")  # pragma: no cover
+    _note(f"Creating session {action.name}")
+    prefix = ["--session-id", session_id] if session_id is not None else []
+    return _exec_claude([*prefix, "-n", action.name, *extra])
 
 
 def _resolve_or_exit(store: SessionStore, name: str) -> SessionInfo | None:
@@ -494,31 +455,6 @@ def plan_resume(store: SessionStore, name: str) -> SessionInfo:
     return info
 
 
-def adopt_legacy(store: SessionStore, name: str, legacy_name: str) -> SessionInfo | None:
-    """Rename a pre-instance ``label:workspace`` session to its instance-qualified name.
-
-    Sessions created before named instances carried a ``:<instance>`` field
-    (#3066) still hold the two-field ``legacy_name``. When ``name`` (the
-    three-field form) resolves to nothing but ``legacy_name`` does, that session is
-    renamed to ``name`` through the supported ``store.rename`` (history kept) and
-    returned so the caller attaches to it. ``None`` means there is nothing to adopt:
-    either ``name`` already exists (it wins; the legacy session is left untouched)
-    or no legacy session exists either. Ambiguity on either name fails loud.
-
-    A reservation-only legacy session (never materialized) has no transcript to
-    rename; its launch at ``--session-id <id> -n <name>`` names it instead.
-    """
-    if _resolve_or_exit(store, name) is not None:
-        return None
-    legacy = _resolve_or_exit(store, legacy_name)
-    if legacy is None:
-        return None
-    if legacy.materialized:
-        store.rename(legacy.session_id, name)
-    _note(f"Renamed legacy session {legacy_name} -> {name}")
-    return legacy
-
-
 def _name_mismatch(resume_name: str, field: str, named: str | None, wanted: str | None) -> None:
     """Abort when a full ``--resume`` name disagrees with the command line."""
     print(
@@ -538,23 +474,20 @@ def _compose_resume_name(resume_name: str, path: str, instance: str | None = Non
     positional (``path``) and the named instance, if any. A **full**
     ``label:workspace[:instance]`` name is still accepted, but its workspace (and
     instance, when present) MUST equal the command line's; on a mismatch this
-    fails loud rather than silently preferring either side. A full name is then
-    recomposed with the command line's instance, so a two-field legacy name given
-    with ``--name`` targets the three-field name (and is adopted by
-    :func:`adopt_legacy`). A legacy ``<identity>:<NN>:<path>`` slot name (or any
-    other opaque multi-colon name) keeps the old rule — its final segment is the
-    workspace — and is returned unchanged.
+    fails loud rather than silently preferring either side. A two-field full name
+    given with ``--name`` resolves only the three-field name; nothing is renamed.
     """
     if ":" not in resume_name:
         return make_label_name(resume_name, path, instance)
-    fields = resume_name.split(":")
-    if len(fields) > 3 or parse_name(resume_name) is not None:  # noqa: PLR2004
-        workspace = fields[-1]
-        if workspace != path:
-            _name_mismatch(resume_name, "workspace", workspace, path)
-        return resume_name
-    label, workspace = fields[0], fields[1]
-    named = fields[2] if len(fields) == 3 else None  # noqa: PLR2004
+    parsed = parse_session_name(resume_name)
+    if parsed is None:
+        print(
+            f"ERROR: --resume {resume_name!r} is not a label, label:workspace or "
+            "label:workspace:instance name",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    label, workspace, named = parsed
     if workspace != path:
         _name_mismatch(resume_name, "workspace", workspace, path)
     if named is not None and named != instance:
@@ -562,15 +495,7 @@ def _compose_resume_name(resume_name: str, path: str, instance: str | None = Non
     return make_label_name(label, path, instance)
 
 
-def _legacy_name(name: str, instance: str | None) -> str | None:
-    """The pre-instance two-field form of an instance-qualified ``name``, if any."""
-    suffix = f":{instance}"
-    if instance is None or not name.endswith(suffix):
-        return None
-    return name.removesuffix(suffix)
-
-
-def _resume_by_name(name: str, extra: list[str], legacy_name: str | None = None) -> int:
+def _resume_by_name(name: str, extra: list[str]) -> int:
     """Attach to the session named ``name`` exactly, deriving cwd from it.
 
     The store is unscoped (every slug) so the name resolves globally; the bootstrap
@@ -588,14 +513,9 @@ def _resume_by_name(name: str, extra: list[str], legacy_name: str | None = None)
     materializes the conversation under the same id and name, keeping the
     name→id binding stable, instead of failing with 'No conversation found with
     session ID: <id>' (#2669).
-
-    ``legacy_name`` (set when resuming on a named instance) is the pre-instance
-    two-field form of ``name``; when only it exists, :func:`adopt_legacy` renames
-    that session to ``name`` and it is attached under the new name (#3066).
     """
     store = ScrapeStore(_claude_dir())
-    adopted = adopt_legacy(store, name, legacy_name) if legacy_name is not None else None
-    info = adopted if adopted is not None else plan_resume(store, name)
+    info = plan_resume(store, name)
     if info.cwd:
         os.chdir(info.cwd)
     if info.materialized:
@@ -719,11 +639,6 @@ def _resolve_label(path: str, label: str, extra: list[str], instance: str | None
     ``--label`` for the same name sees the reservation and refuses, rather than
     racily creating a duplicate while claude has yet to write the first session's
     transcript ``custom-title`` / roster ``name``.
-
-    On a named ``instance`` the name gains a ``:<instance>`` field, and a
-    pre-instance ``label:workspace`` session also counts as a collision: creating
-    beside it would leave two sessions for one purpose, so the user is directed to
-    ``--resume`` it, which renames it to the instance-qualified name (#3066).
     """
     refusal = _label_refusal(label, path)
     if refusal is not None:
@@ -737,109 +652,13 @@ def _resolve_label(path: str, label: str, extra: list[str], instance: str | None
             file=sys.stderr,
         )
         return 1
-    legacy_name = _legacy_name(name, instance)
-    if legacy_name is not None and _name_taken(store, legacy_name):
-        print(
-            f"ERROR: a pre-instance session named {legacy_name!r} already exists; "
-            f"--resume {label} to rename it to {name!r}, or pick another label",
-            file=sys.stderr,
-        )
-        return 1
     session_id = _new_session_id()
     store.reserve_name(session_id, name, str(Path.cwd()))
     return _execute(Create(name), extra, session_id)
 
 
-def retired_name(name: str, stamp: str) -> str:
-    """Compose the retired name for a session being replaced by ``--fresh``.
-
-    A retired session keeps its full history under a suffixed name
-    ``<name>~<stamp>``. The ``~`` separates the original name from the retire
-    stamp and never appears in a live ``label:workspace`` name, so a retired name
-    never collides with — nor resolves as — an active one. Nothing is deleted; the
-    transcript lives on under this name (the supported retire-rename, #2609).
-    """
-    return f"{name}~{stamp}"
-
-
-def _now_stamp() -> str:
-    """A compact UTC timestamp (``YYYYMMDDThhmmssZ``) for a retired-session suffix.
-
-    Supplied by the CLI layer so the pure planning (:func:`plan_fresh`,
-    :func:`retired_name`) never reaches for the wall clock itself.
-    """
-    return datetime.datetime.now(tz=datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
-
-
-@dataclass(frozen=True)
-class FreshPlan:
-    """The plan for a ``--fresh --label`` launch.
-
-    ``name`` is the clean ``label:workspace`` name to create. ``retire`` is
-    ``(old_session_id, retired_name)`` when a visible session already holds
-    ``name`` and must be renamed out of the way first, or ``None`` when the name
-    is free (nothing to retire — a plain create).
-    """
-
-    name: str
-    retire: tuple[str, str] | None
-
-
-def plan_fresh(store: SessionStore, name: str, stamp: str) -> FreshPlan:
-    """Plan a ``--fresh --label`` launch: retire-rename the prior session, then create.
-
-    Resolves the prior visible session named ``name`` through the seam. If one
-    exists, the plan retires it to :func:`retired_name` — carried out by the
-    caller via ``store.rename`` (a *supported* rename, never a deletion) — and
-    then a fresh session with the clean ``name`` is created. If no visible session
-    holds the name, the plan is a plain create. Ambiguity (two co-equal live
-    sessions) propagates as :class:`AmbiguousSessionError`: ``--fresh`` never
-    guesses which live session to retire (fail loud).
-    """
-    existing = store.resolve_name(name)
-    if existing is None:
-        return FreshPlan(name=name, retire=None)
-    return FreshPlan(name=name, retire=(existing.session_id, retired_name(name, stamp)))
-
-
-def _resolve_fresh(
-    path: str, label: str, stamp: str, extra: list[str], instance: str | None = None
-) -> int:
-    """Create a fresh ``label:workspace`` session, retiring any prior one by name.
-
-    The ``--fresh --label`` path: validate the label against the closed session
-    label table and check its issue against GitHub (:func:`_label_refusal`), so a
-    refused label retires nothing and launches nothing. Then compose
-    ``label:workspace``, and plan a retire-rename via the seam. A prior visible
-    session of that name is renamed to ``<name>~<stamp>`` through ``store.rename``
-    — a supported rename, so the transcript is never deleted — then a fresh session
-    with the clean name is created. Ambiguity fails loud (never renames when it
-    cannot tell which session to retire).
-    """
-    refusal = _label_refusal(label, path)
-    if refusal is not None:
-        print(f"ERROR: {refusal}", file=sys.stderr)
-        return 1
-    name = make_label_name(label, path, instance)
-    store = _store(_project_slug(str(Path.cwd())))
-    try:
-        plan = plan_fresh(store, name, stamp)
-    except AmbiguousSessionError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
-    if plan.retire is not None:
-        old_session_id, retired = plan.retire
-        store.rename(old_session_id, retired)
-        _note(f"Retired prior session {name} -> {retired}")
-    session_id = _new_session_id()
-    store.reserve_name(session_id, plan.name, str(Path.cwd()))
-    return _execute(Create(plan.name), extra, session_id)
-
-
 def resolve(
-    identity: str,
     path: str,
-    fresh: bool,
     extra: list[str],
     resume_name: str | None = None,
     label: str | None = None,
@@ -849,16 +668,12 @@ def resolve(
 
     ``instance`` is the named VM instance (``vrg-vm session --name``). When set,
     every composed name gains a ``:<instance>`` field (``label:workspace:instance``)
-    so the session title says which instance it runs on, and ``--resume`` renames a
-    pre-instance ``label:workspace`` session to that name (#3066). A structurally
-    invalid instance fails loud before anything is read or launched.
+    so the session title says which instance it runs on. A structurally invalid
+    instance fails loud before anything is read or launched.
 
     ``label`` short-circuits into the named-creation path (``--label``): it
     composes and uniqueness-checks ``label:workspace`` and creates that session
-    (see :func:`_resolve_label`), bypassing the slot machinery entirely. Combined
-    with ``fresh`` (``--fresh --label``) it instead *retires* any prior visible
-    session of that name via a supported rename and creates a fresh one in its
-    place (see :func:`_resolve_fresh`) — the transcript is never deleted (#2609).
+    (see :func:`_resolve_label`).
 
     ``resume_name`` (``--resume``) accepts a bare ``<label>`` (composed with the
     workspace positional, symmetric with ``--label``) or a full ``label:workspace``
@@ -867,8 +682,7 @@ def resolve(
     through the ``SessionStore`` seam and attaches, deriving the bootstrap cwd from
     the resolved session (#2607). With no verb the recency list + the two verbs are
     printed and a nonzero code returned — there is no auto-resume-most-recent /
-    auto-create default and no ``--slot``. ``fresh`` (without a ``label``) retains
-    the legacy slot machinery; auto-archive and the staleness sweep are gone (#2608).
+    auto-create default.
     """
     if instance is not None:
         try:
@@ -877,19 +691,11 @@ def resolve(
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
     if label is not None:
-        if fresh:
-            return _resolve_fresh(path, label, _now_stamp(), extra, instance)
         return _resolve_label(path, label, extra, instance)
     if resume_name is not None:
         name = _compose_resume_name(resume_name, path, instance)
-        return _resume_by_name(name, extra, _legacy_name(name, instance))
-    slug = _project_slug(str(Path.cwd()))
-    if not fresh:
-        return _list_and_guide(slug)
-    names, active, last_active = _read_state(slug)
-    slots = build_slots(identity, path, names, active, last_active)
-    action = plan_session(identity, path, slots, None, fresh)
-    return _execute(action, extra)
+        return _resume_by_name(name, extra)
+    return _list_and_guide(_project_slug(str(Path.cwd())))
 
 
 def list_json() -> int:

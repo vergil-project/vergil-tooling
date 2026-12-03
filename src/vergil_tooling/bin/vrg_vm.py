@@ -362,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
             "instance) must match the command line. "
             "Resolves the name to one session and derives its working directory from that "
             "session. With no verb, the workspace's sessions are listed and --label/--resume "
-            "are named. Mutually exclusive with --fresh."
+            "are named."
         ),
     )
     p_session.add_argument(
@@ -378,16 +378,7 @@ def main(argv: list[str] | None = None) -> int:
             "epic-review-deferred, epic-review-operations or hoshin-kanri (reused). An "
             "archived label is checked against GitHub before anything launches; a label "
             "outside the table is refused. Errors if a session of that name already exists "
-            "(add --fresh to retire that prior session and start clean). Mutually exclusive "
-            "with --resume."
-        ),
-    )
-    p_session.add_argument(
-        "--fresh",
-        action="store_true",
-        help=(
-            "With --label: retire any prior session of that name (rename to "
-            "'<name>~<datestamp>', never delete) and start a fresh one in its place."
+            "(--resume it, or pick another label). Mutually exclusive with --resume."
         ),
     )
     p_session.add_argument(
@@ -3281,7 +3272,6 @@ def _command_override(args: argparse.Namespace) -> list[str]:
 
 def _session_inner(
     args: argparse.Namespace,
-    identity_name: str,
     rel_path: str,
     model: str,
 ) -> str:
@@ -3302,8 +3292,6 @@ def _session_inner(
     # Bare: relies on the guest login PATH (vm_guest.BARE_GUEST_CALLS, #4742).
     resolve_cmd = [
         "vrg-vm-resolve-session",
-        "--identity",
-        identity_name,
         "--path",
         rel_path,
     ]
@@ -3316,8 +3304,6 @@ def _session_inner(
     instance = _requested_name(args)
     if instance is not None:
         resolve_cmd += ["--instance", instance]
-    if args.fresh:
-        resolve_cmd += ["--fresh"]
     if extra:
         resolve_cmd += ["--", *extra]
     return f"{source} exec {shlex.join(resolve_cmd)}"
@@ -3327,13 +3313,13 @@ def _lists_sessions_only(args: argparse.Namespace) -> bool:
     """Whether the in-VM resolver will only list sessions and exit (no verb given).
 
     Mirrors the dispatch in :func:`_session_inner` and the resolver: a raw
-    (non-claude) override runs as given, and ``--label``/``--resume``/``--fresh``
-    each open a session. Anything else is the resolver's list-and-guide path.
+    (non-claude) override runs as given, and ``--label``/``--resume`` each open a
+    session. Anything else is the resolver's list-and-guide path.
     """
     override = _command_override(args)
     if override and override[0] != "claude":
         return False
-    return getattr(args, "label", None) is None and args.resume is None and not args.fresh
+    return getattr(args, "label", None) is None and args.resume is None
 
 
 def _cloud_session(target: Target, args: argparse.Namespace) -> int:
@@ -3343,7 +3329,7 @@ def _cloud_session(target: Target, args: argparse.Namespace) -> int:
     transport differs. Cloud boxes are ephemeral, so the Lima preflight and the
     staleness gate (both Lima-specific) do not apply here.
     """
-    name, identity, config = target.identity_name, target.identity, target.config
+    identity, config = target.identity, target.config
     backend = _cloud_backend(target)
     vm_cloud.preflight(backend.spec.provider)
     _warn_cloud_under(target)
@@ -3406,7 +3392,6 @@ def _cloud_session(target: Target, args: argparse.Namespace) -> int:
     rel_path = os.path.relpath(workspace_abs, config.projects_dir)
     inner = _session_inner(
         args,
-        name,
         rel_path,
         resolve_model(config, identity, args.model),
     )
@@ -3416,18 +3401,10 @@ def _cloud_session(target: Target, args: argparse.Namespace) -> int:
 
 
 def _cmd_session(args: argparse.Namespace) -> int:
-    if args.resume is not None and args.fresh:
-        print(
-            "ERROR: --resume attaches to a session by its exact name and cannot be "
-            "combined with --fresh.",
-            file=sys.stderr,
-        )
-        return 1
     if getattr(args, "label", None) is not None and args.resume is not None:
         print(
             "ERROR: --label creates a new named session and cannot be combined with "
-            "--resume (attach). (Pair it with --fresh to retire a prior same-named "
-            "session and start clean.)",
+            "--resume (attach).",
             file=sys.stderr,
         )
         return 1
@@ -3436,7 +3413,7 @@ def _cmd_session(args: argparse.Namespace) -> int:
     if not _require_host_settings("session"):
         return 1
     target = _resolve_target(args, borrow_allowed=True)
-    name, identity, config = target.identity_name, target.identity, target.config
+    identity, config = target.identity, target.config
 
     if target.spec.off_platform:
         return _cloud_session(target, args)
@@ -3476,7 +3453,6 @@ def _cmd_session(args: argparse.Namespace) -> int:
 
     inner = _session_inner(
         args,
-        name,
         rel_path,
         resolve_model(config, identity, args.model),
     )

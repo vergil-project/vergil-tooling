@@ -3124,7 +3124,7 @@ class TestSession:
         assert "--workdir=/home/user/projects/vergil-tooling" in cmd
         inner = self._inner(mock_exec)
         assert "claude.env" in inner
-        assert "vrg-vm-resolve-session --identity vergil --path vergil-tooling" in inner
+        assert "vrg-vm-resolve-session --path vergil-tooling" in inner
         assert "bash --login" not in inner
 
     def test_session_explicit_claude_uses_resolver(
@@ -3190,7 +3190,7 @@ class TestSession:
         cmd = mock_exec.call_args[0][1]
         assert "audit-agent" in cmd
         inner = self._inner(mock_exec)
-        assert "vrg-vm-resolve-session --identity audit" in inner
+        assert "vrg-vm-resolve-session --path vergil-tooling" in inner
         assert "exec --identity" not in inner
 
     def test_session_identity_before_subcommand(
@@ -3373,7 +3373,6 @@ class TestSession:
                 "session",
                 "--config",
                 str(config_file),
-                "--fresh",
                 "vergil-tooling",
                 "--",
                 "claude",
@@ -3391,8 +3390,8 @@ def test_session_inner_strips_leading_double_dash() -> None:
 
     from vergil_tooling.bin.vrg_vm import _session_inner
 
-    ns = argparse.Namespace(cmd=["--", "bash"], slot=None, fresh=False, resume=None)
-    inner = _session_inner(ns, "vergil", "p", "")
+    ns = argparse.Namespace(cmd=["--", "bash"], resume=None)
+    inner = _session_inner(ns, "p", "")
     assert "exec bash" in inner
     assert "vrg-vm-resolve-session" not in inner
 
@@ -3402,8 +3401,8 @@ def test_session_inner_raw_override_ignores_model() -> None:
 
     from vergil_tooling.bin.vrg_vm import _session_inner
 
-    ns = argparse.Namespace(cmd=["--", "bash"], slot=None, fresh=False, resume=None)
-    inner = _session_inner(ns, "vergil", "p", "opus")
+    ns = argparse.Namespace(cmd=["--", "bash"], resume=None)
+    inner = _session_inner(ns, "p", "opus")
     assert "exec bash" in inner
     assert "--model" not in inner
 
@@ -3413,22 +3412,12 @@ def test_session_inner_omits_deleted_thresholds() -> None:
 
     from vergil_tooling.bin.vrg_vm import _session_inner
 
-    ns = argparse.Namespace(cmd=[], slot=None, fresh=False, resume=None)
-    inner = _session_inner(ns, "vergil", "p", "")
+    ns = argparse.Namespace(cmd=[], resume=None)
+    inner = _session_inner(ns, "p", "")
     # session_stale_days / session_archive_days are deleted (#2608): the resolver
     # is no longer handed any staleness thresholds.
     assert "--stale-days" not in inner
     assert "--archive-days" not in inner
-
-
-def test_session_inner_fresh_flag() -> None:
-    import argparse
-
-    from vergil_tooling.bin.vrg_vm import _session_inner
-
-    ns = argparse.Namespace(cmd=[], slot=None, fresh=True, resume=None)
-    inner = _session_inner(ns, "vergil", "p", "")
-    assert "--fresh" in inner
 
 
 def test_session_inner_sources_conan_env() -> None:
@@ -3436,8 +3425,8 @@ def test_session_inner_sources_conan_env() -> None:
 
     from vergil_tooling.bin.vrg_vm import _session_inner
 
-    ns = argparse.Namespace(cmd=[], slot=None, fresh=False, resume=None)
-    inner = _session_inner(ns, "vergil", "p", "")
+    ns = argparse.Namespace(cmd=[], resume=None)
+    inner = _session_inner(ns, "p", "")
     assert "conan.env" in inner
     assert "claude.env" in inner
 
@@ -3447,8 +3436,8 @@ def test_session_inner_resume_name() -> None:
 
     from vergil_tooling.bin.vrg_vm import _session_inner
 
-    ns = argparse.Namespace(cmd=[], slot=None, fresh=False, resume="epic-85-adhoc")
-    inner = _session_inner(ns, "vergil", "p", "")
+    ns = argparse.Namespace(cmd=[], resume="epic-85-adhoc")
+    inner = _session_inner(ns, "p", "")
     assert "--resume-name epic-85-adhoc" in inner
 
 
@@ -3457,22 +3446,9 @@ def test_session_inner_label() -> None:
 
     from vergil_tooling.bin.vrg_vm import _session_inner
 
-    ns = argparse.Namespace(cmd=[], fresh=False, resume=None, label="epic-1")
-    inner = _session_inner(ns, "vergil", "p", "")
+    ns = argparse.Namespace(cmd=[], resume=None, label="epic-1")
+    inner = _session_inner(ns, "p", "")
     assert "--label epic-1" in inner
-
-
-def test_session_inner_fresh_with_label() -> None:
-    # --fresh --label (issue #2609): both flags reach the resolver, which retires
-    # the prior same-named session and creates a fresh one.
-    import argparse
-
-    from vergil_tooling.bin.vrg_vm import _session_inner
-
-    ns = argparse.Namespace(cmd=[], fresh=True, resume=None, label="epic-1")
-    inner = _session_inner(ns, "vergil", "p", "")
-    assert "--label epic-1" in inner
-    assert "--fresh" in inner
 
 
 def test_session_inner_passes_named_instance() -> None:
@@ -3482,8 +3458,8 @@ def test_session_inner_passes_named_instance() -> None:
 
     from vergil_tooling.bin.vrg_vm import _session_inner
 
-    ns = argparse.Namespace(cmd=[], fresh=False, resume=None, label="epic-1", name="cloud")
-    inner = _session_inner(ns, "vergil", "o/r", "")
+    ns = argparse.Namespace(cmd=[], resume=None, label="epic-1", name="cloud")
+    inner = _session_inner(ns, "o/r", "")
     assert "--instance cloud" in inner
 
 
@@ -3492,8 +3468,8 @@ def test_session_inner_omits_instance_for_default() -> None:
 
     from vergil_tooling.bin.vrg_vm import _session_inner
 
-    ns = argparse.Namespace(cmd=[], fresh=False, resume=None, label="epic-1", name=None)
-    inner = _session_inner(ns, "vergil", "o/r", "")
+    ns = argparse.Namespace(cmd=[], resume=None, label="epic-1", name=None)
+    inner = _session_inner(ns, "o/r", "")
     assert "--instance" not in inner
 
 
@@ -3502,17 +3478,22 @@ def test_cmd_session_rejects_label_with_resume() -> None:
 
     from vergil_tooling.bin.vrg_vm import _cmd_session
 
-    ns = argparse.Namespace(resume="epic-85", fresh=False, label="epic-1")
+    ns = argparse.Namespace(resume="epic-85", label="epic-1")
     assert _cmd_session(ns) == 1
 
 
-def test_cmd_session_rejects_resume_with_fresh() -> None:
-    import argparse
+def test_fresh_flag_rejected() -> None:
+    # --fresh is removed: vrg-vm session names two verbs, --label and --resume, so
+    # --fresh is an argparse usage error (exit 2) and never reaches the launch.
+    import vergil_tooling.bin.vrg_vm as vm
 
-    from vergil_tooling.bin.vrg_vm import _cmd_session
-
-    ns = argparse.Namespace(resume="epic-85", fresh=True, label=None)
-    assert _cmd_session(ns) == 1
+    with (
+        patch.object(vm, "_cmd_session", return_value=0) as launch,
+        pytest.raises(SystemExit) as exc,
+    ):
+        main(["session", "vergil-tooling", "--fresh"])
+    assert exc.value.code == 2
+    launch.assert_not_called()
 
 
 def test_format_age() -> None:
@@ -5583,7 +5564,6 @@ class TestCloudSession:
         [
             ["--label", "work"],
             ["--resume", "work"],
-            ["--fresh"],
             ["--", "bash"],
         ],
     )
@@ -5636,7 +5616,6 @@ class TestCloudSession:
                         "lmf/cloud",
                         "--config",
                         str(_cloud_repo),
-                        "--fresh",
                         "--",
                         "claude",
                         "--plugin-dir",

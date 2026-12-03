@@ -3808,7 +3808,9 @@ Create, start, stop, update, rebuild and enter the identity agent VMs,
 Lima on the Mac or off-platform (cloud). Subcommands: `create`, `start`,
 `stop`, `restart`, `update`, `grow-disk`, `destroy`, `destroy-volume`,
 `rebuild`, `list`, `volumes`, `session` (launch a Claude session in the
-VM) and `cp` (copy files between the host and a VM). `vrg-vm grow-disk`
+VM, with exactly two verbs: `--label` creates a named session and `--resume`
+attaches to an existing one by its exact name) and `cp` (copy files between
+the host and a VM). `vrg-vm grow-disk`
 grows a Lima VM's disk in place to its configured size and refuses a
 shrink (see [VM Spec](vm-spec.md#growing-a-lima-disk-in-place)).
 `vrg-vm update` reinstalls
@@ -3837,15 +3839,16 @@ instead and flags it with a `DEV tooling` banner, and a plain
 ### vrg-vm-resolve-session
 
 The in-VM half of `vrg-vm session`. It runs inside the identity VM, reads
-the VM-local session roster and transcripts, picks the session slot for an
-identity and workspace path, and execs Claude Code. With `--list-json` it
-prints every named session's state for `vrg-vm list --sessions`. Not run by
-hand.
+the VM-local session roster and transcripts, resolves the `--label` or
+`--resume` name for a workspace path to one session, and execs Claude Code.
+Vergil never renames a session or writes into its transcript. With
+`--list-json` it prints every named session's state for
+`vrg-vm list --sessions`. Not run by hand.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_vm_resolve_session` |
-| Args | `--identity`, `--path`, `--fresh`, `--resume-name`, `--label`, `--instance`, `--list-json`, then extra arguments |
+| Args | `--path`, `--resume-name`, `--label`, `--instance`, `--list-json`, then extra arguments |
 | Preconditions | Inside an identity VM with vergil-tooling installed |
 | Failure mode | Error on stderr |
 | Exit codes | 1 on error; otherwise it execs Claude Code |

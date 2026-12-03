@@ -13,6 +13,7 @@ from vergil_tooling.lib.session_store import (
     AmbiguousSessionError,
     ScrapeStore,
     SessionInfo,
+    SessionStore,
     resolve_over,
     session_trees,
 )
@@ -85,18 +86,22 @@ def test_scrape_store_lists_named_sessions(tmp_path: Path) -> None:
     assert by_id["s1"].active is False
 
 
-def test_scrape_store_rename_then_list_reflects_new_name(tmp_path: Path) -> None:
-    claude = tmp_path / ".claude"
-    slug = claude / "projects" / "-w"
-    slug.mkdir(parents=True)
-    _write_title(slug / "s1.jsonl", "s1", "epic-1:w")
-    (claude / "sessions").mkdir()
+def test_store_has_no_rename() -> None:
+    # Vergil writes into no transcript: neither the seam nor the scrape backend renames.
+    assert not hasattr(SessionStore, "rename")
+    assert not hasattr(ScrapeStore, "rename")
 
-    store = ScrapeStore(claude)
-    store.rename("s1", "epic-1-renamed:w")
 
-    names = {r.session_id: r.name for r in store.list_sessions()}
-    assert names["s1"] == "epic-1-renamed:w"
+def test_roster_cwds_keeps_only_string_id_and_cwd() -> None:
+    # An entry without a cwd, or with a non-string id, records no working directory.
+    from vergil_tooling.lib.session_store import _roster_cwds
+
+    roster: list[dict[str, object]] = [
+        {"sessionId": "s1", "cwd": "/w"},
+        {"sessionId": "s2"},
+        {"sessionId": 4, "cwd": "/x"},
+    ]
+    assert _roster_cwds(roster) == {"s1": "/w"}
 
 
 def test_scrape_store_surfaces_roster_cwd_and_active(tmp_path: Path) -> None:
