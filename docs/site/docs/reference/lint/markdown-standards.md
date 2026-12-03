@@ -123,12 +123,12 @@ as the first path segment, and a bare site root
 the default version. Each hit is named by path and line, with its
 `/latest/` form.
 
-The versioned sites are a fixed list in vergil-tooling
-(`vergil_tooling.lib.doc_links.VERSIONED_SITES`), so the check needs
-no network: vergil-actions, vergil-claude-plugin, vergil-containers,
-vergil-tooling, vergil-vm and the six vergil-fixture-* sites. The
-org's `docs` and `packages` sites are published but not versioned, so
-any path on them passes.
+The sites of each org are a fixed inventory in vergil-tooling
+(`vergil_tooling.lib.doc_sites.ORGS`), so the check needs no network.
+For `vergil-project` the versioned sites are vergil-actions,
+vergil-claude-plugin, vergil-containers, vergil-tooling, vergil-vm and
+the six vergil-fixture-* sites. The org's `docs` and `packages` sites
+are published but not versioned, so any path on them passes.
 
 A link to any other site name on `https://vergil-project.github.io/`,
 such as a retired site, fails too: the org does not publish it, so the
@@ -136,12 +136,23 @@ link returns 404 whatever its path. Each such hit is named by path and
 line with the site name. The site name is compared exactly, and a
 trailing dot that ends a sentence right after the site name is not part
 of it. A repository that starts publishing versioned docs is added to
-the list; until then the check flags links to its site from other
+the inventory; until then the check flags links to its site from other
 repositories. The repository being checked is the exception: when its
 `vergil.toml` sets `[publish].docs = true` (the default) and its
-`origin` is a `vergil-project` repository on GitHub, its own site is
-treated as a published, versioned site, so a new repository's README
-link to its own docs passes from its first pull request.
+`origin` is a repository of an org the inventory lists, on GitHub, its
+own site is treated as a published, versioned site on that org's host,
+so a new repository's README link to its own docs passes from its first
+pull request.
+
+Links to `https://vergil-project.github.io/` are judged and enforced
+from every org. A repository in another listed org (`logical-minds-foundry`,
+`mnemosys-project` or `mq-rest-admin-project`) also has its links to its
+own org's host judged, against that org's sites. Those hits follow the
+org's mode, `enforcing`: until an org is enforcing, each such hit is
+printed as a `warning:` line and the check still passes. No org is
+enforcing yet. A repository in an org the inventory does not list gets
+only the vergil-project check, and links to any other org's Pages host
+are not judged.
 
 ## Exit Codes
 
