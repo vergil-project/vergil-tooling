@@ -1,8 +1,8 @@
 """The release lock: its record, the lock ref, its history and the arming refs.
 
 Epic vergil-project/.github#1664. All lock state lives in refs on the repo's
-origin, written only by this package through ``lib.git`` (``vrg-git`` refuses
-every push under ``refs/vergil/release-lock``):
+origin, written only by this package through ``lib.ref_store.transport`` (``vrg-git``
+refuses every push under ``refs/vergil/release-lock``):
 
 - :mod:`.model`: the timing constants, the :class:`LockRecord` and its JSON.
 - :mod:`.refs`: the lock ref, ``refs/vergil/release-lock``.

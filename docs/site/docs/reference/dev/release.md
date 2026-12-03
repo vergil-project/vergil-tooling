@@ -112,7 +112,7 @@ vrg-release [minor|major] --supersede X.Y.Z [options]
 | `--task OWNER/REPO#N` | No | The coordinated release task that holds the repo, given with `--epic`. With neither flag the repo must be unowned. Ignored by `--resume` |
 | `--resume [X.Y.Z]` | No | Resume an interrupted release from its open tracking issue. Name the version when more than one release is in flight. Cannot be combined with `minor`/`major`. While `unlock` is not done, and before it, it adopts its own broken or stale [release lock](../../guides/releasing.md#resuming-and-superseding-under-the-lock) or re-takes an absent one, and refuses a live one or another release's. |
 | `--supersede X.Y.Z` | No | Start a fresh release that supersedes open release `X.Y.Z`, which `--resume` cannot finish: one tagged with only `cd-publish`, `package-index`, `update-deps` or `install` left, or one halted at `confirm-main` with no tag after its CD release job failed. One whose tracking issue fails the identity rule is rebuilt from GitHub and git facts instead of its state block. It absorbs `X.Y.Z`'s issues and closes its tracking issue. Combines with `minor`/`major`; passing it with `--resume` is a usage error (exit 2). See [Superseding a release](../../guides/releasing.md#superseding-a-release). It takes over the superseded release's lock when that is broken or stale, and refuses a running one. |
-| `--skip-audit` | No | Skip the `audit` stage |
+| `--skip-audit` | No | Skip the `audit` stage, which runs before `preflight`'s ownership checks, so a repo whose managed config has drifted reaches the ownership check |
 | `--output-window N` | No | Rolling output window for the terminal renderer (`0` streams everything) |
 | `--output-format` | No | Force the renderer: `rich`, `gha` or `plain` |
 
@@ -135,6 +135,12 @@ with the owner. `vrg-release` never takes or gives up ownership. The
 second check's refusal unlocks through the same path as any other
 refusal after the disarm, so `develop`'s PRs are re-armed. A resume does
 not check again.
+
+The ownership checks run in the `preflight` stage, which comes after the
+`audit` stage (the first stage). A repo whose managed config has drifted
+fails at `audit`, before it reaches the ownership refusal. `--skip-audit`
+gets past that drift to the ownership check; it does not skip the
+ownership check itself.
 
 `--no-promote`, `--no-install` and `--install` were removed. Each is
 still parsed, hidden from `--help`, only to exit 1 before any side

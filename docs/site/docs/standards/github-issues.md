@@ -17,8 +17,9 @@ Applies to all repositories that use GitHub issues and pull requests.
   not complete it.
 - Operational task: A not-PR-workable task whose acceptance is proven by
   *running* something and recording the result as a comment — not by merging a
-  pull request. Two kinds: **validation** (verify) and **deployment** (make
-  merged work usable). See [Operational tasks](#operational-tasks).
+  pull request. Three kinds: **validation** (verify), **deployment** (make
+  merged work usable) and **coordinated release** (submit a coordinated release
+  group). See [Operational tasks](#operational-tasks).
 - Intake item: An uncurated capture — a bug, an idea, an investigation, a
   one-line "don't forget X" — linked under its home's **intake epic** until
   intake review routes it. It carries no kind label: its parent *is* its state.
@@ -1347,7 +1348,7 @@ or dropped, and no issue is created.
 
 Some work is proven not by merging a PR but by *running* something after merge
 and recording the result as a comment. These are **operational tasks** — a
-family of not-PR-workable task types. Two kinds:
+family of not-PR-workable task types. Three kinds:
 
 - **Validation** — *verify* prior work is correct (a cold rebuild, a
   live-environment check, a deploy smoke test). Run with the `issue-validate`
@@ -1355,6 +1356,14 @@ family of not-PR-workable task types. Two kinds:
 - **Deployment** — *make merged work usable*: install/sync/deploy it into the
   environment so the next step can run against it. Run with the `issue-deploy`
   skill.
+- **Coordinated release** — *submit a coordinated release group*: the PRs of the
+  member tasks that name it in their `Coordinated release:` lines, one per repo,
+  inside an ownership window in which the task owns each repo of the group (epic
+  vergil-project/.github#1818). Run with the `issue-coordinated-release` skill,
+  which reads the group with `vrg-repo-owner group`. Its members are linked to it
+  by those lines, which only `vrg-repo-owner member` writes;
+  `vrg-issue-create --kind coordinated-release` refuses a `--blocked-by` ref that
+  carries one.
 
 They share one mechanism; each kind supplies its own label, scaffold, and run
 skill.
@@ -1365,7 +1374,7 @@ A deployment task makes that explicit, and its closure **is** the "deployed"
 signal — so the common shape of an epic's tail is **implement → deploy →
 validate**, each `Blocked-by` the last.
 
-Shared rules (both kinds):
+Shared rules (all kinds):
 
 - **Acceptance is a recorded result, not a merge.** The task is proven by running
   its procedure and posting `Outcome: SUCCESS` (or `Outcome: FAILURE`) as a
@@ -1389,7 +1398,7 @@ Create one with the sanctioned path — never hand-roll the body:
 
 ```bash
 vrg-issue-create --epic <org>/.github#N --repo <org>/<repo> \
-  --kind {validation|deployment} --title "<what>" --blocked-by <org>/<repo>#<TASK>
+  --kind {validation|deployment|coordinated-release} --title "<what>" --blocked-by <org>/<repo>#<TASK>
 ```
 
 This stamps the kind's label and an executable scaffold: an author-defined
@@ -1401,7 +1410,8 @@ never fabricating), the procedure, the acceptance criteria, and a
 To fill the scaffold instead of leaving its placeholders, pass `--body-file`
 with a Markdown file of level-2 sections: `## Intro`, `## Preconditions`,
 `## Procedure` and `## Acceptance`, all required, plus `## Human-run steps`,
-optional and for `--kind deployment` only. Each section fills its scaffold
+optional and for `--kind deployment` only, and `## Release order`, optional and
+for `--kind coordinated-release` only. Each section fills its scaffold
 section (`## Procedure` fills "Commands to run" for validation and "Deploy
 steps" for deployment); a deployment file without `## Human-run steps` drops
 that scaffold section. The tool keeps the frame: the self-check rule, the
