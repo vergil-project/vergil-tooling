@@ -1536,6 +1536,8 @@
       
         
       
+        
+      
     
     
     
@@ -1588,6 +1590,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.369/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.369
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20433,8 +20463,9 @@ tracked, reviewable, and auditable.</p>
   not complete it.</li>
 <li>Operational task: A not-PR-workable task whose acceptance is proven by
   <em>running</em> something and recording the result as a comment — not by merging a
-  pull request. Two kinds: <strong>validation</strong> (verify) and <strong>deployment</strong> (make
-  merged work usable). See <a href="#operational-tasks">Operational tasks</a>.</li>
+  pull request. Three kinds: <strong>validation</strong> (verify), <strong>deployment</strong> (make
+  merged work usable) and <strong>coordinated release</strong> (submit a coordinated release
+  group). See <a href="#operational-tasks">Operational tasks</a>.</li>
 <li>Intake item: An uncurated capture — a bug, an idea, an investigation, a
   one-line "don't forget X" — linked under its home's <strong>intake epic</strong> until
   intake review routes it. It carries no kind label: its parent <em>is</em> its state.
@@ -21972,7 +22003,7 @@ or dropped, and no issue is created.</p>
 <h2 id="operational-tasks">Operational tasks<a class="headerlink" href="#operational-tasks" title="Permanent link">&para;</a></h2>
 <p>Some work is proven not by merging a PR but by <em>running</em> something after merge
 and recording the result as a comment. These are <strong>operational tasks</strong> — a
-family of not-PR-workable task types. Two kinds:</p>
+family of not-PR-workable task types. Three kinds:</p>
 <ul>
 <li><strong>Validation</strong> — <em>verify</em> prior work is correct (a cold rebuild, a
   live-environment check, a deploy smoke test). Run with the <code>issue-validate</code>
@@ -21980,6 +22011,14 @@ family of not-PR-workable task types. Two kinds:</p>
 <li><strong>Deployment</strong> — <em>make merged work usable</em>: install/sync/deploy it into the
   environment so the next step can run against it. Run with the <code>issue-deploy</code>
   skill.</li>
+<li><strong>Coordinated release</strong> — <em>submit a coordinated release group</em>: the PRs of the
+  member tasks that name it in their <code>Coordinated release:</code> lines, one per repo,
+  inside an ownership window in which the task owns each repo of the group (epic
+  vergil-project/.github#1818). Run with the <code>issue-coordinated-release</code> skill,
+  which reads the group with <code>vrg-repo-owner group</code>. Its members are linked to it
+  by those lines, which only <code>vrg-repo-owner member</code> writes;
+  <code>vrg-issue-create --kind coordinated-release</code> refuses a <code>--blocked-by</code> ref that
+  carries one.</li>
 </ul>
 <p>They share one mechanism; each kind supplies its own label, scaffold, and run
 skill.</p>
@@ -21988,7 +22027,7 @@ next step sometimes needs the change not just <em>merged</em> but <em>deployed a
 A deployment task makes that explicit, and its closure <strong>is</strong> the "deployed"
 signal — so the common shape of an epic's tail is <strong>implement → deploy →
 validate</strong>, each <code>Blocked-by</code> the last.</p>
-<p>Shared rules (both kinds):</p>
+<p>Shared rules (all kinds):</p>
 <ul>
 <li><strong>Acceptance is a recorded result, not a merge.</strong> The task is proven by running
   its procedure and posting <code>Outcome: SUCCESS</code> (or <code>Outcome: FAILURE</code>) as a
@@ -22010,7 +22049,7 @@ validate</strong>, each <code>Blocked-by</code> the last.</p>
 </ul>
 <p>Create one with the sanctioned path — never hand-roll the body:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>vrg-issue-create<span class="w"> </span>--epic<span class="w"> </span>&lt;org&gt;/.github#N<span class="w"> </span>--repo<span class="w"> </span>&lt;org&gt;/&lt;repo&gt;<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="w">  </span>--kind<span class="w"> </span><span class="o">{</span>validation<span class="p">|</span>deployment<span class="o">}</span><span class="w"> </span>--title<span class="w"> </span><span class="s2">"&lt;what&gt;"</span><span class="w"> </span>--blocked-by<span class="w"> </span>&lt;org&gt;/&lt;repo&gt;#&lt;TASK&gt;
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="w">  </span>--kind<span class="w"> </span><span class="o">{</span>validation<span class="p">|</span>deployment<span class="p">|</span>coordinated-release<span class="o">}</span><span class="w"> </span>--title<span class="w"> </span><span class="s2">"&lt;what&gt;"</span><span class="w"> </span>--blocked-by<span class="w"> </span>&lt;org&gt;/&lt;repo&gt;#&lt;TASK&gt;
 </code></pre></div>
 <p>This stamps the kind's label and an executable scaffold: an author-defined
 <strong>precondition self-check</strong> (a machine probe or a human-attested statement — no
@@ -22020,7 +22059,8 @@ never fabricating), the procedure, the acceptance criteria, and a
 <p>To fill the scaffold instead of leaving its placeholders, pass <code>--body-file</code>
 with a Markdown file of level-2 sections: <code>## Intro</code>, <code>## Preconditions</code>,
 <code>## Procedure</code> and <code>## Acceptance</code>, all required, plus <code>## Human-run steps</code>,
-optional and for <code>--kind deployment</code> only. Each section fills its scaffold
+optional and for <code>--kind deployment</code> only, and <code>## Release order</code>, optional and
+for <code>--kind coordinated-release</code> only. Each section fills its scaffold
 section (<code>## Procedure</code> fills "Commands to run" for validation and "Deploy
 steps" for deployment); a deployment file without <code>## Human-run steps</code> drops
 that scaffold section. The tool keeps the frame: the self-check rule, the

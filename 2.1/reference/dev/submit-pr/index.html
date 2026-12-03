@@ -1534,6 +1534,8 @@
       
         
       
+        
+      
     
     
     
@@ -1586,6 +1588,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../releases/v2.1.369/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.369
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -16360,6 +16390,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-coordinated-release-guard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The coordinated-release guard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#exit-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19786,6 +19827,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-coordinated-release-guard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The coordinated-release guard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#exit-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -20396,6 +20448,22 @@ closes the planning issue on merge, and
 <a href="../finalize-pr/"><code>vrg-finalize-pr</code></a> closes any closing reference GitHub left
 open. <code>vrg-pr-workflow report-ready</code> previews the result in its response as
 <code>planning_close</code>.</p>
+<h2 id="the-coordinated-release-guard">The coordinated-release guard<a class="headerlink" href="#the-coordinated-release-guard" title="Permanent link">&para;</a></h2>
+<p>A task that carries a <code>Coordinated release:</code> line is a member of a
+coordinated release task's group (epic vergil-project/.github#1818, spec §5.5).
+Its PR ships only while that task owns the repo. Before anything is pushed,
+<code>vrg-submit-pr</code> reads every issue the PR closes through the trust layer, and:</p>
+<ul>
+<li>an issue with no line is not a member and is not read against ownership;</li>
+<li>a member is refused unless its repo's ownership record names the task the
+  line names; the refusal names that task and the repo's owner (or says the
+  repo is unowned, or that its ownership cannot be read);</li>
+<li>two members naming different coordinated release tasks are refused;</li>
+<li>a line or an ownership ref that cannot be read fails closed, so the submit
+  is refused rather than passed.</li>
+</ul>
+<p>A refusal pushes nothing and opens no PR. The guard runs first in the gates
+step, before the fetch and before any push.</p>
 <h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <p>Submit returns finalize's exit status, with two adjustments: when any PR
 failed to submit it returns at least 3 (3 in place of finalize's 6, since a

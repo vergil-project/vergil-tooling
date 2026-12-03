@@ -1534,6 +1534,8 @@
       
         
       
+        
+      
     
     
     
@@ -1586,6 +1588,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.369/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.369
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19142,6 +19172,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#shared-paths-shared_root-and-projects_dir" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared paths: shared_root and projects_dir
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#trusted-authors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19748,6 +19789,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#shared-paths-shared_root-and-projects_dir" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared paths: shared_root and projects_dir
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#trusted-authors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -20221,18 +20273,54 @@ VM. The dual-identity model uses one stanza per role.</p>
   <code>vrg-whoami --explain</code> reports which signal resolved and warns when
   signals disagree.</li>
 </ul>
+<h3 id="shared-paths-shared_root-and-projects_dir">Shared paths: <code>shared_root</code> and <code>projects_dir</code><a class="headerlink" href="#shared-paths-shared_root-and-projects_dir" title="Permanent link">&para;</a></h3>
+<p>Two top-level settings name the directories the host and every VM must agree
+on, so that no shared path is ever built from <code>~</code> (inside a VM <code>~</code> is the
+guest's home, and <code>~/.claude/projects</code> there is a symlink onto the host's):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">shared_root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~"</span><span class="w">                  </span><span class="c1"># the host's home directory</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">projects_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/dev/projects"</span><span class="w">    </span><span class="c1"># the directory holding your checkouts</span>
+</code></pre></div>
+<ul>
+<li><strong><code>shared_root</code></strong> is the host's home directory (for example
+  <code>/Users/&lt;user&gt;</code>). The live transcript store is
+  <code>&lt;shared_root&gt;/.claude/projects</code>. It is optional at load: only what uses it
+  refuses without it, and <code>vrg-vm</code> warns, naming the setting, when it is not
+  set.</li>
+<li><strong><code>projects_dir</code></strong> is the directory the VMs mount and the tooling opens
+  repos under (<code>&lt;projects_dir&gt;/&lt;org&gt;/&lt;repo&gt;</code>). The transcript archive is
+  <code>&lt;projects_dir&gt;/.vergil-transcripts</code>. A leading <code>~</code> is expanded when the
+  file loads.</li>
+<li><strong>Transitional layout.</strong> Until the per-identity setting is retired
+  (vergil-project/vergil-tooling#5640), a <code>projects_dir</code> set on an identity
+  is still read when there is no top-level value. Every identity that sets
+  one must give the same value, and a per-identity value that differs from
+  the top-level one is refused, naming the identities and the top-level
+  setting. Check that your identities agree before you install a release that
+  reads the new layout.</li>
+<li><strong>Delivery into VMs.</strong> <code>vrg-vm</code> writes both settings into every VM as
+  <code>~/.config/vergil/shared-paths.toml</code> (mode 600) wherever it delivers the
+  trusted authors (<code>create</code>, <code>start</code>, <code>restart</code>, <code>rebuild</code>, the cloud
+  credentials stage and <code>update</code>), and at every session launch, so a running
+  VM gets the file on its next session with no restart.</li>
+<li><strong>Read them through <code>vergil_tooling.lib.shared_paths.load_shared_paths()</code>,
+  never by hand.</strong> It reads the VM file if present, else the host's
+  <code>identities.toml</code>, and refuses, naming the file and the setting, when
+  neither exists, <code>projects_dir</code> is missing or a configured directory does not
+  exist. For a VM the message also names <code>vrg-vm update --all</code>, which
+  provisions the file. It never falls back to <code>~</code>.</li>
+</ul>
 <h3 id="trusted-authors">Trusted authors<a class="headerlink" href="#trusted-authors" title="Permanent link">&para;</a></h3>
 <p>An optional top-level <code>[trusted_authors]</code> stanza lists the GitHub logins
 whose issues and comments automation may trust: your own login, and the
 logins of your agent identities (the Apps' bot accounts). Beside it, one
 <code>[orgs.&lt;org&gt;]</code> stanza per org Vergil manages names that org's automation
 App, the App that runs its fully mechanized workflows.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">[trusted_authors]</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">human</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"&lt;your-login&gt;"</span><span class="p">]</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">agents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"&lt;user-app-bot-login&gt;"</span><span class="p">,</span><span class="w"> </span><span class="s2">"&lt;audit-app-bot-login&gt;"</span><span class="p">]</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="k">[orgs.</span><span class="err">&lt;</span><span class="k">org</span><span class="err">&gt;</span><span class="k">]</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">automation_app</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;automation-app-slug&gt;"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">[trusted_authors]</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">human</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"&lt;your-login&gt;"</span><span class="p">]</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">agents</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"&lt;user-app-bot-login&gt;"</span><span class="p">,</span><span class="w"> </span><span class="s2">"&lt;audit-app-bot-login&gt;"</span><span class="p">]</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="k">[orgs.</span><span class="err">&lt;</span><span class="k">org</span><span class="err">&gt;</span><span class="k">]</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">automation_app</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;automation-app-slug&gt;"</span>
 </code></pre></div>
 <ul>
 <li><strong>Three roles.</strong> <code>human</code> (a user account) and <code>agents</code> (bot accounts) are
