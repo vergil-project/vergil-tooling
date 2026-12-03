@@ -8,18 +8,26 @@ either mode.
 from __future__ import annotations
 
 import dataclasses
+import json
 import shutil
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
+import pytest
+
 from vergil_tooling.bin.vrg_docs_nav_check import main
+from vergil_tooling.bin.vrg_validate import ValidationError
 from vergil_tooling.lib import doc_sites
+from vergil_tooling.lib.docs_nav import FetchError
 
 if TYPE_CHECKING:
-    import pytest
+    from collections.abc import Callable, Iterator
 
 _FIXTURE = Path(__file__).resolve().parent / "data" / "docs_nav" / "member"
+_START = "https://vergil-project.github.io/vergil-tooling/dev/"
+_LMF_NOPE = "https://logical-minds-foundry.github.io/nope/"
 
 
 def _site_with_orphan(tmp_path: Path) -> Path:
@@ -164,3 +172,345 @@ def test_checkout_without_origin_is_report_only_and_passes(
     ) in captured.out
     assert "WARNING: docs-nav: orphan: logbook/stray.html: " in captured.err
     assert "ERROR:" not in captured.err
+
+
+# -- the audit, coverage and merge modes (epic .github#1668, Task 5) -----------
+
+
+_CONFIG_TOML = """\
+[project]
+repository-type = "library"
+versioning-scheme = "semver"
+branching-model = "library-release"
+release-model = "tagged-release"
+primary-language = "python"
+
+[dependencies]
+vergil = "v2.0"
+
+[ci]
+versions = ["3.14"]
+"""
+
+
+def _new_checkout(root: Path) -> Path:
+    """A git checkout at ``root/checkout`` with a minimal ``vergil.toml``, as the
+    audit's checks need one."""
+    repo = root / "checkout"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S607
+    (repo / "vergil.toml").write_text(_CONFIG_TOML, encoding="utf-8")
+    return repo
+
+
+def _checkout(root: Path) -> Path:
+    """A checkout with a docs site, whose strict build the tests fake."""
+    repo = _new_checkout(root)
+    (repo / "docs" / "site").mkdir(parents=True)
+    (repo / "docs" / "site" / "mkdocs.yml").write_text("site_name: x\n", encoding="utf-8")
+    return repo
+
+
+@pytest.fixture(autouse=True)
+def _no_network() -> Iterator[None]:
+    """Every published fetch fails unless a test serves its own pages."""
+    with patch("vergil_tooling.lib.docs_nav.http_fetch", _fetcher({})):
+        yield
+
+
+def _fetcher(served: dict[str, str]) -> Callable[[str], tuple[str, str]]:
+    def fetch(url: str) -> tuple[str, str]:
+        if url not in served:
+            raise FetchError("HTTP 404")
+        return url, served[url]
+
+    return fetch
+
+
+def _published_member(start: str) -> dict[str, str]:
+    """The member fixture served as a published site under *start*, with its sitemap."""
+    pages = {
+        page.relative_to(_FIXTURE).as_posix(): page.read_text(encoding="utf-8")
+        for page in _FIXTURE.rglob("*.html")
+    }
+    served = {start + key: html for key, html in pages.items()}
+    served[start] = pages["index.html"]
+    locs = "".join(
+        f"<url><loc>{start + key.removesuffix('index.html')}</loc></url>" for key in pages
+    )
+    served[start + "sitemap.xml"] = f"<urlset>{locs}</urlset>"
+    return served
+
+
+def _readme_with_unpublished_link(repo: Path) -> None:
+    (repo / "README.md").write_text(f"# R\n\n<{_LMF_NOPE}>\n", encoding="utf-8")
+
+
+def test_audit_without_vergil_toml_is_one_unjudged_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A checkout with no vergil.toml is not judged: its config cannot be read, so
+    the audit builds nothing, fetches nothing and runs no links pass."""
+    repo = _new_checkout(tmp_path)
+    (repo / "vergil.toml").unlink()
+    (repo / "docs" / "site").mkdir(parents=True)
+    (repo / "docs" / "site" / "mkdocs.yml").write_text("site_name: x\n", encoding="utf-8")
+    _readme_with_unpublished_link(repo)
+
+    with (
+        patch("vergil_tooling.lib.git.repo_root", return_value=repo),
+        patch(
+            "vergil_tooling.lib.doc_sites.repo_origin",
+            return_value=("logical-minds-foundry", "mq-x"),
+        ),
+        patch("vergil_tooling.bin.vrg_docs_nav_check.build_site") as build,
+        patch("vergil_tooling.lib.docs_nav.audit_published_site") as published,
+    ):
+        rc = main(["--audit", "--json"])
+
+    assert rc == 1
+    build.assert_not_called()
+    published.assert_not_called()
+    report = json.loads(capsys.readouterr().out)
+    [finding] = report["findings"]
+    assert (finding["source"], finding["rule"], finding["path"]) == (
+        "build",
+        "unjudged",
+        "vergil.toml",
+    )
+    assert "vergil.toml is missing" in finding["message"]
+
+
+def test_audit_reports_docs_link_findings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A logical-minds-foundry checkout with no docs site: its unpublished link is a
+    links finding and the audit exits 1, though the org is not enforcing."""
+    repo = _new_checkout(tmp_path)
+    _readme_with_unpublished_link(repo)
+
+    with (
+        patch("vergil_tooling.lib.git.repo_root", return_value=repo),
+        patch(
+            "vergil_tooling.lib.doc_sites.repo_origin",
+            return_value=("logical-minds-foundry", "mq-x"),
+        ),
+    ):
+        rc = main(["--audit"])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert f"docs-nav: links: docs-link: README.md:3: {_LMF_NOPE} links to nope" in out
+
+
+def test_audit_json_labels_each_finding_by_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _new_checkout(tmp_path)
+    _readme_with_unpublished_link(repo)
+
+    with (
+        patch("vergil_tooling.lib.git.repo_root", return_value=repo),
+        patch(
+            "vergil_tooling.lib.doc_sites.repo_origin",
+            return_value=("logical-minds-foundry", "mq-x"),
+        ),
+    ):
+        rc = main(["--audit", "--json"])
+
+    assert rc == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["mode"] == "audit"
+    assert report["org"] == "logical-minds-foundry"
+    assert report["repo"] == "mq-x"
+    [finding] = report["findings"]
+    assert (finding["source"], finding["rule"], finding["path"]) == (
+        "links",
+        "docs-link",
+        "README.md:3",
+    )
+
+
+def test_audit_build_failure_is_finding_and_links_still_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _checkout(tmp_path)
+    _readme_with_unpublished_link(repo)
+    failed = ValidationError("strict mkdocs build of docs/site/mkdocs.yml exited 1")
+
+    with (
+        patch("vergil_tooling.lib.git.repo_root", return_value=repo),
+        patch(
+            "vergil_tooling.lib.doc_sites.repo_origin",
+            return_value=("logical-minds-foundry", "mq-x"),
+        ),
+        patch("vergil_tooling.bin.vrg_docs_nav_check.build_site", side_effect=failed),
+        patch("vergil_tooling.lib.docs_nav.http_fetch", _fetcher({})),
+    ):
+        rc = main(["--audit"])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "docs-nav: build: unjudged: docs/site/mkdocs.yml: the strict build failed" in out
+    assert "docs-nav: links: docs-link: README.md:3:" in out
+
+
+def test_audit_judges_build_and_published_sites(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _checkout(tmp_path / "root")
+    built = tmp_path / "built" / "site"
+    shutil.copytree(_FIXTURE, built)
+    shutil.copyfile(built / "logbook" / "day.html", built / "logbook" / "stray.html")
+
+    with (
+        patch("vergil_tooling.lib.git.repo_root", return_value=repo),
+        patch(
+            "vergil_tooling.lib.doc_sites.repo_origin",
+            return_value=("vergil-project", "vergil-tooling"),
+        ),
+        patch("vergil_tooling.bin.vrg_docs_nav_check.build_site", return_value=built),
+        patch("vergil_tooling.lib.docs_nav.http_fetch", _fetcher(_published_member(_START))),
+    ):
+        rc = main(["--audit"])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "docs-nav: build: orphan: logbook/stray.html:" in out
+    assert "docs-nav: published:" not in out
+
+
+def test_audit_clean_checkout_exits_0(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _checkout(tmp_path / "root")
+    built = tmp_path / "built" / "site"
+    shutil.copytree(_FIXTURE, built)
+
+    with (
+        patch("vergil_tooling.lib.git.repo_root", return_value=repo),
+        patch(
+            "vergil_tooling.lib.doc_sites.repo_origin",
+            return_value=("vergil-project", "vergil-tooling"),
+        ),
+        patch("vergil_tooling.bin.vrg_docs_nav_check.build_site", return_value=built),
+        patch("vergil_tooling.lib.docs_nav.http_fetch", _fetcher(_published_member(_START))),
+    ):
+        rc = main(["--audit"])
+
+    assert rc == 0
+    assert "docs-nav: no findings" in capsys.readouterr().out
+
+
+def test_coverage_reports_unlisted_repo_and_site(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    inventory = (["docs", "new-repo"], ["new-repo"])
+
+    with patch("vergil_tooling.lib.docs_nav.org_inventory", return_value=inventory):
+        rc = main(["--coverage", "logical-minds-foundry"])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "docs-nav: coverage: coverage: new-repo: repository new-repo" in out
+    assert "docs-nav: coverage: coverage: new-repo: new-repo has docs/site/mkdocs.yml" in out
+
+
+def test_coverage_of_listed_org_exits_0(capsys: pytest.CaptureFixture[str]) -> None:
+    listed = doc_sites.ORGS["logical-minds-foundry"].repos
+    inventory = ([r.name for r in listed], [r.name for r in listed if r.docs_site])
+
+    with patch("vergil_tooling.lib.docs_nav.org_inventory", return_value=inventory):
+        rc = main(["--coverage", "logical-minds-foundry"])
+
+    assert rc == 0
+    assert "docs-nav: no findings" in capsys.readouterr().out
+
+
+def test_coverage_json_labels_the_source(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch("vergil_tooling.lib.docs_nav.org_inventory", return_value=(["new"], [])):
+        rc = main(["--coverage", "logical-minds-foundry", "--json"])
+
+    assert rc == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["mode"] == "coverage"
+    assert report["org"] == "logical-minds-foundry"
+    assert report["findings"][0]["source"] == "coverage"
+
+
+def _report(path: Path, findings: list[dict[str, str]]) -> Path:
+    path.write_text(json.dumps({"mode": "audit", "findings": findings}), encoding="utf-8")
+    return path
+
+
+def test_merge_keeps_every_site_and_coverage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    build = _report(
+        tmp_path / "one.json",
+        [{"source": "build", "rule": "orphan", "path": "a.html", "message": "m1"}],
+    )
+    links = _report(
+        tmp_path / "two.json",
+        [
+            {"source": "links", "rule": "docs-link", "path": "README.md:3", "message": "m2"},
+            {"source": "published", "rule": "tab-cap", "path": "index.html", "message": "m3"},
+        ],
+    )
+    coverage = _report(
+        tmp_path / "three.json",
+        [{"source": "coverage", "rule": "coverage", "path": "new", "message": "m4"}],
+    )
+
+    rc = main(["--merge", str(build), str(links), str(coverage)])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "docs-nav: build: orphan: a.html: m1" in out
+    assert "docs-nav: links: docs-link: README.md:3: m2" in out
+    assert "docs-nav: published: tab-cap: index.html: m3" in out
+    assert "docs-nav: coverage: coverage: new: m4" in out
+
+
+def test_merge_of_clean_reports_exits_0(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    clean = _report(tmp_path / "clean.json", [])
+
+    assert main(["--merge", str(clean)]) == 0
+    assert "docs-nav: no findings" in capsys.readouterr().out
+
+
+def test_merge_missing_input_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc = main(["--merge", str(tmp_path / "absent.json")])
+
+    assert rc == 2
+    assert "internal error" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        "[1]",
+        '{"findings": [1]}',
+        '{"findings": [{"source": "nope", "rule": "orphan", "path": "a", "message": "m"}]}',
+        '{"findings": [{"source": "build", "rule": "nope", "path": "a", "message": "m"}]}',
+    ],
+)
+def test_merge_unreadable_input_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    bad = tmp_path / "bad.json"
+    bad.write_text(text, encoding="utf-8")
+
+    assert main(["--merge", str(bad)]) == 2
+    assert "internal error" in capsys.readouterr().err
+
+
+def test_mode_flags_that_do_not_apply_are_refused(tmp_path: Path) -> None:
+    refused_argv = [
+        ["--site-dir", str(tmp_path), "--json"],
+        ["--audit", "--report-only"],
+        ["--coverage", "logical-minds-foundry", "--org", "vergil-project"],
+    ]
+    for argv in refused_argv:
+        with pytest.raises(SystemExit) as refused:
+            main(argv)
+        assert refused.value.code == 2

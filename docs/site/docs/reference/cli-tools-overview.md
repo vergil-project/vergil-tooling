@@ -4383,11 +4383,39 @@ report-only.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_nav_check` |
-| Args | `--site-dir DIR` (required), `--report-only`, `--org OWNER`, `--repo NAME` (the last two default to the checkout's GitHub origin) |
-| Preconditions | `DIR` is the built site directory; run inside a checkout when `--org` or `--repo` is omitted |
-| Failure mode | An internal error (a traceback, or an unreadable or missing `DIR`) exits 2 in either mode, so the docs stage fails; it is never a pass |
-| Exit codes | 0 no findings, or findings in a report-only org; 1 findings in an enforcing org; 2 internal error or unusable argument |
+| Args | One mode: `--site-dir DIR`, `--audit`, `--coverage ORG`, or `--merge JSON [JSON ...]`. Also `--report-only` (with `--site-dir`), `--json` (with `--audit` or `--coverage`), and `--org OWNER`, `--repo NAME` (with `--site-dir` and `--audit`; both default to the checkout's GitHub origin) |
+| Preconditions | `DIR` is the built site directory; `--audit` runs inside one checkout through `vrg-container-run`; `--coverage` runs on the host, where `vrg-gh` has its credentials |
+| Failure mode | An internal error (a traceback, an unreadable or missing `DIR`, or a missing or unreadable `--merge` input) exits 2 in every mode, so the docs stage fails; it is never a pass |
+| Exit codes | `--site-dir`: 0 no findings, or findings in a report-only org; 1 findings in an enforcing org. `--audit`, `--coverage`, `--merge`: 1 on any finding, 0 otherwise. 2 internal error or unusable argument, in every mode |
 | Status | Active |
+
+The audit modes judge more than the docs stage's one site. They never enforce:
+they print every finding, labelled by its source, and exit 1 when there is any.
+
+- `--audit` runs inside one checkout, through `vrg-container-run`, which mounts
+  only that checkout. It judges the checkout's strict build (source `build`),
+  its published site (source `published`), and the docs-link check over its
+  markdown (source `links`), with the checkout's org judged as enforcing. A
+  checkout with no `vergil.toml` is one `unjudged` finding (source `build`)
+  that its config is missing, and nothing else is judged. A checkout with no
+  `docs/site/mkdocs.yml` gets only `links` findings. A
+  versioned repository's published site is its `dev` version; any other site
+  is crawled from its root. The crawl is plain HTTPS with no credentials, and it
+  never leaves that site's URL prefix, so a link into `/latest/` or another
+  version is not followed. A failed build, a page that cannot be fetched, and a
+  crawl that reaches 5000 pages are each an `unjudged` finding, and the audit
+  goes on to the next part.
+- `--coverage ORG` reports the org's non-archived repositories that the
+  [docs lists](#vrg-docs-nav-check) do not name, and each repository whose
+  `develop` branch has `docs/site/mkdocs.yml` that the lists do not mark
+  `docs_site`. Both are rule `coverage`.
+- `--merge JSON [JSON ...]` combines the reports that `--audit --json` and
+  `--coverage ORG --json` wrote into one report.
+
+Text output prints one line per finding, as
+`docs-nav: <source>: <rule>: <path>: <message>`. `--json` prints the report as
+a JSON object with `mode`, `org`, `repo` and a `findings` list of `source`,
+`rule`, `path` and `message`.
 
 ### vrg-docs-patch-nav
 
