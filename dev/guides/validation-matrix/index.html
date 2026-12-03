@@ -20204,9 +20204,12 @@ dev images come from
    name the org does not publish (anything but the versioned sites and
    the unversioned <code>docs</code> and <code>packages</code>) fails too. The check reads the
    same markdown as markdownlint, less <code>epics/archive/</code>, against the
-   fixed lists of sites in vergil-tooling (no network) plus the checked
-   repository's own site when it publishes docs, and names each
-   hit by path and line, with its <code>/latest/</code> form or its site name. See
+   fixed inventory of each org's sites in vergil-tooling (no network)
+   plus the checked repository's own site when it publishes docs, and
+   names each hit by path and line, with its <code>/latest/</code> form or its site
+   name. Links to vergil-project's host are enforced from every org; a
+   repository in another listed org also has its own org's host judged,
+   and those hits are warnings until that org is enforcing. See
    <a href="../../reference/lint/markdown-standards/#links-to-other-vergil-docs-sites">Links to other Vergil docs sites</a>.</li>
 <li>shellcheck on shell scripts under <code>scripts/</code> and on every <code>*.sh</code>
    file elsewhere in the repository.</li>
