@@ -34,7 +34,11 @@ HOME = "index.html"
 #: The hub's repository name. The hub is not a member site, so it has no hub link.
 HUB_REPO = "docs"
 
-Rule = Literal["orphan", "home-map", "tab-cap", "hub-link", "unjudged"]
+Rule = Literal["orphan", "home-map", "tab-cap", "hub-link", "unjudged", "docs-link", "coverage"]
+
+#: Where an audit finding comes from: the checkout's strict build, its published
+#: site, the docs-link check over its markdown, or the org's lists.
+Source = Literal["build", "published", "links", "coverage"]
 
 _HUB_LINK_CLASS = "vrg-hub-link"
 
@@ -58,6 +62,8 @@ class Finding:
     rule: Rule
     path: str
     message: str
+    #: The audit source the finding is labelled with; the gate leaves it unset.
+    source: Source | None = None
 
 
 @dataclass(frozen=True)
