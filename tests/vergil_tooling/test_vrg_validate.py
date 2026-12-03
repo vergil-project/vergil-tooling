@@ -3363,7 +3363,8 @@ _DOCS_MKDOCS_YML = (
 )
 
 
-_DOCS_ORIGIN = "https://github.com/vergil-project/vergil-tooling.git"
+#: An org the docs inventory does not list, so the nav check's org notice is printed as before.
+_DOCS_ORIGIN = "https://github.com/unlisted-org/demo.git"
 
 
 def _docs_repo(
