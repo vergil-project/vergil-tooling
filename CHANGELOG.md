@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.369] - 2026-12-03
+
+### Documentation
+
+- document repo ownership and coordinated release across the docs (#5667)
+
+### Features
+
+- add global shared_root and projects_dir settings provisioned into VMs (#5668)
+- close the session label table and check --label issues against GitHub (#5670)
+- ignore the docs staging outputs in the managed block (#5671)
+
 ## [2.1.368] - 2026-12-02
 
 ### Chores
