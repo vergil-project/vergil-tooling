@@ -16032,6 +16032,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-transcripts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-transcripts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-trusted-authors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -21052,6 +21063,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-transcripts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-transcripts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-trusted-authors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -24697,6 +24719,58 @@ returns is split by date and read in full.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 success, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-transcripts">vrg-transcripts<a class="headerlink" href="#vrg-transcripts" title="Permanent link">&para;</a></h3>
+<p>Sweep, archive and list the Claude Code session transcripts of the Vergil
+orgs, which every VM shares through the host's <code>~/.claude/projects</code>. <code>sweep</code>
+makes one pass per org (every org the trusted authors list, or each <code>--org</code>
+named): it moves the quiet sessions of closed epics, and of the planning
+issues that became them, into the transcript archive
+(<code>&lt;projects_dir&gt;/.vergil-transcripts/&lt;org&gt;/</code>), deletes temporary (<code>adhoc-</code>)
+sessions and older copies of reused labels once idle past their periods, and
+deletes the sessions of abandoned planning; it reports off-convention names,
+skipped entries and per-item failures. A session open on this box, or active
+in the last 24 hours, is never moved or deleted as an archived-class session.
+<code>archive &lt;ref&gt;</code> moves, by hand, the quiet sessions of one closed epic or one
+closed planning issue that became an epic. <code>list</code> prints what the archive
+holds, per item, from its manifests. The command acts only on regular files
+inside a session's tree and never follows a symbolic link. It runs only on the
+Mac, on the host or in a Lima VM, and refuses on a cloud box; it does not
+check the identity mode, so an agent may run it (its GitHub reads use the
+running identity).</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_transcripts</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>sweep [--org ORG]... [--json]</code>, <code>archive &lt;owner&gt;/.github#&lt;N&gt;</code>, <code>list [--org ORG]... [--json]</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>shared_root</code> and <code>projects_dir</code> configured (<code>~/.config/vergil/shared-paths.toml</code> in a VM, else the host's <code>identities.toml</code>); the trusted authors configured; a live transcript store that is a real directory; GitHub access for the swept orgs</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A refusal (cloud box, missing configuration, absent live store, an item <code>archive</code> will not move) on stderr; a failure on one item is listed in the report and the pass goes on; an authentication failure stops the command with the report so far</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 done with no failure, 1 refusal, item failure or authentication stop</td>
 </tr>
 <tr>
 <td>Status</td>
