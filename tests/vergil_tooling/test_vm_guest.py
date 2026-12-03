@@ -472,6 +472,44 @@ class TestInjectTrustedAuthors:
         assert [p.name for p in config.iterdir()] == ["trusted-authors.toml"]
 
 
+class TestInjectSharedPaths:
+    def test_inject_shared_paths_writes_file(self) -> None:
+        transport = _transport()
+
+        vm_guest.inject_shared_paths(transport, "/Users/example", "/Users/example/dev/projects")
+
+        transport.pipe.assert_called_once()
+        cmd, content = transport.pipe.call_args.args
+        assert cmd == atomic_write_cmd("~/.config/vergil/shared-paths.toml", 0o600)
+        assert content.startswith("# ")
+        assert tomllib.loads(content) == {
+            "projects_dir": "/Users/example/dev/projects",
+            "shared_root": "/Users/example",
+        }
+        transport.run.assert_called_once_with("bash", "-c", "mkdir -p ~/.config/vergil")
+
+    def test_inject_shared_paths_without_shared_root(self) -> None:
+        transport = _transport()
+
+        vm_guest.inject_shared_paths(transport, None, "/Users/example/dev/projects")
+
+        content = transport.pipe.call_args.args[1]
+        assert tomllib.loads(content) == {"projects_dir": "/Users/example/dev/projects"}
+
+    def test_real_shell_replaces_the_file_with_mode_600(self, tmp_path: Path) -> None:
+        home = tmp_path / "guest"
+        config = home / ".config" / "vergil"
+        config.mkdir(parents=True)
+        (config / "shared-paths.toml").write_text("stale\n")
+
+        vm_guest.inject_shared_paths(shell_transport(home), "/r", "/r/p")
+
+        written = config / "shared-paths.toml"
+        assert tomllib.loads(written.read_text()) == {"projects_dir": "/r/p", "shared_root": "/r"}
+        assert written.stat().st_mode & 0o777 == 0o600
+        assert [p.name for p in config.iterdir()] == ["shared-paths.toml"]
+
+
 class TestReadHostGitConfig:
     @patch("vergil_tooling.lib.vm_guest.subprocess.run")
     def test_returns_value(self, mock_run: MagicMock) -> None:

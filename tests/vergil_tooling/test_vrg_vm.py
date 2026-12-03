@@ -102,6 +102,7 @@ def _stub_guest_transport() -> Iterator[None]:
         patch(mod + "copy_claude_config"),
         patch(mod + "inject_credentials"),
         patch(mod + "inject_trusted_authors"),
+        patch(mod + "inject_shared_paths"),
         patch(mod + "install_tooling"),
         patch(mod + "check_tooling"),
         patch(mod + "update_tooling"),
@@ -258,14 +259,13 @@ def _stub_target(
         port_forwards=[],
         nested=False,
     )
-    identity = types.SimpleNamespace(
-        projects_dir="/home/user/projects", cpus=4, memory="8GiB", disk="100GiB"
-    )
+    identity = types.SimpleNamespace(cpus=4, memory="8GiB", disk="100GiB")
     return cast(
         "Target",
         types.SimpleNamespace(
             spec=spec,
             identity=identity,
+            config=types.SimpleNamespace(projects_dir="/home/user/projects"),
             identity_name=identity_name,
             org=org,
             repo=repo,
@@ -368,6 +368,15 @@ class TestCreate:
         )
         result = main(["create", "--config", str(p)])
         assert result == 1
+
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="")
+    def test_missing_projects_dir_refused(
+        self, _status: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        p = tmp_path / "identities.toml"
+        p.write_text('vergil = "v2.0"\n\n[identities.vergil]\nvm_instance = "vergil-agent"\n')
+        assert main(["create", "--config", str(p)]) == 1
+        assert "top-level projects_dir" in capsys.readouterr().err
 
     @patch("vergil_tooling.bin.vrg_vm.stop_vm")
     @patch("vergil_tooling.bin.vrg_vm.install_tooling")
@@ -737,6 +746,8 @@ class TestRestart:
 
 _GIB = 1024**3
 
+_UPDATE_CONFIG = IdentityConfig(identities={}, projects_dir="/projects", shared_root="/shared")
+
 
 class TestGrowDisk:
     """`vrg-vm grow-disk` (#5030): stop, `limactl edit --disk`, start; never shrink."""
@@ -752,6 +763,7 @@ class TestGrowDisk:
             "start_vm",
             "inject_credentials",
             "inject_trusted_authors",
+            "inject_shared_paths",
             "root_fs_bytes",
             "read_fingerprint",
             "stamp_fingerprint",
@@ -1128,6 +1140,88 @@ class TestTrustedAuthorsDelivery:
     def mock_trusted(self) -> Iterator[MagicMock]:
         with patch("vergil_tooling.bin.vrg_vm.inject_trusted_authors") as m:
             yield m
+
+    @pytest.fixture()
+    def mock_shared(self) -> Iterator[MagicMock]:
+        with patch("vergil_tooling.bin.vrg_vm.inject_shared_paths") as m:
+            yield m
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Stopped")
+    def test_shared_paths_injected_with_trusted_authors_on_start(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        _start: MagicMock,
+        mock_shared: MagicMock,
+        trusted_config_file: Path,
+    ) -> None:
+        assert main(["start", "--config", str(trusted_config_file)]) == 0
+        mock_shared.assert_called_once()
+        _assert_transport(mock_shared, "vergil-agent")
+        assert mock_shared.call_args.args[1:] == (None, "/home/user/projects")
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    def test_shared_paths_injected_with_trusted_authors_on_restart(
+        self,
+        _stop: MagicMock,
+        _start: MagicMock,
+        mock_shared: MagicMock,
+        trusted_config_file: Path,
+    ) -> None:
+        assert main(["restart", "--config", str(trusted_config_file)]) == 0
+        mock_shared.assert_called_once()
+
+    @patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_shared_paths_injected_with_trusted_authors_on_update(
+        self,
+        _status: MagicMock,
+        _ver: MagicMock,
+        mock_shared: MagicMock,
+        trusted_config_file: Path,
+    ) -> None:
+        assert main(["update", "--config", str(trusted_config_file)]) == 0
+        mock_shared.assert_called_once()
+
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.create_vm")
+    @patch("vergil_tooling.bin.vrg_vm.fetch_template")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="")
+    def test_shared_paths_injected_with_trusted_authors_on_create(
+        self,
+        _status: MagicMock,
+        mock_fetch: MagicMock,
+        _create: MagicMock,
+        _start: MagicMock,
+        _stop: MagicMock,
+        mock_shared: MagicMock,
+        trusted_config_file: Path,
+        tmp_path: Path,
+    ) -> None:
+        template = tmp_path / "template.yaml"
+        template.write_text("cpus: 4")
+        mock_fetch.return_value = template
+        assert main(["create", "--config", str(trusted_config_file)]) == 0
+        mock_shared.assert_called_once()
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    def test_missing_shared_root_warns_naming_the_setting(
+        self,
+        _stop: MagicMock,
+        _start: MagicMock,
+        mock_shared: MagicMock,
+        trusted_config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["restart", "--config", str(trusted_config_file)]) == 0
+        err = capsys.readouterr().err
+        assert "no top-level shared_root" in err
+        mock_shared.assert_called_once()
 
     @staticmethod
     def _assert_delivered(mock: MagicMock, instance: str, authors: TrustedAuthors | None) -> None:
@@ -2277,23 +2371,26 @@ class TestUpdate:
             assert main(["update", "--no-prune", "--config", str(config_file)]) == 0
         prune.assert_not_called()
 
-    def test_lima_prune_without_projects_dir_keeps_box_default(self) -> None:
+    def test_lima_update_without_projects_dir_refuses_naming_the_setting(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         from vergil_tooling.bin import vrg_vm  # noqa: PLC0415
 
         with (
             patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None),
             patch("vergil_tooling.bin.vrg_vm.prune_cache_images") as prune,
+            pytest.raises(SystemExit),
         ):
             vrg_vm._update_instance(
                 "vergil-agent",
                 "vergil",
-                Identity(vm_instance="vergil-agent"),
                 None,
                 "v2.0",
-                trusted_authors=None,
+                config=IdentityConfig(identities={}),
                 prune=True,
             )
-        prune.assert_called_once_with(ANY, None)
+        prune.assert_not_called()
+        assert "projects_dir" in capsys.readouterr().err
 
 
 @pytest.fixture()
@@ -2978,6 +3075,29 @@ class TestSession:
         assert "--preserve-env" in args[1]
         assert "--workdir=/home/user/projects" in args[1]
 
+    @patch("vergil_tooling.bin.vrg_vm.inject_shared_paths")
+    def test_session_launch_injects_shared_paths(
+        self,
+        mock_shared: MagicMock,
+        _age: MagicMock,
+        _copy: MagicMock,
+        _link: MagicMock,
+        mock_exec: MagicMock,
+        config_file: Path,
+    ) -> None:
+        manager = MagicMock()
+        manager.attach_mock(_copy, "copy")
+        manager.attach_mock(mock_shared, "shared")
+        manager.attach_mock(mock_exec, "exec")
+
+        main(["session", "--config", str(config_file), "."])
+
+        mock_shared.assert_called_once()
+        _assert_transport(mock_shared, "vergil-agent")
+        assert mock_shared.call_args.args[1:] == (None, "/home/user/projects")
+        order = [name for name, _, _ in manager.mock_calls]
+        assert order.index("copy") < order.index("shared") < order.index("exec")
+
     def test_session_sets_terminal_env_forwarding(
         self,
         _age: MagicMock,
@@ -3582,18 +3702,18 @@ class TestResolveBorrow:
         projects = tmp_path / "projects"
         _make_repo(projects, "lmf", "lab", _LENDER_VM)
         cfg = _identities(tmp_path, projects)
-        _name, identity, _config = _resolve(_args(cfg, None))
-        requested_vm = _read_repo_vm(identity, "lmf", "lab")
-        assert resolve_borrow(identity, "lmf", "lab", requested_vm) is None
+        _name, _identity, config = _resolve(_args(cfg, None))
+        requested_vm = _read_repo_vm(config, "lmf", "lab")
+        assert resolve_borrow(config, "lmf", "lab", requested_vm) is None
 
     def test_borrow_resolves_to_lender(self, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
         _make_repo(projects, "lmf", "lab", _LENDER_VM)
         _make_repo(projects, "lmf", "tooling", _BORROW_VM)
         cfg = _identities(tmp_path, projects)
-        _name, identity, _config = _resolve(_args(cfg, None))
-        requested_vm = _read_repo_vm(identity, "lmf", "tooling")
-        borrow = resolve_borrow(identity, "lmf", "tooling", requested_vm)
+        _name, _identity, config = _resolve(_args(cfg, None))
+        requested_vm = _read_repo_vm(config, "lmf", "tooling")
+        borrow = resolve_borrow(config, "lmf", "tooling", requested_vm)
         assert borrow is not None
         assert (borrow.org, borrow.repo) == ("lmf", "lab")
         assert borrow.stanza.cpus == 12
@@ -3602,29 +3722,29 @@ class TestResolveBorrow:
         projects = tmp_path / "projects"
         _make_repo(projects, "lmf", "tooling", '\n[vm]\nshared_from = "lmf/tooling"\n')
         cfg = _identities(tmp_path, projects)
-        _name, identity, _config = _resolve(_args(cfg, None))
-        requested_vm = _read_repo_vm(identity, "lmf", "tooling")
+        _name, _identity, config = _resolve(_args(cfg, None))
+        requested_vm = _read_repo_vm(config, "lmf", "tooling")
         with pytest.raises(BorrowError, match="its own VM"):
-            resolve_borrow(identity, "lmf", "tooling", requested_vm)
+            resolve_borrow(config, "lmf", "tooling", requested_vm)
 
     def test_missing_lender_raises(self, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
         _make_repo(projects, "lmf", "tooling", _BORROW_VM)  # lmf/lab does not exist
         cfg = _identities(tmp_path, projects)
-        _name, identity, _config = _resolve(_args(cfg, None))
-        requested_vm = _read_repo_vm(identity, "lmf", "tooling")
+        _name, _identity, config = _resolve(_args(cfg, None))
+        requested_vm = _read_repo_vm(config, "lmf", "tooling")
         with pytest.raises(BorrowError, match="declares no \\[vm\\] stanza"):
-            resolve_borrow(identity, "lmf", "tooling", requested_vm)
+            resolve_borrow(config, "lmf", "tooling", requested_vm)
 
     def test_lender_without_vm_raises(self, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
         _make_repo(projects, "lmf", "lab")  # vergil.toml but no [vm]
         _make_repo(projects, "lmf", "tooling", _BORROW_VM)
         cfg = _identities(tmp_path, projects)
-        _name, identity, _config = _resolve(_args(cfg, None))
-        requested_vm = _read_repo_vm(identity, "lmf", "tooling")
+        _name, _identity, config = _resolve(_args(cfg, None))
+        requested_vm = _read_repo_vm(config, "lmf", "tooling")
         with pytest.raises(BorrowError, match="declares no \\[vm\\] stanza"):
-            resolve_borrow(identity, "lmf", "tooling", requested_vm)
+            resolve_borrow(config, "lmf", "tooling", requested_vm)
 
     def test_chain_raises(self, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
@@ -3632,10 +3752,10 @@ class TestResolveBorrow:
         _make_repo(projects, "lmf", "base", _LENDER_VM)
         _make_repo(projects, "lmf", "tooling", _BORROW_VM)
         cfg = _identities(tmp_path, projects)
-        _name, identity, _config = _resolve(_args(cfg, None))
-        requested_vm = _read_repo_vm(identity, "lmf", "tooling")
+        _name, _identity, config = _resolve(_args(cfg, None))
+        requested_vm = _read_repo_vm(config, "lmf", "tooling")
         with pytest.raises(BorrowError, match="chains are not allowed"):
-            resolve_borrow(identity, "lmf", "tooling", requested_vm)
+            resolve_borrow(config, "lmf", "tooling", requested_vm)
 
 
 class TestBorrowBlocks:
@@ -5340,6 +5460,23 @@ class TestCloudSession:
         assert kwargs["workdir"] == "/Users/me/dev/projects/lmf/cloud"
         assert "vrg-vm-resolve-session" in kwargs["inner"]
 
+    def test_session_launch_injects_shared_paths(self, _cloud_repo: Path, tmp_path: Path) -> None:
+        transport = MagicMock()
+        with (
+            _CloudPatches(tmp_path / "state") as m,
+            patch("vergil_tooling.bin.vrg_vm.inject_shared_paths") as shared,
+        ):
+            m["transport"].return_value = transport
+            manager = MagicMock()
+            manager.attach_mock(shared, "shared")
+            manager.attach_mock(transport.exec_session, "exec")
+            main(["session", "lmf/cloud", "--config", str(_cloud_repo)])
+        shared.assert_called_once()
+        assert shared.call_args.args[0] is transport
+        assert shared.call_args.args[2].endswith("/projects")
+        order = [name for name, _, _ in manager.mock_calls]
+        assert order.index("shared") < order.index("exec")
+
     def test_cloud_session_aligns_workdir_to_host_path(
         self, _cloud_repo: Path, tmp_path: Path
     ) -> None:
@@ -7004,6 +7141,8 @@ class _FakeIdentity:
 
 class _FakeConfig:
     trusted_authors = None
+    projects_dir = "/projects"
+    shared_root = "/shared"
 
 
 def _destroy_args(
@@ -7576,7 +7715,7 @@ def _cp_target(
     return types.SimpleNamespace(
         identity=types.SimpleNamespace(projects_dir="/Users/me/projects"),
         identity_name="vergil-user",
-        config=_FakeConfig(),
+        config=types.SimpleNamespace(projects_dir="/Users/me/projects"),
         org=org,
         repo=repo,
         instance="vergil-user",
@@ -7766,7 +7905,7 @@ class TestDevToolingBanner:
         transport = MagicMock()
         with patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None):
             vrg_vm._update_over_transport(
-                transport, "VM 'x'", "develop", "v2.1", trusted_authors=None
+                transport, "VM 'x'", "develop", "v2.1", config=_UPDATE_CONFIG
             )
         assert self._BANNER in capsys.readouterr().out
         dev_ref.assert_called_once_with(transport)
@@ -7777,7 +7916,9 @@ class TestDevToolingBanner:
         from vergil_tooling.bin import vrg_vm  # noqa: PLC0415
 
         with patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value="2.1.240-1"):
-            vrg_vm._update_over_transport(MagicMock(), "VM 'x'", None, "v2.1", trusted_authors=None)
+            vrg_vm._update_over_transport(
+                MagicMock(), "VM 'x'", None, "v2.1", config=_UPDATE_CONFIG
+            )
         out = capsys.readouterr().out
         assert "DEV tooling" not in out
         assert "vergil-tooling: 2.1.240-1 (already up to date)" in out
@@ -7799,7 +7940,9 @@ class TestDevToolingBanner:
             ),
             patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None),
         ):
-            vrg_vm._update_over_transport(MagicMock(), "VM 'x'", None, "v2.1", trusted_authors=None)
+            vrg_vm._update_over_transport(
+                MagicMock(), "VM 'x'", None, "v2.1", config=_UPDATE_CONFIG
+            )
         assert order == ["update", "dev_ref"]
         assert "DEV tooling" not in capsys.readouterr().out
 

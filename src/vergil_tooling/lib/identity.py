@@ -48,6 +48,58 @@ class IdentityConfig:
     # The optional [trusted_authors] stanza with the [orgs.*] stanzas; None
     # when the host has no [trusted_authors] stanza.
     trusted_authors: TrustedAuthors | None = None
+    # The host's home directory, shared with every VM (absolute, ``~``
+    # expanded); None when ``identities.toml`` has no top-level ``shared_root``.
+    shared_root: str | None = None
+    # The global projects directory, absolute. Resolved in ``__post_init__``:
+    # the top-level value, else (transition) the per-identity value every
+    # identity that sets one agrees on, else "".
+    projects_dir: str = ""
+
+    def __post_init__(self) -> None:
+        self.projects_dir = _resolve_projects_dir(self.projects_dir, self.identities)
+
+
+def _expand(value: object) -> str:
+    """Expand a leading ``~`` to an absolute path; keep an empty value as ``""``."""
+    return str(Path(str(value)).expanduser()) if value else ""
+
+
+def _resolve_projects_dir(top_level: str, identities: dict[str, Identity]) -> str:
+    """Return the global ``projects_dir``, reading both layouts during the transition.
+
+    The top-level value wins; with none, the per-identity value, which every
+    identity that sets one must share. Identities that disagree, or a
+    per-identity value that differs from the top-level one, refuse. With no
+    value anywhere the result is ``""`` and the refusal stays with the caller
+    that needs a directory.
+    """
+    per_identity = {
+        name: identity.projects_dir
+        for name, identity in identities.items()
+        if identity.projects_dir
+    }
+    if top_level:
+        differing = sorted(name for name, value in per_identity.items() if value != top_level)
+        if differing:
+            names = ", ".join(repr(n) for n in differing)
+            print(
+                f"ERROR: identities {names} set a projects_dir that differs from the "
+                f"top-level projects_dir ({top_level!r}) in identities.toml; "
+                "remove the per-identity value or make them agree",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        return top_level
+    if len(set(per_identity.values())) > 1:
+        listing = ", ".join(f"{n}={v!r}" for n, v in sorted(per_identity.items()))
+        print(
+            f"ERROR: identities in identities.toml disagree on projects_dir ({listing}); "
+            "set one top-level projects_dir",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    return next(iter(per_identity.values()), "")
 
 
 def _validate_session_recent_days(name: str, identity: Identity, cfg_recent: int) -> None:
@@ -141,8 +193,7 @@ def load_config(path: Path) -> IdentityConfig:
         # Lima rejects a mountPoint starting with ~, and on-disk vergil.toml
         # lookups (Path joins) won't resolve a literal ~. Keep "" as "" so the
         # downstream "no projects_dir configured" check still fires.
-        raw_projects_dir = data.get("projects_dir", "")
-        projects_dir = str(Path(raw_projects_dir).expanduser()) if raw_projects_dir else ""
+        projects_dir = _expand(data.get("projects_dir", ""))
 
         identities[name] = Identity(
             vm_instance=data["vm_instance"],
@@ -173,6 +224,8 @@ def load_config(path: Path) -> IdentityConfig:
         model=model,
         session_recent_days=session_recent_days,
         trusted_authors=trusted_authors,
+        shared_root=_expand(raw.get("shared_root", "")) or None,
+        projects_dir=_expand(raw.get("projects_dir", "")),
     )
 
 

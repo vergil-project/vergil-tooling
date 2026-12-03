@@ -343,6 +343,45 @@ Notes:
   `vrg-whoami --explain` reports which signal resolved and warns when
   signals disagree.
 
+### Shared paths: `shared_root` and `projects_dir`
+
+Two top-level settings name the directories the host and every VM must agree
+on, so that no shared path is ever built from `~` (inside a VM `~` is the
+guest's home, and `~/.claude/projects` there is a symlink onto the host's):
+
+```toml
+shared_root = "~"                  # the host's home directory
+projects_dir = "~/dev/projects"    # the directory holding your checkouts
+```
+
+- **`shared_root`** is the host's home directory (for example
+  `/Users/<user>`). The live transcript store is
+  `<shared_root>/.claude/projects`. It is optional at load: only what uses it
+  refuses without it, and `vrg-vm` warns, naming the setting, when it is not
+  set.
+- **`projects_dir`** is the directory the VMs mount and the tooling opens
+  repos under (`<projects_dir>/<org>/<repo>`). The transcript archive is
+  `<projects_dir>/.vergil-transcripts`. A leading `~` is expanded when the
+  file loads.
+- **Transitional layout.** Until the per-identity setting is retired
+  (vergil-project/vergil-tooling#5640), a `projects_dir` set on an identity
+  is still read when there is no top-level value. Every identity that sets
+  one must give the same value, and a per-identity value that differs from
+  the top-level one is refused, naming the identities and the top-level
+  setting. Check that your identities agree before you install a release that
+  reads the new layout.
+- **Delivery into VMs.** `vrg-vm` writes both settings into every VM as
+  `~/.config/vergil/shared-paths.toml` (mode 600) wherever it delivers the
+  trusted authors (`create`, `start`, `restart`, `rebuild`, the cloud
+  credentials stage and `update`), and at every session launch, so a running
+  VM gets the file on its next session with no restart.
+- **Read them through `vergil_tooling.lib.shared_paths.load_shared_paths()`,
+  never by hand.** It reads the VM file if present, else the host's
+  `identities.toml`, and refuses, naming the file and the setting, when
+  neither exists, `projects_dir` is missing or a configured directory does not
+  exist. For a VM the message also names `vrg-vm update --all`, which
+  provisions the file. It never falls back to `~`.
+
 ### Trusted authors
 
 An optional top-level `[trusted_authors]` stanza lists the GitHub logins

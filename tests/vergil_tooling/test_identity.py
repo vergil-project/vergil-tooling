@@ -43,6 +43,110 @@ def test_load_config(config_file: Path) -> None:
     assert "vergil" in cfg.identities
 
 
+def _identities(tmp_path: Path, body: str) -> Path:
+    p = tmp_path / "identities.toml"
+    p.write_text(textwrap.dedent(body))
+    return p
+
+
+def test_global_paths_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", "/home/example")
+    cfg = load_config(
+        _identities(
+            tmp_path,
+            """\
+            shared_root = "~"
+            projects_dir = "~/dev/projects"
+
+            [identities.a]
+            vm_instance = "a"
+            """,
+        )
+    )
+
+    assert cfg.shared_root == "/home/example"
+    assert cfg.projects_dir == "/home/example/dev/projects"
+
+
+def test_old_layout_still_loads(tmp_path: Path) -> None:
+    cfg = load_config(
+        _identities(
+            tmp_path,
+            """\
+            [identities.a]
+            vm_instance = "a"
+            projects_dir = "/p"
+
+            [identities.b]
+            vm_instance = "b"
+            projects_dir = "/p"
+            """,
+        )
+    )
+
+    assert cfg.projects_dir == "/p"
+    assert cfg.shared_root is None
+
+
+def test_disagreeing_projects_dir_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _identities(
+        tmp_path,
+        """\
+        [identities.a]
+        vm_instance = "a"
+        projects_dir = "/p"
+
+        [identities.b]
+        vm_instance = "b"
+        projects_dir = "/q"
+        """,
+    )
+
+    with pytest.raises(SystemExit):
+        load_config(path)
+
+    err = capsys.readouterr().err
+    assert "a='/p'" in err
+    assert "b='/q'" in err
+    assert "top-level projects_dir" in err
+
+
+def test_per_identity_differing_from_top_level_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _identities(
+        tmp_path,
+        """\
+        projects_dir = "/p"
+
+        [identities.a]
+        vm_instance = "a"
+        projects_dir = "/q"
+
+        [identities.b]
+        vm_instance = "b"
+        projects_dir = "/p"
+        """,
+    )
+
+    with pytest.raises(SystemExit):
+        load_config(path)
+
+    err = capsys.readouterr().err
+    assert "'a'" in err
+    assert "'b'" not in err
+    assert "top-level projects_dir" in err
+
+
+def test_missing_projects_dir_loads_empty(tmp_path: Path) -> None:
+    cfg = load_config(_identities(tmp_path, '[identities.a]\nvm_instance = "a"\n'))
+
+    assert cfg.projects_dir == ""
+    assert cfg.shared_root is None
+
+
 def test_identity_fields(config_file: Path) -> None:
     cfg = load_config(config_file)
     ident = cfg.identities["vergil"]
