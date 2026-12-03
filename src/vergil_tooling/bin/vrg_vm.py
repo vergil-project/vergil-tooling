@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from vergil_tooling.lib.trusted_authors import TrustedAuthors
     from vergil_tooling.lib.vm_backend import Backend
     from vergil_tooling.lib.vm_cloud import OffPlatformBackend
     from vergil_tooling.lib.vm_transport import Transport
@@ -81,6 +80,7 @@ from vergil_tooling.lib.vm_guest import (
     copy_claude_config,
     get_tooling_version,
     inject_credentials,
+    inject_shared_paths,
     inject_trusted_authors,
     install_tooling,
     link_claude_dirs,
@@ -596,9 +596,9 @@ class Borrow:
     stanza: VmStanza
 
 
-def _read_repo_vm(identity: Identity, org: str, repo: str) -> VmStanza | None:
+def _read_repo_vm(config: IdentityConfig, org: str, repo: str) -> VmStanza | None:
     """Return the [vm] stanza of projects_dir/<org>/<repo>, or None if no vergil.toml."""
-    repo_dir = Path(resolve_workspace(f"{org}/{repo}", identity.projects_dir))
+    repo_dir = Path(resolve_workspace(f"{org}/{repo}", config.projects_dir))
     try:
         return read_config(repo_dir).vm
     except FileNotFoundError:
@@ -606,7 +606,7 @@ def _read_repo_vm(identity: Identity, org: str, repo: str) -> VmStanza | None:
 
 
 def resolve_borrow(
-    identity: Identity,
+    config: IdentityConfig,
     req_org: str,
     req_repo: str,
     requested_vm: VmStanza | None,
@@ -622,7 +622,7 @@ def resolve_borrow(
     if (lender_org, lender_repo) == (req_org, req_repo):
         msg = f"{req_org}/{req_repo} cannot borrow its own VM (shared_from points at itself)"
         raise BorrowError(msg)
-    lender_vm = _read_repo_vm(identity, lender_org, lender_repo)
+    lender_vm = _read_repo_vm(config, lender_org, lender_repo)
     if lender_vm is None:
         msg = (
             f"{req_org}/{req_repo} borrows the VM of {lender_org}/{lender_repo}, "
@@ -734,8 +734,8 @@ def _resolve_target(args: argparse.Namespace, *, borrow_allowed: bool = False) -
 
     validate_repo_segment(repo)
 
-    requested_vm = _read_repo_vm(identity, org, repo)
-    borrow = resolve_borrow(identity, org, repo, requested_vm)
+    requested_vm = _read_repo_vm(config, org, repo)
+    borrow = resolve_borrow(config, org, repo, requested_vm)
     eff_vm: VmStanza | None
     if borrow is not None:
         if not borrow_allowed:
@@ -940,7 +940,7 @@ def _st_create(state: _LifecycleState) -> None:
     if state.template is None:
         msg = "template missing — fetch-template did not run"
         raise RuntimeError(msg)
-    print(f"Creating VM with projects mount: {state.target.identity.projects_dir}")
+    print(f"Creating VM with projects mount: {state.target.config.projects_dir}")
     _create_from_target(state.target, state.template)
 
 
@@ -1008,6 +1008,7 @@ def _st_credentials(state: _LifecycleState) -> None:
     transport = state.target.backend.transport(state.target.instance)
     inject_credentials(transport, state.target.identity)
     inject_trusted_authors(transport, state.target.config.trusted_authors)
+    _inject_shared_paths(transport, state.target.config)
 
 
 def _st_install_tooling(state: _LifecycleState) -> None:
@@ -1130,7 +1131,7 @@ def _create_from_target(target: Target, template: Path) -> None:
         create_vm(
             target.instance,
             template,
-            target.identity.projects_dir,
+            target.config.projects_dir,
             cpus=target.spec.cpus,
             memory=target.spec.memory,
             disk=target.spec.disk,
@@ -1156,7 +1157,7 @@ def _create_from_target(target: Target, template: Path) -> None:
         create_vm(
             target.instance,
             template,
-            target.identity.projects_dir,
+            target.config.projects_dir,
             cpus=target.spec.cpus,
             memory=target.spec.memory,
             disk=target.spec.disk,
@@ -1328,6 +1329,7 @@ def _cs_credentials(state: _CloudState) -> None:
     transport = _require_transport(state)
     inject_credentials(transport, state.target.identity)
     inject_trusted_authors(transport, state.target.config.trusted_authors)
+    _inject_shared_paths(transport, state.target.config)
 
 
 def _cs_tooling(state: _CloudState) -> None:
@@ -1498,9 +1500,9 @@ def _cmd_create(args: argparse.Namespace) -> int:
         )
         return 1
 
-    if not identity.projects_dir:
+    if not config.projects_dir:
         print(
-            f"ERROR: identity '{name}' has no projects_dir configured",
+            "ERROR: no projects_dir configured: set a top-level projects_dir in identities.toml",
             file=sys.stderr,
         )
         return 1
@@ -1611,6 +1613,7 @@ def _cmd_restart(args: argparse.Namespace) -> int:
     transport = LimaTransport(instance)
     inject_credentials(transport, identity)
     inject_trusted_authors(transport, config.trusted_authors)
+    _inject_shared_paths(transport, config)
 
     print(f"VM '{instance}' is running.")
     return 0
@@ -1682,6 +1685,7 @@ def _cmd_grow_disk(args: argparse.Namespace) -> int:
         print("Injecting credentials...")
         inject_credentials(transport, target.identity)
         inject_trusted_authors(transport, target.config.trusted_authors)
+        _inject_shared_paths(transport, target.config)
     except subprocess.CalledProcessError as exc:
         print(
             f"ERROR: VM '{instance}' disk is set to {configured}, but starting it "
@@ -1767,13 +1771,37 @@ def _restamp_disk_drift(target: Target, transport: Transport, old_disks: tuple[s
     return 0
 
 
+def _inject_shared_paths(transport: Transport, config: IdentityConfig) -> None:
+    """Deliver the host's shared root and projects_dir into the VM.
+
+    A host with no shared_root gets a warning naming the setting, and the
+    VM file then holds projects_dir only; nothing is built from ~ in its
+    place. A host with no projects_dir refuses, as every command that
+    reaches here already requires one.
+    """
+    if not config.projects_dir:
+        print(
+            "ERROR: no projects_dir configured: set a top-level projects_dir in identities.toml",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    if config.shared_root is None:
+        print(
+            "WARNING: identities.toml has no top-level shared_root (the host's home "
+            "directory); the VM gets no shared_root, so the transcript store is unavailable "
+            "there",
+            file=sys.stderr,
+        )
+    inject_shared_paths(transport, config.shared_root, config.projects_dir)
+
+
 def _update_over_transport(
     transport: Transport,
     label: str,
     tag: str | None,
     fallback: str,
     *,
-    trusted_authors: TrustedAuthors | None,
+    config: IdentityConfig,
     prune: bool = True,
     prune_roots: list[str] | None = None,
 ) -> None:
@@ -1790,10 +1818,12 @@ def _update_over_transport(
     The host's ``~/.claude`` config is copied in before the plugin refresh, so
     the refresh reads the host's current ``settings.json``.
 
-    The host's *trusted_authors* are re-delivered (or the VM file removed when
-    the host has none), so an update alone keeps the VM's list current.
+    The host's trusted authors (or removal of the VM file when the host has
+    none) and shared paths, both from *config*, are re-delivered, so an update
+    alone keeps the VM's lists current.
     """
-    inject_trusted_authors(transport, trusted_authors)
+    inject_trusted_authors(transport, config.trusted_authors)
+    _inject_shared_paths(transport, config)
 
     print(f"Updating vergil-tooling in {label}...")
 
@@ -1825,11 +1855,10 @@ def _update_over_transport(
 def _update_instance(
     instance: str,
     name: str,
-    identity: Identity,
     tag: str | None,
     fallback: str,
     *,
-    trusted_authors: TrustedAuthors | None,
+    config: IdentityConfig,
     prune: bool,
 ) -> None:
     """Update tooling and plugins in one running Lima VM over its limactl transport.
@@ -1844,9 +1873,9 @@ def _update_instance(
         f"VM '{instance}' (identity: {name})",
         tag,
         fallback,
-        trusted_authors=trusted_authors,
+        config=config,
         prune=prune,
-        prune_roots=[identity.projects_dir] if identity.projects_dir else None,
+        prune_roots=[config.projects_dir],
     )
 
 
@@ -1879,7 +1908,7 @@ def _cmd_update_off_platform(target: Target, args: argparse.Namespace) -> int:
             label,
             tag,
             fallback,
-            trusted_authors=target.config.trusted_authors,
+            config=target.config,
             prune=args.prune,
         )
     except subprocess.CalledProcessError as exc:
@@ -1952,10 +1981,9 @@ def _cmd_update(args: argparse.Namespace) -> int:
         _update_instance(
             instance,
             name,
-            identity,
             tag,
             fallback,
-            trusted_authors=config.trusted_authors,
+            config=config,
             prune=args.prune,
         )
     except subprocess.CalledProcessError as exc:
@@ -2058,10 +2086,9 @@ def _cmd_update_all(args: argparse.Namespace) -> int:
             _update_instance(
                 instance,
                 id_name,
-                identity,
                 tag,
                 fallback,
-                trusted_authors=config.trusted_authors,
+                config=config,
                 prune=args.prune,
             )
             updated.append(instance)
@@ -2096,7 +2123,7 @@ def _cmd_update_all(args: argparse.Namespace) -> int:
                 box,
                 tag,
                 fallback,
-                trusted_authors=config.trusted_authors,
+                config=config,
                 prune=args.prune,
             )
             updated.append(vm.label)
@@ -2186,8 +2213,8 @@ def _cmd_destroy(args: argparse.Namespace) -> int:
             except ValueError as exc:
                 print(f"ERROR: {exc}", file=sys.stderr)
                 return 1
-        requested_vm = _read_repo_vm(identity, org, repo)
-        borrow = resolve_borrow(identity, org, repo, requested_vm)
+        requested_vm = _read_repo_vm(config, org, repo)
+        borrow = resolve_borrow(config, org, repo, requested_vm)
         if borrow is not None:
             raise BorrowError(_borrow_block_msg(args.command, org, repo, borrow.org, borrow.repo))
         rs = _recorded_state_for_handle(name, org, repo, inst_name)
@@ -2291,9 +2318,9 @@ def _cmd_rebuild(args: argparse.Namespace) -> int:
         print(f"VM '{target.instance}' does not exist yet — creating it (nothing to rebuild).")
         return _cmd_create(args)
 
-    if not identity.projects_dir:
+    if not config.projects_dir:
         print(
-            f"ERROR: identity '{name}' has no projects_dir configured",
+            "ERROR: no projects_dir configured: set a top-level projects_dir in identities.toml",
             file=sys.stderr,
         )
         return 1
@@ -2805,7 +2832,7 @@ def _classify_off_platform(vm: OffPlatformVm, config: IdentityConfig) -> str:
     identity = config.identities.get(identity_name)
     if identity is None:
         return "orphaned"
-    repo_dir = Path(identity.projects_dir) / org / repo
+    repo_dir = Path(config.projects_dir) / org / repo
     config_path = repo_dir / "vergil.toml"
     if not config_path.exists():
         return "orphaned"
@@ -2878,7 +2905,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
     instances = list(status)
 
     discovered = {
-        id_name: discover_dedicated(id_name, instances, identity.projects_dir)
+        id_name: discover_dedicated(id_name, instances, config.projects_dir)
         for id_name, identity in config.identities.items()
     }
     probes = _probe_running(config.identities, discovered, status)
@@ -3333,6 +3360,7 @@ def _cloud_session(target: Target, args: argparse.Namespace) -> int:
     # instead of running with no bypass and writing history off the persistent volume.
     claude_dir = Path.home() / ".claude"
     copy_claude_config(transport, claude_dir)
+    _inject_shared_paths(transport, config)
     vm_cloud.link_cloud_claude_dirs(transport)
     # #2410 (Component 2a): start the session at the host-equivalent project path so
     # Claude derives the host's memory slug and finds the projected memory under
@@ -3351,7 +3379,7 @@ def _cloud_session(target: Target, args: argparse.Namespace) -> int:
     assert req_repo is not None  # noqa: S101
     if (req_org, req_repo) != (target.org, target.repo):
         vm_cloud.bootstrap_volume(transport, identity, req_org, req_repo)
-    workdir = vm_cloud.ensure_host_path(transport, identity.projects_dir, req_org, req_repo)
+    workdir = vm_cloud.ensure_host_path(transport, config.projects_dir, req_org, req_repo)
     # #2411 (Component 3): project this repo's memory subset (per-repo memory/ +
     # MEMORY.md) from the host into the guest at the matching slug, so the cloud
     # session reads canonical host memory rather than a divergent (or empty) cloud
@@ -3370,8 +3398,8 @@ def _cloud_session(target: Target, args: argparse.Namespace) -> int:
             transport, host_workdir=workdir, slug=vm_memory.host_slug(workdir)
         )
     print("  -> opening the session", file=sys.stderr, flush=True)
-    workspace_abs = os.path.normpath(resolve_workspace(args.workspace, identity.projects_dir))
-    rel_path = os.path.relpath(workspace_abs, identity.projects_dir)
+    workspace_abs = os.path.normpath(resolve_workspace(args.workspace, config.projects_dir))
+    rel_path = os.path.relpath(workspace_abs, config.projects_dir)
     inner = _session_inner(
         args,
         name,
@@ -3433,11 +3461,12 @@ def _cmd_session(args: argparse.Namespace) -> int:
 
     claude_dir = Path.home() / ".claude"
     copy_claude_config(transport, claude_dir)
+    _inject_shared_paths(transport, config)
     link_claude_dirs(transport, claude_dir)
     _report_dev_tooling(transport)
 
-    workspace_abs = os.path.normpath(resolve_workspace(args.workspace, identity.projects_dir))
-    rel_path = os.path.relpath(workspace_abs, identity.projects_dir)
+    workspace_abs = os.path.normpath(resolve_workspace(args.workspace, config.projects_dir))
+    rel_path = os.path.relpath(workspace_abs, config.projects_dir)
 
     os.environ["LIMA_SHELLENV_ALLOW"] = _TERMINAL_ENV_VARS
 
@@ -3472,7 +3501,7 @@ def _cp_push(target: Target, transport: Transport, plan: CopyPlan) -> int:
     # the /vergil checkout (vm_cloud.ensure_host_path); without it a plain mkdir under
     # the root-owned host prefix would be denied. Idempotent, so it is safe to repeat.
     if target.spec.off_platform and target.org and target.repo:
-        vm_cloud.ensure_host_path(transport, target.identity.projects_dir, target.org, target.repo)
+        vm_cloud.ensure_host_path(transport, target.config.projects_dir, target.org, target.repo)
     transport.run("bash", "-c", f"mkdir -p {shlex.quote(plan.dest)}")
     transport.copy_to(plan.sources, plan.dest)
     print(f"Copied {len(plan.sources)} item(s) into {plan.dest} on the VM.")
@@ -3490,9 +3519,7 @@ def _cp_pull(transport: Transport, plan: CopyPlan) -> int:
 def _cmd_cp(args: argparse.Namespace) -> int:
     """Copy files/dirs between the host and a resolved VM (bidirectional)."""
     target = _resolve_target(args, borrow_allowed=True)
-    workspace_abs = os.path.normpath(
-        resolve_workspace(args.workspace, target.identity.projects_dir)
-    )
+    workspace_abs = os.path.normpath(resolve_workspace(args.workspace, target.config.projects_dir))
     plan = plan_copy(args.paths, workspace_abs)
 
     off_platform = target.spec.off_platform
