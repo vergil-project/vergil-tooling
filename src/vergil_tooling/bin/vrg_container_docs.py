@@ -24,7 +24,7 @@ import tomllib
 from pathlib import Path
 
 from vergil_tooling.bin import vrg_docs_patch_nav, vrg_docs_stage
-from vergil_tooling.lib import git
+from vergil_tooling.lib import docs_nav, git
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.config import container_env_prefixes
 from vergil_tooling.lib.container import (
@@ -33,7 +33,14 @@ from vergil_tooling.lib.container import (
     detect_runtime,
     report_package_json_error,
 )
-from vergil_tooling.lib.docs import checkout_repo, staging_outputs, unignored_staging_error
+from vergil_tooling.lib.docs import (
+    HUB_OVERRIDES_DIR,
+    DocsStagingError,
+    checkout_repo,
+    hub_link_for,
+    staging_outputs,
+    unignored_staging_error,
+)
 from vergil_tooling.lib.output import emit_error
 from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.versions.extensions.python import source_env
@@ -231,6 +238,11 @@ def _stage_sources(repo_root: Path, config: str) -> str | None:
             "and its org (the hub's Repositories page depends on it); none found"
         )
         return None
+    try:
+        link = hub_link_for(org=repo.owner, repo=repo.name, config=source_config)
+    except DocsStagingError as exc:
+        emit_error(str(exc))
+        return None
 
     generated = staging_outputs(
         staged_config=staged_config,
@@ -238,6 +250,7 @@ def _stage_sources(repo_root: Path, config: str) -> str | None:
         releases_dir=releases_dir,
         changelog=changelog,
         repo=repo,
+        hub_link_dir=source_config.parent / HUB_OVERRIDES_DIR if link is not None else None,
     )
     error = unignored_staging_error(repo_root, generated)
     if error is not None:

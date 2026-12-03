@@ -569,11 +569,17 @@ def _docs_repo(
     *,
     gitignore: str = _STAGED_IGNORES,
     changelog: bool = True,
+    config: str = _MKDOCS_YML,
+    origin: str | None = None,
 ) -> Path:
-    """A committed repo laid out like a fleet repo, with the cwd inside it."""
+    """A committed repo laid out like a fleet repo, with the cwd inside it.
+
+    *origin*, when given, is the repo's GitHub origin URL: the checkout identity
+    the hub link is decided from.
+    """
     repo = tmp_path / "repo"
     (repo / "docs" / "site" / "docs").mkdir(parents=True)
-    (repo / "docs" / "site" / "mkdocs.yml").write_text(_MKDOCS_YML)
+    (repo / "docs" / "site" / "mkdocs.yml").write_text(config)
     (repo / "docs" / "site" / "docs" / "index.md").write_text("# Demo\n")
     (repo / "releases").mkdir()
     (repo / "releases" / "v1.0.0.md").write_text("# Release 1.0.0 (2026-01-01)\n")
@@ -583,7 +589,8 @@ def _docs_repo(
     if gitignore:
         (repo / ".gitignore").write_text(gitignore)
     _git(repo, "init", "-b", "develop")
-    _git(repo, "remote", "add", "origin", "https://github.com/vergil-project/vergil-tooling.git")
+    if origin is not None:
+        _git(repo, "remote", "add", "origin", origin)
     _git(repo, "config", "user.email", "t@example.com")
     _git(repo, "config", "user.name", "Test")
     _git(repo, "add", ".")
@@ -708,6 +715,47 @@ def test_stage_sources_nav_patch_failure(
     repo = _docs_repo(tmp_path, monkeypatch)
     with patch(f"{_MOD}.vrg_docs_patch_nav.main", return_value=1):
         assert _real_stage_sources(repo, "docs/site/mkdocs.yml") is None
+
+
+_MEMBER_MKDOCS_YML = """\
+site_name: Demo
+repo_url: https://github.com/vergil-project/vergil-fixture-python-lib
+docs_dir: docs
+extra:
+  version:
+    provider: mike
+theme:
+  name: material
+nav:
+  - Home: index.md
+  - Release Notes:
+      - releases/index.md
+"""
+
+
+def test_stage_sources_stages_the_hub_link_on_a_member_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_evidence: MagicMock
+) -> None:
+    repo = _docs_repo(
+        tmp_path,
+        monkeypatch,
+        gitignore=_STAGED_IGNORES + "docs/site/overrides.staged/\n",
+        config=_MEMBER_MKDOCS_YML,
+        origin="https://github.com/vergil-project/vergil-fixture-python-lib.git",
+    )
+    with patch(
+        "vergil_tooling.bin.vrg_docs_stage.github.current_repo",
+        return_value="vergil-project/vergil-fixture-python-lib",
+    ):
+        staged = _real_stage_sources(repo, "docs/site/mkdocs.yml")
+
+    assert staged == "docs/site/mkdocs.staged.yml"
+    assert (repo / "docs" / "site" / "overrides.staged" / "partials" / "source.html").is_file()
+    staged_text = (repo / staged).read_text()
+    assert "vergil_hub:" in staged_text
+    assert "custom_dir: overrides.staged" in staged_text
+    assert "vergil_hub" not in (repo / "docs" / "site" / "mkdocs.yml").read_text()
+    assert _git(repo, "status", "--porcelain") == ""
 
 
 def test_main_stages_then_patches_nav_then_runs_mkdocs(

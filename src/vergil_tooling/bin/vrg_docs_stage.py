@@ -10,7 +10,13 @@ from typing import TYPE_CHECKING, Any, cast
 from vergil_tooling.lib import github
 from vergil_tooling.lib.ci_evidence import evidence_asset_name
 from vergil_tooling.lib.cli import cli_main
-from vergil_tooling.lib.docs import StagedRepo, stage_docs
+from vergil_tooling.lib.docs import (
+    DocsStagingError,
+    StagedRepo,
+    hub_link_for,
+    stage_docs,
+    stage_hub_link,
+)
 from vergil_tooling.lib.github import GitHubAPIError
 from vergil_tooling.lib.output import emit_error, write_output
 
@@ -68,13 +74,29 @@ def main(argv: list[str] | None = None) -> int:
                 repo=repo,
                 has_evidence_asset=_evidence_resolver(repo.slug),
             )
+        _stage_hub_link(args.docs_dir, repo)
     except GitHubAPIError as exc:
         if _is_auth_error(exc):
             emit_error("GH_TOKEN required for evidence linking; gh is not authenticated")
             return 1
         raise
+    except DocsStagingError as exc:
+        emit_error(str(exc))
+        return 1
     write_output("releases_staged", str(count))
     return 0
+
+
+def _stage_hub_link(docs_dir: Path, repo: StagedRepo) -> None:
+    """Stage the hub link's overrides directory beside the site's mkdocs config.
+
+    The config is the one ``docs_dir`` sits in. ``vrg-docs-patch-nav`` merges the
+    link into the config afterwards, using the same predicate, so the two agree.
+    """
+    config = docs_dir.parent / "mkdocs.yml"
+    link = hub_link_for(org=repo.owner, repo=repo.name, config=config)
+    if link is not None:
+        stage_hub_link(link, docs_dir.parent)
 
 
 def _evidence_asset_tags(repo: str) -> frozenset[str]:

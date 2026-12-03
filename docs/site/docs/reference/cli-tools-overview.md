@@ -3648,6 +3648,11 @@ local strict build passes or fails where CI's does:
    copy of the config, `mkdocs.staged.yml`, written next to `mkdocs.yml`.
    The tracked `mkdocs.yml` is never modified. mkdocs runs with
    `-f <config dir>/mkdocs.staged.yml`.
+3. On a member site of an org with a hub, both steps also stage the header
+   link to the hub. `vrg-docs-stage` writes the overrides directory
+   `<config dir>/overrides.staged/`, and `vrg-docs-patch-nav` points the
+   staged config at it and adds the hub's URL and label under `extra`. A site
+   that overrides its own header gets no link; the navigation check reports it.
 
 The repo's owner and name come from the checkout's `origin` remote on
 github.com, so the local gate fails when there is none rather than
@@ -3661,8 +3666,8 @@ staging.
 Staging must not dirty the working tree, so every generated path has to
 be gitignored. The managed base gitignore covers the default layout
 (`docs/site/docs/changelog.md`, `docs/site/docs/releases/`,
-`docs/site/docs/repositories.md`, `mkdocs.staged.yml`). A repo that is not
-a hub never writes `repositories.md`, so its gitignore need not list it.
+`docs/site/docs/repositories.md`, `mkdocs.staged.yml`, `docs/site/overrides.staged/`). A repo
+that is not a hub never writes `repositories.md`, so its gitignore need not list it.
 If a generated path is not ignored, including a
 staged copy that the repo has committed, the command refuses before
 writing anything and lists the paths. To fix it, stop tracking any
@@ -4360,12 +4365,16 @@ linking each release page to its CI-evidence bundle. In the hub of an org
 that has one, it also writes the Repositories page (`repositories.md`),
 generated from the org's docs inventory. Used by the docs-stage action.
 
+On a member site of an org with a hub, it also stages the header link to the
+hub: the overrides directory `overrides.staged/` beside the site's
+`mkdocs.yml`, whose partial renders the link inside the header.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_stage` |
 | Args | `--docs-dir` (required), `--releases-dir`, `--changelog`, `--repo OWNER/NAME` (the repo; its owner selects the org, and the repo's name `docs` in an org with a hub selects the hub) |
-| Preconditions | The docs directory exists; GitHub credentials for evidence linking |
-| Failure mode | Exit 1 when the docs directory is missing or `gh` is not authenticated |
+| Preconditions | The docs directory exists; GitHub credentials for evidence linking; a member site has its `mkdocs.yml` beside the docs directory |
+| Failure mode | Exit 1 when the docs directory is missing, `gh` is not authenticated, or a member site has no `mkdocs.yml` to stage the hub link beside |
 | Exit codes | 0 success, 1 error |
 | Status | Active |
 
@@ -4434,14 +4443,17 @@ a JSON object with `mode`, `org`, `repo` and a `findings` list of `source`,
 ### vrg-docs-patch-nav
 
 Add the release version pages to the `mkdocs.yml` nav. Used by the
-docs-stage action.
+docs-stage action. On a member site of an org with a hub, it also merges the
+hub link into the config's `extra` and `theme` mappings, text by text, and
+keeps the rest of the config as it is. `--repo` names the repo that decides
+whether the site is a member; without it, the checkout's GitHub origin does.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_patch_nav` |
-| Args | `--mkdocs-yml` (required), `--releases-dir` (required) |
+| Args | `--mkdocs-yml` (required), `--releases-dir` (required), `--repo OWNER/NAME` |
 | Preconditions | `mkdocs.yml` and the releases directory exist |
-| Failure mode | Exit 1 when either path is missing |
+| Failure mode | Exit 1 when either path is missing, or a member site's config cannot take the hub link (no block `theme:` mapping, or `extra.vergil_hub` already set) |
 | Exit codes | 0 success, 1 error |
 | Status | Active |
 
