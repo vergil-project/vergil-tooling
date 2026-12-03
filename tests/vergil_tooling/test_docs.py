@@ -7,6 +7,7 @@ import subprocess
 from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -734,7 +735,7 @@ class TestStagingOutputsHubLink:
         self, tmp_path: Path
     ) -> None:
         site = tmp_path / "docs" / "site"
-        base = {
+        base: dict[str, Any] = {
             "staged_config": site / "mkdocs.staged.yml",
             "docs_dir": site / "docs",
             "releases_dir": tmp_path / "releases",
