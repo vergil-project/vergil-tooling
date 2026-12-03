@@ -1784,7 +1784,7 @@ class TestList:
     @patch("vergil_tooling.bin.vrg_vm.name_by_session")
     @patch("vergil_tooling.bin.vrg_vm.shell_run")
     @patch("vergil_tooling.bin.vrg_vm.list_vms")
-    def test_list_sessions_recency_hides_old_idle(
+    def test_list_one_row_per_name_with_id_and_count(
         self,
         mock_list: MagicMock,
         mock_shell: MagicMock,
@@ -1792,25 +1792,97 @@ class TestList:
         config_file: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        # Idle sessions older than session_recent_days (default 7) are hidden by
-        # default and revealed by --all.
+        # Three sessions of one name give one row: the newest session's first 8
+        # id characters and "(+2 earlier)". The other name keeps its own row.
         now = time.time()
         mock_list.return_value = [{"name": "vergil-agent", "status": "Running"}]
         mock_shell.return_value = MagicMock(stdout=json.dumps([]))
-        mock_names.return_value = {"recent": "epic-recent:vm", "old": "epic-old:vm"}
-        ages = {"recent": now - 1 * 86400.0, "old": now - 30 * 86400.0}
+        mock_names.return_value = {
+            "aaaaaaaa-0001": "epic-1:vm",
+            "bbbbbbbb-0002": "epic-1:vm",
+            "cccccccc-0003": "epic-1:vm",
+            "dddddddd-0004": "epic-2:vm",
+        }
+        ages = {
+            "aaaaaaaa-0001": now - 3 * 86400.0,
+            "bbbbbbbb-0002": now - 1 * 86400.0,
+            "cccccccc-0003": now - 5 * 86400.0,
+            "dddddddd-0004": now - 2 * 86400.0,
+        }
         with patch(
             "vergil_tooling.bin.vrg_vm._last_activity",
             side_effect=lambda path: ages[Path(path).stem],
         ):
             assert main(["list", "--sessions", "--config", str(config_file)]) == 0
-            out = capsys.readouterr().out
-            assert "epic-recent:vm" in out
-            assert "epic-old:vm" not in out
+        out = capsys.readouterr().out
+        rows = [line for line in out.splitlines() if "epic-1:vm" in line]
+        assert len(rows) == 1
+        assert "bbbbbbbb" in rows[0]
+        assert "(+2 earlier)" in rows[0]
+        assert "aaaaaaaa" not in out
+        assert "cccccccc" not in out
+        other = [line for line in out.splitlines() if "epic-2:vm" in line]
+        assert len(other) == 1
+        assert "dddddddd" in other[0]
+        assert "earlier" not in other[0]
+
+    @patch("vergil_tooling.bin.vrg_vm.name_by_session")
+    @patch("vergil_tooling.bin.vrg_vm.shell_run")
+    @patch("vergil_tooling.bin.vrg_vm.list_vms")
+    def test_list_all_is_ungrouped(
+        self,
+        mock_list: MagicMock,
+        mock_shell: MagicMock,
+        mock_names: MagicMock,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # --all lists every session on its own row, with no "(+k earlier)" count.
+        now = time.time()
+        mock_list.return_value = [{"name": "vergil-agent", "status": "Running"}]
+        mock_shell.return_value = MagicMock(stdout=json.dumps([]))
+        mock_names.return_value = {
+            "aaaaaaaa-0001": "epic-1:vm",
+            "bbbbbbbb-0002": "epic-1:vm",
+            "cccccccc-0003": "epic-1:vm",
+        }
+        ages = {sid: now - (i + 1) * 86400.0 for i, sid in enumerate(mock_names.return_value)}
+        with patch(
+            "vergil_tooling.bin.vrg_vm._last_activity",
+            side_effect=lambda path: ages[Path(path).stem],
+        ):
             assert main(["list", "--sessions", "--all", "--config", str(config_file)]) == 0
-            out = capsys.readouterr().out
-            assert "epic-recent:vm" in out
-            assert "epic-old:vm" in out
+        out = capsys.readouterr().out
+        rows = [line for line in out.splitlines() if "epic-1:vm" in line]
+        assert len(rows) == 3
+        for sid in ("aaaaaaaa", "bbbbbbbb", "cccccccc"):
+            assert sum(sid in line for line in rows) == 1
+        assert "earlier" not in out
+
+    @patch("vergil_tooling.bin.vrg_vm.name_by_session")
+    @patch("vergil_tooling.bin.vrg_vm.shell_run")
+    @patch("vergil_tooling.bin.vrg_vm.list_vms")
+    def test_list_shows_old_idle_names(
+        self,
+        mock_list: MagicMock,
+        mock_shell: MagicMock,
+        mock_names: MagicMock,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # No recency window: a name idle for 60 days is listed by default.
+        now = time.time()
+        mock_list.return_value = [{"name": "vergil-agent", "status": "Running"}]
+        mock_shell.return_value = MagicMock(stdout=json.dumps([]))
+        mock_names.return_value = {"old": "epic-old:vm"}
+        with patch(
+            "vergil_tooling.bin.vrg_vm._last_activity",
+            side_effect=lambda path: now - 60 * 86400.0,
+        ):
+            assert main(["list", "--sessions", "--config", str(config_file)]) == 0
+        out = capsys.readouterr().out
+        assert "epic-old:vm" in out
+        assert "60d" in out
 
     @patch("vergil_tooling.bin.vrg_vm.name_by_session", return_value={})
     @patch("vergil_tooling.bin.vrg_vm.shell_run")
@@ -1868,14 +1940,15 @@ class TestList:
         mock_names.return_value = {}
         assert main(["list", "--sessions", "--config", str(config_file)]) == 0
         out = capsys.readouterr().out
-        lines = [line for line in out.splitlines() if line.strip()]
-        header = lines[0]
+        # The table ends at the blank line before the legend.
+        table = out.split("\n\n")[0].splitlines()
+        header = table[0]
         state_col = header.index("STATE")
         # The full long name is rendered, never truncated.
         assert long_name in out
         # STATE begins at the same offset on every data row (header + divider
-        # are lines[0] and lines[1]; data rows follow).
-        for row in lines[2:]:
+        # are table[0] and table[1]; data rows follow).
+        for row in table[2:]:
             assert row[state_col:].startswith(("active", "idle"))
 
     @patch("vergil_tooling.bin.vrg_vm._last_activity", return_value=1700000000.0)
@@ -3497,12 +3570,12 @@ def test_fresh_flag_rejected() -> None:
 
 
 def test_format_age() -> None:
-    from vergil_tooling.bin.vrg_vm import _format_age
+    from vergil_tooling.lib.session import format_age
 
     now = 100 * 86400.0
-    assert _format_age(None, now) == "unknown"
-    assert _format_age(now - 2 * 3600.0, now) == "2h"  # < 1 day
-    assert _format_age(now - 5 * 86400.0, now) == "5d"  # >= 1 day
+    assert format_age(None, now) == "unknown"
+    assert format_age(now - 2 * 3600.0, now) == "2h"  # < 1 day
+    assert format_age(now - 5 * 86400.0, now) == "5d"  # >= 1 day
 
 
 def test_selected_states() -> None:

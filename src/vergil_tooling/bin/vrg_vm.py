@@ -70,7 +70,7 @@ from vergil_tooling.lib.lima import (
 from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.progress import Stage
-from vergil_tooling.lib.session import filter_recent
+from vergil_tooling.lib.session import NameGroup, format_age, group_by_name
 from vergil_tooling.lib.session_store import SessionInfo
 from vergil_tooling.lib.vm_backend import select_backend
 from vergil_tooling.lib.vm_guest import (
@@ -310,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     p_list.add_argument(
         "--all",
         action="store_true",
-        help="With --sessions: include sessions older than the recency window",
+        help="With --sessions: list every session on its own row, not one row per name",
     )
 
     p_volumes = sub.add_parser(
@@ -3165,15 +3165,6 @@ def _off_platform_active_sessions(vm: OffPlatformVm) -> dict[str, dict[str, obje
     return {row["sessionId"]: row for row in rows if row.get("active")}
 
 
-def _format_age(last_active: float | None, now: float) -> str:
-    if last_active is None:
-        return "unknown"
-    days = (now - last_active) / 86400.0
-    if days < 1:
-        return f"{int(days * 24)}h"
-    return f"{int(days)}d"
-
-
 def _selected_states(args: argparse.Namespace) -> set[str]:
     states = {s for s in ("active", "idle") if getattr(args, s)}
     return states or {"active", "idle"}
@@ -3186,10 +3177,11 @@ def _list_sessions(config: IdentityConfig, args: argparse.Namespace) -> int:
     from the host store; active liveness, roster names, and updatedAt are queried
     per running VM, since each VM owns its own roster. A live session is named
     from that roster, so the VM is the only source for one with no host transcript
-    yet. By default the listing shows only sessions active within
-    ``session_recent_days``; ``--all`` shows every session regardless of age. A
-    legacy ``archived@…`` name renders as-is — an opaque string, its archive
-    behavior gone (#2608).
+    yet. The listing shows one row per name (its newest session, with a count of
+    the older ones); ``--all`` shows every session on its own row. There is no
+    recency window: every name is listed however long it has been idle. A legacy
+    ``archived@…`` name renders as-is — an opaque string, its archive behavior
+    gone (#2608).
     """
     vm_map = {vm["name"]: vm["status"] for vm in list_vms()}
     active_rows: dict[str, dict[str, object]] = {}
@@ -3242,22 +3234,27 @@ def _list_sessions(config: IdentityConfig, args: argparse.Namespace) -> int:
     ]
 
     now = datetime.datetime.now(tz=datetime.UTC).timestamp()
-    infos = filter_recent(infos, now, config.session_recent_days, all=args.all)
     wanted = _selected_states(args)
     infos = [i for i in infos if ("active" if i.active else "idle") in wanted]
+    # One row per name, unless --all: then every session on its own row.
+    groups = [NameGroup(i.name or "", i, 0) for i in infos] if args.all else group_by_name(infos)
     # Sort by name (unnamed rows last), so same-workspace sessions group together.
-    infos.sort(key=lambda i: (i.name is None, i.name or "", i.session_id))
+    groups.sort(key=lambda g: (g.name == "", g.name, g.newest.session_id))
 
     # Size the NAME column to the longest name present (36 floor), so a name wider
     # than the historical fixed width keeps STATE / LAST ACTIVE aligned.
-    display_names = [i.name or "(unnamed)" for i in infos]
+    display_names = [g.name or "(unnamed)" for g in groups]
     nw = max([36, *(len(n) for n in display_names)])
-    print(f"{'NAME':<{nw}} {'STATE':<9} {'LAST ACTIVE':<12}")
-    print(f"{'─' * nw} {'─' * 9} {'─' * 12}")
-    for info, display in zip(infos, display_names, strict=True):
+    print(f"{'NAME':<{nw}} {'STATE':<9} {'LAST ACTIVE':<12} {'ID':<8}")
+    print(f"{'─' * nw} {'─' * 9} {'─' * 12} {'─' * 8}")
+    for group, display in zip(groups, display_names, strict=True):
+        info = group.newest
         state = "active" if info.active else "idle"
-        age = _format_age(info.last_active, now)
-        print(f"{display:<{nw}} {state:<9} {age:<12}")
+        age = format_age(info.last_active, now)
+        earlier = f" (+{group.earlier} earlier)" if group.earlier else ""
+        print(f"{display:<{nw}} {state:<9} {age:<12} {info.session_id[:8]:<8}{earlier}")
+    print()
+    print("STATE: active = a session open now; idle = not open")
 
     return 0
 

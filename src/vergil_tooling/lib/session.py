@@ -170,28 +170,52 @@ class Create:
     name: str
 
 
-def filter_recent(
-    rows: Iterable[SessionInfo],
-    now: float,
-    recent_days: int,
-    all: bool = False,  # noqa: A002 — the CLI flag this mirrors is literally ``--all``
-) -> list[SessionInfo]:
-    """Keep only sessions active within ``recent_days`` (the display recency band).
+@dataclass(frozen=True)
+class NameGroup:
+    """The sessions one list row stands for: the newest of a name and how many older copies.
 
-    This is the replacement for the deleted staleness bands: it does not touch,
-    rename, or delete anything — it purely decides which rows a listing shows.
-
-    - ``all=True`` returns every row unchanged (the ``--all`` escape hatch).
-    - A **live** session is always kept (a session in use is always relevant,
-      regardless of its last-activity timestamp).
-    - An **unknown** ``last_active`` is kept (age unknown ⇒ shown, never hidden —
-      the same "unknown is fresh" bias the old bands used).
-    - Otherwise the row is kept iff it was last active no more than
-      ``recent_days`` days before ``now``.
+    ``name`` is ``""`` for an unnamed live-or-idle session, which is listed on its
+    own row with ``earlier`` 0.
     """
-    if all:
-        return list(rows)
-    cutoff = now - recent_days * 86400.0
-    return [
-        row for row in rows if row.active or row.last_active is None or row.last_active >= cutoff
-    ]
+
+    name: str
+    newest: SessionInfo
+    earlier: int
+
+
+def _recency_key(row: SessionInfo) -> tuple[bool, bool, float]:
+    """Sort key for "newest": a live session first, then the latest ``last_active``.
+
+    An unknown age sorts oldest among sessions of the same liveness.
+    """
+    return (row.active, row.last_active is not None, row.last_active or 0.0)
+
+
+def group_by_name(rows: Iterable[SessionInfo]) -> list[NameGroup]:
+    """Collapse ``rows`` to one :class:`NameGroup` per name, most recent group first.
+
+    Each name's newest session is the live one if any, else the latest by
+    ``last_active``. ``earlier`` counts the other sessions that share the name.
+    A session with no name is never grouped: it is one group of its own.
+    """
+    by_name: dict[str, list[SessionInfo]] = {}
+    groups: list[NameGroup] = []
+    for row in rows:
+        if row.name is None:
+            groups.append(NameGroup("", row, 0))
+        else:
+            by_name.setdefault(row.name, []).append(row)
+    for name, members in by_name.items():
+        groups.append(NameGroup(name, max(members, key=_recency_key), len(members) - 1))
+    groups.sort(key=lambda group: (_recency_key(group.newest), group.name), reverse=True)
+    return groups
+
+
+def format_age(last_active: float | None, now: float) -> str:
+    """A session's idle age for a list: ``unknown``, ``<n>h`` under a day, else ``<n>d``."""
+    if last_active is None:
+        return "unknown"
+    days = (now - last_active) / 86400.0
+    if days < 1:
+        return f"{int(days * 24)}h"
+    return f"{int(days)}d"

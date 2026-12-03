@@ -14,7 +14,6 @@ from vergil_tooling.lib.identity import (
     resolve_identity,
     resolve_identity_by_name,
     resolve_model,
-    resolve_session_recent_days,
     resolve_vergil_version,
     resolve_vm_tag,
     resolve_workspace,
@@ -854,7 +853,11 @@ def test_resolve_model_none_configured() -> None:
     assert resolve_model(cfg, Identity(vm_instance="x")) == ""
 
 
-def test_session_recent_days_parsed(tmp_path: Path) -> None:
+def test_session_recent_days_ignored_with_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A value left from the removed recency window is ignored, not refused: the
+    # load succeeds and the warning names session_recent_days as removed.
     p = tmp_path / "identities.toml"
     p.write_text(
         textwrap.dedent("""\
@@ -865,11 +868,16 @@ def test_session_recent_days_parsed(tmp_path: Path) -> None:
     """)
     )
     cfg = load_config(p)
-    assert cfg.session_recent_days == 5
-    assert cfg.identities["vergil"].session_recent_days == 2
+    assert cfg.identities["vergil"].vm_instance == "vergil-agent"
+    assert not hasattr(cfg, "session_recent_days")
+    err = capsys.readouterr().err
+    assert "session_recent_days" in err
+    assert "removed" in err
 
 
-def test_session_recent_days_defaults_none_per_identity(tmp_path: Path) -> None:
+def test_no_session_recent_days_no_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     p = tmp_path / "identities.toml"
     p.write_text(
         textwrap.dedent("""\
@@ -877,34 +885,8 @@ def test_session_recent_days_defaults_none_per_identity(tmp_path: Path) -> None:
         vm_instance = "vergil-agent"
     """)
     )
-    cfg = load_config(p)
-    assert cfg.session_recent_days == 7  # built-in config default
-    assert cfg.identities["vergil"].session_recent_days is None
-
-
-def test_resolve_session_recent_days_cascade() -> None:
-    cfg = IdentityConfig(identities={}, session_recent_days=5)
-    ident = Identity(vm_instance="x", session_recent_days=2)
-    assert resolve_session_recent_days(cfg, ident) == 2  # identity override
-    assert resolve_session_recent_days(cfg, Identity(vm_instance="x")) == 5  # config fallback
-
-
-def test_resolve_session_recent_days_builtin_default() -> None:
-    cfg = IdentityConfig(identities={})
-    assert resolve_session_recent_days(cfg, Identity(vm_instance="x")) == 7
-
-
-def test_session_recent_days_must_be_positive(tmp_path: Path) -> None:
-    p = tmp_path / "identities.toml"
-    p.write_text(
-        textwrap.dedent("""\
-        [identities.vergil]
-        vm_instance = "vergil-agent"
-        session_recent_days = 0
-    """)
-    )
-    with pytest.raises(SystemExit):
-        load_config(p)
+    load_config(p)
+    assert capsys.readouterr().err == ""
 
 
 # -- host-override cascade (issue #99) ----------------------------------------
