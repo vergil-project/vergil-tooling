@@ -207,6 +207,7 @@
     vergil-project/vergil-tooling
   </div>
 </a>
+<a class="vrg-hub-link" href="https://vergil-project.github.io/docs/">Vergil project docs</a>
       </div>
     
   </nav>
@@ -424,6 +425,7 @@
     vergil-project/vergil-tooling
   </div>
 </a>
+<a class="vrg-hub-link" href="https://vergil-project.github.io/docs/">Vergil project docs</a>
     </div>
   
   <ul class="md-nav__list" data-md-scrollfix>
@@ -26941,6 +26943,11 @@ local strict build passes or fails where CI's does:</p>
    copy of the config, <code>mkdocs.staged.yml</code>, written next to <code>mkdocs.yml</code>.
    The tracked <code>mkdocs.yml</code> is never modified. mkdocs runs with
    <code>-f &lt;config dir&gt;/mkdocs.staged.yml</code>.</li>
+<li>On a member site of an org with a hub, both steps also stage the header
+   link to the hub. <code>vrg-docs-stage</code> writes the overrides directory
+   <code>&lt;config dir&gt;/overrides.staged/</code>, and <code>vrg-docs-patch-nav</code> points the
+   staged config at it and adds the hub's URL and label under <code>extra</code>. A site
+   that overrides its own header gets no link; the navigation check reports it.</li>
 </ol>
 <p>The repo's owner and name come from the checkout's <code>origin</code> remote on
 github.com, so the local gate fails when there is none rather than
@@ -26952,8 +26959,8 @@ staging.</p>
 <p>Staging must not dirty the working tree, so every generated path has to
 be gitignored. The managed base gitignore covers the default layout
 (<code>docs/site/docs/changelog.md</code>, <code>docs/site/docs/releases/</code>,
-<code>docs/site/docs/repositories.md</code>, <code>mkdocs.staged.yml</code>). A repo that is not
-a hub never writes <code>repositories.md</code>, so its gitignore need not list it.
+<code>docs/site/docs/repositories.md</code>, <code>mkdocs.staged.yml</code>, <code>docs/site/overrides.staged/</code>). A repo
+that is not a hub never writes <code>repositories.md</code>, so its gitignore need not list it.
 If a generated path is not ignored, including a
 staged copy that the repo has committed, the command refuses before
 writing anything and lists the paths. To fix it, stop tracking any
@@ -28189,6 +28196,9 @@ release workflow.</p>
 linking each release page to its CI-evidence bundle. In the hub of an org
 that has one, it also writes the Repositories page (<code>repositories.md</code>),
 generated from the org's docs inventory. Used by the docs-stage action.</p>
+<p>On a member site of an org with a hub, it also stages the header link to the
+hub: the overrides directory <code>overrides.staged/</code> beside the site's
+<code>mkdocs.yml</code>, whose partial renders the link inside the header.</p>
 <table>
 <thead>
 <tr>
@@ -28207,11 +28217,11 @@ generated from the org's docs inventory. Used by the docs-stage action.</p>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>The docs directory exists; GitHub credentials for evidence linking</td>
+<td>The docs directory exists; GitHub credentials for evidence linking; a member site has its <code>mkdocs.yml</code> beside the docs directory</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Exit 1 when the docs directory is missing or <code>gh</code> is not authenticated</td>
+<td>Exit 1 when the docs directory is missing, <code>gh</code> is not authenticated, or a member site has no <code>mkdocs.yml</code> to stage the hub link beside</td>
 </tr>
 <tr>
 <td>Exit codes</td>
@@ -28308,7 +28318,10 @@ a JSON object with <code>mode</code>, <code>org</code>, <code>repo</code> and a 
 <code>rule</code>, <code>path</code> and <code>message</code>.</p>
 <h3 id="vrg-docs-patch-nav">vrg-docs-patch-nav<a class="headerlink" href="#vrg-docs-patch-nav" title="Permanent link">&para;</a></h3>
 <p>Add the release version pages to the <code>mkdocs.yml</code> nav. Used by the
-docs-stage action.</p>
+docs-stage action. On a member site of an org with a hub, it also merges the
+hub link into the config's <code>extra</code> and <code>theme</code> mappings, text by text, and
+keeps the rest of the config as it is. <code>--repo</code> names the repo that decides
+whether the site is a member; without it, the checkout's GitHub origin does.</p>
 <table>
 <thead>
 <tr>
@@ -28323,7 +28336,7 @@ docs-stage action.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--mkdocs-yml</code> (required), <code>--releases-dir</code> (required)</td>
+<td><code>--mkdocs-yml</code> (required), <code>--releases-dir</code> (required), <code>--repo OWNER/NAME</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -28331,7 +28344,7 @@ docs-stage action.</p>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Exit 1 when either path is missing</td>
+<td>Exit 1 when either path is missing, or a member site's config cannot take the hub link (no block <code>theme:</code> mapping, or <code>extra.vergil_hub</code> already set)</td>
 </tr>
 <tr>
 <td>Exit codes</td>
