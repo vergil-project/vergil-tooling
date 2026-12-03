@@ -1536,6 +1536,8 @@
       
         
       
+        
+      
     
     
     
@@ -1588,6 +1590,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.370/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.370
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -16032,6 +16062,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-transcripts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-transcripts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-trusted-authors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -21052,6 +21093,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-transcripts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-transcripts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-trusted-authors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -24576,6 +24628,23 @@ task stopped on untrusted content is counted and never named, on stdout or
 stderr. A <code>--json</code> run with a stopped task prints nothing on stdout, names
 the stops on stderr with the same <code>no JSON is printed</code> line as the queues, and
 exits 1.</p>
+<p><code>vrg-queue operations</code> shows the operations queue
+(<code>vergil_tooling.lib.ops_queue.read_operations</code>, epic
+vergil-project/.github#1954) of every Vergil org (the trusted-authors
+configuration's <code>vergil_orgs</code>), or with <code>--repo OWNER/REPO</code> that repo's owner
+alone. It needs no current repo, so it runs outside a checkout. A text run
+prints the flags first, one line each, then the open ops issues as one table in
+review order (failing first, newest report first), then the hand-filed items,
+then each org with no open items (<code>&lt;org&gt;: no open items</code>) or not read
+(<code>&lt;org&gt;: not read: &lt;error&gt;</code>). Its <code>--json</code> object has <code>orgs</code>, <code>flags</code>, <code>rows</code>
+and <code>others</code>, with datetimes as ISO 8601 UTC (<code>Z</code>) and dates as <code>YYYY-MM-DD</code>.
+It is printed on every exit once the scope is resolved, exit 1 included, since
+each org's <code>status</code> says whether it was read; this is the one view whose JSON is
+not withheld on a failure. Exit codes: <strong>0</strong> every org read and nothing
+flagged; <strong>2</strong> every org read and one or more flags; <strong>1</strong> an org or item not
+read (a <code>not read</code> flag counts), or a usage or trusted-authors configuration
+error, which prints no JSON. 1 wins over 2. A bare <code>vrg-queue</code> never shows it,
+and <code>--sort</code>, <code>--size</code> and <code>--root</code> are refused with it.</p>
 <table>
 <thead>
 <tr>
@@ -24590,7 +24659,7 @@ exits 1.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>{intake,planning,deferred,adhoc,hoshin}</code> (optional; default: intake, planning and deferred); <code>--repo OWNER/NAME</code> (that repo's org's <code>.github</code> queues, for <code>adhoc</code> the repo's own ad-hoc epic, and for <code>hoshin</code> the org's hoshin epic narrowed to the repo's tasks; default: the current org's <code>.github</code> queues); <code>--root DIR</code> (<code>adhoc</code> and <code>hoshin</code> only, repeatable: where to find each repo's main clone; default: the platform's repo roots); <code>--sort age\|size\|tasks</code> and <code>--size LIST</code> (<code>planning</code> only; refused with any other queue or with none); <code>--json</code> (a list of items; with no queue named, an object keyed by queue, <code>null</code> for a missing one; <code>hoshin</code> an object <code>{tasks, owned_repos}</code>)</td>
+<td><code>{intake,planning,deferred,adhoc,hoshin,operations}</code> (optional; default: intake, planning and deferred); <code>--repo OWNER/NAME</code> (that repo's org's <code>.github</code> queues, for <code>adhoc</code> the repo's own ad-hoc epic, and for <code>hoshin</code> the org's hoshin epic narrowed to the repo's tasks; default: the current org's <code>.github</code> queues); <code>--root DIR</code> (<code>adhoc</code> and <code>hoshin</code> only, repeatable: where to find each repo's main clone; default: the platform's repo roots); <code>--sort age\|size\|tasks</code> and <code>--size LIST</code> (<code>planning</code> only; refused with any other queue or with none); <code>--json</code> (a list of items; with no queue named, an object keyed by queue, <code>null</code> for a missing one; <code>hoshin</code> an object <code>{tasks, owned_repos}</code>)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -24697,6 +24766,58 @@ returns is split by date and read in full.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 success, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-transcripts">vrg-transcripts<a class="headerlink" href="#vrg-transcripts" title="Permanent link">&para;</a></h3>
+<p>Sweep, archive and list the Claude Code session transcripts of the Vergil
+orgs, which every VM shares through the host's <code>~/.claude/projects</code>. <code>sweep</code>
+makes one pass per org (every org the trusted authors list, or each <code>--org</code>
+named): it moves the quiet sessions of closed epics, and of the planning
+issues that became them, into the transcript archive
+(<code>&lt;projects_dir&gt;/.vergil-transcripts/&lt;org&gt;/</code>), deletes temporary (<code>adhoc-</code>)
+sessions and older copies of reused labels once idle past their periods, and
+deletes the sessions of abandoned planning; it reports off-convention names,
+skipped entries and per-item failures. A session open on this box, or active
+in the last 24 hours, is never moved or deleted as an archived-class session.
+<code>archive &lt;ref&gt;</code> moves, by hand, the quiet sessions of one closed epic or one
+closed planning issue that became an epic. <code>list</code> prints what the archive
+holds, per item, from its manifests. The command acts only on regular files
+inside a session's tree and never follows a symbolic link. It runs only on the
+Mac, on the host or in a Lima VM, and refuses on a cloud box; it does not
+check the identity mode, so an agent may run it (its GitHub reads use the
+running identity).</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_transcripts</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>sweep [--org ORG]... [--json]</code>, <code>archive &lt;owner&gt;/.github#&lt;N&gt;</code>, <code>list [--org ORG]... [--json]</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>shared_root</code> and <code>projects_dir</code> configured (<code>~/.config/vergil/shared-paths.toml</code> in a VM, else the host's <code>identities.toml</code>); the trusted authors configured; a live transcript store that is a real directory; GitHub access for the swept orgs</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A refusal (cloud box, missing configuration, absent live store, an item <code>archive</code> will not move) on stderr; a failure on one item is listed in the report and the pass goes on; an authentication failure stops the command with the report so far</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 done with no failure, 1 refusal, item failure or authentication stop</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -27049,7 +27170,9 @@ to <code>scorecard</code>.</p>
 Lima on the Mac or off-platform (cloud). Subcommands: <code>create</code>, <code>start</code>,
 <code>stop</code>, <code>restart</code>, <code>update</code>, <code>grow-disk</code>, <code>destroy</code>, <code>destroy-volume</code>,
 <code>rebuild</code>, <code>list</code>, <code>volumes</code>, <code>session</code> (launch a Claude session in the
-VM) and <code>cp</code> (copy files between the host and a VM). <code>vrg-vm grow-disk</code>
+VM, with exactly two verbs: <code>--label</code> creates a named session and <code>--resume</code>
+attaches to an existing one by its exact name) and <code>cp</code> (copy files between
+the host and a VM). <code>vrg-vm grow-disk</code>
 grows a Lima VM's disk in place to its configured size and refuses a
 shrink (see <a href="../vm-spec/#growing-a-lima-disk-in-place">VM Spec</a>).
 <code>vrg-vm update</code> reinstalls
@@ -27101,10 +27224,11 @@ instead and flags it with a <code>DEV tooling</code> banner, and a plain
 </table>
 <h3 id="vrg-vm-resolve-session">vrg-vm-resolve-session<a class="headerlink" href="#vrg-vm-resolve-session" title="Permanent link">&para;</a></h3>
 <p>The in-VM half of <code>vrg-vm session</code>. It runs inside the identity VM, reads
-the VM-local session roster and transcripts, picks the session slot for an
-identity and workspace path, and execs Claude Code. With <code>--list-json</code> it
-prints every named session's state for <code>vrg-vm list --sessions</code>. Not run by
-hand.</p>
+the VM-local session roster and transcripts, resolves the <code>--label</code> or
+<code>--resume</code> name for a workspace path to one session, and execs Claude Code.
+Vergil never renames a session or writes into its transcript. With
+<code>--list-json</code> it prints every named session's state for
+<code>vrg-vm list --sessions</code>. Not run by hand.</p>
 <table>
 <thead>
 <tr>
@@ -27119,7 +27243,7 @@ hand.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--identity</code>, <code>--path</code>, <code>--fresh</code>, <code>--resume-name</code>, <code>--label</code>, <code>--instance</code>, <code>--list-json</code>, then extra arguments</td>
+<td><code>--path</code>, <code>--resume-name</code>, <code>--label</code>, <code>--instance</code>, <code>--list-json</code>, then extra arguments</td>
 </tr>
 <tr>
 <td>Preconditions</td>

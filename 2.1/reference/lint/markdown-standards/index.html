@@ -1536,6 +1536,8 @@
       
         
       
+        
+      
     
     
     
@@ -1588,6 +1590,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../releases/v2.1.370/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.370
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19741,24 +19771,34 @@ as the first path segment, and a bare site root
 (<code>https://vergil-project.github.io/&lt;site&gt;/</code>), which mike redirects to
 the default version. Each hit is named by path and line, with its
 <code>/latest/</code> form.</p>
-<p>The versioned sites are a fixed list in vergil-tooling
-(<code>vergil_tooling.lib.doc_links.VERSIONED_SITES</code>), so the check needs
-no network: vergil-actions, vergil-claude-plugin, vergil-containers,
-vergil-tooling, vergil-vm and the six vergil-fixture-* sites. The
-org's <code>docs</code> and <code>packages</code> sites are published but not versioned, so
-any path on them passes.</p>
+<p>The sites of each org are a fixed inventory in vergil-tooling
+(<code>vergil_tooling.lib.doc_sites.ORGS</code>), so the check needs no network.
+For <code>vergil-project</code> the versioned sites are vergil-actions,
+vergil-claude-plugin, vergil-containers, vergil-tooling, vergil-vm and
+the six vergil-fixture-* sites. The org's <code>docs</code> and <code>packages</code> sites
+are published but not versioned, so any path on them passes.</p>
 <p>A link to any other site name on <code>https://vergil-project.github.io/</code>,
 such as a retired site, fails too: the org does not publish it, so the
 link returns 404 whatever its path. Each such hit is named by path and
 line with the site name. The site name is compared exactly, and a
 trailing dot that ends a sentence right after the site name is not part
 of it. A repository that starts publishing versioned docs is added to
-the list; until then the check flags links to its site from other
+the inventory; until then the check flags links to its site from other
 repositories. The repository being checked is the exception: when its
 <code>vergil.toml</code> sets <code>[publish].docs = true</code> (the default) and its
-<code>origin</code> is a <code>vergil-project</code> repository on GitHub, its own site is
-treated as a published, versioned site, so a new repository's README
-link to its own docs passes from its first pull request.</p>
+<code>origin</code> is a repository of an org the inventory lists, on GitHub, its
+own site is treated as a published, versioned site on that org's host,
+so a new repository's README link to its own docs passes from its first
+pull request.</p>
+<p>Links to <code>https://vergil-project.github.io/</code> are judged and enforced
+from every org. A repository in another listed org (<code>logical-minds-foundry</code>,
+<code>mnemosys-project</code> or <code>mq-rest-admin-project</code>) also has its links to its
+own org's host judged, against that org's sites. Those hits follow the
+org's mode, <code>enforcing</code>: until an org is enforcing, each such hit is
+printed as a <code>warning:</code> line and the check still passes. No org is
+enforcing yet. A repository in an org the inventory does not list gets
+only the vergil-project check, and links to any other org's Pages host
+are not judged.</p>
 <h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
