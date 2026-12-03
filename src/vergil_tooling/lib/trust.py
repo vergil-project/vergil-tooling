@@ -393,6 +393,9 @@ class IssueContent:
 
     *body* and *body_role* are ``None`` when the body is untrusted;
     *author_role* is ``None`` when the author is (an outsider-opened item).
+    *created_at* is the item's creation time, GitHub's ISO 8601 ``createdAt``
+    string (like :attr:`TrustedComment.at`); it is metadata, read whether or
+    not the body is trusted.
     """
 
     body: str | None
@@ -400,6 +403,7 @@ class IssueContent:
     author_role: Role | None
     comments: tuple[TrustedComment, ...]
     skipped: tuple[Skipped, ...]
+    created_at: str
 
 
 @dataclass(frozen=True)
@@ -1148,6 +1152,7 @@ def _issue_content(
         author_role=author_role,
         comments=tuple(trusted),
         skipped=tuple(([] if body_skip is None else [body_skip]) + skipped),
+        created_at=body.created_at,
     )
 
 

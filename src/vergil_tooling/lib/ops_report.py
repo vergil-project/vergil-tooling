@@ -161,7 +161,37 @@ def _split(repo: str) -> tuple[str, str]:
 
 # A skip that shows the App opened the issue and someone else changed it: a body
 # edit (the author passed, an editor did not) or a rename (the body passed).
-_EDITED_SKIPS: frozenset[tuple[str, str]] = frozenset({("edit", "body"), ("event", "title")})
+EDITED_SKIPS: frozenset[tuple[str, str]] = frozenset({("edit", "body"), ("event", "title")})
+
+
+def search_reports(
+    query: str,
+    *,
+    state: Literal["open", "closed"] | None = None,
+    title: str | None = None,
+    authors: TrustedAuthors | None = None,
+) -> tuple[list[trust.TrustedHit], list[trust.Skipped]]:
+    """The ops issues GitHub's *query* finds that the trust layer accepts, and its skips.
+
+    The one search-and-filter every reader of ops issues shares
+    (:func:`_search`, :mod:`vergil_tooling.lib.ops_queue`). *query* is GitHub
+    search syntax and must itself ask for the :data:`LABEL` label. The hits
+    returned are those the layer accepts with the automation App as the body's
+    author and every editor and renamer, still holding the label, and, when
+    given, in *state* and with exactly *title*. The skipped records are the
+    layer's own, metadata only, left for the caller to report: this function
+    prints nothing.
+    """
+    hits, skipped = trust.search_items(query, kind="issue", roles=_AUTOMATION, authors=authors)
+    kept = [
+        hit
+        for hit in hits
+        if (state is None or hit.state == state.upper())
+        and (title is None or hit.title == title)
+        and LABEL in hit.labels
+        and hit.body_role is trust.Role.AUTOMATION
+    ]
+    return kept, skipped
 
 
 def _search(
@@ -176,22 +206,15 @@ def _search(
     """
     _, name = _split(repo)
     title = report_title(name, job)
-    hits, skipped = trust.search_items(
+    hits, skipped = search_reports(
         f'repo:{repo} is:{state} label:{LABEL} in:title "{title}"',
-        kind="issue",
-        roles=_AUTOMATION,
+        state=state,
+        title=title,
         authors=authors,
     )
     trust.report_skipped(skipped, stream=sys.stderr)
-    reports = sorted(
-        hit.number
-        for hit in hits
-        if hit.state == state.upper()
-        and hit.title == title
-        and LABEL in hit.labels
-        and hit.body_role is trust.Role.AUTOMATION
-    )
-    edited = sorted({item.number for item in skipped if (item.kind, item.field) in _EDITED_SKIPS})
+    reports = sorted(hit.number for hit in hits)
+    edited = sorted({item.number for item in skipped if (item.kind, item.field) in EDITED_SKIPS})
     return reports, edited
 
 

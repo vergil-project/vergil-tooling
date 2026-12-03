@@ -233,6 +233,7 @@ def _open_releases(issues: list[dict[str, object]]) -> Generator[None]:
             author_role=trust.Role.AGENTS,
             comments=(),
             skipped=(),
+            created_at="2026-11-01T09:30:00Z",
         )
 
     with (

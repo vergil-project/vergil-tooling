@@ -28,6 +28,7 @@ def _content(body: str) -> trust.IssueContent:
         author_role=trust.Role.HUMAN,
         comments=(),
         skipped=(),
+        created_at="2026-11-01T09:30:00Z",
     )
 
 

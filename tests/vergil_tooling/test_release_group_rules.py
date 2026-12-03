@@ -132,7 +132,12 @@ class World:
         owner, name = repo.split("/")
         body = self.bodies.get(IssueRef(owner, name, number), "")
         return trust.IssueContent(
-            body=body, body_role=None, author_role=None, comments=(), skipped=()
+            body=body,
+            body_role=None,
+            author_role=None,
+            comments=(),
+            skipped=(),
+            created_at="2026-11-01T09:30:00Z",
         )
 
     def read_json(self, *args: str, **_: object) -> object:

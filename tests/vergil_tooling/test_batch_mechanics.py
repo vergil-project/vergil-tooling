@@ -368,6 +368,7 @@ def _batch_check(repo: BatchRepo, monkeypatch: pytest.MonkeyPatch, head: str) ->
         author_role=trust.Role.AGENTS,
         comments=(),
         skipped=(),
+        created_at="2026-11-01T09:30:00Z",
     )
     pr_view = {"baseRefName": "develop", "headRefOid": head}
     with (
