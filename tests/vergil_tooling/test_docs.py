@@ -2,20 +2,44 @@
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
+from vergil_tooling.lib.doc_sites import ORGS, OrgDocs, Repo
 from vergil_tooling.lib.docs import (
     ReleaseEntry,
+    StagedRepo,
+    checkout_repo,
     collect_releases,
     evidence_link_line,
     generate_release_index,
     patch_nav,
+    render_repositories_page,
     semver_key,
     stage_docs,
+    staging_outputs,
+    unignored_staging_error,
 )
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+_MEMBER = StagedRepo(owner="vergil-project", name="vergil-tooling")
+_HUB = StagedRepo(owner="vergil-project", name="docs")
+_ACME = OrgDocs(
+    org="acme",
+    has_hub=True,
+    hub_label="Acme docs",
+    enforcing=False,
+    repos=(
+        Repo(name="zeta", docs_site=False, versioned=False),
+        Repo(name="alpha", docs_site=True, versioned=True),
+        Repo(name="mid", docs_site=True, versioned=False),
+    ),
+    other_pages=frozenset({"zeta"}),
+)
 
 
 class TestSemverKey:
@@ -110,7 +134,9 @@ class TestStageDocs:
         (releases / "v1.0.0.md").write_text("# Release 1.0.0 (2026-01-01)\n")
         changelog = tmp_path / "CHANGELOG.md"
         changelog.write_text("# Changelog\n")
-        count = stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=changelog)
+        count = stage_docs(
+            docs_dir=docs_dir, releases_dir=releases, changelog=changelog, repo=_MEMBER
+        )
         assert count == 1
         assert (docs_dir / "changelog.md").is_file()
         assert (docs_dir / "releases" / "v1.0.0.md").is_file()
@@ -122,7 +148,7 @@ class TestStageDocs:
         releases = tmp_path / "releases"
         releases.mkdir()
         (releases / "v1.0.0.md").write_text("# Release 1.0.0 (2026-01-01)\n")
-        count = stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=None)
+        count = stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=None, repo=_MEMBER)
         assert count == 1
         assert not (docs_dir / "changelog.md").exists()
 
@@ -131,7 +157,7 @@ class TestStageDocs:
         docs_dir.mkdir()
         releases = tmp_path / "releases"
         releases.mkdir()
-        count = stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=None)
+        count = stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=None, repo=_MEMBER)
         assert count == 0
         index = (docs_dir / "releases" / "index.md").read_text()
         assert "No releases yet." in index
@@ -146,7 +172,7 @@ class TestStageDocs:
             docs_dir=docs_dir,
             releases_dir=releases,
             changelog=None,
-            repo="o/r",
+            repo=_MEMBER,
             has_evidence_asset=lambda tag: True,
         )
         staged = (docs_dir / "releases" / "v2.1.129.md").read_text()
@@ -163,7 +189,7 @@ class TestStageDocs:
             docs_dir=docs_dir,
             releases_dir=releases,
             changelog=None,
-            repo="o/r",
+            repo=_MEMBER,
             has_evidence_asset=lambda tag: False,
         )
         staged = (docs_dir / "releases" / "v2.1.129.md").read_text()
@@ -175,9 +201,145 @@ class TestStageDocs:
         releases = tmp_path / "releases"
         releases.mkdir()
         (releases / "v2.1.129.md").write_text("# Release 2.1.129 (2026-07-01)\n")
-        stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=None)
+        stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=None, repo=_MEMBER)
         staged = (docs_dir / "releases" / "v2.1.129.md").read_text()
         assert "CI Evidence" not in staged
+
+
+class TestRepositoriesPage:
+    def test_lists_every_repo_sorted_by_name(self) -> None:
+        rows = [
+            line
+            for line in render_repositories_page(_ACME).splitlines()
+            if line.startswith("| ") and not line.startswith("| Repository")
+        ]
+        assert rows == [
+            "| alpha | [Docs site](https://acme.github.io/alpha/) |",
+            "| mid | [Docs site](https://acme.github.io/mid/) |",
+            "| zeta | [GitHub](https://github.com/acme/zeta), "
+            "[Pages](https://acme.github.io/zeta/) |",
+        ]
+
+    def test_one_row_per_repo_of_the_real_inventory(self) -> None:
+        org = ORGS["vergil-project"]
+        rows = [
+            line
+            for line in render_repositories_page(org).splitlines()
+            if line.startswith("| ") and not line.startswith("| Repository")
+        ]
+        assert len(rows) == len(org.repos)
+
+    def test_opens_by_saying_it_is_generated(self) -> None:
+        page = render_repositories_page(_ACME)
+        assert page.startswith("# Repositories\n")
+        assert "generated from vergil-tooling's `lib/doc_sites.py`" in page
+
+    def test_stage_writes_repositories_only_on_hub(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        releases = tmp_path / "releases"
+        releases.mkdir()
+        hub_docs = tmp_path / "hub" / "docs"
+        hub_docs.mkdir(parents=True)
+        stage_docs(docs_dir=hub_docs, releases_dir=releases, changelog=None, repo=_HUB)
+        assert (hub_docs / "repositories.md").read_text(encoding="utf-8") == (
+            render_repositories_page(ORGS["vergil-project"])
+        )
+
+        member_docs = tmp_path / "member" / "docs"
+        member_docs.mkdir(parents=True)
+        stage_docs(docs_dir=member_docs, releases_dir=releases, changelog=None, repo=_MEMBER)
+        assert not (member_docs / "repositories.md").exists()
+
+        unknown_docs = tmp_path / "unknown" / "docs"
+        unknown_docs.mkdir(parents=True)
+        stage_docs(
+            docs_dir=unknown_docs,
+            releases_dir=releases,
+            changelog=None,
+            repo=StagedRepo(owner="nobody-org", name="docs"),
+        )
+        assert not (unknown_docs / "repositories.md").exists()
+        assert "NOTICE: docs: nobody-org is not in the docs inventory" in capsys.readouterr().err
+
+    def test_hubless_org_writes_no_page(self, tmp_path: Path) -> None:
+        docs_dir = tmp_path / "docs"
+        docs_dir.mkdir()
+        releases = tmp_path / "releases"
+        releases.mkdir()
+        stage_docs(
+            docs_dir=docs_dir,
+            releases_dir=releases,
+            changelog=None,
+            repo=StagedRepo(owner="mq-rest-admin-project", name="docs"),
+        )
+        assert not (docs_dir / "repositories.md").exists()
+
+    def test_repositories_page_unignored_is_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".gitignore").write_text("")
+        outputs = staging_outputs(
+            staged_config=tmp_path / "mkdocs.staged.yml",
+            docs_dir=tmp_path / "docs",
+            releases_dir=tmp_path / "releases",
+            changelog=tmp_path / "CHANGELOG.md",
+            repo=_HUB,
+        )
+        assert tmp_path / "docs" / "repositories.md" in outputs
+        error = unignored_staging_error(tmp_path, outputs)
+        assert error is not None
+        assert "docs/repositories.md" in error
+
+        (tmp_path / ".gitignore").write_text(
+            "mkdocs.staged.yml\ndocs/releases/\ndocs/repositories.md\n"
+        )
+        assert unignored_staging_error(tmp_path, outputs) is None
+
+    def test_staging_outputs_without_new_entries_outside_hubs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".gitignore").write_text(
+            "docs/site/mkdocs.staged.yml\ndocs/site/docs/releases/\n"
+        )
+        for owner in (_MEMBER, StagedRepo(owner="nobody-org", name="docs")):
+            outputs = staging_outputs(
+                staged_config=tmp_path / "docs/site/mkdocs.staged.yml",
+                docs_dir=tmp_path / "docs/site/docs",
+                releases_dir=tmp_path / "releases",
+                changelog=tmp_path / "CHANGELOG.md",
+                repo=owner,
+            )
+            assert all(p.name != "repositories.md" for p in outputs)
+            assert unignored_staging_error(tmp_path, outputs) is None
+
+
+class TestStagedRepo:
+    def test_from_slug(self) -> None:
+        assert StagedRepo.from_slug("vergil-project/docs") == _HUB
+        assert _HUB.slug == "vergil-project/docs"
+
+    @pytest.mark.parametrize("slug", ["", "docs", "/docs", "vergil-project/", "a/b/c"])
+    def test_from_slug_rejects_other_shapes(self, slug: str) -> None:
+        with pytest.raises(ValueError, match="expected OWNER/NAME"):
+            StagedRepo.from_slug(slug)
+
+    def test_checkout_repo_names_the_origin(self, tmp_path: Path) -> None:
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
+        origin = "git@github.com:Vergil-Project/docs.git"
+        subprocess.run(
+            ["git", "-C", str(tmp_path), "remote", "add", "origin", origin],  # noqa: S607
+            check=True,
+        )
+        assert checkout_repo(tmp_path) == _HUB
+
+    def test_checkout_repo_without_origin_is_none(self, tmp_path: Path) -> None:
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
+        assert checkout_repo(tmp_path) is None
 
 
 _NAV_TEMPLATE = """\

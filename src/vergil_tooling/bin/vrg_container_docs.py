@@ -33,7 +33,7 @@ from vergil_tooling.lib.container import (
     detect_runtime,
     report_package_json_error,
 )
-from vergil_tooling.lib.docs import staging_outputs, unignored_staging_error
+from vergil_tooling.lib.docs import checkout_repo, staging_outputs, unignored_staging_error
 from vergil_tooling.lib.output import emit_error
 from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.versions.extensions.python import source_env
@@ -224,11 +224,20 @@ def _stage_sources(repo_root: Path, config: str) -> str | None:
     releases_dir = repo_root / "releases"
     changelog = repo_root / "CHANGELOG.md"
 
+    repo = checkout_repo(repo_root)
+    if repo is None:
+        emit_error(
+            "docs staging needs the checkout's origin on github.com, to name the repo "
+            "and its org (the hub's Repositories page depends on it); none found"
+        )
+        return None
+
     generated = staging_outputs(
         staged_config=staged_config,
         docs_dir=docs_dir,
         releases_dir=releases_dir,
         changelog=changelog,
+        repo=repo,
     )
     error = unignored_staging_error(repo_root, generated)
     if error is not None:
@@ -243,6 +252,8 @@ def _stage_sources(repo_root: Path, config: str) -> str | None:
             str(releases_dir),
             "--changelog",
             str(changelog),
+            "--repo",
+            repo.slug,
         ]
     )
     if stage_rc != 0:
