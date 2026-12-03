@@ -607,6 +607,18 @@ class TestHubLinkFor:
         with pytest.raises(DocsStagingError, match="vergil_hub is already set"):
             hub_link_for(org=_ORG, repo=_REPO, config=_config(tmp_path, text))
 
+    def test_a_quoted_custom_dir_is_unquoted(self, tmp_path: Path) -> None:
+        text = _MEMBER_CONFIG.replace(
+            "  name: material\n", '  name: material\n  custom_dir: "overrides"\n'
+        )
+        link = hub_link_for(org=_ORG, repo=_REPO, config=_config(tmp_path, text))
+        assert link == replace(_LINK, custom_dir="overrides")
+
+    def test_two_top_level_theme_keys_fail(self, tmp_path: Path) -> None:
+        text = _MEMBER_CONFIG + "theme:\n  name: material\n"
+        with pytest.raises(DocsStagingError, match="more than one top-level theme: key"):
+            hub_link_for(org=_ORG, repo=_REPO, config=_config(tmp_path, text))
+
 
 class TestMergeHubLink:
     def test_keeps_the_mike_selector_and_theme_and_adds_the_link(self) -> None:
@@ -643,6 +655,20 @@ class TestMergeHubLink:
             "      base_path: !relative $docs_dir\n",
         )
         assert "base_path: !relative $docs_dir" in merge_hub_link(text, _LINK)
+
+    def test_a_sequence_at_the_child_indent_is_kept(self) -> None:
+        text = _MEMBER_CONFIG.replace("    - navigation.tabs\n", "  - navigation.tabs\n")
+        data = yaml.safe_load(merge_hub_link(text, _LINK))
+        assert data["theme"]["features"] == ["navigation.tabs"]
+
+    def test_a_vergil_hub_already_set_is_not_merged_twice(self) -> None:
+        text = _MEMBER_CONFIG.replace("extra:\n", "extra:\n  vergil_hub:\n    url: x\n")
+        with pytest.raises(DocsStagingError, match="not merged twice"):
+            merge_hub_link(text, _LINK)
+
+    def test_a_config_without_a_theme_fails(self) -> None:
+        with pytest.raises(DocsStagingError, match="no theme: mapping"):
+            merge_hub_link("site_name: x\nextra:\n  version:\n    provider: mike\n", _LINK)
 
 
 class TestApplyHubLink:

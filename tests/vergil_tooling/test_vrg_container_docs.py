@@ -758,6 +758,21 @@ def test_stage_sources_stages_the_hub_link_on_a_member_site(
     assert _git(repo, "status", "--porcelain") == ""
 
 
+def test_stage_sources_refuses_a_member_config_without_a_theme(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _docs_repo(
+        tmp_path,
+        monkeypatch,
+        gitignore=_STAGED_IGNORES + "docs/site/overrides.staged/\n",
+        config="site_name: Demo\nnav:\n  - Home: index.md\n",
+        origin="https://github.com/vergil-project/vergil-fixture-python-lib.git",
+    )
+    assert _real_stage_sources(repo, "docs/site/mkdocs.yml") is None
+    assert "no theme: mapping" in capsys.readouterr().err
+    assert not (repo / "docs" / "site" / "overrides.staged").exists()
+
+
 def test_main_stages_then_patches_nav_then_runs_mkdocs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

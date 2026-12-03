@@ -3921,6 +3921,30 @@ def test_hub_link_output_is_gitignored_by_the_managed_entry(
     assert not git.is_ignored(repo / "docs/site/overrides.staged")
 
 
+def test_member_config_without_a_theme_fails_the_docs_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    config = repo / "docs/site/mkdocs.yml"
+    config.write_text("site_name: Test\nnav:\n  - Home: index.md\n")
+    monkeypatch.chdir(repo)
+    with pytest.raises(ValidationError, match="no theme: mapping"):
+        _stage_docs_sources(repo, config)
+
+
+def test_a_custom_dir_that_is_missing_fails_the_docs_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    config = repo / "docs/site/mkdocs.yml"
+    config.write_text(
+        _DOCS_MKDOCS_YML.replace("  name: material\n", "  name: material\n  custom_dir: missing\n")
+    )
+    monkeypatch.chdir(repo)
+    with pytest.raises(ValidationError, match="is not a directory"):
+        _stage_docs_sources(repo, config)
+
+
 # -- TypeScript pre-gate stage (epic vergil-project/.github#1174, spec §6.3) ---------
 
 
