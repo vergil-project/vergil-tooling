@@ -1149,7 +1149,10 @@ def test_split_group_fails_sweep(capsys: pytest.CaptureFixture[str]) -> None:
             "vergil_tooling.lib.release_groups.closers.merged_closers",
             side_effect=lambda task, **_: closed_by[task],
         ),
-        patch("vergil_tooling.lib.epics.epic_kind", side_effect=lambda ref: (ref, "development")),
+        patch(
+            "vergil_tooling.lib.epics.epic_kind",
+            side_effect=lambda ref: epics.EpicKind(ref, "development", "OPEN"),
+        ),
         patch("vergil_tooling.lib.epics.issue_state", side_effect=lambda ref: states[ref]),
     ):
         rc = main(["--close"])

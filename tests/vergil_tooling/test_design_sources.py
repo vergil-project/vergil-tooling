@@ -176,7 +176,7 @@ class _World:
     """Stands in for the lookups behind resolve(): the task, the proxy link and the git calls."""
 
     def __init__(self) -> None:
-        self.found = epics.TaskEpic(TASK, EPIC, epics.DEVELOPMENT_KIND, EPIC)
+        self.found = epics.TaskEpic(TASK, EPIC, epics.DEVELOPMENT_KIND, EPIC, "OPEN")
         self.proxied = False
         self.primary: IssueRef | Exception = PRIMARY
         self.names: list[str] = []
@@ -313,7 +313,7 @@ def test_directory_without_spec_or_plan_exit_3(world: _World) -> None:
 
 
 def test_ad_hoc_task_exit_3(world: _World) -> None:
-    world.found = epics.TaskEpic(TASK, IssueRef("org", ".github", 5), epics.ADHOC.key, None)
+    world.found = epics.TaskEpic(TASK, IssueRef("org", ".github", 5), epics.ADHOC.key, None, "OPEN")
     with pytest.raises(design_sources.NoDesignSourceError, match="ad-hoc task"):
         design_sources.resolve(TASK.slug)
     world.git.run.assert_not_called()
@@ -330,7 +330,7 @@ def test_ad_hoc_task_exit_3(world: _World) -> None:
 def test_task_without_a_design_epic_exit_3(
     world: _World, kind: str, epic: IssueRef | None, reason: str
 ) -> None:
-    world.found = epics.TaskEpic(TASK, epic, kind, None)
+    world.found = epics.TaskEpic(TASK, epic, kind, None, "OPEN")
     with pytest.raises(design_sources.NoDesignSourceError, match=reason):
         design_sources.resolve(TASK.slug)
     world.git.run.assert_not_called()
@@ -343,7 +343,7 @@ def test_two_directories_exit_4(world: _World) -> None:
 
 
 def test_proxy_task_reads_primary_sources(world: _World) -> None:
-    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY)
+    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY, "OPEN")
     world.proxied = True
     world.names = ["epics/7-x/spec.md", "epics/7-x/plan.md"]
     resolution = design_sources.resolve(TASK.slug)
@@ -363,7 +363,7 @@ def test_proxy_task_reads_primary_sources(world: _World) -> None:
     ],
 )
 def test_proxy_unresolvable_primary_exit_4(world: _World, failure: Exception) -> None:
-    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY)
+    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY, "OPEN")
     world.proxied = True
     world.primary = failure
     with pytest.raises(design_sources.UndeterminedSourcesError, match="primary of proxy"):
@@ -372,14 +372,14 @@ def test_proxy_unresolvable_primary_exit_4(world: _World, failure: Exception) ->
 
 
 def test_proxy_primary_without_directory_exit_4(world: _World) -> None:
-    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY)
+    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY, "OPEN")
     world.proxied = True
     with pytest.raises(design_sources.UndeterminedSourcesError, match="has no design source"):
         design_sources.resolve(TASK.slug)
 
 
 def test_proxy_primary_with_only_a_retrospective_exit_4(world: _World) -> None:
-    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY)
+    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY, "OPEN")
     world.proxied = True
     world.names = ["epics/7-x/retrospective.md"]
     with pytest.raises(design_sources.UndeterminedSourcesError, match="has no design source"):
@@ -387,7 +387,7 @@ def test_proxy_primary_with_only_a_retrospective_exit_4(world: _World) -> None:
 
 
 def test_proxy_primary_with_two_directories_exit_4(world: _World) -> None:
-    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY)
+    world.found = epics.TaskEpic(TASK, PROXY, "proxy", PROXY, "OPEN")
     world.proxied = True
     world.names = ["epics/7-x/spec.md", "epics/7-y/spec.md"]
     with pytest.raises(design_sources.UndeterminedSourcesError, match="2 directories"):

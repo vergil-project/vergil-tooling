@@ -229,6 +229,7 @@ _PARENT_WITH_LABELS_QUERY = """
 query($id: ID!) {
   node(id: $id) {
     ... on Issue {
+      state
       parent {
         number repository { name owner { login } }
         labels(first: 100) { totalCount nodes { name } }
@@ -924,13 +925,42 @@ class TaskEpic:
     chain's head for an epic parent, the archive for an archive parent, and
     ``None`` otherwise. ``kind`` is :data:`NO_PARENT_KIND`,
     :data:`NOT_EPIC_KIND`, :data:`ARCHIVE_KIND`, ``"proxy"``, a standing
-    kind's key, or :data:`DEVELOPMENT_KIND`.
+    kind's key, or :data:`DEVELOPMENT_KIND`. ``state`` is the task's own
+    ``"OPEN"`` or ``"CLOSED"``, from the same read. It has no default: a
+    constructor that omits it fails rather than reading as ``None``.
     """
 
     task: IssueRef
     epic: IssueRef | None
     kind: str
     container: IssueRef | None
+    state: str
+
+
+@dataclass(frozen=True)
+class EpicKind:
+    """An epic's chain head, that head's kind, and the read issue's own state.
+
+    ``head`` is the chain's head (the issue itself for an epic that is its own
+    head), ``kind`` is the kind :func:`epic_kind` gives it, and ``state`` is the
+    read issue's ``"OPEN"`` or ``"CLOSED"``, not the head's. For a continuation
+    the two differ.
+    """
+
+    head: IssueRef
+    kind: str
+    state: str
+
+
+_ISSUE_STATES = ("OPEN", "CLOSED")
+
+
+def _checked_state(raw: object, ref: IssueRef) -> str:
+    """The ``state`` field of a read issue, which must be ``OPEN`` or ``CLOSED``."""
+    if raw not in _ISSUE_STATES:
+        msg = f"the read of {ref.slug} did not give its state (got {raw!r})"
+        raise RuntimeError(msg)
+    return str(raw)
 
 
 def _head_kind(head: IssueRef, labels: set[str]) -> str:
@@ -967,43 +997,72 @@ def task_epic(task: IssueRef) -> TaskEpic:
     chain, so neither is walked. Chain drift and failed reads raise.
     """
     data: Any = github.graphql(_PARENT_WITH_LABELS_QUERY, id=_node_id(task))
-    parent = ((data or {}).get("node") or {}).get("parent")
+    node = (data or {}).get("node") or {}
+    state = _checked_state(node.get("state"), task)
+    parent = node.get("parent")
     if not isinstance(parent, dict):
-        return TaskEpic(task=task, epic=None, kind=NO_PARENT_KIND, container=None)
+        return TaskEpic(task=task, epic=None, kind=NO_PARENT_KIND, container=None, state=state)
     container = _ref_from_node(parent)
     labels = _label_names(parent.get("labels"), container.slug)
     if ARCHIVE_KIND in labels:
-        return TaskEpic(task=task, epic=container, kind=ARCHIVE_KIND, container=container)
+        return TaskEpic(
+            task=task, epic=container, kind=ARCHIVE_KIND, container=container, state=state
+        )
     # A parent that lost its ``epic`` label but keeps ``continuation`` is a
     # broken continuation, never a plain issue: _chain_head raises its drift.
     if "epic" not in labels and CONTINUATION_LABEL not in labels:
-        return TaskEpic(task=task, epic=None, kind=NOT_EPIC_KIND, container=container)
+        return TaskEpic(task=task, epic=None, kind=NOT_EPIC_KIND, container=container, state=state)
     if "parent" not in parent:
         raise RuntimeError(
             f"the parent read of {task.slug} did not say whether {container.slug} has one"
         )
     head = _chain_head(container, labels, nested=isinstance(parent["parent"], dict))
     head_labels = labels if head == container else _labels(head)
-    return TaskEpic(task=task, epic=head, kind=_head_kind(head, head_labels), container=container)
+    return TaskEpic(
+        task=task,
+        epic=head,
+        kind=_head_kind(head, head_labels),
+        container=container,
+        state=state,
+    )
 
 
-def epic_kind(epic: IssueRef) -> tuple[IssueRef, str]:
-    """*epic*'s chain head and that head's kind, read from the labels of *epic* and its head.
+def _labels_and_state(ref: IssueRef) -> tuple[set[str], str]:
+    """*ref*'s label names and its ``OPEN``/``CLOSED`` state, from one issue read."""
+    raw: Any = github.read_json(
+        "issue",
+        "view",
+        str(ref.number),
+        "--repo",
+        f"{ref.owner}/{ref.repo}",
+        "--json",
+        "labels,state",
+    )
+    data = raw if isinstance(raw, dict) else {}
+    labels = data.get("labels") or []
+    names = {str(label.get("name", "")) for label in labels}
+    return names, _checked_state(data.get("state"), ref)
+
+
+def epic_kind(epic: IssueRef) -> EpicKind:
+    """*epic*'s chain head, that head's kind and *epic*'s own state, from one read of *epic*.
 
     The kind is :data:`ARCHIVE_KIND` for an archive, :data:`NOT_EPIC_KIND` for an issue
     with neither the ``epic`` nor the ``continuation`` label, and otherwise the kind
     :func:`task_epic` gives its head: ``development``, ``proxy`` or a standing kind's
-    key. A continuation is walked to its head through the chain; chain drift, a head
-    with no single kind and a failed read raise.
+    key. The state (:class:`EpicKind`) is *epic*'s own, read with its labels, so a
+    continuation reports its head's kind with its own state. A continuation is walked
+    to its head through the chain; chain drift, a head with no single kind and a
+    failed read raise.
     """
-    labels = _labels(epic)
+    labels, state = _labels_and_state(epic)
     if ARCHIVE_KIND in labels:
-        return epic, ARCHIVE_KIND
+        return EpicKind(epic, ARCHIVE_KIND, state)
     if "epic" not in labels and CONTINUATION_LABEL not in labels:
-        return epic, NOT_EPIC_KIND
+        return EpicKind(epic, NOT_EPIC_KIND, state)
     head = _chain_head(epic, labels)
     head_labels = labels if head == epic else _labels(head)
-    return head, _head_kind(head, head_labels)
+    return EpicKind(head, _head_kind(head, head_labels), state)
 
 
 class EpicRefusalError(Exception):

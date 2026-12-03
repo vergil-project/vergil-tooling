@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from vergil_tooling.bin import vrg_vm_resolve_session as r
+from vergil_tooling.lib import epics
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -428,6 +429,7 @@ class _StubStore:
         self.reserved.append((session_id, name))
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_label_creates_when_name_free(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
@@ -437,15 +439,16 @@ def test_resolve_label_creates_when_name_free(
     store = _StubStore(None)
     monkeypatch.setattr(r, "_store", lambda *_a: store)
     monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
-    assert _resolve("id", "vergil-project/tooling", label="epic-1") == 0
+    assert _resolve("id", "vergil-project/tooling", label="epic-implement-1") == 0
     assert capture_exec == [
-        ["claude", "--session-id", "SID", "-n", "epic-1:vergil-project/tooling"]
+        ["claude", "--session-id", "SID", "-n", "epic-implement-1:vergil-project/tooling"]
     ]
     # The name was reserved against the same id claude is pinned to (#2654).
-    assert store.reserved == [("SID", "epic-1:vergil-project/tooling")]
-    assert "Creating session epic-1:vergil-project/tooling" in capsys.readouterr().err
+    assert store.reserved == [("SID", "epic-implement-1:vergil-project/tooling")]
+    assert "Creating session epic-implement-1:vergil-project/tooling" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_label_rejects_existing_name(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
@@ -453,13 +456,14 @@ def test_resolve_label_rejects_existing_name(
 ) -> None:
     from vergil_tooling.lib.session_store import SessionInfo
 
-    hit = SessionInfo("s1", "epic-1:p", "/w", active=True, last_active=None)
+    hit = SessionInfo("s1", "epic-implement-1:p", "/w", active=True, last_active=None)
     monkeypatch.setattr(r, "_store", lambda *_a: _StubStore(hit))
-    assert _resolve("id", "p", label="epic-1") == 1
+    assert _resolve("id", "p", label="epic-implement-1") == 1
     assert capture_exec == []  # uniqueness collision -> never execs
     assert "already exists" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_label_rejects_ambiguous_name(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
@@ -467,21 +471,23 @@ def test_resolve_label_rejects_ambiguous_name(
 ) -> None:
     # Two live sessions hold the name -> the seam fails loud; still a collision.
     monkeypatch.setattr(r, "_store", lambda *_a: _StubStore(r.AmbiguousSessionError("boom")))
-    assert _resolve("id", "p", label="epic-1") == 1
+    assert _resolve("id", "p", label="epic-implement-1") == 1
     assert capture_exec == []
     assert "already exists" in capsys.readouterr().err
 
 
-def test_resolve_label_warns_off_convention_but_creates(
+def test_resolve_label_refuses_label_outside_table(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(r, "_store", lambda *_a: _StubStore(None))
-    monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
-    assert _resolve("id", "p", label="scratch") == 0
-    assert capture_exec == [["claude", "--session-id", "SID", "-n", "scratch:p"]]
-    assert "convention" in capsys.readouterr().err
+    # A label outside the closed table is refused before any read or reservation.
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("id", "p", label="scratch") == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    assert "session label table" in capsys.readouterr().err
 
 
 def test_resolve_label_rejects_invalid_slug(
@@ -504,6 +510,7 @@ def test_resolve_label_rejects_invalid_slug(
     assert "ERROR" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_label_detects_collision_before_name_registers(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Any,
@@ -526,14 +533,14 @@ def test_resolve_label_detects_collision_before_name_registers(
 
     # First --label: the name is free, so it reserves the name and execs a create
     # pinned to SID-1. Nothing writes the transcript/roster (the race window).
-    assert _resolve("id", "vergil-project/tooling", label="epic-1") == 0
+    assert _resolve("id", "vergil-project/tooling", label="epic-implement-1") == 0
     assert capture_exec == [
-        ["claude", "--session-id", "SID-1", "-n", "epic-1:vergil-project/tooling"]
+        ["claude", "--session-id", "SID-1", "-n", "epic-implement-1:vergil-project/tooling"]
     ]
 
     # Second --label for the same name, still inside the window: the reservation
     # makes the collision visible, so it refuses and never execs a second session.
-    assert _resolve("id", "vergil-project/tooling", label="epic-1") == 1
+    assert _resolve("id", "vergil-project/tooling", label="epic-implement-1") == 1
     assert len(capture_exec) == 1  # no duplicate create
     assert "already exists" in capsys.readouterr().err
 
@@ -610,7 +617,10 @@ class _RenameStore:
 
 
 def test_retired_name_suffixes_with_stamp() -> None:
-    assert r.retired_name("epic-1:w", "20260807T101500Z") == "epic-1:w~20260807T101500Z"
+    assert (
+        r.retired_name("epic-implement-1:w", "20260807T101500Z")
+        == "epic-implement-1:w~20260807T101500Z"
+    )
 
 
 def test_now_stamp_is_compact_utc() -> None:
@@ -622,28 +632,31 @@ def test_now_stamp_is_compact_utc() -> None:
 def test_plan_fresh_retires_existing_then_creates() -> None:
     # A visible idle session holds the name: the plan retires it to <name>~<stamp>
     # and then creates a fresh session with the clean name.
-    store = _RenameStore([_info("old", "epic-1:w", False, 10.0)])
-    plan = r.plan_fresh(store, "epic-1:w", "STAMP")
-    assert plan.name == "epic-1:w"
-    assert plan.retire == ("old", "epic-1:w~STAMP")
+    store = _RenameStore([_info("old", "epic-implement-1:w", False, 10.0)])
+    plan = r.plan_fresh(store, "epic-implement-1:w", "STAMP")
+    assert plan.name == "epic-implement-1:w"
+    assert plan.retire == ("old", "epic-implement-1:w~STAMP")
 
 
 def test_plan_fresh_no_retire_when_name_free() -> None:
     # No visible session of that name: nothing to retire, just create.
     store = _RenameStore([_info("other", "epic-2:w", True, 10.0)])
-    plan = r.plan_fresh(store, "epic-1:w", "STAMP")
+    plan = r.plan_fresh(store, "epic-implement-1:w", "STAMP")
     assert plan.retire is None
-    assert plan.name == "epic-1:w"
+    assert plan.name == "epic-implement-1:w"
 
 
 def test_plan_fresh_fails_loud_on_ambiguous() -> None:
     # Two co-equal live sessions hold the name -> --fresh never guesses which to
     # retire; the seam's fail-loud propagates.
-    store = _RenameStore([_info("a", "epic-1:w", True, 1.0), _info("b", "epic-1:w", True, 2.0)])
+    store = _RenameStore(
+        [_info("a", "epic-implement-1:w", True, 1.0), _info("b", "epic-implement-1:w", True, 2.0)]
+    )
     with pytest.raises(r.AmbiguousSessionError):
-        r.plan_fresh(store, "epic-1:w", "STAMP")
+        r.plan_fresh(store, "epic-implement-1:w", "STAMP")
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_fresh_label_retires_and_creates(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
@@ -651,18 +664,19 @@ def test_resolve_fresh_label_retires_and_creates(
 ) -> None:
     # --fresh --label: retire the prior visible session via store.rename (never a
     # deletion), then exec a fresh session with the clean composed name.
-    store = _RenameStore([_info("old", "epic-1:tooling", False, 10.0)])
+    store = _RenameStore([_info("old", "epic-implement-1:tooling", False, 10.0)])
     monkeypatch.setattr(r, "_store", lambda *_a: store)
     monkeypatch.setattr(r, "_now_stamp", lambda: "STAMP")
     monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
-    assert _resolve("id", "tooling", label="epic-1", fresh=True) == 0
-    assert store.renames == [("old", "epic-1:tooling~STAMP")]
-    assert store.reserved == [("SID", "epic-1:tooling")]
-    assert capture_exec == [["claude", "--session-id", "SID", "-n", "epic-1:tooling"]]
+    assert _resolve("id", "tooling", label="epic-implement-1", fresh=True) == 0
+    assert store.renames == [("old", "epic-implement-1:tooling~STAMP")]
+    assert store.reserved == [("SID", "epic-implement-1:tooling")]
+    assert capture_exec == [["claude", "--session-id", "SID", "-n", "epic-implement-1:tooling"]]
     err = capsys.readouterr().err
-    assert "Retired prior session epic-1:tooling -> epic-1:tooling~STAMP" in err
+    assert "Retired prior session epic-implement-1:tooling -> epic-implement-1:tooling~STAMP" in err
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_fresh_label_creates_when_name_free(
     monkeypatch: pytest.MonkeyPatch, capture_exec: list[list[str]]
 ) -> None:
@@ -670,24 +684,186 @@ def test_resolve_fresh_label_creates_when_name_free(
     monkeypatch.setattr(r, "_store", lambda *_a: store)
     monkeypatch.setattr(r, "_now_stamp", lambda: "STAMP")
     monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
-    assert _resolve("id", "tooling", label="epic-1", fresh=True) == 0
+    assert _resolve("id", "tooling", label="epic-implement-1", fresh=True) == 0
     assert store.renames == []  # nothing to retire
-    assert store.reserved == [("SID", "epic-1:tooling")]
-    assert capture_exec == [["claude", "--session-id", "SID", "-n", "epic-1:tooling"]]
+    assert store.reserved == [("SID", "epic-implement-1:tooling")]
+    assert capture_exec == [["claude", "--session-id", "SID", "-n", "epic-implement-1:tooling"]]
 
 
-def test_resolve_fresh_label_warns_off_convention(
+def test_resolve_fresh_label_refuses_label_outside_table(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    store = _RenameStore([])
+    store = _RenameStore([_info("old", "scratch:tooling", False, 10.0)])
     monkeypatch.setattr(r, "_store", lambda *_a: store)
-    monkeypatch.setattr(r, "_now_stamp", lambda: "STAMP")
+    assert _resolve("id", "tooling", label="scratch", fresh=True) == 1
+    assert store.renames == []  # a refused label retires nothing
+    assert store.reserved == []
+    assert capture_exec == []
+    assert "session label table" in capsys.readouterr().err
+
+
+# --- the --label GitHub check (issue #5649) ---
+
+
+@pytest.fixture()
+def open_epic_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An open development epic and an open planning issue, the happy path of the check."""
+    _stub_label_reads(monkeypatch)
+
+
+def _stub_label_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    epic: tuple[str, str] = (epics.DEVELOPMENT_KIND, "OPEN"),
+    task: tuple[str, str] = ("planning", "OPEN"),
+    seen: list[epics.IssueRef] | None = None,
+) -> None:
+    def fake_epic_kind(ref: epics.IssueRef) -> epics.EpicKind:
+        if seen is not None:
+            seen.append(ref)
+        return epics.EpicKind(ref, epic[0], epic[1])
+
+    def fake_task_epic(ref: epics.IssueRef) -> epics.TaskEpic:
+        if seen is not None:
+            seen.append(ref)
+        return epics.TaskEpic(task=ref, epic=None, kind=task[0], container=None, state=task[1])
+
+    monkeypatch.setattr(epics, "epic_kind", fake_epic_kind)
+    monkeypatch.setattr(epics, "task_epic", fake_task_epic)
+
+
+@pytest.mark.parametrize("kind", ["planning", "intake", "deferred", "ad-hoc"])
+def test_label_check_refuses_non_development_epic(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+) -> None:
+    _stub_label_reads(monkeypatch, epic=(kind, "OPEN"))
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("id", "vergil-project/tooling", label="epic-implement-5") == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    assert "development epic" in capsys.readouterr().err
+
+
+def test_label_check_refuses_closed_development_epic(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _stub_label_reads(monkeypatch, epic=(epics.DEVELOPMENT_KIND, "CLOSED"))
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("id", "vergil-project/tooling", label="epic-implement-5") == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    assert "closed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("kind", ["intake", "deferred", epics.DEVELOPMENT_KIND])
+def test_label_check_refuses_issue_outside_planning(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+    kind: str,
+) -> None:
+    _stub_label_reads(monkeypatch, task=(kind, "OPEN"))
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("id", "vergil-project/tooling", label="epic-create-9") == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    assert "planning" in capsys.readouterr().err
+
+
+def test_label_check_refuses_closed_planning_issue(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _stub_label_reads(monkeypatch, task=("planning", "CLOSED"))
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("id", "vergil-project/tooling", label="epic-create-9") == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    assert "closed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("label", "read"),
+    [("epic-implement-5", "epic_kind"), ("epic-create-9", "task_epic")],
+)
+def test_label_check_read_failure_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+    label: str,
+    read: str,
+) -> None:
+    def boom(_ref: epics.IssueRef) -> None:
+        msg = "gh: API rate limit exceeded"
+        raise RuntimeError(msg)
+
+    _stub_label_reads(monkeypatch)
+    monkeypatch.setattr(epics, read, boom)
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("id", "vergil-project/tooling", label=label) == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    assert "rate limit exceeded" in capsys.readouterr().err
+
+
+def test_label_check_reads_the_workspace_org_issue(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+) -> None:
+    seen: list[epics.IssueRef] = []
+    _stub_label_reads(monkeypatch, seen=seen)
+    monkeypatch.setattr(r, "_store", lambda *_a: _StubStore(None))
     monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
-    assert _resolve("id", "tooling", label="scratch", fresh=True) == 0
-    assert capture_exec == [["claude", "--session-id", "SID", "-n", "scratch:tooling"]]
-    assert "convention" in capsys.readouterr().err
+    assert _resolve("id", "vergil-project/tooling", label="epic-implement-5") == 0
+    assert seen == [epics.IssueRef("vergil-project", ".github", 5)]
+
+
+@pytest.mark.parametrize("label", ["adhoc-spike", "hoshin-kanri", "epic-implement-adhoc"])
+def test_label_check_skips_temporary_and_reused_labels(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    label: str,
+) -> None:
+    def no_read(_ref: epics.IssueRef) -> None:
+        msg = "a temporary or reused label must not read GitHub"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(epics, "epic_kind", no_read)
+    monkeypatch.setattr(epics, "task_epic", no_read)
+    monkeypatch.setattr(r, "_store", lambda *_a: _StubStore(None))
+    monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
+    assert _resolve("id", "p", label=label) == 0
+    assert capture_exec == [["claude", "--session-id", "SID", "-n", f"{label}:p"]]
+
+
+def test_label_refused_launches_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+) -> None:
+    # A refused --label never reserves its name and never execs claude.
+    def boom(_ref: epics.IssueRef) -> None:
+        msg = "boom"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(epics, "epic_kind", boom)
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("id", "p", label="epic-implement-5") == 1
+    assert store.reserved == []
+    assert capture_exec == []
 
 
 def test_resolve_fresh_label_rejects_invalid_slug(
@@ -703,16 +879,20 @@ def test_resolve_fresh_label_rejects_invalid_slug(
     assert "ERROR" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_fresh_label_fails_loud_on_ambiguous(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     store = _RenameStore(
-        [_info("a", "epic-1:tooling", True, 1.0), _info("b", "epic-1:tooling", True, 2.0)]
+        [
+            _info("a", "epic-implement-1:tooling", True, 1.0),
+            _info("b", "epic-implement-1:tooling", True, 2.0),
+        ]
     )
     monkeypatch.setattr(r, "_store", lambda *_a: store)
-    assert _resolve("id", "tooling", label="epic-1", fresh=True) == 1
+    assert _resolve("id", "tooling", label="epic-implement-1", fresh=True) == 1
     assert store.renames == []  # never renames when it cannot tell which to retire
     assert capture_exec == []
     assert "live sessions" in capsys.readouterr().err
@@ -1576,6 +1756,7 @@ def test_resume_with_instance_absent_everywhere_errors(
     assert "no session named 'epic-1:o/r:cloud'" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_label_with_instance_creates_three_field_name(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
@@ -1583,49 +1764,52 @@ def test_resolve_label_with_instance_creates_three_field_name(
     store = _RenameStore([])
     monkeypatch.setattr(r, "_store", lambda *_a: store)
     monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
-    assert _resolve("id", "o/r", label="epic-1", instance="cloud") == 0
-    assert capture_exec == [["claude", "--session-id", "SID", "-n", "epic-1:o/r:cloud"]]
-    assert store.reserved == [("SID", "epic-1:o/r:cloud")]
+    assert _resolve("id", "o/r", label="epic-implement-1", instance="cloud") == 0
+    assert capture_exec == [["claude", "--session-id", "SID", "-n", "epic-implement-1:o/r:cloud"]]
+    assert store.reserved == [("SID", "epic-implement-1:o/r:cloud")]
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_label_with_instance_refuses_beside_legacy_session(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    store = _RenameStore([_info("old", "epic-1:o/r", False, 5.0)])
+    store = _RenameStore([_info("old", "epic-implement-1:o/r", False, 5.0)])
     monkeypatch.setattr(r, "_store", lambda *_a: store)
-    assert _resolve("id", "o/r", label="epic-1", instance="cloud") == 1
+    assert _resolve("id", "o/r", label="epic-implement-1", instance="cloud") == 1
     assert capture_exec == []
     assert store.reserved == []
     err = capsys.readouterr().err
-    assert "pre-instance session named 'epic-1:o/r'" in err
-    assert "--resume epic-1" in err
+    assert "pre-instance session named 'epic-implement-1:o/r'" in err
+    assert "--resume epic-implement-1" in err
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_label_with_instance_rejects_existing_three_field_name(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    store = _RenameStore([_info("new", "epic-1:o/r:cloud", False, 5.0)])
+    store = _RenameStore([_info("new", "epic-implement-1:o/r:cloud", False, 5.0)])
     monkeypatch.setattr(r, "_store", lambda *_a: store)
-    assert _resolve("id", "o/r", label="epic-1", instance="cloud") == 1
+    assert _resolve("id", "o/r", label="epic-implement-1", instance="cloud") == 1
     assert capture_exec == []
-    assert "'epic-1:o/r:cloud' already exists" in capsys.readouterr().err
+    assert "'epic-implement-1:o/r:cloud' already exists" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("open_epic_reads")
 def test_resolve_fresh_label_with_instance_retires_three_field_name(
     monkeypatch: pytest.MonkeyPatch,
     capture_exec: list[list[str]],
 ) -> None:
-    store = _RenameStore([_info("prior", "epic-1:o/r:cloud", False, 5.0)])
+    store = _RenameStore([_info("prior", "epic-implement-1:o/r:cloud", False, 5.0)])
     monkeypatch.setattr(r, "_store", lambda *_a: store)
     monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
     monkeypatch.setattr(r, "_now_stamp", lambda: "STAMP")
-    assert _resolve("id", "o/r", label="epic-1", instance="cloud", fresh=True) == 0
-    assert store.renames == [("prior", "epic-1:o/r:cloud~STAMP")]
-    assert capture_exec == [["claude", "--session-id", "SID", "-n", "epic-1:o/r:cloud"]]
+    assert _resolve("id", "o/r", label="epic-implement-1", instance="cloud", fresh=True) == 0
+    assert store.renames == [("prior", "epic-implement-1:o/r:cloud~STAMP")]
+    assert capture_exec == [["claude", "--session-id", "SID", "-n", "epic-implement-1:o/r:cloud"]]
 
 
 def test_resolve_rejects_malformed_instance(

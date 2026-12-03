@@ -5186,41 +5186,175 @@ def _labels_by_ref(labels: dict[IssueRef, set[str]]) -> Callable[[IssueRef], set
     return fake
 
 
+def _labels_and_state_by_ref(
+    labels: dict[IssueRef, set[str]], states: dict[IssueRef, str] | None = None
+) -> Callable[[IssueRef], tuple[set[str], str]]:
+    """The one labels-and-state read :func:`epics.epic_kind` makes, from a fixed map."""
+
+    def fake(ref: IssueRef) -> tuple[set[str], str]:
+        return labels[ref], (states or {}).get(ref, "OPEN")
+
+    return fake
+
+
+def _kind_reads(
+    labels: dict[IssueRef, set[str]], states: dict[IssueRef, str] | None = None
+) -> tuple[Any, Any]:
+    """Patch the labels read and the labels-and-state read :func:`epics.epic_kind` makes."""
+    return (
+        patch("vergil_tooling.lib.epics._labels", side_effect=_labels_by_ref(labels)),
+        patch(
+            "vergil_tooling.lib.epics._labels_and_state",
+            side_effect=_labels_and_state_by_ref(labels, states),
+        ),
+    )
+
+
 def test_epic_kind_of_a_development_epic_is_itself() -> None:
     labels = {EPIC: {"epic"}}
+    labels_read, kind_read = _kind_reads(labels)
     with (
-        patch("vergil_tooling.lib.epics._labels", side_effect=_labels_by_ref(labels)),
+        labels_read,
+        kind_read,
         patch("vergil_tooling.lib.epics._container_parent", return_value=None),
     ):
-        assert epics.epic_kind(EPIC) == (EPIC, epics.DEVELOPMENT_KIND)
+        assert epics.epic_kind(EPIC) == epics.EpicKind(EPIC, epics.DEVELOPMENT_KIND, "OPEN")
 
 
 def test_epic_kind_reads_a_proxy_and_a_standing_kind() -> None:
     labels = {EPIC: {"epic", "proxy"}, TASK: {"epic", "ad-hoc"}}
+    labels_read, kind_read = _kind_reads(labels)
     with (
-        patch("vergil_tooling.lib.epics._labels", side_effect=_labels_by_ref(labels)),
+        labels_read,
+        kind_read,
         patch("vergil_tooling.lib.epics._container_parent", return_value=None),
     ):
-        assert epics.epic_kind(EPIC) == (EPIC, "proxy")
-        assert epics.epic_kind(TASK) == (TASK, "ad-hoc")
+        assert epics.epic_kind(EPIC) == epics.EpicKind(EPIC, "proxy", "OPEN")
+        assert epics.epic_kind(TASK) == epics.EpicKind(TASK, "ad-hoc", "OPEN")
 
 
 def test_epic_kind_of_an_issue_without_the_epic_label_is_not_epic() -> None:
     labels = {TASK: {"bug"}}
-    with patch("vergil_tooling.lib.epics._labels", side_effect=_labels_by_ref(labels)):
-        assert epics.epic_kind(TASK) == (TASK, epics.NOT_EPIC_KIND)
+    labels_read, kind_read = _kind_reads(labels)
+    with labels_read, kind_read:
+        assert epics.epic_kind(TASK) == epics.EpicKind(TASK, epics.NOT_EPIC_KIND, "OPEN")
 
 
 def test_epic_kind_of_an_archive_is_archive() -> None:
     labels = {EPIC: {"archive", "epic", "ad-hoc"}}
-    with patch("vergil_tooling.lib.epics._labels", side_effect=_labels_by_ref(labels)):
-        assert epics.epic_kind(EPIC) == (EPIC, epics.ARCHIVE_KIND)
+    labels_read, kind_read = _kind_reads(labels)
+    with labels_read, kind_read:
+        assert epics.epic_kind(EPIC) == epics.EpicKind(EPIC, epics.ARCHIVE_KIND, "OPEN")
 
 
 def test_epic_kind_of_a_continuation_is_its_heads() -> None:
     labels = {TASK: {"epic", "continuation"}, EPIC: {"epic", "proxy"}}
+    labels_read, kind_read = _kind_reads(labels)
     with (
-        patch("vergil_tooling.lib.epics._labels", side_effect=_labels_by_ref(labels)),
+        labels_read,
+        kind_read,
         patch("vergil_tooling.lib.epic_chain.head_of", return_value=EPIC),
     ):
-        assert epics.epic_kind(TASK) == (EPIC, "proxy")
+        assert epics.epic_kind(TASK) == epics.EpicKind(EPIC, "proxy", "OPEN")
+
+
+def test_epic_kind_carries_state() -> None:
+    # The state is the read issue's own, from the one labels-and-state read: a closed
+    # continuation reports its head's kind with its own CLOSED state, not the head's.
+    labels = {TASK: {"epic", "continuation"}, EPIC: {"epic", "proxy"}}
+    states = {TASK: "CLOSED", EPIC: "OPEN"}
+    labels_read, kind_read = _kind_reads(labels, states)
+    with (
+        labels_read,
+        kind_read,
+        patch("vergil_tooling.lib.epic_chain.head_of", return_value=EPIC),
+        patch("vergil_tooling.lib.epics._container_parent", return_value=None),
+    ):
+        assert epics.epic_kind(TASK) == epics.EpicKind(EPIC, "proxy", "CLOSED")
+        assert epics.epic_kind(EPIC) == epics.EpicKind(EPIC, "proxy", "OPEN")
+
+
+def test_epic_kind_of_a_closed_development_epic_is_closed() -> None:
+    labels = {EPIC: {"epic"}}
+    labels_read, kind_read = _kind_reads(labels, {EPIC: "CLOSED"})
+    with (
+        labels_read,
+        kind_read,
+        patch("vergil_tooling.lib.epics._container_parent", return_value=None),
+    ):
+        assert epics.epic_kind(EPIC) == epics.EpicKind(EPIC, epics.DEVELOPMENT_KIND, "CLOSED")
+
+
+def test_labels_and_state_is_one_read_of_both_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    # epic_kind's labels read also gives the state, in the same gh call (no extra read).
+    calls: list[tuple[str, ...]] = []
+
+    def read_json(*args: str) -> dict[str, object]:
+        calls.append(args)
+        return {"labels": [{"name": "epic"}, {"name": "proxy"}], "state": "CLOSED"}
+
+    monkeypatch.setattr(github, "read_json", read_json)
+    assert epics._labels_and_state(EPIC) == ({"epic", "proxy"}, "CLOSED")
+    assert calls == [
+        (
+            "issue",
+            "view",
+            str(EPIC.number),
+            "--repo",
+            f"{EPIC.owner}/{EPIC.repo}",
+            "--json",
+            "labels,state",
+        )
+    ]
+
+
+def test_labels_and_state_without_a_state_fails_loud(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github, "read_json", lambda *_a: {"labels": []})
+    with pytest.raises(RuntimeError, match="state"):
+        epics._labels_and_state(EPIC)
+
+
+def _task_node(state: object, parent: object) -> dict[str, object]:
+    return {"node": {"state": state, "parent": parent}}
+
+
+_PARENT_NODE: dict[str, object] = {
+    "number": 40,
+    "repository": {"name": ".github", "owner": {"login": "org"}},
+    "labels": {"totalCount": 1, "nodes": [{"name": "epic"}]},
+    "parent": None,
+}
+
+
+@pytest.mark.parametrize("state", ["OPEN", "CLOSED"])
+def test_task_epic_carries_state(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    # The task's own state comes from the same parent read as its epic and kind.
+    monkeypatch.setattr(epics, "_node_id", lambda _ref: "NODE")
+    monkeypatch.setattr(
+        github, "graphql", lambda _query, **_variables: _task_node(state, _PARENT_NODE)
+    )
+    found = epics.task_epic(TASK)
+    assert found.state == state
+    assert found.kind == epics.DEVELOPMENT_KIND
+    assert found.epic == found.container == IssueRef("org", ".github", 40)
+
+
+def test_task_epic_without_a_state_fails_loud(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(epics, "_node_id", lambda _ref: "NODE")
+    monkeypatch.setattr(
+        github, "graphql", lambda _query, **_variables: _task_node(None, _PARENT_NODE)
+    )
+    with pytest.raises(RuntimeError, match="state"):
+        epics.task_epic(TASK)
+
+
+def test_task_epic_constructor_requires_state() -> None:
+    # The field has no default: a constructor that omits it fails, never reads as None.
+    fields: dict[str, Any] = {
+        "task": TASK,
+        "epic": None,
+        "kind": epics.NO_PARENT_KIND,
+        "container": None,
+    }
+    with pytest.raises(TypeError, match="state"):
+        epics.TaskEpic(**fields)

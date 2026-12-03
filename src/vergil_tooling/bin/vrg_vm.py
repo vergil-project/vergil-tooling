@@ -371,11 +371,15 @@ def main(argv: list[str] | None = None) -> int:
         metavar="LABEL",
         help=(
             "Create a new purpose-named session named '<label>:<workspace>' (plus "
-            "':<name>' with --name) (e.g. "
-            "--label epic-213-x). The label is a clean slug; an epic-/adhoc- prefix "
-            "is the convention (off-convention warns, never blocks). Errors if a "
-            "session of that name already exists (add --fresh to retire that prior "
-            "session and start clean). Mutually exclusive with --resume."
+            "':<name>' with --name). The label must be one of the closed session label "
+            "table's rows: epic-create-<M> (archived, an open planning-queue issue), "
+            "epic-implement-<N> (archived, an open development epic), epic-implement-adhoc, "
+            "adhoc-<slug> (temporary), or epic-review-intake, epic-review-planning, "
+            "epic-review-deferred, epic-review-operations or hoshin-kanri (reused). An "
+            "archived label is checked against GitHub before anything launches; a label "
+            "outside the table is refused. Errors if a session of that name already exists "
+            "(add --fresh to retire that prior session and start clean). Mutually exclusive "
+            "with --resume."
         ),
     )
     p_session.add_argument(

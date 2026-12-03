@@ -166,7 +166,8 @@ def _open_heads(
             continue
         listed = epics.IssueRef(owner, repo, epic["number"])
         try:
-            head, kind = epics.epic_kind(listed)
+            found = epics.epic_kind(listed)
+            head, kind = found.head, found.kind
             if head in seen:
                 continue
             seen.add(head)
