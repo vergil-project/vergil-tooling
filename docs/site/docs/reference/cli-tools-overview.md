@@ -3636,11 +3636,22 @@ local strict build passes or fails where CI's does:
 
 1. `vrg-docs-stage` copies `CHANGELOG.md` to `<config dir>/docs/changelog.md`
    and `releases/*.md` to `<config dir>/docs/releases/`, and writes the
-   release index.
+   release index. In the hub of an org that has one (the `docs` repo of
+   vergil-project, for example), it also writes `<config dir>/docs/repositories.md`,
+   the Repositories page: one row per repo of the org, linking each repo's
+   docs site or, where it has none, its GitHub page. The org's list of
+   repos is `vergil_tooling.lib.doc_sites`, so the page is as current as
+   the vergil-tooling release that staged it. Any other repo, or a `docs`
+   repo of an org with no entry in that list, gets no page (a notice
+   names the unlisted org).
 2. `vrg-docs-patch-nav` patches the release versions into the nav of a
    copy of the config, `mkdocs.staged.yml`, written next to `mkdocs.yml`.
    The tracked `mkdocs.yml` is never modified. mkdocs runs with
    `-f <config dir>/mkdocs.staged.yml`.
+
+The repo's owner and name come from the checkout's `origin` remote on
+github.com, so the local gate fails when there is none rather than
+guessing the org. CI's `vrg-docs-stage` gets them from `--repo`.
 
 Staging needs authenticated `gh` (or an App token in agent sessions)
 whenever the repo has release notes, because each release page links to
@@ -3650,7 +3661,9 @@ staging.
 Staging must not dirty the working tree, so every generated path has to
 be gitignored. The managed base gitignore covers the default layout
 (`docs/site/docs/changelog.md`, `docs/site/docs/releases/`,
-`mkdocs.staged.yml`). If a generated path is not ignored, including a
+`docs/site/docs/repositories.md`, `mkdocs.staged.yml`). A repo that is not
+a hub never writes `repositories.md`, so its gitignore need not list it.
+If a generated path is not ignored, including a
 staged copy that the repo has committed, the command refuses before
 writing anything and lists the paths. To fix it, stop tracking any
 committed copies (`vrg-git rm --cached <path>`). The managed
@@ -4343,13 +4356,14 @@ release workflow.
 ### vrg-docs-stage
 
 Stage the changelog and release notes into the docs build directory,
-linking each release page to its CI-evidence bundle. Used by the docs-stage
-action.
+linking each release page to its CI-evidence bundle. In the hub of an org
+that has one, it also writes the Repositories page (`repositories.md`),
+generated from the org's docs inventory. Used by the docs-stage action.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_stage` |
-| Args | `--docs-dir` (required), `--releases-dir`, `--changelog`, `--repo OWNER/NAME` |
+| Args | `--docs-dir` (required), `--releases-dir`, `--changelog`, `--repo OWNER/NAME` (the repo; its owner selects the org, and the repo's name `docs` in an org with a hub selects the hub) |
 | Preconditions | The docs directory exists; GitHub credentials for evidence linking |
 | Failure mode | Exit 1 when the docs directory is missing or `gh` is not authenticated |
 | Exit codes | 0 success, 1 error |
