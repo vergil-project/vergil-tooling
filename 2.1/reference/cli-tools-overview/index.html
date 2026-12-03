@@ -1538,6 +1538,8 @@
       
         
       
+        
+      
     
     
     
@@ -1590,6 +1592,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.371/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.371
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -16635,6 +16665,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-docs-nav-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-docs-nav-check
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-docs-patch-nav" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -20277,6 +20318,8 @@
       
         
       
+        
+      
     
     
     
@@ -20337,6 +20380,34 @@
     
   
     Git Workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/sessions-and-transcripts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and Transcripts
   
 
     
@@ -21659,6 +21730,17 @@
     <span class="md-ellipsis">
       
         vrg-docs-stage
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-docs-nav-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-docs-nav-check
       
     </span>
   </a>
@@ -24659,7 +24741,7 @@ and <code>--sort</code>, <code>--size</code> and <code>--root</code> are refused
 </tr>
 <tr>
 <td>Args</td>
-<td><code>{intake,planning,deferred,adhoc,hoshin,operations}</code> (optional; default: intake, planning and deferred); <code>--repo OWNER/NAME</code> (that repo's org's <code>.github</code> queues, for <code>adhoc</code> the repo's own ad-hoc epic, and for <code>hoshin</code> the org's hoshin epic narrowed to the repo's tasks; default: the current org's <code>.github</code> queues); <code>--root DIR</code> (<code>adhoc</code> and <code>hoshin</code> only, repeatable: where to find each repo's main clone; default: the platform's repo roots); <code>--sort age\|size\|tasks</code> and <code>--size LIST</code> (<code>planning</code> only; refused with any other queue or with none); <code>--json</code> (a list of items; with no queue named, an object keyed by queue, <code>null</code> for a missing one; <code>hoshin</code> an object <code>{tasks, owned_repos}</code>)</td>
+<td><code>{intake,planning,deferred,adhoc,hoshin,operations}</code> (optional; default: intake, planning and deferred); <code>--repo OWNER/NAME</code> (that repo's org's <code>.github</code> queues, for <code>adhoc</code> the repo's own ad-hoc epic, for <code>hoshin</code> the org's hoshin epic narrowed to the repo's tasks, and for <code>operations</code> that repo's owner alone, needing no current repo; default: the current org's <code>.github</code> queues); <code>--root DIR</code> (<code>adhoc</code> and <code>hoshin</code> only, repeatable: where to find each repo's main clone; default: the platform's repo roots); <code>--sort age\|size\|tasks</code> and <code>--size LIST</code> (<code>planning</code> only; refused with any other queue or with none); <code>--json</code> (a list of items; with no queue named, an object keyed by queue, <code>null</code> for a missing one; <code>hoshin</code> an object <code>{tasks, owned_repos}</code>; <code>operations</code> an object <code>{orgs, flags, rows, others}</code>, printed even on exit 1 with each org's read status)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -27188,6 +27270,14 @@ package an older VM still carries;
 instead and flags it with a <code>DEV tooling</code> banner, and a plain
 <code>vrg-vm update</code> returns the VM to its release. See
 <a href="../vm-spec/#vergil-tooling-inside-the-vm">VM Spec</a>.</p>
+<p><code>vrg-vm list --sessions</code> lists the named Claude sessions across the identity
+VMs, one row per name: the name's newest session (a live one first, then the
+most recently active), its <code>STATE</code> (<code>active</code> is a session open now), its
+idle age, the first 8 characters of its session ID, and <code>(+&lt;k&gt; earlier)</code> when
+<code>k</code> older sessions share the name. A legend under the table explains <code>active</code>.
+There is no recency window, so a name idle for months is still listed.
+<code>--all</code> lists every session on its own row, ungrouped; <code>--active</code> and <code>--idle</code>
+filter by state before grouping.</p>
 <table>
 <thead>
 <tr>
@@ -27226,8 +27316,10 @@ instead and flags it with a <code>DEV tooling</code> banner, and a plain
 <p>The in-VM half of <code>vrg-vm session</code>. It runs inside the identity VM, reads
 the VM-local session roster and transcripts, resolves the <code>--label</code> or
 <code>--resume</code> name for a workspace path to one session, and execs Claude Code.
-Vergil never renames a session or writes into its transcript. With
-<code>--list-json</code> it prints every named session's state for
+Vergil never renames a session or writes into its transcript. With no verb it
+lists the workspace's sessions one row per name (the newest, its idle age, the
+first 8 characters of its ID, and <code>(+&lt;k&gt; earlier)</code>), with a <code>*</code> legend for a
+session open now. With <code>--list-json</code> it prints every named session's state for
 <code>vrg-vm list --sessions</code>. Not run by hand.</p>
 <table>
 <thead>
@@ -27427,8 +27519,9 @@ language's install, lint, typecheck, build, test and audit commands
 (build only for a language that turns it on: Rust, TypeScript and Python), the
 semgrep scan of PR CI's <code>security / semgrep</code> gate, the Trivy
 vulnerability scan of its <code>security / trivy</code> gate, the strict mkdocs
-build of its <code>docs / docs</code> gate (a notice and a pass when there is no
-<code>docs/site/mkdocs.yml</code>), and last the repository's custom validator (<code>scripts/bin/validate-custom</code> or
+build of its <code>docs / docs</code> gate and the <a href="#vrg-docs-nav-check">docs navigation
+check</a> of the site that build produced (a notice and
+a pass when there is no <code>docs/site/mkdocs.yml</code>), and last the repository's custom validator (<code>scripts/bin/validate-custom</code> or
 <code>vrg-validate-custom</code> on <code>PATH</code>) when it has one. <code>--check</code> runs one
 stage. <code>--check custom</code> runs the install stage (when the language has
 one) and then the custom stage; with no custom validator it prints one
@@ -28110,6 +28203,62 @@ action.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 success, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-docs-nav-check">vrg-docs-nav-check<a class="headerlink" href="#vrg-docs-nav-check" title="Permanent link">&para;</a></h3>
+<p>Judge one built docs site against the
+<a href="https://vergil-project.github.io/docs/management/navigation-standard/">navigation standard</a>.
+The check reads the site's HTML and judges four rules: every page is
+reachable from the home page (orphans); the home page's own content links
+to every top-level section (the home-page map); the tab row has at most 7
+top-level entries, Home included (the tab cap); and every page of a member
+site carries the header link to its org's hub (the hub link). It needs no
+network. A site it cannot judge, one that cannot be read or has no home
+page, is an <code>unjudged</code> finding, never a pass.</p>
+<p><code>vrg-validate</code>'s docs stage runs the check on the site its strict build
+produced. The command judges the site directory it is given. The org and
+repo come from the checkout's GitHub origin unless <code>--org</code> and <code>--repo</code>
+name them. The mode is the org's, from the lists: findings in a
+report-only org print <code>WARNING: docs-nav: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>
+lines and exit 0, and in an enforcing org they print <code>ERROR:</code> lines and
+exit 1. An org the lists do not know is report-only and gets a notice saying so. A
+checkout with no GitHub origin has no identified org or repo (nothing is
+taken from its directory name), so it is report-only too, with a notice
+saying its org and repo could not be identified. An org is report-only
+until the lists switch it to enforcing, and <code>--report-only</code> forces
+report-only.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_docs_nav_check</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>--site-dir DIR</code> (required), <code>--report-only</code>, <code>--org OWNER</code>, <code>--repo NAME</code> (the last two default to the checkout's GitHub origin)</td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>DIR</code> is the built site directory; run inside a checkout when <code>--org</code> or <code>--repo</code> is omitted</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>An internal error (a traceback, or an unreadable or missing <code>DIR</code>) exits 2 in either mode, so the docs stage fails; it is never a pass</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 no findings, or findings in a report-only org; 1 findings in an enforcing org; 2 internal error or unusable argument</td>
 </tr>
 <tr>
 <td>Status</td>
