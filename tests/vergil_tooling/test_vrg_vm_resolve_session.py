@@ -305,6 +305,19 @@ def test_read_roster_filters_bad_files(tmp_path: Path) -> None:
     assert entries == [{"pid": 1, "sessionId": "s"}]
 
 
+# --- roster_updated_at ---
+
+
+def test_roster_updated_at_skips_entries_without_timestamp() -> None:
+    # Only an entry with a string id and a numeric updatedAt gives a last-activity.
+    roster = [
+        {"sessionId": "s1", "updatedAt": 2000},
+        {"sessionId": "s2"},
+        {"sessionId": 3, "updatedAt": 5000},
+    ]
+    assert r._roster_updated_at(roster) == {"s1": 2.0}
+
+
 # --- roster_names ---
 
 

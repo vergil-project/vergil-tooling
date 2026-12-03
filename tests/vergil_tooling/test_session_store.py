@@ -90,6 +90,14 @@ def test_store_has_no_rename() -> None:
     assert not hasattr(ScrapeStore, "rename")
 
 
+def test_roster_cwds_keeps_only_string_id_and_cwd() -> None:
+    # An entry without a cwd, or with a non-string id, records no working directory.
+    from vergil_tooling.lib.session_store import _roster_cwds
+
+    roster = [{"sessionId": "s1", "cwd": "/w"}, {"sessionId": "s2"}, {"sessionId": 4, "cwd": "/x"}]
+    assert _roster_cwds(roster) == {"s1": "/w"}
+
+
 def test_scrape_store_surfaces_roster_cwd_and_active(tmp_path: Path) -> None:
     # A live session named only in the roster (no transcript yet) is surfaced
     # active, with the cwd the roster records.
