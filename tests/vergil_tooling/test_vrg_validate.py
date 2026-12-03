@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -18,8 +19,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Sequence
 
 import pytest
+import yaml
 
-from vergil_tooling.bin import vrg_docs_stage
+from vergil_tooling.bin import vrg_docs_patch_nav, vrg_docs_stage
 from vergil_tooling.bin.vrg_validate import (
     _CONAN_AUDIT_TOKEN_ENV,
     ValidationError,
@@ -59,11 +61,11 @@ from vergil_tooling.bin.vrg_validate import (
     check_rust_lockfile,
     main,
 )
-from vergil_tooling.lib import doc_sites, languages
+from vergil_tooling.lib import doc_sites, git, languages
 from vergil_tooling.lib.config import ConfigError, TestConfig
 from vergil_tooling.lib.container_cache import unbootstrapped_manifests
 from vergil_tooling.lib.docs import render_repositories_page
-from vergil_tooling.lib.docs_nav import Finding
+from vergil_tooling.lib.docs_nav import Finding, check_site
 from vergil_tooling.lib.languages import (
     RUST_COVERAGE_FULL_CLEAN_CMD,
     RUST_COVERAGE_TOOLCHAIN_STAMP,
@@ -3352,14 +3354,31 @@ def test_stage_trivy_target_copies_the_checkout_files(tmp_path: Path) -> None:
 
 # -- docs stage (issue #4446) ----------------------------------------------------
 
-_DOCS_GITIGNORE = "docs/site/docs/changelog.md\ndocs/site/docs/releases/\nmkdocs.staged.yml\n"
+_DOCS_GITIGNORE_BEFORE_HUB_LINK = (
+    "docs/site/docs/changelog.md\ndocs/site/docs/releases/\nmkdocs.staged.yml\n"
+)
+# The managed base gitignore's entry for the hub link's staged directory (Task 1b).
+_DOCS_GITIGNORE = _DOCS_GITIGNORE_BEFORE_HUB_LINK + "docs/site/overrides.staged/\n"
+# A themed config, as a fleet site has: the mike selector and a theme block the
+# hub link merges into. The repo_url is what Material's header renders the link beside.
 _DOCS_MKDOCS_YML = (
     "site_name: Test\n"
+    "repo_url: https://github.com/vergil-project/vergil-fixture-python-lib\n"
     "docs_dir: docs\n"
+    "extra:\n"
+    "  version:\n"
+    "    provider: mike\n"
+    "theme:\n"
+    "  name: material\n"
     "nav:\n"
     "  - Home: index.md\n"
     "  - Release Notes:\n"
     "      - releases/index.md\n"
+)
+_MEMBER_ORIGIN = "https://github.com/vergil-project/vergil-fixture-python-lib.git"
+_MEMBER_REPO = "vergil-project/vergil-fixture-python-lib"
+_HUB_ANCHOR_HTML = (
+    '<a class="vrg-hub-link" href="https://vergil-project.github.io/docs/">Vergil project docs</a>'
 )
 
 
@@ -3372,7 +3391,9 @@ def _docs_repo(
 ) -> Path:
     """A git repo with a docs site, a changelog and one release note.
 
-    Its ``origin`` names the GitHub repo it is a clone of; ``None`` leaves it with no remote.
+    *origin* is the repo's GitHub origin URL, which is how the navigation check,
+    the Repositories page and the hub link identify the checkout; ``None``
+    leaves it with no remote.
     """
     subprocess.run(["git", "init", "-q", str(root)], check=True)  # noqa: S607
     if origin is not None:
@@ -3718,6 +3739,212 @@ def test_docs_staging_without_origin_fails_loudly(
     with pytest.raises(ValidationError, match="origin"):
         _stage_docs_sources(repo, repo / "docs" / "site" / "mkdocs.yml")
     assert not (repo / "docs" / "site" / "docs" / "changelog.md").exists()
+
+
+# -- the header link to the hub on member sites (epic .github#1668, Task 6b) ------
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(root).as_posix(): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def test_hub_link_staged_on_member_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    monkeypatch.chdir(repo)
+
+    staged = _stage_docs_sources(repo, repo / "docs/site/mkdocs.yml")
+
+    data = yaml.safe_load(staged.read_text())
+    assert data["extra"]["vergil_hub"] == {
+        "url": "https://vergil-project.github.io/docs/",
+        "label": "Vergil project docs",
+    }
+    assert data["theme"]["custom_dir"] == "overrides.staged"
+    assert (repo / "docs/site/overrides.staged/partials/source.html").is_file()
+    # The strict build renders the anchor inside the header, beside the repo link.
+    site = build_site(repo, language=None)
+    try:
+        html = (site / "index.html").read_text(encoding="utf-8")
+        header = re.search(r'<header class="[^"]*\bmd-header\b[^"]*".*?</header>', html, re.DOTALL)
+        assert header is not None
+        assert _HUB_ANCHOR_HTML in header.group(0)
+    finally:
+        shutil.rmtree(site)
+
+
+def test_local_staging_stages_hub_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    local = _docs_repo(tmp_path / "local", origin=_MEMBER_ORIGIN)
+    ci = _docs_repo(tmp_path / "ci", origin=_MEMBER_ORIGIN)
+    monkeypatch.chdir(local)
+    local_staged = _stage_docs_sources(local, local / "docs/site/mkdocs.yml")
+
+    # CI's order: vrg-docs-stage on the docs dir, then vrg-docs-patch-nav on a copy.
+    with patch("vergil_tooling.bin.vrg_docs_stage._evidence_asset_tags", return_value=frozenset()):
+        assert (
+            vrg_docs_stage.main(
+                [
+                    "--docs-dir",
+                    str(ci / "docs/site/docs"),
+                    "--releases-dir",
+                    str(ci / "releases"),
+                    "--changelog",
+                    str(ci / "CHANGELOG.md"),
+                    "--repo",
+                    _MEMBER_REPO,
+                ]
+            )
+            == 0
+        )
+    ci_config = ci / "docs/site/mkdocs.staged.yml"
+    shutil.copyfile(ci / "docs/site/mkdocs.yml", ci_config)
+    assert (
+        vrg_docs_patch_nav.main(
+            [
+                "--mkdocs-yml",
+                str(ci_config),
+                "--releases-dir",
+                str(ci / "docs/site/docs/releases"),
+                "--repo",
+                _MEMBER_REPO,
+            ]
+        )
+        == 0
+    )
+
+    assert local_staged.read_text() == ci_config.read_text()
+    local_dir = _tree(local / "docs/site/overrides.staged")
+    assert local_dir
+    assert local_dir == _tree(ci / "docs/site/overrides.staged")
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://github.com/vergil-project/docs.git",
+        "https://github.com/mq-rest-admin-project/mq-rest-admin-python.git",
+        "https://github.com/someone-else/tool.git",
+    ],
+)
+def test_hub_link_not_staged_on_hub_or_hubless_org(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    # Without the managed overrides entry, staging still succeeds: nothing is written there.
+    # The hub's own repo writes its generated Repositories page, so it is ignored here too.
+    gitignore = _DOCS_GITIGNORE_BEFORE_HUB_LINK + "docs/site/docs/repositories.md\n"
+    repo = _docs_repo(tmp_path / "repo", gitignore=gitignore, origin=origin)
+    monkeypatch.chdir(repo)
+
+    staged = _stage_docs_sources(repo, repo / "docs/site/mkdocs.yml")
+
+    assert not (repo / "docs/site/overrides.staged").exists()
+    assert "vergil_hub" not in staged.read_text()
+
+
+def test_hub_link_merges_an_existing_custom_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    config = repo / "docs/site/mkdocs.yml"
+    config.write_text(
+        _DOCS_MKDOCS_YML.replace(
+            "  name: material\n", "  name: material\n  custom_dir: overrides\n"
+        )
+    )
+    (repo / "docs/site/overrides/stylesheets").mkdir(parents=True)
+    (repo / "docs/site/overrides/stylesheets/site.css").write_text("body {}\n")
+    monkeypatch.chdir(repo)
+
+    staged = _stage_docs_sources(repo, config)
+
+    assert yaml.safe_load(staged.read_text())["theme"]["custom_dir"] == "overrides.staged"
+    out = repo / "docs/site/overrides.staged"
+    assert (out / "stylesheets/site.css").read_text() == "body {}\n"
+    assert (out / "partials/source.html").is_file()
+    assert not (repo / "docs/site/overrides/partials").exists()
+
+
+@pytest.mark.parametrize("partial", ["partials/header.html", "partials/source.html"])
+def test_own_header_override_is_left_to_the_hub_link_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, partial: str
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    config = repo / "docs/site/mkdocs.yml"
+    config.write_text(
+        _DOCS_MKDOCS_YML.replace(
+            "  name: material\n", "  name: material\n  custom_dir: overrides\n"
+        )
+    )
+    own = repo / "docs/site/overrides" / partial
+    own.parent.mkdir(parents=True)
+    own.write_text("<nav>own header</nav>\n")
+    monkeypatch.chdir(repo)
+
+    staged = _stage_docs_sources(repo, config)
+
+    # Staging adds nothing: no directory, no link in the config.
+    assert not (repo / "docs/site/overrides.staged").exists()
+    assert yaml.safe_load(staged.read_text())["theme"]["custom_dir"] == "overrides"
+    assert "vergil_hub" not in staged.read_text()
+    # The site's own header lacks the anchor, so the hub-link rule reports it.
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text("<html><body><p>no header link</p></body></html>\n")
+    findings = check_site(site, org="vergil-project", repo="vergil-fixture-python-lib")
+    assert any(f.rule == "hub-link" for f in findings)
+
+
+def test_built_member_site_passes_the_hub_link_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    monkeypatch.chdir(repo)
+
+    site = build_site(repo, language=None)
+    try:
+        findings = check_site(site, org="vergil-project", repo="vergil-fixture-python-lib")
+    finally:
+        shutil.rmtree(site)
+    assert [f for f in findings if f.rule == "hub-link"] == []
+
+
+def test_hub_link_output_is_gitignored_by_the_managed_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    monkeypatch.chdir(repo)
+    partial = repo / "docs/site/overrides.staged/partials/source.html"
+    # The partial is ignored through its directory, which exists only once staged;
+    # a directory path that does not exist yet reads as a file and is not ignored.
+    assert git.is_ignored(partial)
+    assert not git.is_ignored(repo / "docs/site/overrides.staged")
+
+
+def test_member_config_without_a_theme_fails_the_docs_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    config = repo / "docs/site/mkdocs.yml"
+    config.write_text("site_name: Test\nnav:\n  - Home: index.md\n")
+    monkeypatch.chdir(repo)
+    with pytest.raises(ValidationError, match="no theme: mapping"):
+        _stage_docs_sources(repo, config)
+
+
+def test_a_custom_dir_that_is_missing_fails_the_docs_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=_MEMBER_ORIGIN)
+    config = repo / "docs/site/mkdocs.yml"
+    config.write_text(
+        _DOCS_MKDOCS_YML.replace("  name: material\n", "  name: material\n  custom_dir: missing\n")
+    )
+    monkeypatch.chdir(repo)
+    with pytest.raises(ValidationError, match="is not a directory"):
+        _stage_docs_sources(repo, config)
 
 
 # -- TypeScript pre-gate stage (epic vergil-project/.github#1174, spec §6.3) ---------

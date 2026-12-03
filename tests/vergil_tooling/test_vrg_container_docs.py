@@ -555,7 +555,15 @@ nav:
           - releases/index.md
 """
 
-_STAGED_IGNORES = "docs/site/docs/changelog.md\ndocs/site/docs/releases/\nmkdocs.staged.yml\n"
+_STAGED_IGNORES = (
+    "docs/site/docs/changelog.md\n"
+    "docs/site/docs/releases/\n"
+    "docs/site/overrides.staged/\n"
+    "mkdocs.staged.yml\n"
+)
+# An org with no hub: a site of it stages no hub link, so the mkdocs config and
+# the gitignore need nothing hub-specific.
+_HUBLESS_ORIGIN = "https://github.com/unlisted-org/demo.git"
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -569,11 +577,18 @@ def _docs_repo(
     *,
     gitignore: str = _STAGED_IGNORES,
     changelog: bool = True,
+    config: str = _MKDOCS_YML,
+    origin: str | None = "https://github.com/vergil-project/vergil-tooling.git",
 ) -> Path:
-    """A committed repo laid out like a fleet repo, with the cwd inside it."""
+    """A committed repo laid out like a fleet repo, with the cwd inside it.
+
+    *origin* is the repo's GitHub origin URL: the checkout identity the hub link
+    is decided from. The default is a member repo of the vergil-project org, whose
+    hub the staged site links to; pass an unlisted org's origin for a hub-less site.
+    """
     repo = tmp_path / "repo"
     (repo / "docs" / "site" / "docs").mkdir(parents=True)
-    (repo / "docs" / "site" / "mkdocs.yml").write_text(_MKDOCS_YML)
+    (repo / "docs" / "site" / "mkdocs.yml").write_text(config)
     (repo / "docs" / "site" / "docs" / "index.md").write_text("# Demo\n")
     (repo / "releases").mkdir()
     (repo / "releases" / "v1.0.0.md").write_text("# Release 1.0.0 (2026-01-01)\n")
@@ -583,7 +598,8 @@ def _docs_repo(
     if gitignore:
         (repo / ".gitignore").write_text(gitignore)
     _git(repo, "init", "-b", "develop")
-    _git(repo, "remote", "add", "origin", "https://github.com/vergil-project/vergil-tooling.git")
+    if origin is not None:
+        _git(repo, "remote", "add", "origin", origin)
     _git(repo, "config", "user.email", "t@example.com")
     _git(repo, "config", "user.name", "Test")
     _git(repo, "add", ".")
@@ -605,7 +621,7 @@ def no_evidence() -> Iterator[MagicMock]:
 def test_stage_sources_stages_like_ci_without_dirtying_the_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_evidence: MagicMock
 ) -> None:
-    repo = _docs_repo(tmp_path, monkeypatch)
+    repo = _docs_repo(tmp_path, monkeypatch, origin=_HUBLESS_ORIGIN)
     staged = _real_stage_sources(repo, "docs/site/mkdocs.yml")
 
     assert staged == "docs/site/mkdocs.staged.yml"
@@ -627,7 +643,7 @@ def test_stage_sources_stages_like_ci_without_dirtying_the_tree(
 def test_stage_sources_refuses_unignored_paths_before_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    repo = _docs_repo(tmp_path, monkeypatch, gitignore="", changelog=False)
+    repo = _docs_repo(tmp_path, monkeypatch, gitignore="", changelog=False, origin=_HUBLESS_ORIGIN)
     with patch(f"{_MOD}.vrg_docs_stage.main") as mock_stage:
         assert _real_stage_sources(repo, "docs/site/mkdocs.yml") is None
 
@@ -651,7 +667,7 @@ def test_stage_sources_refuses_a_tracked_staged_copy(
     # A repo that commits a staged copy (e.g. releases/index.md) is refused
     # even once the managed patterns are in its .gitignore: staging would
     # rewrite a tracked file.
-    repo = _docs_repo(tmp_path, monkeypatch, gitignore="")
+    repo = _docs_repo(tmp_path, monkeypatch, gitignore="", origin=_HUBLESS_ORIGIN)
     tracked = repo / "docs" / "site" / "docs" / "releases" / "index.md"
     tracked.parent.mkdir()
     tracked.write_text("placeholder\n")
@@ -689,7 +705,7 @@ def test_stage_sources_fails_loudly_without_gh_auth(
 ) -> None:
     # Release pages need gh for their CI-evidence links; missing auth fails the
     # command rather than skipping staging.
-    repo = _docs_repo(tmp_path, monkeypatch)
+    repo = _docs_repo(tmp_path, monkeypatch, origin=_HUBLESS_ORIGIN)
     err = GitHubAPIError(
         1, "gh api", stderr="gh: To use GitHub CLI, populate the GH_TOKEN environment variable"
     )
@@ -705,9 +721,65 @@ def test_stage_sources_fails_loudly_without_gh_auth(
 def test_stage_sources_nav_patch_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_evidence: MagicMock
 ) -> None:
-    repo = _docs_repo(tmp_path, monkeypatch)
+    repo = _docs_repo(tmp_path, monkeypatch, origin=_HUBLESS_ORIGIN)
     with patch(f"{_MOD}.vrg_docs_patch_nav.main", return_value=1):
         assert _real_stage_sources(repo, "docs/site/mkdocs.yml") is None
+
+
+_MEMBER_MKDOCS_YML = """\
+site_name: Demo
+repo_url: https://github.com/vergil-project/vergil-fixture-python-lib
+docs_dir: docs
+extra:
+  version:
+    provider: mike
+theme:
+  name: material
+nav:
+  - Home: index.md
+  - Release Notes:
+      - releases/index.md
+"""
+
+
+def test_stage_sources_stages_the_hub_link_on_a_member_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_evidence: MagicMock
+) -> None:
+    repo = _docs_repo(
+        tmp_path,
+        monkeypatch,
+        gitignore=_STAGED_IGNORES,
+        config=_MEMBER_MKDOCS_YML,
+        origin="https://github.com/vergil-project/vergil-fixture-python-lib.git",
+    )
+    with patch(
+        "vergil_tooling.bin.vrg_docs_stage.github.current_repo",
+        return_value="vergil-project/vergil-fixture-python-lib",
+    ):
+        staged = _real_stage_sources(repo, "docs/site/mkdocs.yml")
+
+    assert staged == "docs/site/mkdocs.staged.yml"
+    assert (repo / "docs" / "site" / "overrides.staged" / "partials" / "source.html").is_file()
+    staged_text = (repo / staged).read_text()
+    assert "vergil_hub:" in staged_text
+    assert "custom_dir: overrides.staged" in staged_text
+    assert "vergil_hub" not in (repo / "docs" / "site" / "mkdocs.yml").read_text()
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+def test_stage_sources_refuses_a_member_config_without_a_theme(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _docs_repo(
+        tmp_path,
+        monkeypatch,
+        gitignore=_STAGED_IGNORES,
+        config="site_name: Demo\nnav:\n  - Home: index.md\n",
+        origin="https://github.com/vergil-project/vergil-fixture-python-lib.git",
+    )
+    assert _real_stage_sources(repo, "docs/site/mkdocs.yml") is None
+    assert "no theme: mapping" in capsys.readouterr().err
+    assert not (repo / "docs" / "site" / "overrides.staged").exists()
 
 
 def test_main_stages_then_patches_nav_then_runs_mkdocs(
@@ -716,7 +788,7 @@ def test_main_stages_then_patches_nav_then_runs_mkdocs(
     stub_staging: MagicMock,
     no_evidence: MagicMock,
 ) -> None:
-    repo = _docs_repo(tmp_path, monkeypatch)
+    repo = _docs_repo(tmp_path, monkeypatch, origin=_HUBLESS_ORIGIN)
     stub_staging.side_effect = _real_stage_sources
     calls: list[str] = []
     real_stage = vrg_container_docs.vrg_docs_stage.main

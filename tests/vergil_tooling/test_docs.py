@@ -2,29 +2,39 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
 from vergil_tooling.lib.doc_sites import ORGS, OrgDocs, Repo
 from vergil_tooling.lib.docs import (
+    HUB_OVERRIDES_DIR,
+    DocsStagingError,
+    HubLink,
     ReleaseEntry,
     StagedRepo,
+    apply_hub_link,
     checkout_repo,
     collect_releases,
     evidence_link_line,
     generate_release_index,
+    hub_link_for,
+    merge_hub_link,
     patch_nav,
     render_repositories_page,
     semver_key,
+    split_repo,
     stage_docs,
+    stage_hub_link,
     staging_outputs,
     unignored_staging_error,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 _MEMBER = StagedRepo(owner="vergil-project", name="vergil-tooling")
 _HUB = StagedRepo(owner="vergil-project", name="docs")
@@ -460,3 +470,278 @@ class TestPatchNav:
         content = mkdocs.read_text()
         assert "1.0.0: releases/v1.0.0.md" in content
         assert "Other: other.md" in content
+
+
+# -- the header link to the hub on member sites (epic .github#1668, Task 6b) ------
+
+_ORG = "vergil-project"
+_REPO = "vergil-fixture-python-lib"
+_HUB_URL = "https://vergil-project.github.io/docs/"
+_HUB_ANCHOR = (
+    '<a class="vrg-hub-link" href="{{ config.extra.vergil_hub.url }}">'
+    "{{ config.extra.vergil_hub.label }}</a>"
+)
+_LINK = HubLink(url=_HUB_URL, label="Vergil project docs", custom_dir=None)
+
+_MEMBER_CONFIG = """\
+site_name: Member
+repo_url: https://github.com/vergil-project/vergil-fixture-python-lib
+docs_dir: docs
+extra:
+  version:
+    provider: mike
+theme:
+  name: material
+  features:
+    - navigation.tabs
+nav:
+  - Home: index.md
+"""
+
+
+def _config(root: Path, text: str = _MEMBER_CONFIG) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    config = root / "mkdocs.yml"
+    config.write_text(text, encoding="utf-8")
+    return config
+
+
+def _with_custom_dir(name: str) -> str:
+    return _MEMBER_CONFIG.replace("  name: material\n", f"  name: material\n  custom_dir: {name}\n")
+
+
+def _installed_material_source() -> str:
+    """Return the text of the ``partials/source.html`` of the Material the image's mkdocs runs.
+
+    The image's ``mkdocs`` is a uv tool script whose shebang names the tool's
+    interpreter, so that interpreter imports the same Material the strict build
+    renders with. A missing ``mkdocs`` or Material fails the test, never skips it.
+    """
+    mkdocs = shutil.which("mkdocs")
+    assert mkdocs is not None, "mkdocs is not on PATH; the drift test needs the image's Material"
+    with Path(mkdocs).open("rb") as fh:
+        shebang = fh.readline().decode("utf-8", "replace")
+    assert shebang.startswith("#!"), f"{mkdocs} is not a script with a shebang"
+    code = (
+        "import pathlib, material; "
+        "print(pathlib.Path(material.__file__).parent / 'templates' / 'partials' / 'source.html')"
+    )
+    out = subprocess.run(  # noqa: S603
+        [shebang[2:].strip(), "-c", code],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    return Path(out).read_text(encoding="utf-8")
+
+
+class TestSplitRepo:
+    def test_owner_and_name(self) -> None:
+        assert split_repo("vergil-project/docs") == ("vergil-project", "docs")
+
+    def test_needs_an_owner(self) -> None:
+        with pytest.raises(DocsStagingError, match="owner/name"):
+            split_repo("docs")
+
+
+class TestHubLinkFor:
+    def test_member_site_gets_the_link_from_the_inventory(self, tmp_path: Path) -> None:
+        config = _config(tmp_path)
+        assert hub_link_for(org=_ORG, repo=_REPO, config=config) == _LINK
+
+    @pytest.mark.parametrize(
+        ("org", "repo"),
+        [
+            ("vergil-project", "docs"),
+            ("mq-rest-admin-project", "mq-rest-admin-python"),
+            ("someone-else", "tool"),
+            ("vergil-project", None),
+            (None, "tool"),
+        ],
+    )
+    def test_hub_hubless_unknown_or_unidentified_stages_nothing(
+        self, tmp_path: Path, org: str | None, repo: str | None
+    ) -> None:
+        # The config is never read for these, so a missing one is no error.
+        missing = tmp_path / "missing" / "mkdocs.yml"
+        assert hub_link_for(org=org, repo=repo, config=missing) is None
+
+    def test_missing_config_on_a_member_site_fails(self, tmp_path: Path) -> None:
+        with pytest.raises(DocsStagingError, match="no mkdocs config"):
+            hub_link_for(org=_ORG, repo=_REPO, config=tmp_path / "mkdocs.yml")
+
+    @pytest.mark.parametrize("theme", ["theme: material\n", "theme: {}\n"])
+    def test_theme_must_be_a_block_mapping(self, tmp_path: Path, theme: str) -> None:
+        config = _config(tmp_path, f"site_name: x\n{theme}nav: []\n")
+        with pytest.raises(DocsStagingError, match="theme: is not a block mapping"):
+            hub_link_for(org=_ORG, repo=_REPO, config=config)
+
+    def test_theme_must_exist(self, tmp_path: Path) -> None:
+        config = _config(tmp_path, "site_name: x\nextra:\n  version:\n    provider: mike\n")
+        with pytest.raises(DocsStagingError, match="no theme: mapping"):
+            hub_link_for(org=_ORG, repo=_REPO, config=config)
+
+    def test_extra_must_be_a_block_mapping(self, tmp_path: Path) -> None:
+        config = _config(tmp_path, "extra: {}\ntheme:\n  name: material\n")
+        with pytest.raises(DocsStagingError, match="extra: is not a block mapping"):
+            hub_link_for(org=_ORG, repo=_REPO, config=config)
+
+    def test_existing_custom_dir_is_read_for_the_copy(self, tmp_path: Path) -> None:
+        config = _config(tmp_path, _with_custom_dir("overrides"))
+        link = hub_link_for(org=_ORG, repo=_REPO, config=config)
+        assert link == replace(_LINK, custom_dir="overrides")
+
+    @pytest.mark.parametrize("partial", ["partials/header.html", "partials/source.html"])
+    def test_own_header_override_stages_nothing(self, tmp_path: Path, partial: str) -> None:
+        config = _config(tmp_path, _with_custom_dir("overrides"))
+        own = tmp_path / "overrides" / partial
+        own.parent.mkdir(parents=True)
+        own.write_text("<nav>own header</nav>\n", encoding="utf-8")
+        assert hub_link_for(org=_ORG, repo=_REPO, config=config) is None
+
+    def test_already_staged_config_stages_nothing(self, tmp_path: Path) -> None:
+        config = _config(tmp_path, merge_hub_link(_MEMBER_CONFIG, _LINK))
+        assert hub_link_for(org=_ORG, repo=_REPO, config=config) is None
+
+    def test_vergil_hub_already_set_by_hand_fails(self, tmp_path: Path) -> None:
+        text = _MEMBER_CONFIG.replace("extra:\n", "extra:\n  vergil_hub:\n    url: x\n")
+        with pytest.raises(DocsStagingError, match="vergil_hub is already set"):
+            hub_link_for(org=_ORG, repo=_REPO, config=_config(tmp_path, text))
+
+    def test_a_quoted_custom_dir_is_unquoted(self, tmp_path: Path) -> None:
+        text = _MEMBER_CONFIG.replace(
+            "  name: material\n", '  name: material\n  custom_dir: "overrides"\n'
+        )
+        link = hub_link_for(org=_ORG, repo=_REPO, config=_config(tmp_path, text))
+        assert link == replace(_LINK, custom_dir="overrides")
+
+    def test_two_top_level_theme_keys_fail(self, tmp_path: Path) -> None:
+        text = _MEMBER_CONFIG + "theme:\n  name: material\n"
+        with pytest.raises(DocsStagingError, match="more than one top-level theme: key"):
+            hub_link_for(org=_ORG, repo=_REPO, config=_config(tmp_path, text))
+
+
+class TestMergeHubLink:
+    def test_keeps_the_mike_selector_and_theme_and_adds_the_link(self) -> None:
+        merged = merge_hub_link(_MEMBER_CONFIG, _LINK)
+        top = [ln for ln in merged.splitlines() if ln.startswith(("extra:", "theme:"))]
+        assert top == ["extra:", "theme:"]
+        data = yaml.safe_load(merged)
+        assert data["extra"] == {
+            "version": {"provider": "mike"},
+            "vergil_hub": {"url": _HUB_URL, "label": "Vergil project docs"},
+        }
+        assert data["theme"] == {
+            "name": "material",
+            "features": ["navigation.tabs"],
+            "custom_dir": HUB_OVERRIDES_DIR,
+        }
+        assert data["nav"] == [{"Home": "index.md"}]
+
+    def test_adds_an_extra_block_when_there_is_none(self) -> None:
+        data = yaml.safe_load(merge_hub_link("site_name: x\ntheme:\n  name: material\n", _LINK))
+        assert data["extra"] == {"vergil_hub": {"url": _HUB_URL, "label": "Vergil project docs"}}
+        assert data["theme"] == {"name": "material", "custom_dir": HUB_OVERRIDES_DIR}
+
+    def test_replaces_an_existing_custom_dir_value(self) -> None:
+        link = replace(_LINK, custom_dir="overrides")
+        merged = merge_hub_link(_with_custom_dir("overrides"), link)
+        assert merged.count("custom_dir") == 1
+        assert yaml.safe_load(merged)["theme"]["custom_dir"] == HUB_OVERRIDES_DIR
+
+    def test_is_text_based_and_keeps_tags_it_cannot_load(self) -> None:
+        text = _MEMBER_CONFIG.replace(
+            "docs_dir: docs\n",
+            "docs_dir: docs\nmarkdown_extensions:\n  - pymdownx.snippets:\n"
+            "      base_path: !relative $docs_dir\n",
+        )
+        assert "base_path: !relative $docs_dir" in merge_hub_link(text, _LINK)
+
+    def test_a_sequence_at_the_child_indent_is_kept(self) -> None:
+        text = _MEMBER_CONFIG.replace("    - navigation.tabs\n", "  - navigation.tabs\n")
+        data = yaml.safe_load(merge_hub_link(text, _LINK))
+        assert data["theme"]["features"] == ["navigation.tabs"]
+
+    def test_a_vergil_hub_already_set_is_not_merged_twice(self) -> None:
+        text = _MEMBER_CONFIG.replace("extra:\n", "extra:\n  vergil_hub:\n    url: x\n")
+        with pytest.raises(DocsStagingError, match="not merged twice"):
+            merge_hub_link(text, _LINK)
+
+    def test_a_config_without_a_theme_fails(self) -> None:
+        with pytest.raises(DocsStagingError, match="no theme: mapping"):
+            merge_hub_link("site_name: x\nextra:\n  version:\n    provider: mike\n", _LINK)
+
+
+class TestApplyHubLink:
+    def test_merges_in_place_and_is_idempotent(self, tmp_path: Path) -> None:
+        config = _config(tmp_path)
+        assert apply_hub_link(config, org=_ORG, repo=_REPO) == _LINK
+        once = config.read_text(encoding="utf-8")
+        assert apply_hub_link(config, org=_ORG, repo=_REPO) is None
+        assert config.read_text(encoding="utf-8") == once
+
+    def test_hubless_org_leaves_the_config_alone(self, tmp_path: Path) -> None:
+        config = _config(tmp_path)
+        assert apply_hub_link(config, org="mq-rest-admin-project", repo="x") is None
+        assert config.read_text(encoding="utf-8") == _MEMBER_CONFIG
+
+
+class TestStageHubLink:
+    def test_writes_the_material_source_with_the_anchor(self, tmp_path: Path) -> None:
+        out = stage_hub_link(_LINK, tmp_path)
+        assert out == tmp_path / HUB_OVERRIDES_DIR
+        text = (out / "partials" / "source.html").read_text(encoding="utf-8")
+        assert text.count(_HUB_ANCHOR) == 1
+        assert text.startswith("{#-\n  This file was automatically generated")
+
+    def test_copies_the_site_custom_dir_and_adds_the_override(self, tmp_path: Path) -> None:
+        (tmp_path / "overrides" / "stylesheets").mkdir(parents=True)
+        (tmp_path / "overrides" / "stylesheets" / "site.css").write_text("body {}\n")
+        out = stage_hub_link(replace(_LINK, custom_dir="overrides"), tmp_path)
+        assert (out / "stylesheets" / "site.css").read_text() == "body {}\n"
+        assert (out / "partials" / "source.html").is_file()
+        assert not (tmp_path / "overrides" / "partials").exists()
+
+    def test_replaces_a_stale_output(self, tmp_path: Path) -> None:
+        stale = tmp_path / HUB_OVERRIDES_DIR / "stale.txt"
+        stale.parent.mkdir()
+        stale.write_text("old\n")
+        stage_hub_link(_LINK, tmp_path)
+        assert not stale.exists()
+
+    def test_an_already_staged_custom_dir_keeps_its_contents(self, tmp_path: Path) -> None:
+        kept = tmp_path / HUB_OVERRIDES_DIR / "keep.css"
+        kept.parent.mkdir()
+        kept.write_text("x\n")
+        stage_hub_link(replace(_LINK, custom_dir=HUB_OVERRIDES_DIR), tmp_path)
+        assert kept.read_text() == "x\n"
+        assert (kept.parent / "partials" / "source.html").is_file()
+
+    def test_a_missing_custom_dir_fails(self, tmp_path: Path) -> None:
+        with pytest.raises(DocsStagingError, match="not a directory"):
+            stage_hub_link(replace(_LINK, custom_dir="overrides"), tmp_path)
+
+
+class TestHubPartialIsMaterialsSourceWithTheAnchor:
+    def test_matches_the_installed_material_apart_from_the_anchor(self) -> None:
+        partial = files("vergil_tooling.data") / "docs_overrides" / "partials" / "source.html"
+        text = partial.read_text(encoding="utf-8")
+        assert text.count(_HUB_ANCHOR + "\n") == 1
+        assert text.replace(_HUB_ANCHOR + "\n", "") == _installed_material_source()
+
+
+class TestStagingOutputsHubLink:
+    def test_lists_the_overrides_file_only_when_staging_writes_the_link(
+        self, tmp_path: Path
+    ) -> None:
+        site = tmp_path / "docs" / "site"
+        base: dict[str, Any] = {
+            "staged_config": site / "mkdocs.staged.yml",
+            "docs_dir": site / "docs",
+            "releases_dir": tmp_path / "releases",
+            "changelog": tmp_path / "CHANGELOG.md",
+            "repo": _MEMBER,
+        }
+        assert not any("overrides.staged" in str(p) for p in staging_outputs(**base))
+        listed = staging_outputs(**base, hub_link_dir=site / HUB_OVERRIDES_DIR)
+        assert site / HUB_OVERRIDES_DIR / "partials" / "source.html" in listed

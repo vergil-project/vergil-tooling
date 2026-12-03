@@ -92,9 +92,14 @@ from vergil_tooling.lib import (
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.container_cache import language_sources, unbootstrapped_manifests
 from vergil_tooling.lib.docs import (
+    HUB_OVERRIDES_DIR,
+    DocsStagingError,
+    apply_hub_link,
     checkout_repo,
+    hub_link_for,
     patch_nav,
     stage_docs,
+    stage_hub_link,
     staging_outputs,
     unignored_staging_error,
 )
@@ -1354,6 +1359,11 @@ def _stage_docs_sources(repo_root: Path, config: Path) -> Path:
     download line to each release page, an external link that a strict build
     does not check, so it is left out rather than asking GitHub for it. Every
     path staging writes must be gitignored, so the working tree stays clean.
+
+    The hub link is staged as CI stages it: on a member site of an org with a
+    hub, the overrides directory is written and the staged config takes the link
+    (see :func:`~vergil_tooling.lib.docs.hub_link_for`), identified from the
+    checkout's origin.
     """
     staged = config.with_name(_STAGED_MKDOCS_CONFIG)
     docs_dir = config.parent / "docs"
@@ -1366,19 +1376,30 @@ def _stage_docs_sources(repo_root: Path, config: Path) -> Path:
             "and its org (the hub's Repositories page depends on it); none found"
         )
         raise ValidationError(msg)
+    try:
+        link = hub_link_for(org=repo.owner, repo=repo.name, config=config)
+    except DocsStagingError as exc:
+        raise ValidationError(str(exc)) from exc
     outputs = staging_outputs(
         staged_config=staged,
         docs_dir=docs_dir,
         releases_dir=releases_dir,
         changelog=changelog,
         repo=repo,
+        hub_link_dir=config.parent / HUB_OVERRIDES_DIR if link is not None else None,
     )
     error = unignored_staging_error(repo_root, outputs)
     if error is not None:
         raise ValidationError(error)
     stage_docs(docs_dir=docs_dir, releases_dir=releases_dir, changelog=changelog, repo=repo)
-    shutil.copyfile(config, staged)
-    patch_nav(staged, docs_dir / "releases")
+    try:
+        if link is not None:
+            stage_hub_link(link, config.parent)
+        shutil.copyfile(config, staged)
+        patch_nav(staged, docs_dir / "releases")
+        apply_hub_link(staged, org=repo.owner, repo=repo.name)
+    except DocsStagingError as exc:
+        raise ValidationError(str(exc)) from exc
     return staged
 
 

@@ -74,6 +74,9 @@ def test_writes_repositories_page_on_hub(tmp_path: Path) -> None:
 
 def test_no_repositories_page_off_hub(tmp_path: Path) -> None:
     docs, argv = _stage_argv(tmp_path)
+    # vergil-tooling is a member site of the vergil-project hub, so its staging
+    # reads the mkdocs config beside the docs dir for the header link.
+    (tmp_path / "mkdocs.yml").write_text(_MEMBER_MKDOCS_YML)
     with (
         patch(f"{_MOD}.write_output"),
         patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
@@ -443,3 +446,80 @@ class TestTokenScopedToRepoOwner:
         err = capsys.readouterr().err
         assert "vrg-docs-stage:" in err
         assert "no installation for owner 'lonely-org'" in err
+
+
+# -- the header link to the hub on member sites (epic .github#1668, Task 6b) ------
+
+_MEMBER_REPO = "vergil-project/vergil-fixture-python-lib"
+_MEMBER_MKDOCS_YML = """\
+site_name: Member
+repo_url: https://github.com/vergil-project/vergil-fixture-python-lib
+docs_dir: docs
+extra:
+  version:
+    provider: mike
+theme:
+  name: material
+nav:
+  - Home: index.md
+"""
+
+
+def _member_site(root: Path) -> None:
+    (root / "docs" / "site" / "docs").mkdir(parents=True)
+    (root / "docs" / "site" / "mkdocs.yml").write_text(_MEMBER_MKDOCS_YML)
+    (root / "releases").mkdir()
+
+
+def _stage_args(root: Path, repo: str) -> list[str]:
+    return [
+        "--docs-dir",
+        str(root / "docs" / "site" / "docs"),
+        "--releases-dir",
+        str(root / "releases"),
+        "--changelog",
+        str(root / "CHANGELOG.md"),
+        "--repo",
+        repo,
+    ]
+
+
+def test_member_site_stages_the_overrides_dir(tmp_path: Path) -> None:
+    _member_site(tmp_path)
+    with (
+        patch(f"{_MOD}.write_output"),
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
+    ):
+        assert main(_stage_args(tmp_path, _MEMBER_REPO)) == 0
+    partial = tmp_path / "docs" / "site" / "overrides.staged" / "partials" / "source.html"
+    assert partial.is_file()
+    # vrg-docs-patch-nav patches the config; the staging step leaves it alone.
+    assert (tmp_path / "docs" / "site" / "mkdocs.yml").read_text() == _MEMBER_MKDOCS_YML
+
+
+@pytest.mark.parametrize(
+    "repo",
+    ["vergil-project/docs", "mq-rest-admin-project/mq-rest-admin-python", "someone-else/tool"],
+)
+def test_hub_repo_hubless_or_unknown_org_stages_no_overrides(tmp_path: Path, repo: str) -> None:
+    _member_site(tmp_path)
+    with (
+        patch(f"{_MOD}.write_output"),
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
+    ):
+        assert main(_stage_args(tmp_path, repo)) == 0
+    assert not (tmp_path / "docs" / "site" / "overrides.staged").exists()
+
+
+def test_member_site_without_a_config_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _member_site(tmp_path)
+    (tmp_path / "docs" / "site" / "mkdocs.yml").unlink()
+    with (
+        patch(f"{_MOD}.write_output") as mock_out,
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
+    ):
+        assert main(_stage_args(tmp_path, _MEMBER_REPO)) == 1
+    mock_out.assert_not_called()
+    assert "no mkdocs config" in capsys.readouterr().err
