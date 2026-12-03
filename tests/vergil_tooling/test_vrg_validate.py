@@ -3833,7 +3833,9 @@ def test_hub_link_not_staged_on_hub_or_hubless_org(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str
 ) -> None:
     # Without the managed overrides entry, staging still succeeds: nothing is written there.
-    repo = _docs_repo(tmp_path / "repo", gitignore=_DOCS_GITIGNORE_BEFORE_HUB_LINK, origin=origin)
+    # The hub's own repo writes its generated Repositories page, so it is ignored here too.
+    gitignore = _DOCS_GITIGNORE_BEFORE_HUB_LINK + "docs/site/docs/repositories.md\n"
+    repo = _docs_repo(tmp_path / "repo", gitignore=gitignore, origin=origin)
     monkeypatch.chdir(repo)
 
     staged = _stage_docs_sources(repo, repo / "docs/site/mkdocs.yml")
