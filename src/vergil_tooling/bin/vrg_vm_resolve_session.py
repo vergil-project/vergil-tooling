@@ -28,6 +28,8 @@ from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.session import (
     Create,
     LabelSpec,
+    format_age,
+    group_by_name,
     make_label_name,
     parse_session_name,
     validate_instance,
@@ -526,20 +528,32 @@ def _resume_by_name(name: str, extra: list[str]) -> int:
 
 
 def _list_and_guide(slug: str) -> int:
-    """No verb given: show this workspace's sessions by recency, name the two verbs.
+    """No verb given: list this workspace's sessions one row per name, name the two verbs.
 
-    The old no-arg behavior — auto-resume the most-recent idle session, else create
-    one — is gone (#2607). A session is now addressed explicitly: ``--label`` to
-    create ``label:workspace`` (Task 2) or ``--resume`` to attach by exact name.
-    Returns nonzero: no session was launched.
+    Each row is a name's newest session (a live one first, then the most recent),
+    its idle age, the first 8 characters of its id, and ``(+<k> earlier)`` when
+    older sessions share the name. A ``*`` marks a session open now; the legend
+    under the rows says so. The old no-arg behavior — auto-resume the most-recent
+    idle session, else create one — is gone (#2607). A session is now addressed
+    explicitly: ``--label`` to create ``label:workspace`` (Task 2) or ``--resume``
+    to attach by exact name. Returns nonzero: no session was launched.
     """
+    now = datetime.datetime.now(tz=datetime.UTC).timestamp()
     rows = [row for row in ScrapeStore(_claude_dir(), slug).list_sessions() if row.name is not None]
-    rows.sort(key=lambda row: (row.last_active is not None, row.last_active or 0.0), reverse=True)
-    if rows:
-        print("Sessions for this workspace (most recent first):", file=sys.stderr)
-        for row in rows:
-            marker = "* " if row.active else "  "
-            print(f"  {marker}{row.name}", file=sys.stderr)
+    groups = group_by_name(rows)
+    if groups:
+        print("Sessions for this workspace (one row per name, newest first):", file=sys.stderr)
+        width = max(len(group.name) for group in groups)
+        for group in groups:
+            newest = group.newest
+            marker = "* " if newest.active else "  "
+            age = format_age(newest.last_active, now)
+            earlier = f" (+{group.earlier} earlier)" if group.earlier else ""
+            print(
+                f"  {marker}{group.name:<{width}}  {age:<8}  {newest.session_id[:8]}{earlier}",
+                file=sys.stderr,
+            )
+        print("\n  * = a session open now", file=sys.stderr)
     else:
         print("No sessions yet for this workspace.", file=sys.stderr)
     print(
@@ -705,7 +719,7 @@ def list_json() -> int:
     name (``None`` for a live-but-unnamed session), cwd, liveness, and
     last-activity. A legacy ``archived@…`` name rides through as an opaque string;
     the archive *behavior* is gone (#2608), but the seam still lists and resolves
-    such a name. The host applies the recency display-filter; this only enumerates.
+    such a name. The host groups the rows by name; this only enumerates.
     """
     rows = [
         {

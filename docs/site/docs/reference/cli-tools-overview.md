@@ -3856,6 +3856,15 @@ instead and flags it with a `DEV tooling` banner, and a plain
 `vrg-vm update` returns the VM to its release. See
 [VM Spec](vm-spec.md#vergil-tooling-inside-the-vm).
 
+`vrg-vm list --sessions` lists the named Claude sessions across the identity
+VMs, one row per name: the name's newest session (a live one first, then the
+most recently active), its `STATE` (`active` is a session open now), its
+idle age, the first 8 characters of its session ID, and `(+<k> earlier)` when
+`k` older sessions share the name. A legend under the table explains `active`.
+There is no recency window, so a name idle for months is still listed.
+`--all` lists every session on its own row, ungrouped; `--active` and `--idle`
+filter by state before grouping.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_vm` |
@@ -3870,8 +3879,10 @@ instead and flags it with a `DEV tooling` banner, and a plain
 The in-VM half of `vrg-vm session`. It runs inside the identity VM, reads
 the VM-local session roster and transcripts, resolves the `--label` or
 `--resume` name for a workspace path to one session, and execs Claude Code.
-Vergil never renames a session or writes into its transcript. With
-`--list-json` it prints every named session's state for
+Vergil never renames a session or writes into its transcript. With no verb it
+lists the workspace's sessions one row per name (the newest, its idle age, the
+first 8 characters of its ID, and `(+<k> earlier)`), with a `*` legend for a
+session open now. With `--list-json` it prints every named session's state for
 `vrg-vm list --sessions`. Not run by hand.
 
 | Attribute | Value |

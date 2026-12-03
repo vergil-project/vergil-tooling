@@ -14,7 +14,9 @@ from vergil_tooling.lib.trusted_authors import TrustedAuthors, orgs_table, parse
 
 _SIZE_PATTERN = re.compile(r"^\d+GiB$")
 
-_DEFAULT_SESSION_RECENT_DAYS = 7
+# The recency window was removed (the session list groups by name instead). A
+# value left in identities.toml is ignored with a warning, never refused.
+_REMOVED_SESSION_RECENT_DAYS = "session_recent_days"
 
 
 @dataclass
@@ -30,7 +32,6 @@ class Identity:
     vergil: str = ""
     vergil_vm: str = ""
     model: str = ""
-    session_recent_days: int | None = None
     cpus: int | None = None
     memory: str | None = None
     disk: str | None = None
@@ -44,7 +45,6 @@ class IdentityConfig:
     vergil: str = ""
     vergil_vm: str = ""
     model: str = ""
-    session_recent_days: int = 7
     # The optional [trusted_authors] stanza with the [orgs.*] stanzas; None
     # when the host has no [trusted_authors] stanza.
     trusted_authors: TrustedAuthors | None = None
@@ -102,16 +102,25 @@ def _resolve_projects_dir(top_level: str, identities: dict[str, Identity]) -> st
     return next(iter(per_identity.values()), "")
 
 
-def _validate_session_recent_days(name: str, identity: Identity, cfg_recent: int) -> None:
-    recent = (
-        identity.session_recent_days if identity.session_recent_days is not None else cfg_recent
-    )
-    if recent < 1:
+def _warn_removed_session_recent_days(path: Path, raw: dict[str, object]) -> None:
+    """Warn, naming each place it is set, that ``session_recent_days`` is removed and ignored."""
+    places: list[str] = []
+    if _REMOVED_SESSION_RECENT_DAYS in raw:
+        places.append("top level")
+    identities = raw.get("identities", {})
+    if isinstance(identities, dict):
+        places.extend(
+            f"identity '{name}'"
+            for name, data in identities.items()
+            if isinstance(data, dict) and _REMOVED_SESSION_RECENT_DAYS in data
+        )
+    if places:
         print(
-            f"ERROR: identity '{name}': session_recent_days ({recent}) must be at least 1",
+            f"WARNING: {path}: {_REMOVED_SESSION_RECENT_DAYS} is removed and ignored "
+            f"(set at {', '.join(places)}); the session list shows every name. "
+            f"Delete the {_REMOVED_SESSION_RECENT_DAYS} line from identities.toml.",
             file=sys.stderr,
         )
-        raise SystemExit(1)
 
 
 _VALID_AUTH_TYPES = ("app", "none")
@@ -173,7 +182,7 @@ def load_config(path: Path) -> IdentityConfig:
     vergil = raw.get("vergil", "")
     vergil_vm = raw.get("vergil-vm", "")
     model = raw.get("model", "")
-    session_recent_days = raw.get("session_recent_days", _DEFAULT_SESSION_RECENT_DAYS)
+    _warn_removed_session_recent_days(path, raw)
 
     trusted_authors = _load_trusted_authors_stanza(path, raw)
 
@@ -207,7 +216,6 @@ def load_config(path: Path) -> IdentityConfig:
             vergil=data.get("vergil", ""),
             vergil_vm=data.get("vergil-vm", ""),
             model=data.get("model", ""),
-            session_recent_days=data.get("session_recent_days"),
             cpus=data.get("cpus"),
             memory=data.get("memory"),
             disk=data.get("disk"),
@@ -215,14 +223,12 @@ def load_config(path: Path) -> IdentityConfig:
         )
         _validate_auth_type(name, identities[name])
         _validate_identity_resources(name, identities[name])
-        _validate_session_recent_days(name, identities[name], session_recent_days)
     return IdentityConfig(
         identities=identities,
         default_identity=default_identity,
         vergil=vergil,
         vergil_vm=vergil_vm,
         model=model,
-        session_recent_days=session_recent_days,
         trusted_authors=trusted_authors,
         shared_root=_expand(raw.get("shared_root", "")) or None,
         projects_dir=_expand(raw.get("projects_dir", "")),
@@ -335,13 +341,6 @@ def resolve_model(config: IdentityConfig, identity: Identity, cli_model: str = "
     if identity.model:
         return identity.model
     return config.model
-
-
-def resolve_session_recent_days(config: IdentityConfig, identity: Identity) -> int:
-    """Days a session stays in the default ``list`` recency band: identity, then config."""
-    if identity.session_recent_days is not None:
-        return identity.session_recent_days
-    return config.session_recent_days
 
 
 def resolve_workspace(path: str, projects_dir: str) -> str:
