@@ -24,7 +24,7 @@ import tomllib
 from pathlib import Path
 
 from vergil_tooling.bin import vrg_docs_patch_nav, vrg_docs_stage
-from vergil_tooling.lib import docs_nav, git
+from vergil_tooling.lib import git
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.config import container_env_prefixes
 from vergil_tooling.lib.container import (
