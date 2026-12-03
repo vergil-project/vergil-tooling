@@ -4396,7 +4396,9 @@ they print every finding, labelled by its source, and exit 1 when there is any.
   only that checkout. It judges the checkout's strict build (source `build`),
   its published site (source `published`), and the docs-link check over its
   markdown (source `links`), with the checkout's org judged as enforcing. A
-  checkout with no `docs/site/mkdocs.yml` gets only `links` findings. A
+  checkout with no `vergil.toml` is one `unjudged` finding (source `build`)
+  that its config is missing, and nothing else is judged. A checkout with no
+  `docs/site/mkdocs.yml` gets only `links` findings. A
   versioned repository's published site is its `dev` version; any other site
   is crawled from its root. The crawl is plain HTTPS with no credentials, and it
   never leaves that site's URL prefix, so a link into `/latest/` or another

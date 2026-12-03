@@ -9,6 +9,8 @@ Four modes, one per flag:
 - ``--audit``, run inside one checkout through vrg-container-run: the checkout's
   strict build, its published site and its docs-link hits, each labelled by
   source. The org is judged as enforcing. An audit reports and never enforces.
+  A checkout with no ``vergil.toml`` is one ``unjudged`` finding, and nothing
+  else is judged.
 - ``--coverage ORG``, run on the host where vrg-gh has its credentials: the
   repositories and docs sites of ORG that the lists miss.
 - ``--merge JSON ...``: one report from audit and coverage reports written with
@@ -38,6 +40,8 @@ from vergil_tooling.lib.output import emit_error
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+#: The checkout's config, which the audit reads for its build language.
+_CONFIG = "vergil.toml"
 #: The checkout's docs site config, which vrg-validate's docs stage builds too.
 _DOCS_CONFIG = "docs/site/mkdocs.yml"
 
@@ -142,6 +146,15 @@ def _judge(site_dir: Path, org: str | None, repo: str | None, *, report_only: bo
 def _audit(org: str | None, repo: str | None, *, as_json: bool) -> int:
     repo_root = git.repo_root()
     org, repo = _identity(org, repo)
+    if not (repo_root / _CONFIG).is_file():
+        # Without its config the checkout cannot be judged: no build, no fetch, no links pass.
+        unjudged = Finding(
+            rule="unjudged",
+            path=_CONFIG,
+            message="vergil.toml is missing: the checkout's config cannot be read",
+            source="build",
+        )
+        return _report([unjudged], mode="audit", org=org, repo=repo, as_json=as_json)
     findings: list[Finding] = []
     if (repo_root / _DOCS_CONFIG).is_file():
         language = _primary_language(repo_root)
@@ -163,11 +176,8 @@ def _build(repo_root: Path, language: str | None) -> Path:
 
 def _primary_language(repo_root: Path) -> str | None:
     """The language the docs stage builds with: the checkout's ``vergil.toml``
-    primary language, or none when it has no ``vergil.toml``."""
-    try:
-        return read_config(repo_root).project.primary_language
-    except FileNotFoundError:
-        return None
+    primary language. A missing or invalid config is an error, never a default."""
+    return read_config(repo_root).project.primary_language
 
 
 def _coverage(org: str, *, as_json: bool) -> int:

@@ -177,11 +177,29 @@ def test_checkout_without_origin_is_report_only_and_passes(
 # -- the audit, coverage and merge modes (epic .github#1668, Task 5) -----------
 
 
+_CONFIG_TOML = """\
+[project]
+repository-type = "library"
+versioning-scheme = "semver"
+branching-model = "library-release"
+release-model = "tagged-release"
+primary-language = "python"
+
+[dependencies]
+vergil = "v2.0"
+
+[ci]
+versions = ["3.14"]
+"""
+
+
 def _new_checkout(root: Path) -> Path:
-    """An empty git checkout at ``root/checkout``, as the audit's checks need one."""
+    """A git checkout at ``root/checkout`` with a minimal ``vergil.toml``, as the
+    audit's checks need one."""
     repo = root / "checkout"
     repo.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S607
+    (repo / "vergil.toml").write_text(_CONFIG_TOML, encoding="utf-8")
     return repo
 
 
@@ -226,6 +244,41 @@ def _published_member(start: str) -> dict[str, str]:
 
 def _readme_with_unpublished_link(repo: Path) -> None:
     (repo / "README.md").write_text(f"# R\n\n<{_LMF_NOPE}>\n", encoding="utf-8")
+
+
+def test_audit_without_vergil_toml_is_one_unjudged_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A checkout with no vergil.toml is not judged: its config cannot be read, so
+    the audit builds nothing, fetches nothing and runs no links pass."""
+    repo = _new_checkout(tmp_path)
+    (repo / "vergil.toml").unlink()
+    (repo / "docs" / "site").mkdir(parents=True)
+    (repo / "docs" / "site" / "mkdocs.yml").write_text("site_name: x\n", encoding="utf-8")
+    _readme_with_unpublished_link(repo)
+
+    with (
+        patch("vergil_tooling.lib.git.repo_root", return_value=repo),
+        patch(
+            "vergil_tooling.lib.doc_sites.repo_origin",
+            return_value=("logical-minds-foundry", "mq-x"),
+        ),
+        patch("vergil_tooling.bin.vrg_docs_nav_check.build_site") as build,
+        patch("vergil_tooling.lib.docs_nav.audit_published_site") as published,
+    ):
+        rc = main(["--audit", "--json"])
+
+    assert rc == 1
+    build.assert_not_called()
+    published.assert_not_called()
+    report = json.loads(capsys.readouterr().out)
+    [finding] = report["findings"]
+    assert (finding["source"], finding["rule"], finding["path"]) == (
+        "build",
+        "unjudged",
+        "vergil.toml",
+    )
+    assert "vergil.toml is missing" in finding["message"]
 
 
 def test_audit_reports_docs_link_findings(
