@@ -107,13 +107,11 @@ def _warn_removed_session_recent_days(path: Path, raw: dict[str, object]) -> Non
     places: list[str] = []
     if _REMOVED_SESSION_RECENT_DAYS in raw:
         places.append("top level")
-    identities = raw.get("identities", {})
-    if isinstance(identities, dict):
-        places.extend(
-            f"identity '{name}'"
-            for name, data in identities.items()
-            if isinstance(data, dict) and _REMOVED_SESSION_RECENT_DAYS in data
-        )
+    places.extend(
+        f"identity '{name}'"
+        for name, data in raw.get("identities", {}).items()
+        if isinstance(data, dict) and _REMOVED_SESSION_RECENT_DAYS in data
+    )
     if places:
         print(
             f"WARNING: {path}: {_REMOVED_SESSION_RECENT_DAYS} is removed and ignored "
