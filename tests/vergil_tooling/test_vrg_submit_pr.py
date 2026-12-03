@@ -3236,7 +3236,7 @@ def _linkage_through_layer(layer: trust_stubs.FakeItems, monkeypatch: pytest.Mon
         if query in (trust._ITEM_QUERY, trust._EVENTS_QUERY):
             return layer(query, **variables)
         assert query == epics._PARENT_WITH_LABELS_QUERY, "only the parent lookup is answered here"
-        return {"node": {"parent": None}}
+        return {"node": {"state": "OPEN", "parent": None}}
 
     with (
         patch(f"{_MOD}.github.current_repo", return_value="org/repo"),

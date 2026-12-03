@@ -325,7 +325,7 @@ class FakeSubIssueGraph:
         if query in (epics._PARENT_QUERY, epics._PARENT_WITH_LABELS_QUERY):
             parent = issue.parent
             if parent is None:
-                return {"node": {"parent": None}}
+                return {"node": {"state": issue.state, "parent": None}}
             node: dict[str, Any] = {"number": parent.number, "repository": _repo_node(parent)}
             if query == epics._PARENT_WITH_LABELS_QUERY:
                 names = self.issues[parent].labels
@@ -335,7 +335,7 @@ class FakeSubIssueGraph:
                 }
                 grandparent = self.issues[parent].parent
                 node["parent"] = None if grandparent is None else {"number": grandparent.number}
-            return {"node": {"parent": node}}
+            return {"node": {"state": issue.state, "parent": node}}
         if query == epics._CONTAINER_QUERY:
             nodes = [self._child_node(c, labels=True, blockers=False) for c in issue.children]
             return {

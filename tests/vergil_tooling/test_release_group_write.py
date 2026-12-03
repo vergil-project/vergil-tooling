@@ -101,12 +101,13 @@ class World:
             raise self.log
         return self.log
 
-    def epic_kind(self, epic: IssueRef) -> tuple[IssueRef, str]:
-        return self.kinds.get(epic, (epic, epics.NOT_EPIC_KIND))
+    def epic_kind(self, epic: IssueRef) -> epics.EpicKind:
+        head, kind = self.kinds.get(epic, (epic, epics.NOT_EPIC_KIND))
+        return epics.EpicKind(head, kind, "OPEN")
 
     def task_epic(self, task: IssueRef) -> TaskEpic:
         head = self.parents.get(task, EPIC)
-        return TaskEpic(task, head, epics.DEVELOPMENT_KIND, head)
+        return TaskEpic(task, head, epics.DEVELOPMENT_KIND, head, "OPEN")
 
     def issue_state(self, issue: IssueRef) -> str:
         return self.states.get(issue, "OPEN")

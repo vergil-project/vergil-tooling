@@ -78,11 +78,12 @@ class _World:
     kind_errors: dict[IssueRef, Exception] = field(default_factory=dict)
     state_errors: dict[IssueRef, Exception] = field(default_factory=dict)
 
-    def kind_of(self, epic: IssueRef) -> tuple[IssueRef, str]:
+    def kind_of(self, epic: IssueRef) -> epics.EpicKind:
         """An epic's chain head and kind: a development epic of itself, unless stubbed."""
         if epic in self.kind_errors:
             raise self.kind_errors[epic]
-        return self.kinds.get(epic, (epic, epics.DEVELOPMENT_KIND))
+        head, kind = self.kinds.get(epic, (epic, epics.DEVELOPMENT_KIND))
+        return epics.EpicKind(head, kind, "OPEN")
 
     def state_of(self, ref: IssueRef) -> str:
         """An issue's state: open, unless stubbed; a stubbed failure is raised."""
@@ -92,7 +93,7 @@ class _World:
 
     def placed_of(self, task: IssueRef) -> TaskEpic:
         """A task's epic: the test epic, unless stubbed."""
-        return self.placed.get(task, TaskEpic(task, EPIC, epics.DEVELOPMENT_KIND, None))
+        return self.placed.get(task, TaskEpic(task, EPIC, epics.DEVELOPMENT_KIND, None, "OPEN"))
 
     def merged(self, task: IssueRef, **_: object) -> tuple[IssueRef, ...]:
         """A task's merged closing PRs, or the failure stubbed for it."""
@@ -394,7 +395,7 @@ def test_audit_flags_member_moved_out_of_epic(world: _World) -> None:
     # finding names the member, so nothing silently drops it.
     world.add_group("G1", 1, 1, 2)
     world.placed[ref(2)] = TaskEpic(
-        ref(2), IssueRef("org", "repo", 41), epics.DEVELOPMENT_KIND, None
+        ref(2), IssueRef("org", "repo", 41), epics.DEVELOPMENT_KIND, None, "OPEN"
     )
     [finding] = _scan()
     assert finding == audit.GroupFinding(

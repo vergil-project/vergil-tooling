@@ -95,13 +95,14 @@ class FakeEpic:
             comments=tuple(self.comments), ids=frozenset(ids), skipped=tuple(self.skipped)
         )
 
-    def epic_kind(self, epic: IssueRef) -> tuple[IssueRef, str]:
-        return (epic, self.primary_kind if epic == PRIMARY else self.kind)
+    def epic_kind(self, epic: IssueRef) -> epics.EpicKind:
+        kind = self.primary_kind if epic == PRIMARY else self.kind
+        return epics.EpicKind(epic, kind, "OPEN")
 
     def task_epic(self, task: IssueRef) -> TaskEpic:
         if task.number in self.unparented:
-            return TaskEpic(task, None, epics.NO_PARENT_KIND, None)
-        return TaskEpic(task, self.head, self.kind, EPIC)
+            return TaskEpic(task, None, epics.NO_PARENT_KIND, None, "OPEN")
+        return TaskEpic(task, self.head, self.kind, EPIC, "OPEN")
 
     def primary_of(self, proxy: IssueRef) -> IssueRef:
         if self.primary_error is not None:

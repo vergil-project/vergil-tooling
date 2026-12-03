@@ -171,9 +171,9 @@ def _not_group_epic(head: epics.IssueRef, kind: str) -> str | None:
     primary = _read(f"the Primary link of {head.slug}", partial(_primary_of, head))
     if isinstance(primary, str):
         return primary
-    _, primary_kind = _read(
+    primary_kind = _read(
         f"the kind of {primary.slug}", partial(_in_org, primary, epics.epic_kind)
-    )
+    ).kind
     if primary_kind != epics.DEVELOPMENT_KIND:
         described = _describe(primary_kind)
         return f"has Primary {primary.slug}, which is {described}, not a development epic"
@@ -324,7 +324,8 @@ def check_group_rules(
     *epic* is resolved to its chain's head, which must be a group's epic. Raises
     :class:`GroupRuleReadError` when a read the rules need fails.
     """
-    head, kind = _read(f"the kind of {epic.slug}", partial(_in_org, epic, epics.epic_kind))
+    found = _read(f"the kind of {epic.slug}", partial(_in_org, epic, epics.epic_kind))
+    head, kind = found.head, found.kind
     breaks = _size_breaks(group, members)
     breaks += _group_epic_breaks(group, head, kind)
     for member in members:
