@@ -2872,7 +2872,7 @@ command is run from.
 
 `--epic REF` is a separate read-only mode: it prints one epic's children as
 JSON (`{"epic": <slug>, "containers": <n>, "children": [{repo, number,
-title, state, open_blockers, blocked}, …], "groups": [{group, rev, members,
+title, state, open_blockers, blocked, coordinated_release, in_window}, …], "groups": [{group, rev, members,
 runnable, blocked_by}, …]}`) and skips the drift audit. A
 bare `#N` resolves against the current repo's epic home, and a
 continuation's ref resolves to its chain's head. `containers` counts the
@@ -2904,6 +2904,14 @@ it names must exist, be a proxy and carry a `Primary:` line naming it; on a
 proxy, its primary must carry the matching `Proxy:` comment. A link that
 disagrees, cannot be parsed or cannot be read exits 1, with the problems on
 stderr and no JSON, so the retrospective gate stops on it.
+
+Each child also carries `coordinated_release` and `in_window`
+(epic vergil-project/.github#1818, spec §5.4). `coordinated_release` is the ref
+the child's `Coordinated release:` line names, or `null` when it has none.
+`in_window` is true while a coordinated release task owns a repo of the child's
+group. A child whose line is untrusted, unreadable or malformed fails the
+listing with exit 1 and no JSON, and an ownership ref that is held but unreadable
+fails it the same way. A failed read is never reported as `null`.
 
 `--untrusted --since ISO [--org ORG]` is the **outsider report**, another
 separate read-only mode, which `hoshin start` runs. Across the repos of every
