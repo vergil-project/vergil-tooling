@@ -984,6 +984,7 @@ vrg-queue deferred  # open deferred items, least recently deferred first
 vrg-queue           # all three queues, in that order
 vrg-queue adhoc     # open tasks under every live ad-hoc epic, by repo
 vrg-queue hoshin    # open tasks under the org's hoshin epic
+vrg-queue operations # open ops issues of every Vergil org, failing first
 ```
 
 It defaults to the current org's `.github` queues; `--repo <owner>/<repo>`
@@ -1018,6 +1019,16 @@ are listed. Like `adhoc`, it appears only when named. It is the listing for
 `/vergil:hoshin`'s stale-task check. With `--json` it prints an object,
 `{"tasks": [...], "owned_repos": [...]}`: the tasks, and the repos the fleet
 owns through a coordinated release, each with its staleness. The
+[CLI reference](../reference/cli-tools-overview.md#vrg-queue) gives the fields.
+
+`vrg-queue operations` lists the open ops issues under each Vergil org's
+operations epic (failing first, newest report first), the hand-filed items
+under it, and the flags a human must look at (an edited, duplicate, unlinked,
+untrusted or unread issue, or an org with no single operations epic), for
+every org of the trusted-authors configuration or, with `--repo`, that repo's
+owner alone. It needs no current repo, is not a review queue so a bare
+`vrg-queue` never shows it, and is the listing `epic-review operations`
+reviews. Its `--json` object is printed even on exit 1. The
 [CLI reference](../reference/cli-tools-overview.md#vrg-queue) gives the fields.
 
 ### Routing: `vrg-intake-route`
