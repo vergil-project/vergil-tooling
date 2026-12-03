@@ -19713,7 +19713,7 @@ run <code>/reload-plugins</code>, or restart, in every running Claude Code sessi
 <tr>
 <td><code>--skip-audit</code></td>
 <td>No</td>
-<td>Skip the <code>audit</code> stage</td>
+<td>Skip the <code>audit</code> stage, which runs before <code>preflight</code>'s ownership checks, so a repo whose managed config has drifted reaches the ownership check</td>
 </tr>
 <tr>
 <td><code>--output-window N</code></td>
@@ -19745,6 +19745,11 @@ with the owner. <code>vrg-release</code> never takes or gives up ownership. The
 second check's refusal unlocks through the same path as any other
 refusal after the disarm, so <code>develop</code>'s PRs are re-armed. A resume does
 not check again.</p>
+<p>The ownership checks run in the <code>preflight</code> stage, which comes after the
+<code>audit</code> stage (the first stage). A repo whose managed config has drifted
+fails at <code>audit</code>, before it reaches the ownership refusal. <code>--skip-audit</code>
+gets past that drift to the ownership check; it does not skip the
+ownership check itself.</p>
 <p><code>--no-promote</code>, <code>--no-install</code> and <code>--install</code> were removed. Each is
 still parsed, hidden from <code>--help</code>, only to exit 1 before any side
 effect with <code>vrg-release: --&lt;flag&gt; was removed; promote and install are
