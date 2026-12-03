@@ -94,7 +94,11 @@ def test_roster_cwds_keeps_only_string_id_and_cwd() -> None:
     # An entry without a cwd, or with a non-string id, records no working directory.
     from vergil_tooling.lib.session_store import _roster_cwds
 
-    roster = [{"sessionId": "s1", "cwd": "/w"}, {"sessionId": "s2"}, {"sessionId": 4, "cwd": "/x"}]
+    roster: list[dict[str, object]] = [
+        {"sessionId": "s1", "cwd": "/w"},
+        {"sessionId": "s2"},
+        {"sessionId": 4, "cwd": "/x"},
+    ]
     assert _roster_cwds(roster) == {"s1": "/w"}
 
 

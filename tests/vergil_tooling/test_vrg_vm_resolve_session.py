@@ -310,7 +310,7 @@ def test_read_roster_filters_bad_files(tmp_path: Path) -> None:
 
 def test_roster_updated_at_skips_entries_without_timestamp() -> None:
     # Only an entry with a string id and a numeric updatedAt gives a last-activity.
-    roster = [
+    roster: list[dict[str, object]] = [
         {"sessionId": "s1", "updatedAt": 2000},
         {"sessionId": "s2"},
         {"sessionId": 3, "updatedAt": 5000},
