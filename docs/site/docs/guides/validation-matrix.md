@@ -196,9 +196,12 @@ dev images come from
    name the org does not publish (anything but the versioned sites and
    the unversioned `docs` and `packages`) fails too. The check reads the
    same markdown as markdownlint, less `epics/archive/`, against the
-   fixed lists of sites in vergil-tooling (no network) plus the checked
-   repository's own site when it publishes docs, and names each
-   hit by path and line, with its `/latest/` form or its site name. See
+   fixed inventory of each org's sites in vergil-tooling (no network)
+   plus the checked repository's own site when it publishes docs, and
+   names each hit by path and line, with its `/latest/` form or its site
+   name. Links to vergil-project's host are enforced from every org; a
+   repository in another listed org also has its own org's host judged,
+   and those hits are warnings until that org is enforcing. See
    [Links to other Vergil docs sites](../reference/lint/markdown-standards.md#links-to-other-vergil-docs-sites).
 4. shellcheck on shell scripts under `scripts/` and on every `*.sh`
    file elsewhere in the repository.

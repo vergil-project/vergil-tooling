@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 import yaml
 
 from vergil_tooling.bin import repo_profile
-from vergil_tooling.lib import dependabot, doc_links, git, github, secrets_inherit
+from vergil_tooling.lib import dependabot, doc_links, doc_sites, git, secrets_inherit
 from vergil_tooling.lib.config import ConfigError, read_config
 
 if TYPE_CHECKING:
@@ -80,8 +80,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: ARG001
         if rc != 0:
             return rc
 
+    org = doc_sites.repo_org(repo_root)
     own_site = _own_docs_site(repo_root, publishes_docs=cfg.publish.docs)
-    rc = _check_docs_links(repo_root, own_site=own_site)
+    rc = _check_docs_links(repo_root, org=org, own_site=own_site)
     if rc != 0:
         return rc
 
@@ -203,37 +204,52 @@ def _own_docs_site(repo_root: Path, *, publishes_docs: bool) -> str | None:
     ``None`` when it has none (issue #4612).
 
     The site is the repository's name when ``[publish].docs`` is true and
-    ``origin`` is a repository of :data:`doc_links.PAGES_OWNER` on github.com.
-    A repository that publishes no docs, has no ``origin`` or lives elsewhere
-    has no site there, so the check keeps to its fixed lists. A git failure
-    raises rather than checking less.
+    ``origin`` is a repository of an org that :mod:`vergil_tooling.lib.doc_sites`
+    lists, on github.com. A repository that publishes no docs, has no
+    ``origin``, lives elsewhere or lives in an org the inventory does not list
+    has no site there. A git failure raises rather than checking less.
     """
-    if not publishes_docs or "origin" not in git.remote_names(repo_root):
+    if not publishes_docs:
         return None
-    slug = github.github_remote_repo(git.remote_url("origin", repo_root))
-    if slug is None:
+    origin = doc_sites.repo_origin(repo_root)
+    if origin is None:
         return None
-    owner, name = slug.split("/", 1)
-    return name if owner.lower() == doc_links.PAGES_OWNER else None
+    owner, name = origin
+    return name if doc_sites.org_docs(owner) is not None else None
 
 
-def _check_docs_links(repo_root: Path, *, own_site: str | None = None) -> int:
+def _check_docs_links(
+    repo_root: Path, *, org: str | None = None, own_site: str | None = None
+) -> int:
     """Refuse links to a mike-versioned Vergil docs site that lack a version
-    segment (issue #3831), and links to a site on the org's Pages host that
-    is not published at all (issue #4599).
+    segment (issue #3831), and links to a site on an org's Pages host that is
+    not published at all (issue #4599).
 
     A deep link such as ``https://vergil-project.github.io/<site>/guides/x/``
     returns 404 on a mike-versioned site; it needs ``latest/``, ``dev/`` or a
     version number after the site name. A bare site root is allowed. A link to
-    a site that is neither a versioned site nor the unversioned ``docs`` or
-    ``packages`` site returns 404 whatever its path, so it is refused too. The
-    scope is markdownlint's (``docs/site/**/*.md``, ``docs/security/**/*.md``,
-    ``README.md``, ``epics/**/*.md``) less ``epics/archive/``, and independent of
-    ``[markdownlint].ignore``: a file left out of the lint still publishes its
-    links. The sites are the fixed lists in :mod:`vergil_tooling.lib.doc_links`
-    plus *own_site*, the repository's own site (:func:`_own_docs_site`), so no
-    network is used. Each hit is named by path and line, in line order.
+    a site that the org does not publish returns 404 whatever its path, so it
+    is refused too. The scope is markdownlint's (``docs/site/**/*.md``,
+    ``docs/security/**/*.md``, ``README.md``, ``epics/**/*.md``) less
+    ``epics/archive/``, and independent of ``[markdownlint].ignore``: a file
+    left out of the lint still publishes its links. The sites are the lists in
+    :mod:`vergil_tooling.lib.doc_sites`, so no network is used.
+
+    Links to vergil-project's Pages host are judged and enforced from every
+    org. *org* is the org of the checked repository (lower-case, or ``None``
+    when it has no GitHub ``origin``). When it is another org the inventory
+    lists, its own Pages host is judged too, and its hits are warnings until
+    that org is enforcing; an org the inventory does not list gets only the
+    vergil-project check. *own_site*, the repository's own site on *org*'s host
+    (:func:`_own_docs_site`), is published there. Each hit is named by path and
+    line, in line order.
     """
+    owners = [doc_sites.VERGIL_PROJECT_ORG]
+    if org is not None and org != doc_sites.VERGIL_PROJECT_ORG and doc_sites.org_docs(org) is not None:
+        owners.append(org)
+    if own_site is not None and org not in owners:
+        msg = f"own site {own_site} given for {org!r}, which the docs check does not judge"
+        raise ValueError(msg)
     archive = repo_root / "epics" / "archive"
     markdown_files = [
         path
@@ -252,23 +268,44 @@ def _check_docs_links(repo_root: Path, *, own_site: str | None = None) -> int:
         path = Path(markdown)
         rel = path.relative_to(repo_root).as_posix()
         text = path.read_text(encoding="utf-8")
-        hits = [
-            (
-                line,
-                f"{url} has no version segment and returns 404; "
-                f"use {doc_links.versioned_form(url)}",
-            )
-            for line, url in doc_links.unversioned_links(text, own_site=own_site)
-        ]
-        hits += [
-            (line, f"{url} links to {site}, which is not a published Vergil docs site")
-            for line, site, url in doc_links.unpublished_links(text, own_site=own_site)
-        ]
+        hits: list[tuple[int, str, bool]] = []
+        for owner in owners:
+            host_own_site = own_site if owner == org else None
+            # vergil-project's host is enforced from every org; another listed
+            # org's host is enforced only once that org is.
+            enforced = owner == doc_sites.VERGIL_PROJECT_ORG or doc_sites.is_enforcing(owner)
+            hits += [
+                (
+                    line,
+                    f"{url} has no version segment and returns 404; "
+                    f"use {doc_links.versioned_form(url, owner)}",
+                    enforced,
+                )
+                for line, url in doc_links.unversioned_links(
+                    text, owner=owner, own_site=host_own_site
+                )
+            ]
+            hits += [
+                (line, f"{url} links to {site}, which is not {_published_label(owner)}", enforced)
+                for line, site, url in doc_links.unpublished_links(
+                    text, owner=owner, own_site=host_own_site
+                )
+            ]
         # Stable sort: two hits on one line keep each kind's text order.
-        for line, message in sorted(hits, key=lambda hit: hit[0]):
-            print(f"{rel}:{line}: {message}", file=sys.stderr)
-            failed = True
+        for line, message, enforced in sorted(hits, key=lambda hit: hit[0]):
+            if enforced:
+                print(f"{rel}:{line}: {message}", file=sys.stderr)
+                failed = True
+            else:
+                print(f"{rel}:{line}: warning: {message}", file=sys.stderr)
     return 1 if failed else 0
+
+
+def _published_label(owner: str) -> str:
+    """Name the sites *owner* publishes, for a message about an unpublished one."""
+    if owner == doc_sites.VERGIL_PROJECT_ORG:
+        return "a published Vergil docs site"
+    return f"a published docs site of {owner}"
 
 
 _FLOATING_RUNNER_LABEL = "ubuntu-latest"

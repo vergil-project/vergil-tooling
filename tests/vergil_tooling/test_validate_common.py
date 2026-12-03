@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
@@ -27,7 +28,7 @@ from vergil_tooling.bin.validate_common import (
     lint_markdown,
     main,
 )
-from vergil_tooling.lib import dependabot
+from vergil_tooling.lib import dependabot, doc_sites
 from vergil_tooling.lib.config import ConfigError
 from vergil_tooling.lib.repo_init import RepoInitContext, render_readme
 
@@ -102,13 +103,16 @@ def _no_workflow_listing() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _no_own_docs_site() -> Iterator[None]:
-    """Name no own docs site: reading ``origin`` needs a real repository,
-    which most tests' ``tmp_path`` is not. The lookup itself is tested
-    against real repos below, through the name imported at module load,
-    which this patch does not replace (#4612)."""
-    with patch(
-        "vergil_tooling.bin.validate_common._own_docs_site",
-        return_value=None,
+    """Name no own docs site and no org: reading ``origin`` needs a real
+    repository, which most tests' ``tmp_path`` is not. The lookups themselves
+    are tested against real repos below, through the names imported at module
+    load, which this patch does not replace (#4612, #5229)."""
+    with (
+        patch(
+            "vergil_tooling.bin.validate_common._own_docs_site",
+            return_value=None,
+        ),
+        patch("vergil_tooling.lib.doc_sites.repo_org", return_value=None),
     ):
         yield
 
@@ -2160,9 +2164,9 @@ def test_docs_links_new_repo_readme_passes_with_own_site(
     """A new repo's generated README links to its own site, which no release
     of the fixed lists names yet: the check passes once it knows the site."""
     _md(tmp_path, "README.md", _new_repo_readme("vergil-new-repo"))
-    assert _check_docs_links(tmp_path) == 1
+    assert _check_docs_links(tmp_path, org="vergil-project") == 1
     assert "vergil-new-repo, which is not a published Vergil docs site" in capsys.readouterr().err
-    assert _check_docs_links(tmp_path, own_site="vergil-new-repo") == 0
+    assert _check_docs_links(tmp_path, org="vergil-project", own_site="vergil-new-repo") == 0
 
 
 def _repo_with_origin(path: Path, url: str | None) -> Path:
@@ -2234,6 +2238,67 @@ def test_main_passes_own_site_to_docs_links(tmp_path: Path, docs: str, expected:
                 "vergil-new-repo" if publishes_docs else None
             ),
         ) as own_site,
+        patch("vergil_tooling.lib.doc_sites.repo_org", return_value="vergil-project"),
     ):
         assert main() == (0 if expected else 1)
     own_site.assert_called_once_with(tmp_path, publishes_docs=expected)
+
+
+def _enforcing(org: str) -> object:
+    """Patch *org* in the inventory to enforcing, as a later release will."""
+    base = doc_sites.ORGS[org]
+    return patch.dict(doc_sites.ORGS, {org: dataclasses.replace(base, enforcing=True)})
+
+
+_LMF_NOPE = "https://logical-minds-foundry.github.io/nope/x/"
+
+
+def test_own_org_hits_warn_until_enforcing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A hit on a listed org's own Pages host is a warning, and the check
+    passes, until that org is enforcing (issue #5229)."""
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
+    assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 0
+    err = capsys.readouterr().err
+    assert f"README.md:3: warning: {_LMF_NOPE} links to nope" in err
+    with _enforcing("logical-minds-foundry"):
+        assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 1
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_own_org_hits_enforced_when_enforcing(tmp_path: Path) -> None:
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
+    with _enforcing("logical-minds-foundry"):
+        assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 1
+
+
+def test_vergil_project_hit_enforced_from_other_org(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A link to vergil-project's host is judged and enforced from every org."""
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE.replace('logical-minds-foundry', 'vergil-project')}>\n")
+    assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 1
+    assert "not a published Vergil docs site" in capsys.readouterr().err
+
+
+def test_other_org_host_unjudged(tmp_path: Path) -> None:
+    """A repo's links to another listed org's host are left unjudged."""
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE.replace('logical-minds-foundry', 'mnemosys-project')}>\n")
+    assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 0
+
+
+def test_own_org_links_unjudged_for_unknown_org(tmp_path: Path) -> None:
+    """A repo in an org the inventory does not list gets only today's check: its
+    own Pages host is never flagged against an empty set."""
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE.replace('logical-minds-foundry', 'nope')}>\n")
+    assert _check_docs_links(tmp_path, org="nope") == 0
+
+
+def test_own_site_applies_to_listed_org_host(tmp_path: Path) -> None:
+    """A new repo's own site is published on its own org's host, not vergil-project's."""
+    own = "https://logical-minds-foundry.github.io/mq-new/latest/x/"
+    _md(tmp_path, "README.md", f"# R\n\n<{own}>\n")
+    with _enforcing("logical-minds-foundry"):
+        assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 1
+        assert _check_docs_links(tmp_path, org="logical-minds-foundry", own_site="mq-new") == 0
