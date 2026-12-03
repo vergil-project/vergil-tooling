@@ -739,6 +739,7 @@ class TestStagingOutputsHubLink:
             "docs_dir": site / "docs",
             "releases_dir": tmp_path / "releases",
             "changelog": tmp_path / "CHANGELOG.md",
+            "repo": _MEMBER,
         }
         assert not any("overrides.staged" in str(p) for p in staging_outputs(**base))
         listed = staging_outputs(**base, hub_link_dir=site / HUB_OVERRIDES_DIR)
