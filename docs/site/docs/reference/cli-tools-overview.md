@@ -199,6 +199,15 @@ may submit only in template mode (and its `--all`/`--select` batch), after
 `--release` are refused to every agent, and the audit agent is refused
 outright (epic vergil-project/.github#1384).
 
+**Coordinated release guard** (epic vergil-project/.github#1818, spec §5.5).
+Before anything is pushed, a PR that closes a task whose `Coordinated release:`
+line names a coordinated release task is refused unless the repo's ownership
+record names that task. The refusal names the task and the repo's owner. A PR
+that closes no such member is not read against ownership. Two members naming
+different coordinated release tasks are refused. A line, or an ownership ref,
+that cannot be read fails closed: the PR is refused, with nothing pushed and no
+PR opened.
+
 Every mode takes one path (epic vergil-project/.github#1218): one
 table of the selection (no confirmation prompt and no PR-body preview),
 then for each PR the push, `gh pr create`, the provenance check (a violation
