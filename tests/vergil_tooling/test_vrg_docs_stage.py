@@ -52,6 +52,49 @@ def test_stages_successfully(tmp_path: Path) -> None:
     assert (docs / "releases" / "index.md").is_file()
 
 
+def _stage_argv(tmp_path: Path) -> tuple[Path, list[str]]:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    releases = tmp_path / "releases"
+    releases.mkdir()
+    (releases / "v1.0.0.md").write_text("# Release 1.0.0 (2026-01-01)\n")
+    return docs, ["--docs-dir", str(docs), "--releases-dir", str(releases)]
+
+
+def test_writes_repositories_page_on_hub(tmp_path: Path) -> None:
+    docs, argv = _stage_argv(tmp_path)
+    with (
+        patch(f"{_MOD}.write_output"),
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
+    ):
+        rc = main([*argv, "--repo", "vergil-project/docs"])
+    assert rc == 0
+    assert (docs / "repositories.md").is_file()
+
+
+def test_no_repositories_page_off_hub(tmp_path: Path) -> None:
+    docs, argv = _stage_argv(tmp_path)
+    with (
+        patch(f"{_MOD}.write_output"),
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
+    ):
+        rc = main([*argv, "--repo", "vergil-project/vergil-tooling"])
+    assert rc == 0
+    assert not (docs / "repositories.md").exists()
+
+
+def test_repo_defaults_to_the_remote_for_the_hub_page(tmp_path: Path) -> None:
+    docs, argv = _stage_argv(tmp_path)
+    with (
+        patch(f"{_MOD}.write_output"),
+        patch(f"{_MOD}.github.current_repo", return_value="vergil-project/docs"),
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
+    ):
+        rc = main(argv)
+    assert rc == 0
+    assert (docs / "repositories.md").is_file()
+
+
 def test_links_evidence_with_explicit_repo(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     docs.mkdir()

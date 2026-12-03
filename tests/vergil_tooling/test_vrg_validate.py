@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 import pytest
 
+from vergil_tooling.bin import vrg_docs_stage
 from vergil_tooling.bin.vrg_validate import (
     _CONAN_AUDIT_TOKEN_ENV,
     ValidationError,
@@ -50,6 +51,7 @@ from vergil_tooling.bin.vrg_validate import (
     _semgrep_stage,
     _skip_rust_doctests_without_lib,
     _sources_without_manifest_stage,
+    _stage_docs_sources,
     _stage_trivy_target,
     _test_context,
     _trivy_stage,
@@ -60,6 +62,7 @@ from vergil_tooling.bin.vrg_validate import (
 from vergil_tooling.lib import doc_sites, languages
 from vergil_tooling.lib.config import ConfigError, TestConfig
 from vergil_tooling.lib.container_cache import unbootstrapped_manifests
+from vergil_tooling.lib.docs import render_repositories_page
 from vergil_tooling.lib.docs_nav import Finding
 from vergil_tooling.lib.languages import (
     RUST_COVERAGE_FULL_CLEAN_CMD,
@@ -3360,9 +3363,23 @@ _DOCS_MKDOCS_YML = (
 )
 
 
-def _docs_repo(root: Path, *, gitignore: str = _DOCS_GITIGNORE) -> Path:
-    """A git repo with a docs site, a changelog and one release note."""
+#: An org the docs inventory does not list, so the nav check's org notice is printed as before.
+_DOCS_ORIGIN = "https://github.com/unlisted-org/demo.git"
+
+
+def _docs_repo(
+    root: Path, *, gitignore: str = _DOCS_GITIGNORE, origin: str | None = _DOCS_ORIGIN
+) -> Path:
+    """A git repo with a docs site, a changelog and one release note.
+
+    Its ``origin`` names the GitHub repo it is a clone of; ``None`` leaves it with no remote.
+    """
     subprocess.run(["git", "init", "-q", str(root)], check=True)  # noqa: S607
+    if origin is not None:
+        subprocess.run(  # noqa: S603
+            ["git", "-C", str(root), "remote", "add", "origin", origin],  # noqa: S607
+            check=True,
+        )
     (root / ".gitignore").write_text(gitignore)
     docs = root / "docs" / "site" / "docs"
     docs.mkdir(parents=True)
@@ -3652,6 +3669,55 @@ def test_docs_nav_internal_error_fails_the_stage(
         pytest.raises(ValidationError, match=r"^docs navigation check could not run: boom$"),
     ):
         _run_docs_build("rust", repo)
+
+
+# -- Repositories page of the hub, staged locally (epic .github#1668, Task 6a) -------
+
+_HUB_ORIGIN = "https://github.com/vergil-project/docs.git"
+_HUB_IGNORES = _DOCS_GITIGNORE + "docs/site/docs/repositories.md\n"
+
+
+def test_local_staging_writes_repositories_on_hub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", gitignore=_HUB_IGNORES, origin=_HUB_ORIGIN)
+    monkeypatch.chdir(repo)
+    ci_docs = tmp_path / "ci" / "docs"
+    ci_docs.mkdir(parents=True)
+    with (
+        patch("vergil_tooling.bin.vrg_docs_stage.write_output"),
+        patch("vergil_tooling.bin.vrg_docs_stage._evidence_asset_tags", return_value=frozenset()),
+    ):
+        rc = vrg_docs_stage.main(
+            [
+                "--docs-dir",
+                str(ci_docs),
+                "--releases-dir",
+                str(repo / "releases"),
+                "--changelog",
+                str(repo / "CHANGELOG.md"),
+                "--repo",
+                "vergil-project/docs",
+            ]
+        )
+    assert rc == 0
+
+    _stage_docs_sources(repo, repo / "docs" / "site" / "mkdocs.yml")
+
+    local = (repo / "docs" / "site" / "docs" / "repositories.md").read_text(encoding="utf-8")
+    assert local == (ci_docs / "repositories.md").read_text(encoding="utf-8")
+    assert local == render_repositories_page(doc_sites.ORGS["vergil-project"])
+
+
+def test_docs_staging_without_origin_fails_loudly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo", origin=None)
+    monkeypatch.chdir(repo)
+
+    with pytest.raises(ValidationError, match="origin"):
+        _stage_docs_sources(repo, repo / "docs" / "site" / "mkdocs.yml")
+    assert not (repo / "docs" / "site" / "docs" / "changelog.md").exists()
 
 
 # -- TypeScript pre-gate stage (epic vergil-project/.github#1174, spec §6.3) ---------

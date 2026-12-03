@@ -92,6 +92,7 @@ from vergil_tooling.lib import (
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.container_cache import language_sources, unbootstrapped_manifests
 from vergil_tooling.lib.docs import (
+    checkout_repo,
     patch_nav,
     stage_docs,
     staging_outputs,
@@ -1358,13 +1359,24 @@ def _stage_docs_sources(repo_root: Path, config: Path) -> Path:
     docs_dir = config.parent / "docs"
     releases_dir = repo_root / "releases"
     changelog = repo_root / "CHANGELOG.md"
+    repo = checkout_repo(repo_root)
+    if repo is None:
+        msg = (
+            "docs staging needs the checkout's origin on github.com, to name the repo "
+            "and its org (the hub's Repositories page depends on it); none found"
+        )
+        raise ValidationError(msg)
     outputs = staging_outputs(
-        staged_config=staged, docs_dir=docs_dir, releases_dir=releases_dir, changelog=changelog
+        staged_config=staged,
+        docs_dir=docs_dir,
+        releases_dir=releases_dir,
+        changelog=changelog,
+        repo=repo,
     )
     error = unignored_staging_error(repo_root, outputs)
     if error is not None:
         raise ValidationError(error)
-    stage_docs(docs_dir=docs_dir, releases_dir=releases_dir, changelog=changelog)
+    stage_docs(docs_dir=docs_dir, releases_dir=releases_dir, changelog=changelog, repo=repo)
     shutil.copyfile(config, staged)
     patch_nav(staged, docs_dir / "releases")
     return staged

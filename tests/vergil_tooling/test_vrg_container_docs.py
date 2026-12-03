@@ -583,6 +583,7 @@ def _docs_repo(
     if gitignore:
         (repo / ".gitignore").write_text(gitignore)
     _git(repo, "init", "-b", "develop")
+    _git(repo, "remote", "add", "origin", "https://github.com/vergil-project/vergil-tooling.git")
     _git(repo, "config", "user.email", "t@example.com")
     _git(repo, "config", "user.name", "Test")
     _git(repo, "add", ".")
@@ -668,6 +669,19 @@ def test_stage_sources_refuses_a_tracked_staged_copy(
 def test_stage_sources_missing_config(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _real_stage_sources(tmp_path, "docs/site/mkdocs.yml") is None
     assert "mkdocs config not found: docs/site/mkdocs.yml" in capsys.readouterr().err
+
+
+def test_stage_sources_without_origin_fails_loudly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _docs_repo(tmp_path, monkeypatch)
+    _git(repo, "remote", "remove", "origin")
+
+    with patch(f"{_MOD}.vrg_docs_stage.main") as mock_stage:
+        assert _real_stage_sources(repo, "docs/site/mkdocs.yml") is None
+    mock_stage.assert_not_called()
+    assert "origin on github.com" in capsys.readouterr().err
+    assert not (repo / "docs" / "site" / "docs" / "changelog.md").exists()
 
 
 def test_stage_sources_fails_loudly_without_gh_auth(
