@@ -113,7 +113,8 @@ real session was touched), `rename_session(id, "epic-230:probe-detached-rename")
 changed the session's `custom_title` from `None` to the new value, confirmed by a
 follow-up `list_sessions()`. This is a **detached** rename — no live process —
 which is exactly what `--fresh` retire-rename (T5) and `store.rename()` (T1)
-require.
+required. Both consumers were removed in vergil-project/vergil-tooling#5650, so
+nothing in Vergil now needs a detached rename.
 
 ## Documented mechanism (from the SDK docstrings)
 
