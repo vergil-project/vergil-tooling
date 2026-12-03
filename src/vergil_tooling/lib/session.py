@@ -14,8 +14,9 @@ workspace paths, even though dashes and slashes are common inside both fields.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -29,9 +30,6 @@ SLOT_MAX = 99
 def make_name(identity: str, slot: int, path: str) -> str:
     """Build a session name ``<identity>:<NN>:<path>`` (slot zero-padded)."""
     return f"{identity}:{slot:02d}:{path}"
-
-
-_LABEL_CONVENTION_PREFIXES = ("epic-", "adhoc-")
 
 
 def make_label_name(label: str, workspace: str, instance: str | None = None) -> str:
@@ -71,20 +69,73 @@ def validate_instance(instance: str) -> None:
         raise ValueError(msg)
 
 
-def validate_label(label: str) -> list[str]:
-    """Validate a session ``label`` slug, returning non-fatal warnings.
+#: The retention class of a session label: ``archived`` labels name an epic
+#: issue and are checked against GitHub before launch; ``temporary`` labels are
+#: disposable scratch sessions; ``reused`` labels name standing sessions that
+#: are kept and reattached.
+LabelClass = Literal["archived", "temporary", "reused"]
 
-    Two tiers, mirroring the spec's "clean slug required, convention soft":
 
-    - **Hard (raises :class:`ValueError`).** The label must be a clean slug: a
-      ``:`` would break the ``label:workspace`` delimiter, and whitespace or an
-      empty/blank label is never a valid name. These are structural — the name
-      cannot be formed — so they fail loud.
-    - **Soft (returned as a warning, never rejected).** A label that is not
-      prefixed ``epic-``/``adhoc-`` is off-convention but still usable; it yields
-      one warning string so the caller can surface it without blocking creation.
+@dataclass(frozen=True)
+class LabelSpec:
+    """One session label in the closed table: its retention class, its kind and its issue.
 
-    Returns an empty list for a clean, on-convention label.
+    ``number`` is the epic issue an ``archived`` label names (``epic-create-<M>``
+    or ``epic-implement-<N>``); it is ``None`` for every other label.
+    """
+
+    label: str
+    cls: LabelClass
+    kind: Literal["epic-create", "epic-implement", "adhoc", "reused"]
+    number: int | None
+
+
+_EPIC_CREATE_RE = re.compile(r"epic-create-([0-9]+)(-[a-z0-9-]+)?")
+_EPIC_IMPLEMENT_RE = re.compile(r"epic-implement-([0-9]+)(-[a-z0-9-]+)?")
+_ADHOC_RE = re.compile(r"adhoc-[a-z0-9-]+")
+_REUSED_LABELS = frozenset(
+    {
+        "epic-review-intake",
+        "epic-review-planning",
+        "epic-review-deferred",
+        "epic-review-operations",
+        "hoshin-kanri",
+    }
+)
+
+
+def classify_label(label: str) -> LabelSpec | None:
+    """The table row *label* names, or ``None`` when it is outside the table.
+
+    Matched in order: ``epic-implement-adhoc`` is reused (it is not an archived
+    ``epic-implement-<N>``); ``epic-create-<M>[-slug]`` and ``epic-implement-<N>[-slug]``
+    are archived and carry their issue number; ``adhoc-<slug>`` is temporary; and
+    the five standing labels are reused. Every other label, including
+    ``epic-create-x`` and ``epic-implement-x``, is ``None``.
+    """
+    if label == "epic-implement-adhoc":
+        return LabelSpec(label, "reused", "reused", None)
+    match = _EPIC_CREATE_RE.fullmatch(label)
+    if match is not None:
+        return LabelSpec(label, "archived", "epic-create", int(match.group(1)))
+    match = _EPIC_IMPLEMENT_RE.fullmatch(label)
+    if match is not None:
+        return LabelSpec(label, "archived", "epic-implement", int(match.group(1)))
+    if _ADHOC_RE.fullmatch(label) is not None:
+        return LabelSpec(label, "temporary", "adhoc", None)
+    if label in _REUSED_LABELS:
+        return LabelSpec(label, "reused", "reused", None)
+    return None
+
+
+def validate_label(label: str) -> LabelSpec:
+    """Validate a session ``label`` against the closed table, returning its :class:`LabelSpec`.
+
+    The label must be a clean slug first: a ``:`` would break the
+    ``label:workspace`` delimiter, and whitespace or an empty/blank label is never
+    a valid name. Then it must be a row of the session label table (see
+    :func:`classify_label`). Every refusal raises :class:`ValueError`, so the
+    caller fails loud before anything is read or launched.
     """
     if not label or not label.strip():
         msg = "label must not be empty"
@@ -95,12 +146,29 @@ def validate_label(label: str) -> list[str]:
     if any(ch.isspace() for ch in label):
         msg = "label must not contain whitespace"
         raise ValueError(msg)
-    warnings: list[str] = []
-    if not label.startswith(_LABEL_CONVENTION_PREFIXES):
-        warnings.append(
-            f"label {label!r} does not follow the epic-/adhoc- naming convention (using it anyway)"
+    spec = classify_label(label)
+    if spec is None:
+        msg = (
+            f"label {label!r} is not in the session label table: use epic-create-<M>, "
+            "epic-implement-<N>, epic-implement-adhoc, adhoc-<slug>, epic-review-intake, "
+            "epic-review-planning, epic-review-deferred, epic-review-operations or hoshin-kanri"
         )
-    return warnings
+        raise ValueError(msg)
+    return spec
+
+
+def parse_session_name(name: str) -> tuple[str, str, str | None] | None:
+    """Split a ``label:workspace[:instance]`` session name into ``(label, workspace, instance)``.
+
+    Returns ``None`` for a name with other than two or three fields, or with an
+    empty field. This only splits the name; whether the label is in the table is
+    decided by :func:`classify_label`.
+    """
+    fields = name.split(":")
+    if len(fields) not in (2, 3) or not all(fields):
+        return None
+    instance = fields[2] if len(fields) == 3 else None  # noqa: PLR2004
+    return fields[0], fields[1], instance
 
 
 def parse_name(name: str) -> tuple[str, int, str] | None:
