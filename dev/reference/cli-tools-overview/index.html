@@ -26929,12 +26929,22 @@ local strict build passes or fails where CI's does:</p>
 <ol>
 <li><code>vrg-docs-stage</code> copies <code>CHANGELOG.md</code> to <code>&lt;config dir&gt;/docs/changelog.md</code>
    and <code>releases/*.md</code> to <code>&lt;config dir&gt;/docs/releases/</code>, and writes the
-   release index.</li>
+   release index. In the hub of an org that has one (the <code>docs</code> repo of
+   vergil-project, for example), it also writes <code>&lt;config dir&gt;/docs/repositories.md</code>,
+   the Repositories page: one row per repo of the org, linking each repo's
+   docs site or, where it has none, its GitHub page. The org's list of
+   repos is <code>vergil_tooling.lib.doc_sites</code>, so the page is as current as
+   the vergil-tooling release that staged it. Any other repo, or a <code>docs</code>
+   repo of an org with no entry in that list, gets no page (a notice
+   names the unlisted org).</li>
 <li><code>vrg-docs-patch-nav</code> patches the release versions into the nav of a
    copy of the config, <code>mkdocs.staged.yml</code>, written next to <code>mkdocs.yml</code>.
    The tracked <code>mkdocs.yml</code> is never modified. mkdocs runs with
    <code>-f &lt;config dir&gt;/mkdocs.staged.yml</code>.</li>
 </ol>
+<p>The repo's owner and name come from the checkout's <code>origin</code> remote on
+github.com, so the local gate fails when there is none rather than
+guessing the org. CI's <code>vrg-docs-stage</code> gets them from <code>--repo</code>.</p>
 <p>Staging needs authenticated <code>gh</code> (or an App token in agent sessions)
 whenever the repo has release notes, because each release page links to
 its CI-evidence bundle. Without auth the command fails; it never skips
@@ -26942,7 +26952,9 @@ staging.</p>
 <p>Staging must not dirty the working tree, so every generated path has to
 be gitignored. The managed base gitignore covers the default layout
 (<code>docs/site/docs/changelog.md</code>, <code>docs/site/docs/releases/</code>,
-<code>mkdocs.staged.yml</code>). If a generated path is not ignored, including a
+<code>docs/site/docs/repositories.md</code>, <code>mkdocs.staged.yml</code>). A repo that is not
+a hub never writes <code>repositories.md</code>, so its gitignore need not list it.
+If a generated path is not ignored, including a
 staged copy that the repo has committed, the command refuses before
 writing anything and lists the paths. To fix it, stop tracking any
 committed copies (<code>vrg-git rm --cached &lt;path&gt;</code>). The managed
@@ -28174,8 +28186,9 @@ release workflow.</p>
 </table>
 <h3 id="vrg-docs-stage">vrg-docs-stage<a class="headerlink" href="#vrg-docs-stage" title="Permanent link">&para;</a></h3>
 <p>Stage the changelog and release notes into the docs build directory,
-linking each release page to its CI-evidence bundle. Used by the docs-stage
-action.</p>
+linking each release page to its CI-evidence bundle. In the hub of an org
+that has one, it also writes the Repositories page (<code>repositories.md</code>),
+generated from the org's docs inventory. Used by the docs-stage action.</p>
 <table>
 <thead>
 <tr>
@@ -28190,7 +28203,7 @@ action.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--docs-dir</code> (required), <code>--releases-dir</code>, <code>--changelog</code>, <code>--repo OWNER/NAME</code></td>
+<td><code>--docs-dir</code> (required), <code>--releases-dir</code>, <code>--changelog</code>, <code>--repo OWNER/NAME</code> (the repo; its owner selects the org, and the repo's name <code>docs</code> in an org with a hub selects the hub)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
