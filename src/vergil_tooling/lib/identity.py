@@ -8,6 +8,7 @@ import tomllib
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from pathlib import Path
+from typing import Any
 
 from vergil_tooling.lib.trusted_authors import STANZA as _TRUSTED_AUTHORS_STANZA
 from vergil_tooling.lib.trusted_authors import TrustedAuthors, orgs_table, parse_trusted_authors
@@ -102,7 +103,7 @@ def _resolve_projects_dir(top_level: str, identities: dict[str, Identity]) -> st
     return next(iter(per_identity.values()), "")
 
 
-def _warn_removed_session_recent_days(path: Path, raw: dict[str, object]) -> None:
+def _warn_removed_session_recent_days(path: Path, raw: dict[str, Any]) -> None:
     """Warn, naming each place it is set, that ``session_recent_days`` is removed and ignored."""
     places: list[str] = []
     if _REMOVED_SESSION_RECENT_DAYS in raw:
