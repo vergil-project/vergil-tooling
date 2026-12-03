@@ -29,6 +29,9 @@ _EXTRA_TAB = '<li class="md-tabs__item"><a href="logbook/" class="md-tabs__link"
 _EXTRA_NAV = '<li class="md-nav__item"><a href="logbook/" class="md-nav__link">Extra</a></li>'
 
 
+_ABOUT_TAB = '<li class="md-tabs__item"><a href="about.html" class="md-tabs__link">About</a></li>'
+
+
 def _member(tmp_path: Path) -> Path:
     site = tmp_path / "site"
     shutil.copytree(_FIXTURE, site)
@@ -142,7 +145,7 @@ def test_crawl_ignores_external_and_special_targets() -> None:
         "index.html": (
             '<a href="#x">x</a><a href="mailto:a@example.org">mail</a>'
             '<a href="https://vergil-project.github.io/other/">other</a>'
-            '<a href="logbook/">logbook</a><a href="../../escape.html">out</a>'
+            '<a href="logbook/">logbook</a><a name="top">Top</a><a href="../../escape.html">out</a>'
         ),
         "logbook/index.html": (
             '<a href="../">home</a><a href="#y">y</a><a href="../../escape.html">out</a>'
@@ -163,6 +166,74 @@ def test_crawl_never_reports_special_files_as_orphans(tmp_path: Path) -> None:
 
     findings = check_site(site, org="vergil-project", repo="vergil-tooling")
     assert _found(findings, "orphan") == []
+
+
+def test_crawl_follows_directory_link_without_slash() -> None:
+    pages = {
+        "index.html": '<a href="logbook">logbook</a><a href="nope.html">nope</a>',
+        "logbook/index.html": "<p>a section index</p>",
+    }
+
+    assert crawl(pages, "index.html") == {"index.html", "logbook/index.html"}
+
+
+def test_crawl_without_start_page_reaches_nothing() -> None:
+    assert crawl({"other.html": "<p>x</p>"}, "index.html") == set()
+
+
+def test_parser_tolerates_unbalanced_markup() -> None:
+    pages = {
+        "index.html": '<div><span><a href="x/">x</a></div></span><a href="y/">y</a>',
+        "x/index.html": "<p>x</p>",
+        "y/index.html": "<p>y</p>",
+    }
+
+    assert crawl(pages, "index.html") == {"index.html", "x/index.html", "y/index.html"}
+
+
+def test_home_map_ignores_external_content_links(tmp_path: Path) -> None:
+    site = _member(tmp_path)
+    # Logbook is reachable only through the tab row, and the home page's
+    # content links out to a page of another site instead.
+    _rewrite(
+        site / "index.html",
+        '<a href="logbook/">Logbook</a>',
+        'Logbook <a href="https://example.org/">elsewhere</a>',
+    )
+
+    findings = check_site(site, org="vergil-project", repo="vergil-tooling")
+
+    assert _found(findings, "home-map") == [("home-map", "logbook/index.html")]
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_home_map_root_page_section(tmp_path: Path, linked: bool) -> None:
+    site = _member(tmp_path)
+    shutil.copyfile(site / "404.html", site / "about.html")
+    _rewrite(site / "index.html", _TAB_LAST, _TAB_LAST + _ABOUT_TAB)
+    if linked:
+        _rewrite(
+            site / "index.html",
+            '<a href="management/">Management</a>',
+            '<a href="management/">Management</a> <a href="about.html">About</a>',
+        )
+
+    findings = check_site(site, org="vergil-project", repo="vergil-tooling")
+
+    expected = [] if linked else [("home-map", "about.html")]
+    assert _found(findings, "home-map") == expected
+
+
+def test_home_map_skips_tab_entries_that_name_no_page(tmp_path: Path) -> None:
+    site = _member(tmp_path)
+    _rewrite(
+        site / "index.html",
+        _TAB_LAST,
+        _TAB_LAST + '<li class="md-tabs__item"><a class="md-tabs__link">Label</a></li>'
+        '<li class="md-tabs__item"><a href="missing/" class="md-tabs__link">Missing</a></li>',
+    )
+
+    assert check_site(site, org="vergil-project", repo="vergil-tooling") == []
 
 
 def test_unreadable_site_is_unjudged(tmp_path: Path) -> None:
