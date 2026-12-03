@@ -188,9 +188,7 @@ def test_vergil_project_links_judged_from_every_org() -> None:
 def test_own_org_links_judged_for_listed_org() -> None:
     gone = f"{_LMF_HOST}/nope/"
     text = f"<{gone}>\n"
-    assert doc_links.unpublished_links(text, owner="logical-minds-foundry") == [
-        (1, "nope", gone)
-    ]
+    assert doc_links.unpublished_links(text, owner="logical-minds-foundry") == [(1, "nope", gone)]
 
 
 def test_other_org_host_not_judged_under_this_owner() -> None:

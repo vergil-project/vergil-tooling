@@ -133,8 +133,14 @@ def _repo(path: Path, url: str | None) -> Path:
 @pytest.mark.parametrize(
     ("url", "expected"),
     [
-        ("https://github.com/Vergil-Project/vergil-tooling.git", ("vergil-project", "vergil-tooling")),
-        ("git@github.com:logical-minds-foundry/docs.git", ("logical-minds-foundry", "docs")),
+        (
+            "https://github.com/Vergil-Project/vergil-tooling.git",
+            ("vergil-project", "vergil-tooling"),
+        ),
+        (
+            "git@github.com:logical-minds-foundry/docs.git",
+            ("logical-minds-foundry", "docs"),
+        ),
     ],
 )
 def test_repo_origin_on_github(tmp_path: Path, url: str, expected: tuple[str, str]) -> None:

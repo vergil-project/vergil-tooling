@@ -245,7 +245,11 @@ def _check_docs_links(
     line, in line order.
     """
     owners = [doc_sites.VERGIL_PROJECT_ORG]
-    if org is not None and org != doc_sites.VERGIL_PROJECT_ORG and doc_sites.org_docs(org) is not None:
+    if (
+        org is not None
+        and org != doc_sites.VERGIL_PROJECT_ORG
+        and doc_sites.org_docs(org) is not None
+    ):
         owners.append(org)
     if own_site is not None and org not in owners:
         msg = f"own site {own_site} given for {org!r}, which the docs check does not judge"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import shutil
 import subprocess
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -2244,10 +2245,12 @@ def test_main_passes_own_site_to_docs_links(tmp_path: Path, docs: str, expected:
     own_site.assert_called_once_with(tmp_path, publishes_docs=expected)
 
 
-def _enforcing(org: str) -> object:
+@contextmanager
+def _enforcing(org: str) -> Iterator[None]:
     """Patch *org* in the inventory to enforcing, as a later release will."""
     base = doc_sites.ORGS[org]
-    return patch.dict(doc_sites.ORGS, {org: dataclasses.replace(base, enforcing=True)})
+    with patch.dict(doc_sites.ORGS, {org: dataclasses.replace(base, enforcing=True)}):
+        yield
 
 
 _LMF_NOPE = "https://logical-minds-foundry.github.io/nope/x/"
@@ -2277,22 +2280,35 @@ def test_vergil_project_hit_enforced_from_other_org(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A link to vergil-project's host is judged and enforced from every org."""
-    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE.replace('logical-minds-foundry', 'vergil-project')}>\n")
+    vergil_gone = _LMF_NOPE.replace("logical-minds-foundry", "vergil-project")
+    _md(tmp_path, "README.md", f"# R\n\n<{vergil_gone}>\n")
     assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 1
     assert "not a published Vergil docs site" in capsys.readouterr().err
 
 
 def test_other_org_host_unjudged(tmp_path: Path) -> None:
     """A repo's links to another listed org's host are left unjudged."""
-    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE.replace('logical-minds-foundry', 'mnemosys-project')}>\n")
+    other = _LMF_NOPE.replace("logical-minds-foundry", "mnemosys-project")
+    _md(tmp_path, "README.md", f"# R\n\n<{other}>\n")
     assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 0
 
 
 def test_own_org_links_unjudged_for_unknown_org(tmp_path: Path) -> None:
     """A repo in an org the inventory does not list gets only today's check: its
     own Pages host is never flagged against an empty set."""
-    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE.replace('logical-minds-foundry', 'nope')}>\n")
+    unknown = _LMF_NOPE.replace("logical-minds-foundry", "nope")
+    _md(tmp_path, "README.md", f"# R\n\n<{unknown}>\n")
     assert _check_docs_links(tmp_path, org="nope") == 0
+
+
+def test_own_site_without_judged_org_refused(tmp_path: Path) -> None:
+    """An own site is only ever a site on a judged host: naming one for an
+    org the check does not judge is refused rather than ignored."""
+    _md(tmp_path, "README.md", "# R\n")
+    with pytest.raises(ValueError, match="does not judge"):
+        _check_docs_links(tmp_path, own_site="vergil-new-repo")
+    with pytest.raises(ValueError, match="does not judge"):
+        _check_docs_links(tmp_path, org="nope", own_site="vergil-new-repo")
 
 
 def test_own_site_applies_to_listed_org_host(tmp_path: Path) -> None:
