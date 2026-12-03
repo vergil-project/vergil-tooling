@@ -27049,7 +27049,9 @@ to <code>scorecard</code>.</p>
 Lima on the Mac or off-platform (cloud). Subcommands: <code>create</code>, <code>start</code>,
 <code>stop</code>, <code>restart</code>, <code>update</code>, <code>grow-disk</code>, <code>destroy</code>, <code>destroy-volume</code>,
 <code>rebuild</code>, <code>list</code>, <code>volumes</code>, <code>session</code> (launch a Claude session in the
-VM) and <code>cp</code> (copy files between the host and a VM). <code>vrg-vm grow-disk</code>
+VM, with exactly two verbs: <code>--label</code> creates a named session and <code>--resume</code>
+attaches to an existing one by its exact name) and <code>cp</code> (copy files between
+the host and a VM). <code>vrg-vm grow-disk</code>
 grows a Lima VM's disk in place to its configured size and refuses a
 shrink (see <a href="../vm-spec/#growing-a-lima-disk-in-place">VM Spec</a>).
 <code>vrg-vm update</code> reinstalls
@@ -27101,10 +27103,11 @@ instead and flags it with a <code>DEV tooling</code> banner, and a plain
 </table>
 <h3 id="vrg-vm-resolve-session">vrg-vm-resolve-session<a class="headerlink" href="#vrg-vm-resolve-session" title="Permanent link">&para;</a></h3>
 <p>The in-VM half of <code>vrg-vm session</code>. It runs inside the identity VM, reads
-the VM-local session roster and transcripts, picks the session slot for an
-identity and workspace path, and execs Claude Code. With <code>--list-json</code> it
-prints every named session's state for <code>vrg-vm list --sessions</code>. Not run by
-hand.</p>
+the VM-local session roster and transcripts, resolves the <code>--label</code> or
+<code>--resume</code> name for a workspace path to one session, and execs Claude Code.
+Vergil never renames a session or writes into its transcript. With
+<code>--list-json</code> it prints every named session's state for
+<code>vrg-vm list --sessions</code>. Not run by hand.</p>
 <table>
 <thead>
 <tr>
@@ -27119,7 +27122,7 @@ hand.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--identity</code>, <code>--path</code>, <code>--fresh</code>, <code>--resume-name</code>, <code>--label</code>, <code>--instance</code>, <code>--list-json</code>, then extra arguments</td>
+<td><code>--path</code>, <code>--resume-name</code>, <code>--label</code>, <code>--instance</code>, <code>--list-json</code>, then extra arguments</td>
 </tr>
 <tr>
 <td>Preconditions</td>
