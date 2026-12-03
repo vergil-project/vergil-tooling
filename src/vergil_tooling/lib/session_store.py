@@ -587,3 +587,24 @@ def session_trees(live_store: Path) -> tuple[list[SessionTree], list[Skip]]:
     finally:
         os.close(root_fd)
     return trees, skips
+
+
+def project_folder_name(workspace: Path) -> str:
+    """Claude Code's project-folder name for the workspace directory ``workspace``.
+
+    The folder under the live store holding the transcripts of sessions started in
+    that directory. The sweep compares it with a project folder's name exactly.
+    """
+    from vergil_tooling.bin import vrg_vm_resolve_session as res
+
+    return res._project_slug(str(workspace))
+
+
+def open_session_ids(claude_dir: Path) -> set[str]:
+    """The ids of the sessions open on this box now, from its roster in ``claude_dir``.
+
+    A session on another box is not in this roster; the sweep's idle margin covers it.
+    """
+    from vergil_tooling.bin import vrg_vm_resolve_session as res
+
+    return res.active_session_ids(res.read_roster(claude_dir / "sessions"))
