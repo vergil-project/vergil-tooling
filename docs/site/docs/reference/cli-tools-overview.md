@@ -4312,8 +4312,10 @@ repo come from the checkout's GitHub origin unless `--org` and `--repo`
 name them. The mode is the org's, from the lists: findings in a
 report-only org print `WARNING: docs-nav: <rule>: <path>: <message>`
 lines and exit 0, and in an enforcing org they print `ERROR:` lines and
-exit 1. An org the lists do not know, and a checkout with no GitHub
-origin, is report-only and gets a notice saying so. An org is report-only
+exit 1. An org the lists do not know is report-only and gets a notice saying so. A
+checkout with no GitHub origin has no identified org or repo (nothing is
+taken from its directory name), so it is report-only too, with a notice
+saying its org and repo could not be identified. An org is report-only
 until the lists switch it to enforcing, and `--report-only` forces
 report-only.
 
