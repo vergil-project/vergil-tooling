@@ -74,6 +74,9 @@ def test_writes_repositories_page_on_hub(tmp_path: Path) -> None:
 
 def test_no_repositories_page_off_hub(tmp_path: Path) -> None:
     docs, argv = _stage_argv(tmp_path)
+    # vergil-tooling is a member site of the vergil-project hub, so its staging
+    # reads the mkdocs config beside the docs dir for the header link.
+    (tmp_path / "mkdocs.yml").write_text(_MEMBER_MKDOCS_YML)
     with (
         patch(f"{_MOD}.write_output"),
         patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
