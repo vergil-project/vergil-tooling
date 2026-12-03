@@ -240,7 +240,12 @@ class FakeGitHub:
     def read_issue(self, repo: str, number: int, *, require_body: bool) -> trust.IssueContent:
         assert (repo, number, require_body) == ("o/r", 7, True)
         return trust.IssueContent(
-            body=self.body, body_role=trust.Role.AGENTS, author_role=None, comments=(), skipped=()
+            body=self.body,
+            body_role=trust.Role.AGENTS,
+            author_role=None,
+            comments=(),
+            skipped=(),
+            created_at="2026-11-01T09:30:00Z",
         )
 
 

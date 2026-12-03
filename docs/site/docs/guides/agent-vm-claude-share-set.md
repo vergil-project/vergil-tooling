@@ -198,7 +198,7 @@ session refreshes it. Before opening the session, `vrg-vm`:
    broken indirection would otherwise degrade silently to empty memory.
 
 Steps 2–4 run only when the invocation names a session (`--label`,
-`--resume`, `--fresh`) or overrides the command (`-- bash`). A bare
+`--resume`) or overrides the command (`-- bash`). A bare
 `vrg-vm session <workspace>` only lists the workspace's sessions and
 exits, so it skips the projection; the reconnect that names a session
 performs it.

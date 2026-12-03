@@ -1968,10 +1968,28 @@ stderr. A `--json` run with a stopped task prints nothing on stdout, names
 the stops on stderr with the same `no JSON is printed` line as the queues, and
 exits 1.
 
+`vrg-queue operations` shows the operations queue
+(`vergil_tooling.lib.ops_queue.read_operations`, epic
+vergil-project/.github#1954) of every Vergil org (the trusted-authors
+configuration's `vergil_orgs`), or with `--repo OWNER/REPO` that repo's owner
+alone. It needs no current repo, so it runs outside a checkout. A text run
+prints the flags first, one line each, then the open ops issues as one table in
+review order (failing first, newest report first), then the hand-filed items,
+then each org with no open items (`<org>: no open items`) or not read
+(`<org>: not read: <error>`). Its `--json` object has `orgs`, `flags`, `rows`
+and `others`, with datetimes as ISO 8601 UTC (`Z`) and dates as `YYYY-MM-DD`.
+It is printed on every exit once the scope is resolved, exit 1 included, since
+each org's `status` says whether it was read; this is the one view whose JSON is
+not withheld on a failure. Exit codes: **0** every org read and nothing
+flagged; **2** every org read and one or more flags; **1** an org or item not
+read (a `not read` flag counts), or a usage or trusted-authors configuration
+error, which prints no JSON. 1 wins over 2. A bare `vrg-queue` never shows it,
+and `--sort`, `--size` and `--root` are refused with it.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_queue` (views: `lib/queue_view.py`) |
-| Args | `{intake,planning,deferred,adhoc,hoshin}` (optional; default: intake, planning and deferred); `--repo OWNER/NAME` (that repo's org's `.github` queues, for `adhoc` the repo's own ad-hoc epic, and for `hoshin` the org's hoshin epic narrowed to the repo's tasks; default: the current org's `.github` queues); `--root DIR` (`adhoc` and `hoshin` only, repeatable: where to find each repo's main clone; default: the platform's repo roots); `--sort age\|size\|tasks` and `--size LIST` (`planning` only; refused with any other queue or with none); `--json` (a list of items; with no queue named, an object keyed by queue, `null` for a missing one; `hoshin` an object `{tasks, owned_repos}`) |
+| Args | `{intake,planning,deferred,adhoc,hoshin,operations}` (optional; default: intake, planning and deferred); `--repo OWNER/NAME` (that repo's org's `.github` queues, for `adhoc` the repo's own ad-hoc epic, and for `hoshin` the org's hoshin epic narrowed to the repo's tasks; default: the current org's `.github` queues); `--root DIR` (`adhoc` and `hoshin` only, repeatable: where to find each repo's main clone; default: the platform's repo roots); `--sort age\|size\|tasks` and `--size LIST` (`planning` only; refused with any other queue or with none); `--json` (a list of items; with no queue named, an object keyed by queue, `null` for a missing one; `hoshin` an object `{tasks, owned_repos}`) |
 | Preconditions | GitHub App credentials for the target org. The intake, planning and deferred views read the configured trusted authors (the VM's `trusted-authors.toml`, else the host's `identities.toml` stanza). The planning view also reads the org's advisories when its `.github` exists, or when a planning item has an advisory line: the identity needs Repository security advisories access |
 | Failure mode | A named queue whose home has no live queue epic exits 1 naming the missing epic; with no queue named, a missing queue prints `<queue> queue for <name> in <home>: no queue yet` and the run exits 0. A queue that cannot be read (a failed GitHub call, including the advisory read; an advisory line naming another org; a malformed response; trusted authors not configured or invalid) is named on stderr as `vrg-queue: <queue> queue for <name> in <home> could not be read: <reason>` and the run exits 1; with no queue named, a text run still lists the other queues and prints `<queue> queue for <name> in <home>: not shown (failed; see stderr)` in its place, and a `--json` run prints nothing on stdout. An item whose comments the trust layer cannot read in full is **stopped**, not its queue (a batch run stops the item, not the run): a text run lists the rest, the header reads `<N> open item(s), <K> stopped` (`<N>` counting the stopped items; a filtered planning header then adds `, <M> shown`), each stopped item follows the listed ones as `<ref>  stopped: its comments could not be read (see stderr)`, and after every listing each stop is named on stderr as `stopped on a read failure: <ref> on comments: <reason>` (under GitHub Actions, `stopped <K> item(s) (read-failure: <K>)` and `stopped on a read failure: <ref>`); the run exits 1. A planning item whose body the trust layer does not trust is stopped the same way, shown as `<ref>  stopped: its body is untrusted (see stderr)` and named on stderr as `stopped: <ref> <kind> <login> at <time> on body (<cause>)` (`<kind>` is `issue`, or `edit` for an untrusted editor); under GitHub Actions it is counted (`stopped <K> item(s) (untrusted: <K>)`) and never named, on stdout or stderr. A `--json` run with any stopped item, named queue or bare, prints nothing on stdout, names every stop on stderr, adds `vrg-queue: <queue> queue for <name> in <home>: <K> item(s) stopped, so no JSON is printed (a list without them is not the whole queue)`, and exits 1. For `adhoc` and `hoshin`, a task whose body is untrusted or cannot be read in full is **stopped**, as above, never the view. For `adhoc`, a failed read of the epics, a task's sub-issues, a task or a blocker's state, an epic search that reaches its listing limit, two live ad-hoc epics for one repo, a failed read of any in-flight source (the open PRs, the remote refs, a relay payload, a clone's branches or remotes), a malformed relay payload, repo roots that cannot be determined (no `--root` on a physical host) or do not exist, or a repo with open ad-hoc tasks and no clone, or two, under the repo roots is reported the same way (`adhoc queue for <name> in <home> could not be read`) and exits 1; no ad-hoc epic is an empty list and exit 0. For `hoshin`, the same task, blocker and in-flight failures, a hoshin epic search that reaches its listing limit, or two live hoshin epics, are reported as `hoshin queue for <name> in <home> could not be read`; no hoshin epic is an empty list and exit 0. When every queue was read but an item's sizing is in error, the full listing is printed (`--json` included), each such item is named on stderr as `vrg-queue: <ref>: <error>`, and the run exits 2. `--sort` or `--size` with a queue other than `planning`, or with none, and an unknown `--size` token exit 1. Nothing is created |
 | Exit codes | 0 success; 2 every queue read in full, one or more items' sizing in error; 1 a queue could not be read, an item or task was stopped, or bad arguments (every usage error exits 1, never 2). 1 wins over 2, so 2 always means a complete listing |
@@ -2025,6 +2043,35 @@ returns is split by date and read in full.
 | Preconditions | GitHub App credentials for the target org |
 | Failure mode | Exits 1 when no App installation covers the org, or on a trust-layer read failure (including a single day with more closures than the search returns); nothing is written |
 | Exit codes | 0 success, 1 error |
+| Status | Active |
+
+### vrg-transcripts
+
+Sweep, archive and list the Claude Code session transcripts of the Vergil
+orgs, which every VM shares through the host's `~/.claude/projects`. `sweep`
+makes one pass per org (every org the trusted authors list, or each `--org`
+named): it moves the quiet sessions of closed epics, and of the planning
+issues that became them, into the transcript archive
+(`<projects_dir>/.vergil-transcripts/<org>/`), deletes temporary (`adhoc-`)
+sessions and older copies of reused labels once idle past their periods, and
+deletes the sessions of abandoned planning; it reports off-convention names,
+skipped entries and per-item failures. A session open on this box, or active
+in the last 24 hours, is never moved or deleted as an archived-class session.
+`archive <ref>` moves, by hand, the quiet sessions of one closed epic or one
+closed planning issue that became an epic. `list` prints what the archive
+holds, per item, from its manifests. The command acts only on regular files
+inside a session's tree and never follows a symbolic link. It runs only on the
+Mac, on the host or in a Lima VM, and refuses on a cloud box; it does not
+check the identity mode, so an agent may run it (its GitHub reads use the
+running identity).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_transcripts` |
+| Args | `sweep [--org ORG]... [--json]`, `archive <owner>/.github#<N>`, `list [--org ORG]... [--json]` |
+| Preconditions | `shared_root` and `projects_dir` configured (`~/.config/vergil/shared-paths.toml` in a VM, else the host's `identities.toml`); the trusted authors configured; a live transcript store that is a real directory; GitHub access for the swept orgs |
+| Failure mode | A refusal (cloud box, missing configuration, absent live store, an item `archive` will not move) on stderr; a failure on one item is listed in the report and the pass goes on; an authentication failure stops the command with the report so far |
+| Exit codes | 0 done with no failure, 1 refusal, item failure or authentication stop |
 | Status | Active |
 
 ### vrg-trusted-authors
@@ -3808,7 +3855,9 @@ Create, start, stop, update, rebuild and enter the identity agent VMs,
 Lima on the Mac or off-platform (cloud). Subcommands: `create`, `start`,
 `stop`, `restart`, `update`, `grow-disk`, `destroy`, `destroy-volume`,
 `rebuild`, `list`, `volumes`, `session` (launch a Claude session in the
-VM) and `cp` (copy files between the host and a VM). `vrg-vm grow-disk`
+VM, with exactly two verbs: `--label` creates a named session and `--resume`
+attaches to an existing one by its exact name) and `cp` (copy files between
+the host and a VM). `vrg-vm grow-disk`
 grows a Lima VM's disk in place to its configured size and refuses a
 shrink (see [VM Spec](vm-spec.md#growing-a-lima-disk-in-place)).
 `vrg-vm update` reinstalls
@@ -3837,15 +3886,16 @@ instead and flags it with a `DEV tooling` banner, and a plain
 ### vrg-vm-resolve-session
 
 The in-VM half of `vrg-vm session`. It runs inside the identity VM, reads
-the VM-local session roster and transcripts, picks the session slot for an
-identity and workspace path, and execs Claude Code. With `--list-json` it
-prints every named session's state for `vrg-vm list --sessions`. Not run by
-hand.
+the VM-local session roster and transcripts, resolves the `--label` or
+`--resume` name for a workspace path to one session, and execs Claude Code.
+Vergil never renames a session or writes into its transcript. With
+`--list-json` it prints every named session's state for
+`vrg-vm list --sessions`. Not run by hand.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_vm_resolve_session` |
-| Args | `--identity`, `--path`, `--fresh`, `--resume-name`, `--label`, `--instance`, `--list-json`, then extra arguments |
+| Args | `--path`, `--resume-name`, `--label`, `--instance`, `--list-json`, then extra arguments |
 | Preconditions | Inside an identity VM with vergil-tooling installed |
 | Failure mode | Error on stderr |
 | Exit codes | 1 on error; otherwise it execs Claude Code |

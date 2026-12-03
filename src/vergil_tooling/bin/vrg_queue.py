@@ -100,6 +100,23 @@ on stdout and stderr alike. Every stop is then named on stderr by
 :class:`~vergil_tooling.lib.trust.BatchStops` and the run exits 1. A
 ``--json`` run with a stopped task prints nothing on stdout, names every stop
 and says why no JSON was printed on stderr, and exits 1.
+
+``vrg-queue operations`` shows the operations queue
+(:func:`~vergil_tooling.lib.ops_queue.read_operations`, epic
+vergil-project/.github#1954): the flags first, then the open ops issues as one
+table in review order, then the hand-filed items, then each org with no open
+items or not read. Its scope is every Vergil org (the trusted-authors
+configuration's ``vergil_orgs``), or with ``--repo OWNER/REPO`` that repo's
+owner only, so it needs no current repo and runs outside a checkout. Its
+``--json`` object (``orgs``, ``flags``, ``rows``, ``others``) is printed on every
+exit once the scope is resolved, exit 1 included, so a read org's rows are not
+lost to an unread one; each org's status says whether it was read. This is the
+one view whose JSON is not withheld on a failure. Exit status: **0** every org
+read and nothing flagged; **2** every org read and one or more flags; **1** an
+org or item not read (a ``not read`` flag counts), or a usage error or a
+trusted-authors configuration error, which print no JSON. 1 wins over 2. A bare
+``vrg-queue`` never shows it, and ``--sort``, ``--size`` and ``--root`` are
+refused with it.
 """
 
 from __future__ import annotations
@@ -107,15 +124,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from vergil_tooling.lib import (
     epics,
     github,
     in_flight,
     live_branches,
+    ops_queue,
     queue_view,
     trust,
     trusted_authors,
@@ -136,6 +155,9 @@ _PLANNING = "planning"
 _ADHOC = "adhoc"
 _HOSHIN = "hoshin"
 _TASK_VIEWS = (_ADHOC, _HOSHIN)
+
+# The operations view: a choice of its own, never in _VIEWS, so a bare run never shows it.
+_OPERATIONS = "operations"
 
 # Insertion order is the order a bare ``vrg-queue`` lists the queues in.
 _VIEWS = {
@@ -187,6 +209,16 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(f"vrg-queue: --size: {exc}", file=sys.stderr)
             return 1
+    if args.queue == _OPERATIONS:
+        # Its scope needs no current repo, so it is dispatched before github.current_repo()
+        # and checks its own --repo shape and refuses --root itself.
+        if args.repo is not None and "/" not in args.repo:
+            print(f"vrg-queue: --repo must be 'owner/repo' (got {args.repo!r})", file=sys.stderr)
+            return 1
+        if args.root is not None:
+            print(f"vrg-queue: --root applies only to {' and '.join(_TASK_VIEWS)}", file=sys.stderr)
+            return 1
+        return _operations(args.repo, as_json=args.json)
     if args.repo is not None:
         target = args.repo
         if "/" not in target:
@@ -357,6 +389,202 @@ def _tasks(
     return stops.exit_code()
 
 
+def _operations(repo: str | None, *, as_json: bool) -> int:
+    """The operations queue of every Vergil org, or of *repo*'s owner alone (see the docstring).
+
+    The trusted-authors configuration is loaded before the scope is resolved; its
+    errors exit 1 with no stdout. Nothing is printed before the read, so the
+    ``--json`` object is printed once, on every exit after the scope is resolved.
+    """
+    try:
+        authors = trusted_authors.load_trusted_authors()
+    except (trusted_authors.TrustedAuthorsNotConfiguredError, ValueError) as exc:
+        print(f"vrg-queue: operations could not be read: {exc}", file=sys.stderr)
+        return 1
+    orgs = list(trusted_authors.vergil_orgs(authors)) if repo is None else [repo.split("/", 1)[0]]
+    now = datetime.now(UTC)
+    queue = ops_queue.read_operations(orgs, now=now, authors=authors)
+    if as_json:
+        print(json.dumps(_operations_json(queue, now), indent=2))
+    else:
+        for line in _operations_text(queue, now):
+            print(line)
+    return _operations_exit(queue)
+
+
+def _operations_exit(queue: ops_queue.OpsQueue) -> int:
+    """1 when an org or item is not read (wins), 2 when anything is flagged, else 0."""
+    if any(not status.read for status in queue.orgs):
+        return 1
+    if any(flag.kind == "not read" for flag in queue.flags):
+        return 1
+    return 2 if queue.flags else 0
+
+
+def _iso(moment: datetime) -> str:
+    """*moment* as ISO 8601 in UTC with a ``Z``, e.g. ``2026-11-30T06:00:00Z``."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ref_json(ref: epics.IssueRef | None) -> dict[str, Any] | None:
+    return None if ref is None else asdict(ref)
+
+
+def _age_days(row: ops_queue.OpsRow, now: datetime) -> int:
+    """Whole days from the row's first report to *now*."""
+    return (now - row.first_report).days
+
+
+def _triage_json(triage: ops_queue.Triage | None) -> dict[str, Any] | None:
+    if triage is None:
+        return None
+    return {
+        "date": triage.day.isoformat(),
+        "at": _iso(triage.at),
+        "outcome": triage.outcome,
+        "fix_task": _ref_json(triage.fix_task),
+    }
+
+
+def _row_json(row: ops_queue.OpsRow, now: datetime) -> dict[str, Any]:
+    return {
+        "org": row.org,
+        "ref": asdict(row.ref),
+        "job": row.job,
+        "state": row.state,
+        "failures": row.failures,
+        "cancels": row.cancels,
+        "recoveries": row.recoveries,
+        "first_report": _iso(row.first_report),
+        "latest_report": _iso(row.latest_report),
+        "age_days": _age_days(row, now),
+        "run_url": row.run_url,
+        "triage": _triage_json(row.triage),
+        "occurrences": row.occurrences,
+        "occurrences_skipped": row.occurrences_skipped,
+    }
+
+
+def _operations_json(queue: ops_queue.OpsQueue, now: datetime) -> dict[str, Any]:
+    """The operations queue as its JSON object: ``orgs``, ``flags``, ``rows`` and ``others``."""
+    return {
+        "orgs": [
+            {
+                "org": status.org,
+                "status": "read" if status.read else "not read",
+                "error": status.error,
+                "open": status.open_count,
+                "epic": _ref_json(status.epic),
+                "weekly_check": None
+                if status.weekly_check is None
+                else status.weekly_check.isoformat(),
+            }
+            for status in queue.orgs
+        ],
+        "flags": [
+            {
+                "kind": flag.kind,
+                "org": flag.org,
+                "ref": _ref_json(flag.ref),
+                "related": _ref_json(flag.related),
+                "error": flag.error,
+            }
+            for flag in queue.flags
+        ],
+        "rows": [_row_json(row, now) for row in ops_queue.sort_rows(queue.rows)],
+        "others": [
+            {
+                "org": item.org,
+                "ref": asdict(item.ref),
+                "title": item.title,
+                "created_at": _iso(item.created_at),
+            }
+            for item in queue.others
+        ],
+    }
+
+
+def _flag_line(flag: ops_queue.OpsFlag) -> str:
+    where = flag.org if flag.ref is None else flag.ref.slug
+    line = f"flag {flag.kind}: {where}"
+    if flag.related is not None:
+        line += f" (duplicate of {flag.related.slug})"
+    if flag.error is not None:
+        line += f": {flag.error}"
+    return line
+
+
+def _triage_text(triage: ops_queue.Triage | None) -> str:
+    if triage is None:
+        return "-"
+    text = f"{triage.day.isoformat()} {triage.outcome}"
+    return text if triage.fix_task is None else f"{text} {triage.fix_task.slug}"
+
+
+def _occurrences_text(row: ops_queue.OpsRow) -> str:
+    if row.occurrences_skipped:
+        return f"{row.occurrences} (+{row.occurrences_skipped} skipped)"
+    return str(row.occurrences)
+
+
+_OPERATIONS_COLUMNS = (
+    "issue",
+    "job",
+    "state",
+    "failures",
+    "cancels",
+    "recoveries",
+    "age",
+    "latest",
+    "occurrences",
+    "triage",
+    "run",
+)
+
+
+def _operations_table(rows: Sequence[ops_queue.OpsRow], now: datetime) -> list[str]:
+    """The rows as one aligned table, header first; none when there are no rows."""
+    if not rows:
+        return []
+    table = [list(_OPERATIONS_COLUMNS)]
+    for row in rows:
+        table.append(
+            [
+                row.ref.slug,
+                row.job,
+                row.state,
+                str(row.failures),
+                str(row.cancels),
+                str(row.recoveries),
+                f"{_age_days(row, now)}d",
+                _iso(row.latest_report),
+                _occurrences_text(row),
+                _triage_text(row.triage),
+                row.run_url,
+            ]
+        )
+    widths = [max(len(line[col]) for line in table) for col in range(len(_OPERATIONS_COLUMNS))]
+    return [
+        "  ".join(cell.ljust(width) for cell, width in zip(line, widths, strict=True)).rstrip()
+        for line in table
+    ]
+
+
+def _operations_text(queue: ops_queue.OpsQueue, now: datetime) -> list[str]:
+    """The flags, the rows table, the other items, then each org with no open items or not read."""
+    lines = [_flag_line(flag) for flag in queue.flags]
+    lines += _operations_table(ops_queue.sort_rows(queue.rows), now)
+    for item in queue.others:
+        created = item.created_at.astimezone(UTC).date().isoformat()
+        lines.append(f"other: {item.ref.slug}  created {created}  {item.title}")
+    for status in queue.orgs:
+        if not status.read:
+            lines.append(f"{status.org}: not read: {status.error}")
+        elif status.open_count == 0:
+            lines.append(f"{status.org}: no open items")
+    return lines
+
+
 def _report_failure(queue: str, home: str, name: str, exc: Exception) -> None:
     """Name the queue that could not be read, and why, on stderr."""
     print(
@@ -420,13 +648,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "(least recently deferred first). With no queue named, show all "
             "three. 'adhoc' shows the open ad-hoc tasks (ready / blocked / in-flight), "
             "grouped by repo, and 'hoshin' the open tasks under the hoshin epic "
-            "in the same form; each is shown only when named. Read-only."
+            "in the same form; each is shown only when named. 'operations' shows the "
+            "operations queue (the open ops issues, flags and other items of every "
+            "Vergil org, or of --repo's owner), also only when named. Read-only."
         ),
     )
     parser.add_argument(
         "queue",
         nargs="?",
-        choices=[*_VIEWS, *_TASK_VIEWS],
+        choices=[*_VIEWS, *_TASK_VIEWS, _OPERATIONS],
         help="Which queue to show (default: intake, planning and deferred, in order)",
     )
     parser.add_argument(
@@ -473,8 +703,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Emit a JSON list of queue items; with no queue named, an object "
             "keyed by queue (null for a queue that does not exist yet); hoshin emits "
-            "an object with its tasks and its owned_repos. Nothing is printed when a "
-            "queue cannot be read or an item is stopped"
+            "an object with its tasks and its owned_repos; operations emits an object "
+            "with its orgs, flags, rows and others, printed even on exit 1 once the scope "
+            "is resolved. Otherwise nothing is printed when a queue cannot be read or "
+            "an item is stopped"
         ),
     )
     return parser.parse_args(argv)

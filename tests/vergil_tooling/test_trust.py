@@ -478,7 +478,12 @@ def test_outsider_opened_finds_the_body_record_among_others() -> None:
     comment = Skipped(REPO, 7, "comment", "drive-by", CREATED, "comment 4", trust.UNTRUSTED)
     body = Skipped(REPO, 7, "issue", "drive-by", CREATED, "body", trust.UNTRUSTED)
     content = trust.IssueContent(
-        body=None, body_role=None, author_role=None, comments=(), skipped=(comment, body)
+        body=None,
+        body_role=None,
+        author_role=None,
+        comments=(),
+        skipped=(comment, body),
+        created_at="2026-11-01T09:30:00Z",
     )
     assert trust.outsider_opened(content) == body
 
@@ -488,7 +493,12 @@ def test_outsider_opened_without_a_skip_record_is_a_read_error() -> None:
     edit = Skipped(REPO, 7, "edit", "drive-by", EDITED, "body", trust.UNTRUSTED)
     for skipped in ((), (edit,)):
         content = trust.IssueContent(
-            body=None, body_role=None, author_role=None, comments=(), skipped=skipped
+            body=None,
+            body_role=None,
+            author_role=None,
+            comments=(),
+            skipped=skipped,
+            created_at="2026-11-01T09:30:00Z",
         )
         with pytest.raises(trust.TrustReadError, match="outsider_opened"):
             trust.outsider_opened(content)
@@ -2548,3 +2558,13 @@ def test_list_items_loads_configured_authors(answer: Any, monkeypatch: pytest.Mo
     monkeypatch.setattr(trust, "load_trusted_authors", lambda: AUTHORS)
     hits, _ = trust.list_items(REPO, kind="issue", state="open")
     assert [h.number for h in hits] == [1]
+
+
+def test_issue_content_carries_created_at(fake: Any) -> None:
+    """The issue's ``createdAt`` string is on the content, trusted body or not."""
+    fake(_item())
+    assert _read().created_at == CREATED
+    fake(_item(author=OUTSIDER))
+    untrusted = _read()
+    assert untrusted.body is None
+    assert untrusted.created_at == CREATED

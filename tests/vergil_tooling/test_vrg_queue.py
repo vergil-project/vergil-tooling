@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import ANY, MagicMock, patch
@@ -15,6 +17,7 @@ from vergil_tooling.lib import (
     github,
     in_flight,
     live_branches,
+    ops_queue,
     queue_view,
     trust,
     trusted_authors,
@@ -542,6 +545,16 @@ def test_vrg_queue_root_only_applies_to_adhoc(capsys: pytest.CaptureFixture[str]
     with patch(f"{_MOD}.github.current_repo", return_value="org/tool"):
         assert main(["intake", "--root", "/a"]) == 1
     assert capsys.readouterr().err == "vrg-queue: --root applies only to adhoc and hoshin\n"
+
+
+def test_vrg_queue_bare_root_reaches_current_repo_first() -> None:
+    # A bare run with --root resolves the current repo before refusing --root (as before
+    # operations was dispatched ahead of it): a failing current_repo() propagates.
+    with (
+        patch(f"{_MOD}.github.current_repo", side_effect=RuntimeError("no current repo")),
+        pytest.raises(RuntimeError, match="no current repo"),
+    ):
+        main(["--root", "/a"])
 
 
 def test_vrg_queue_adhoc_no_repo_roots_fails(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1231,3 +1244,370 @@ def test_stops_under_actions_count_and_list_refs(
         "stopped 1 item(s) (read-failure: 1)",
         "stopped on a read failure: org/.github#9",
     ]
+
+
+# --- vrg-queue operations -----------------------------------------------------
+
+_OPS_ORG = "vergil-project"
+_OPS_NOW = datetime(2026, 11, 30, 6, 0, tzinfo=UTC)
+_OPS_FIRST = datetime(2026, 11, 28, 6, 0, tzinfo=UTC)
+_OPS_AUTHORS = trusted_authors.TrustedAuthors(
+    human=(), agents=(), orgs={_OPS_ORG: trusted_authors.OrgConfig("vergil-app")}
+)
+_OPS_EPIC = IssueRef(_OPS_ORG, ".github", 1541)
+_OPS_FIX = IssueRef(_OPS_ORG, "docs", 42)
+_OPS_TRIAGE = ops_queue.Triage(
+    date(2026, 11, 29), datetime(2026, 11, 29, 9, 12, tzinfo=UTC), "fix-task", _OPS_FIX
+)
+_OPS_ROW = ops_queue.OpsRow(
+    org=_OPS_ORG,
+    ref=IssueRef(_OPS_ORG, "docs", 9),
+    job="nightly",
+    state="failing",
+    failures=2,
+    cancels=0,
+    recoveries=1,
+    first_report=_OPS_FIRST,
+    latest_report=_OPS_NOW,
+    run_url="https://github.com/vergil-project/docs/actions/runs/1",
+    triage=_OPS_TRIAGE,
+    occurrences=2,
+    occurrences_skipped=0,
+)
+_OPS_OTHER = ops_queue.OtherItem(
+    _OPS_ORG,
+    IssueRef(_OPS_ORG, ".github", 1600),
+    "hand-filed",
+    datetime(2026, 11, 20, 10, 0, tzinfo=UTC),
+)
+_OPS_STATUS = ops_queue.OrgStatus(_OPS_ORG, True, None, 2, _OPS_EPIC, date(2026, 11, 30))
+_OPS_UNREAD = ops_queue.OrgStatus(_OPS_ORG, False, "GitHub API error", 0, None, None)
+_OPS_DUPLICATE = ops_queue.OpsFlag(
+    "duplicate",
+    _OPS_ORG,
+    IssueRef(_OPS_ORG, "docs", 10),
+    IssueRef(_OPS_ORG, "docs", 9),
+    None,
+)
+_OPS_NOT_READ_ITEM = ops_queue.OpsFlag(
+    "not read",
+    _OPS_ORG,
+    IssueRef(_OPS_ORG, "docs", 11),
+    None,
+    "the report could not be read",
+)
+
+
+def _ops_queue(
+    *,
+    rows: tuple[ops_queue.OpsRow, ...] = (),
+    others: tuple[ops_queue.OtherItem, ...] = (),
+    flags: tuple[ops_queue.OpsFlag, ...] = (),
+    orgs: tuple[ops_queue.OrgStatus, ...] = (_OPS_STATUS,),
+) -> ops_queue.OpsQueue:
+    return ops_queue.OpsQueue(rows, others, flags, orgs)
+
+
+def _ops(
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    *,
+    queue: ops_queue.OpsQueue | None = None,
+    authors: trusted_authors.TrustedAuthors = _OPS_AUTHORS,
+    load_error: Exception | None = None,
+) -> tuple[int, str, str, MagicMock]:
+    """Run ``vrg-queue`` with *argv*; the read is patched to return *queue*, the clock is fixed."""
+    with (
+        patch(f"{_MOD}.datetime") as clock,
+        patch.object(
+            trusted_authors,
+            "load_trusted_authors",
+            return_value=authors,
+            side_effect=load_error,
+        ),
+        patch.object(ops_queue, "read_operations", return_value=queue) as read,
+        patch(f"{_MOD}.github.current_repo", side_effect=AssertionError("no current repo")),
+    ):
+        clock.now.return_value = _OPS_NOW
+        rc = main(argv)
+    captured = capsys.readouterr()
+    return rc, captured.out, captured.err, read
+
+
+def test_operations_json_row_fields(capsys: pytest.CaptureFixture[str]) -> None:
+    queue = _ops_queue(rows=(_OPS_ROW,), others=(_OPS_OTHER,), flags=(_OPS_DUPLICATE,))
+    rc, out, err, read = _ops(capsys, ["operations", "--json"], queue=queue)
+    assert rc == 2
+    assert err == ""
+    read.assert_called_once_with([_OPS_ORG], now=_OPS_NOW, authors=_OPS_AUTHORS)
+    assert json.loads(out) == {
+        "orgs": [
+            {
+                "org": _OPS_ORG,
+                "status": "read",
+                "error": None,
+                "open": 2,
+                "epic": {"owner": _OPS_ORG, "repo": ".github", "number": 1541},
+                "weekly_check": "2026-11-30",
+            }
+        ],
+        "flags": [
+            {
+                "kind": "duplicate",
+                "org": _OPS_ORG,
+                "ref": {"owner": _OPS_ORG, "repo": "docs", "number": 10},
+                "related": {"owner": _OPS_ORG, "repo": "docs", "number": 9},
+                "error": None,
+            }
+        ],
+        "rows": [
+            {
+                "org": _OPS_ORG,
+                "ref": {"owner": _OPS_ORG, "repo": "docs", "number": 9},
+                "job": "nightly",
+                "state": "failing",
+                "failures": 2,
+                "cancels": 0,
+                "recoveries": 1,
+                "first_report": "2026-11-28T06:00:00Z",
+                "latest_report": "2026-11-30T06:00:00Z",
+                "age_days": 2,
+                "run_url": "https://github.com/vergil-project/docs/actions/runs/1",
+                "triage": {
+                    "date": "2026-11-29",
+                    "at": "2026-11-29T09:12:00Z",
+                    "outcome": "fix-task",
+                    "fix_task": {"owner": _OPS_ORG, "repo": "docs", "number": 42},
+                },
+                "occurrences": 2,
+                "occurrences_skipped": 0,
+            }
+        ],
+        "others": [
+            {
+                "org": _OPS_ORG,
+                "ref": {"owner": _OPS_ORG, "repo": ".github", "number": 1600},
+                "title": "hand-filed",
+                "created_at": "2026-11-20T10:00:00Z",
+            }
+        ],
+    }
+
+
+def test_operations_age_days(capsys: pytest.CaptureFixture[str]) -> None:
+    # 2 days and 23 hours before now is still 2 whole days old.
+    row = replace(_OPS_ROW, first_report=datetime(2026, 11, 27, 7, 0, tzinfo=UTC))
+    rc, out, _err, _read = _ops(capsys, ["operations", "--json"], queue=_ops_queue(rows=(row,)))
+    assert rc == 0
+    assert json.loads(out)["rows"][0]["age_days"] == 2
+
+
+def test_operations_exit_0_clean(capsys: pytest.CaptureFixture[str]) -> None:
+    clean = ops_queue.OrgStatus(_OPS_ORG, True, None, 0, _OPS_EPIC, None)
+    rc, out, err, _read = _ops(capsys, ["operations"], queue=_ops_queue(orgs=(clean,)))
+    assert rc == 0
+    assert out == "vergil-project: no open items\n"
+    assert err == ""
+
+
+def test_operations_exit_2_flags(capsys: pytest.CaptureFixture[str]) -> None:
+    queue = _ops_queue(flags=(_OPS_DUPLICATE,))
+    rc, _out, _err, _read = _ops(capsys, ["operations"], queue=queue)
+    assert rc == 2
+
+
+@pytest.mark.parametrize(
+    "queue",
+    [
+        pytest.param(_ops_queue(orgs=(_OPS_UNREAD,)), id="org-not-read"),
+        pytest.param(_ops_queue(orgs=(_OPS_UNREAD,), flags=(_OPS_DUPLICATE,)), id="with-flags"),
+        pytest.param(_ops_queue(flags=(_OPS_NOT_READ_ITEM,)), id="item-not-read-in-read-org"),
+        pytest.param(
+            _ops_queue(flags=(_OPS_DUPLICATE, _OPS_NOT_READ_ITEM)),
+            id="item-not-read-beside-flags",
+        ),
+    ],
+)
+def test_operations_exit_1_not_read(capsys: pytest.CaptureFixture[str], queue: Any) -> None:
+    rc, _out, _err, _read = _ops(capsys, ["operations"], queue=queue)
+    assert rc == 1
+
+
+def test_operations_json_printed_on_exit_1(capsys: pytest.CaptureFixture[str]) -> None:
+    other_unread = ops_queue.OrgStatus("other-org", False, "GitHub API error", 0, None, None)
+    no_triage = replace(_OPS_ROW, ref=IssueRef(_OPS_ORG, "docs", 12), triage=None)
+    queue = _ops_queue(
+        rows=(_OPS_ROW, no_triage),
+        orgs=(_OPS_STATUS, other_unread),
+        flags=(ops_queue.OpsFlag("not read", "other-org", None, None, "GitHub API error"),),
+    )
+    rc, out, err, _read = _ops(capsys, ["operations", "--json"], queue=queue)
+    assert rc == 1
+    assert err == ""
+    data = json.loads(out)
+    assert [row["ref"]["number"] for row in data["rows"]] == [9, 12]
+    assert data["rows"][1]["triage"] is None
+    assert data["orgs"][0]["status"] == "read"
+    assert data["orgs"][1] == {
+        "org": "other-org",
+        "status": "not read",
+        "error": "GitHub API error",
+        "open": 0,
+        "epic": None,
+        "weekly_check": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["operations"],
+        ["operations", "--json"],
+        ["operations", "--repo", "vergil-project/docs"],
+        ["operations", "--repo", "vergil-project/docs", "--json"],
+    ],
+)
+def test_operations_no_json_before_scope(
+    capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    exc = trusted_authors.TrustedAuthorsNotConfiguredError("trusted authors are not configured")
+    rc, out, err, read = _ops(capsys, argv, load_error=exc)
+    assert rc == 1
+    assert out == ""
+    assert err == ("vrg-queue: operations could not be read: trusted authors are not configured\n")
+    read.assert_not_called()
+
+
+def test_operations_invalid_trusted_authors_fails(capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out, err, read = _ops(
+        capsys, ["operations", "--json"], load_error=ValueError("orgs.x has no app")
+    )
+    assert rc == 1
+    assert out == ""
+    assert err == "vrg-queue: operations could not be read: orgs.x has no app\n"
+    read.assert_not_called()
+
+
+def test_operations_repo_narrows_to_owner(capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["operations", "--repo", "vergil-project/docs", "--json"]
+    rc, _out, _err, read = _ops(capsys, argv, queue=_ops_queue())
+    assert rc == 0
+    read.assert_called_once_with([_OPS_ORG], now=_OPS_NOW, authors=_OPS_AUTHORS)
+
+
+def test_operations_default_scope_is_vergil_orgs(capsys: pytest.CaptureFixture[str]) -> None:
+    authors = trusted_authors.TrustedAuthors(
+        human=(),
+        agents=(),
+        orgs={
+            _OPS_ORG: trusted_authors.OrgConfig("vergil-app"),
+            "other-org": trusted_authors.OrgConfig("other-app"),
+        },
+    )
+    _rc, _out, _err, read = _ops(capsys, ["operations"], queue=_ops_queue(), authors=authors)
+    read.assert_called_once_with([_OPS_ORG, "other-org"], now=_OPS_NOW, authors=authors)
+
+
+def test_operations_needs_no_current_repo(capsys: pytest.CaptureFixture[str]) -> None:
+    # _ops makes github.current_repo raise: the view must not reach it.
+    rc, out, _err, read = _ops(capsys, ["operations", "--json"], queue=_ops_queue())
+    assert rc == 0
+    assert json.loads(out)["orgs"][0]["org"] == _OPS_ORG
+    read.assert_called_once_with([_OPS_ORG], now=_OPS_NOW, authors=_OPS_AUTHORS)
+
+
+@pytest.mark.parametrize(
+    ("argv", "flag"),
+    [
+        (["operations", "--sort", "age"], "--sort"),
+        (["operations", "--size", "S"], "--size"),
+        (["operations", "--root", "/x"], "--root"),
+    ],
+)
+def test_operations_refuses_sort_size_root(
+    capsys: pytest.CaptureFixture[str], argv: list[str], flag: str
+) -> None:
+    rc, out, err, read = _ops(capsys, argv, queue=_ops_queue())
+    assert rc == 1
+    assert out == ""
+    assert flag in err
+    read.assert_not_called()
+
+
+def test_operations_rejects_bare_repo(capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out, err, read = _ops(capsys, ["operations", "--repo", "tool"], queue=_ops_queue())
+    assert rc == 1
+    assert out == ""
+    assert err == "vrg-queue: --repo must be 'owner/repo' (got 'tool')\n"
+    read.assert_not_called()
+
+
+def test_operations_text_lists_flags_rows_others_and_orgs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Two failing rows (the newer report first, one with a watch triage and skipped
+    # occurrences) and a recovered row with no triage.
+    watched = replace(
+        _OPS_ROW,
+        ref=IssueRef(_OPS_ORG, "docs", 12),
+        latest_report=datetime(2026, 11, 29, 6, 0, tzinfo=UTC),
+        triage=ops_queue.Triage(
+            date(2026, 11, 28), datetime(2026, 11, 28, 8, 0, tzinfo=UTC), "watch", None
+        ),
+        occurrences=3,
+        occurrences_skipped=1,
+    )
+    recovered = replace(
+        _OPS_ROW, ref=IssueRef(_OPS_ORG, "docs", 13), state="recovered", triage=None
+    )
+    quiet = ops_queue.OrgStatus("quiet-org", True, None, 0, None, None)
+    dark = ops_queue.OrgStatus("dark-org", False, "GitHub API error", 0, None, None)
+    no_epic = ops_queue.OpsFlag("no operations epic", _OPS_ORG, None, None, None)
+    queue = _ops_queue(
+        rows=(recovered, watched, _OPS_ROW),
+        others=(_OPS_OTHER,),
+        flags=(_OPS_DUPLICATE, _OPS_NOT_READ_ITEM, no_epic),
+        orgs=(_OPS_STATUS, quiet, dark),
+    )
+    rc, out, err, _read = _ops(capsys, ["operations"], queue=queue)
+    assert rc == 1
+    assert err == ""
+    lines = out.splitlines()
+    assert lines[:3] == [
+        "flag duplicate: vergil-project/docs#10 (duplicate of vergil-project/docs#9)",
+        "flag not read: vergil-project/docs#11: the report could not be read",
+        "flag no operations epic: vergil-project",
+    ]
+    # The table pads its columns, so each row is checked by its cells.
+    assert lines[3].split()[:4] == ["issue", "job", "state", "failures"]
+    assert lines[4].split()[:7] == [
+        "vergil-project/docs#9",
+        "nightly",
+        "failing",
+        "2",
+        "0",
+        "1",
+        "2d",
+    ]
+    assert "2026-11-29 fix-task vergil-project/docs#42" in lines[4]
+    assert lines[5].split()[:3] == ["vergil-project/docs#12", "nightly", "failing"]
+    assert "3 (+1 skipped)" in lines[5]
+    assert "2026-11-28 watch" in lines[5]
+    assert lines[6].split()[:3] == ["vergil-project/docs#13", "nightly", "recovered"]
+    assert lines[6].split()[-2:] == ["-", "https://github.com/vergil-project/docs/actions/runs/1"]
+    assert lines[7] == "other: vergil-project/.github#1600  created 2026-11-20  hand-filed"
+    assert lines[8:] == ["quiet-org: no open items", "dark-org: not read: GitHub API error"]
+
+
+def test_bare_run_omits_operations(capsys: pytest.CaptureFixture[str]) -> None:
+    views = {
+        "intake": lambda _h, _n, **_k: [],
+        "planning": lambda _h, _n, **_k: [],
+        "deferred": lambda _h, _n, **_k: [],
+    }
+    with patch.object(ops_queue, "read_operations") as read:
+        rc, out, _err = _run(capsys, [], views)
+    assert rc == 0
+    read.assert_not_called()
+    assert "operations" not in out
+    assert parse_args(["operations"]).queue == "operations"

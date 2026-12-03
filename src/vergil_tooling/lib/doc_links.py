@@ -1,80 +1,61 @@
-"""Links to the Vergil docs sites (issues #3831 and #4599).
+"""Links to the Vergil docs sites (issues #3831, #4599, #5229).
 
 Each mike-versioned site serves its pages under a version segment
 (``latest``, ``dev`` or a version number such as ``2.1``). A deep link with
 no version segment returns 404; only the bare site root redirects. A link to
 a site name the org does not publish at all returns 404 whatever its path.
-This module finds both kinds of link in markdown text, against fixed lists
-of the published sites, so the check needs no network. The checking
-repository's own site, when it publishes docs, is published too (issue
-#4612): ``repo_init`` writes a README that links to it before a release of
-this module can list it.
+This module finds both kinds of link in markdown text, against the lists of
+the org's sites in :mod:`vergil_tooling.lib.doc_sites`, so the check needs no
+network. The owner is the GitHub org whose Pages host the link is on, and
+each function judges the links to that one host.
 """
 
 from __future__ import annotations
 
+import functools
 import re
 
-#: The Vergil docs sites that mike versions. Add a site here when its
-#: repository starts publishing versioned docs (``repo_init`` creates such
-#: sites): until then the check flags every link to it as unpublished.
-VERSIONED_SITES: frozenset[str] = frozenset(
-    {
-        "vergil-actions",
-        "vergil-claude-plugin",
-        "vergil-containers",
-        "vergil-fixture-python-app",
-        "vergil-fixture-python-lib",
-        "vergil-fixture-rust-app",
-        "vergil-fixture-rust-lib",
-        "vergil-fixture-ts-app",
-        "vergil-fixture-ts-lib",
-        "vergil-tooling",
-        "vergil-vm",
-    }
-)
-
-#: The published Vergil sites that mike does not version, so any path on
-#: them is valid.
-UNVERSIONED_SITES: frozenset[str] = frozenset({"docs", "packages"})
-
-#: Every site the org publishes on its Pages host. A link to any other site
-#: name returns 404.
-PUBLISHED_SITES: frozenset[str] = VERSIONED_SITES | UNVERSIONED_SITES
-
-#: The GitHub owner whose Pages host these sites are on.
-PAGES_OWNER = "vergil-project"
+from vergil_tooling.lib import doc_sites
 
 #: The version aliases mike publishes besides numbered versions.
 VERSION_ALIASES: frozenset[str] = frozenset({"latest", "dev"})
 
 _VERSION_NUMBER = re.compile(r"\d+(?:\.\d+)*")
 
-# A URL on the org's Pages host: the site name, then the rest of the URL up to
-# whitespace or a character that closes a markdown link, an HTML attribute or
-# a code span. The host is matched case-insensitively, as DNS is.
-_SITE_URL = re.compile(
-    r"https?://(?i:vergil-project\.github\.io)/"
-    r"(?P<site>[A-Za-z0-9._-]+)"
-    r"(?P<rest>[^\s<>()\[\]\"'`]*)"
-)
+
+@functools.cache
+def _site_url(owner: str) -> re.Pattern[str]:
+    """Match a URL on *owner*'s Pages host: the site name, then the rest of
+    the URL up to whitespace or a character that closes a markdown link, an
+    HTML attribute or a code span. The host is matched case-insensitively, as
+    DNS is."""
+    return re.compile(
+        rf"https?://(?i:{re.escape(owner)}\.github\.io)/"
+        r"(?P<site>[A-Za-z0-9._-]+)"
+        r"(?P<rest>[^\s<>()\[\]\"'`]*)"
+    )
 
 
-def unversioned_links(text: str, *, own_site: str | None = None) -> list[tuple[int, str]]:
-    """Return ``(line, url)`` for every link in *text* to a versioned site
-    whose first path segment is not a version, in text order.
+def unversioned_links(
+    text: str, *, owner: str, own_site: str | None = None
+) -> list[tuple[int, str]]:
+    """Return ``(line, url)`` for every link in *text* to a versioned site of
+    *owner* whose first path segment is not a version, in text order.
 
-    *own_site*, the checking repository's own site, is versioned too:
-    ``repo_init`` creates every site under mike. ``line`` is 1-based. A bare
-    site root (with or without a trailing slash, query or fragment) is
-    allowed, since mike redirects it to the default version. A site neither
-    in :data:`VERSIONED_SITES` nor *own_site* is never flagged here:
+    *own_site*, the checking repository's own site on *owner*'s host, is
+    versioned too: ``repo_init`` creates every site under mike. ``line`` is
+    1-based. A bare site root (with or without a trailing slash, query or
+    fragment) is allowed, since mike redirects it to the default version. A
+    site not versioned by *owner* is never flagged here:
     :func:`unpublished_links` flags one that is not published at all.
     """
-    versioned = (VERSIONED_SITES | {own_site}) if own_site else VERSIONED_SITES
+    versioned = doc_sites.versioned_sites(owner)
+    if own_site is not None:
+        versioned = versioned | {own_site}
+    pattern = _site_url(owner)
     hits: list[tuple[int, str]] = []
     for number, line in enumerate(text.splitlines(), start=1):
-        for match in _SITE_URL.finditer(line):
+        for match in pattern.finditer(line):
             if match.group("site") not in versioned:
                 continue
             rest = match.group("rest")
@@ -88,10 +69,12 @@ def unversioned_links(text: str, *, own_site: str | None = None) -> list[tuple[i
     return hits
 
 
-def unpublished_links(text: str, *, own_site: str | None = None) -> list[tuple[int, str, str]]:
-    """Return ``(line, site, url)`` for every link in *text* to a site on the
-    org's Pages host that is neither in :data:`PUBLISHED_SITES` nor
-    *own_site*, the checking repository's own site, in text order.
+def unpublished_links(
+    text: str, *, owner: str, own_site: str | None = None
+) -> list[tuple[int, str, str]]:
+    """Return ``(line, site, url)`` for every link in *text* to a site on
+    *owner*'s Pages host that is neither published by *owner* nor *own_site*,
+    the checking repository's own site, in text order.
 
     ``line`` is 1-based. The site name is compared exactly, as the Pages path
     is. A link to the host alone, with no site name, is never flagged. When
@@ -99,10 +82,13 @@ def unpublished_links(text: str, *, own_site: str | None = None) -> list[tuple[i
     not part of the name (as GitHub's autolinks treat them), so
     ``…github.io/vergil-tooling.`` is the published site.
     """
-    published = (PUBLISHED_SITES | {own_site}) if own_site else PUBLISHED_SITES
+    published = doc_sites.published_sites(owner)
+    if own_site is not None:
+        published = published | {own_site}
+    pattern = _site_url(owner)
     hits: list[tuple[int, str, str]] = []
     for number, line in enumerate(text.splitlines(), start=1):
-        for match in _SITE_URL.finditer(line):
+        for match in pattern.finditer(line):
             site = match.group("site")
             url = match.group(0)
             if not match.group("rest"):
@@ -113,10 +99,10 @@ def unpublished_links(text: str, *, own_site: str | None = None) -> list[tuple[i
     return hits
 
 
-def versioned_form(url: str) -> str:
-    """Return *url* with ``latest/`` inserted after the site name, the fix
-    the check suggests for an unversioned link."""
-    match = _SITE_URL.match(url)
+def versioned_form(url: str, owner: str) -> str:
+    """Return *url*, a link on *owner*'s Pages host, with ``latest/`` inserted
+    after the site name: the fix the check suggests for an unversioned link."""
+    match = _site_url(owner).match(url)
     if match is None:
         msg = f"not a Vergil docs site URL: {url}"
         raise ValueError(msg)

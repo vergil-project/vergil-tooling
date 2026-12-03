@@ -132,7 +132,12 @@ class World:
 
     def read_issue(self, repo: str, number: int, **_: object) -> trust.IssueContent:
         content = trust.IssueContent(
-            body="", body_role=None, author_role=None, comments=(), skipped=()
+            body="",
+            body_role=None,
+            author_role=None,
+            comments=(),
+            skipped=(),
+            created_at="2026-11-01T09:30:00Z",
         )
         return content
 
