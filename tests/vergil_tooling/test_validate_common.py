@@ -34,7 +34,7 @@ from vergil_tooling.lib.config import ConfigError
 from vergil_tooling.lib.repo_init import RepoInitContext, render_readme
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
     from pathlib import Path
 
 _MINIMAL_TOML = """\
@@ -2246,7 +2246,7 @@ def test_main_passes_own_site_to_docs_links(tmp_path: Path, docs: str, expected:
 
 
 @contextmanager
-def _enforcing(org: str) -> Iterator[None]:
+def _enforcing(org: str) -> Generator[None]:
     """Patch *org* in the inventory to enforcing, as a later release will."""
     base = doc_sites.ORGS[org]
     with patch.dict(doc_sites.ORGS, {org: dataclasses.replace(base, enforcing=True)}):
