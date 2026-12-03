@@ -1,4 +1,5 @@
-"""The ``vrg-repo-owner`` command: take, give-up, handoff, break, status, group and member (spec §5.2, epic #1818).
+"""The ``vrg-repo-owner`` command: take, give-up, handoff, break, status, group and
+member (spec §5.2, epic #1818).
 
 Driven through :func:`vergil_tooling.bin.vrg_repo_owner.main`, against local bare origins
 (:mod:`tests.vergil_tooling.repo_owner_stubs`) and real clones under a projects root.
