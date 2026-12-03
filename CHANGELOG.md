@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.371] - 2026-12-03
+
+### Documentation
+
+- add the sessions and transcripts guide and its nav entry (#5686)
+- describe the vrg-queue operations view in the sweep's pages (#5687)
+
+### Features
+
+- list one row per session name with ID and earlier-copy count (#5681)
+- add vrg-docs-nav-check and run it in the docs stage (#5685)
+
 ## [2.1.370] - 2026-12-03
 
 ### Chores
