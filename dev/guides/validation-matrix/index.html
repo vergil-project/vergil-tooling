@@ -20543,6 +20543,19 @@ keeps <code>uv.lock</code> unchanged. Any other repository, and a Python one
 with no <code>mkdocs</code> in its environment, uses the dev image's
 mkdocs-material. The site is built in a temporary directory, never the
 working tree.</p>
+<p>After a successful build, the stage runs the
+<a href="../../reference/cli-tools-overview/#vrg-docs-nav-check">docs navigation check</a>
+on the site that build produced, while the temporary directory still
+exists. It judges four rules of the
+<a href="https://vergil-project.github.io/docs/management/navigation-standard/">navigation standard</a>:
+every page is reachable from the home page, the home page links to every
+top-level section, the tab row has at most 7 entries, and a member site
+links to its org's hub in the header. The check needs no network. Its
+findings are warnings, and the stage still passes, in an org the lists
+do not mark enforcing, which includes any org they do not list; in an
+enforcing org any finding fails the stage. A failed build skips the
+check, since the build already failed the stage. A check that cannot run
+fails the stage in either mode.</p>
 <h3 id="custom-validator">Custom validator<a class="headerlink" href="#custom-validator" title="Permanent link">&para;</a></h3>
 <p>Last, <code>vrg-validate</code> runs the repository's custom validator, when it has
 one: <code>scripts/bin/validate-custom</code> or a <code>vrg-validate-custom</code> on <code>PATH</code>.
