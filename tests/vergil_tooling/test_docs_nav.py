@@ -11,10 +11,11 @@ import re
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import pytest
 
-from vergil_tooling.lib.docs_nav import STANDARD_URL, check_site, crawl
+from vergil_tooling.lib.docs_nav import STANDARD_URL, check_site, checkout_identity, crawl
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.docs_nav import Finding
@@ -126,11 +127,12 @@ def test_tab_cap_eight_entries_is_finding(
         ("vergil-project", "docs", []),
         ("mq-rest-admin-project", "mq-rest-admin-go", []),
         (None, "vergil-tooling", []),
+        (None, None, []),
         ("nope", "vergil-tooling", []),
     ],
 )
 def test_hub_link_missing_on_member_site(
-    tmp_path: Path, org: str | None, repo: str, missing: list[str]
+    tmp_path: Path, org: str | None, repo: str | None, missing: list[str]
 ) -> None:
     site = _member(tmp_path)
     _rewrite(site / "management" / "index.html", 'class="vrg-hub-link"', 'class="other-link"')
@@ -138,6 +140,19 @@ def test_hub_link_missing_on_member_site(
     findings = check_site(site, org=org, repo=repo)
 
     assert _found(findings, "hub-link") == [("hub-link", path) for path in missing]
+
+
+def test_checkout_without_origin_has_no_identity(tmp_path: Path) -> None:
+    with patch("vergil_tooling.lib.doc_sites.repo_origin", return_value=None):
+        assert checkout_identity(tmp_path) == (None, None)
+
+
+def test_checkout_with_origin_identity(tmp_path: Path) -> None:
+    with patch(
+        "vergil_tooling.lib.doc_sites.repo_origin",
+        return_value=("vergil-project", "vergil-tooling"),
+    ):
+        assert checkout_identity(tmp_path) == ("vergil-project", "vergil-tooling")
 
 
 def test_crawl_ignores_external_and_special_targets() -> None:

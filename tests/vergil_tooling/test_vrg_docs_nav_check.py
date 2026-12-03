@@ -143,3 +143,24 @@ def test_org_and_repo_default_from_origin(
     captured = capsys.readouterr()
     assert "WARNING: docs-nav: orphan: logbook/stray.html: " in captured.err
     assert "not in the lists" not in captured.out
+
+
+def test_checkout_without_origin_is_report_only_and_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    site = _site_with_orphan(tmp_path)
+
+    with (
+        patch("vergil_tooling.lib.git.repo_root", return_value=tmp_path),
+        patch("vergil_tooling.lib.doc_sites.repo_origin", return_value=None),
+    ):
+        rc = main(["--site-dir", str(site)])
+
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert (
+        "NOTICE: docs-nav: the checkout's org and repo could not be identified "
+        "(no GitHub origin); findings are report-only"
+    ) in captured.out
+    assert "WARNING: docs-nav: orphan: logbook/stray.html: " in captured.err
+    assert "ERROR:" not in captured.err

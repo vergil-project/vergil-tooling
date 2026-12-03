@@ -325,7 +325,9 @@ def _has_hub_link(anchors: list[_Anchor], expected: str) -> bool:
     )
 
 
-def _hub_links(parsed: Mapping[str, list[_Anchor]], *, org: str | None, repo: str) -> list[Finding]:
+def _hub_links(
+    parsed: Mapping[str, list[_Anchor]], *, org: str | None, repo: str | None
+) -> list[Finding]:
     """Every page of a member site carries the header link to its org's hub."""
     hub = doc_sites.org_docs(org) if org is not None else None
     if hub is None or not hub.has_hub or repo == HUB_REPO:
@@ -338,12 +340,13 @@ def _hub_links(parsed: Mapping[str, list[_Anchor]], *, org: str | None, repo: st
     ]
 
 
-def check_site(site_dir: Path, *, org: str | None, repo: str) -> list[Finding]:
+def check_site(site_dir: Path, *, org: str | None, repo: str | None) -> list[Finding]:
     """Judge the built site in *site_dir* and return its findings.
 
-    *org* and *repo* name the checkout the site was built from. An unknown or
-    ``None`` org skips the hub link, which needs the org's lists. A site that
-    cannot be read or has no home page is one ``unjudged`` finding.
+    *org* and *repo* name the checkout the site was built from, and either is
+    ``None`` when it could not be identified. An unknown or ``None`` org skips
+    the hub link, which needs the org's lists. A site that cannot be read or
+    has no home page is one ``unjudged`` finding.
     """
     if not site_dir.is_dir():
         return [_finding("unjudged", str(site_dir), "not a site directory")]
@@ -362,13 +365,13 @@ def check_site(site_dir: Path, *, org: str | None, repo: str) -> list[Finding]:
     ]
 
 
-def checkout_identity(repo_root: Path) -> tuple[str | None, str]:
+def checkout_identity(repo_root: Path) -> tuple[str | None, str | None]:
     """Return the ``(org, repo)`` of the checkout at *repo_root*, from its
-    GitHub origin. With no GitHub origin the org is ``None`` (report-only) and
-    the repo is the checkout directory's name."""
+    GitHub origin. With no GitHub origin both are ``None``: the checkout's org
+    and repo are not identified, so nothing is guessed from its directory."""
     origin = doc_sites.repo_origin(repo_root)
     if origin is None:
-        return None, repo_root.name
+        return None, None
     return origin
 
 
@@ -377,8 +380,8 @@ def org_notice(org: str | None) -> str | None:
     ``None`` when the org is listed."""
     if org is None:
         return (
-            "NOTICE: docs-nav: this checkout has no GitHub origin, so its org is not in "
-            "the lists; findings are report-only"
+            "NOTICE: docs-nav: the checkout's org and repo could not be identified "
+            "(no GitHub origin); findings are report-only"
         )
     if doc_sites.org_docs(org) is None:
         return f"NOTICE: docs-nav: org {org} is not in the lists; findings are report-only"
