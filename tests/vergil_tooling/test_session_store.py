@@ -10,6 +10,7 @@ from vergil_tooling.lib.session_store import (
     AmbiguousSessionError,
     ScrapeStore,
     SessionInfo,
+    SessionStore,
     resolve_over,
 )
 
@@ -83,18 +84,10 @@ def test_scrape_store_lists_named_sessions(tmp_path: Path) -> None:
     assert by_id["s1"].active is False
 
 
-def test_scrape_store_rename_then_list_reflects_new_name(tmp_path: Path) -> None:
-    claude = tmp_path / ".claude"
-    slug = claude / "projects" / "-w"
-    slug.mkdir(parents=True)
-    _write_title(slug / "s1.jsonl", "s1", "epic-1:w")
-    (claude / "sessions").mkdir()
-
-    store = ScrapeStore(claude)
-    store.rename("s1", "epic-1-renamed:w")
-
-    names = {r.session_id: r.name for r in store.list_sessions()}
-    assert names["s1"] == "epic-1-renamed:w"
+def test_store_has_no_rename() -> None:
+    # Vergil writes into no transcript: neither the seam nor the scrape backend renames.
+    assert not hasattr(SessionStore, "rename")
+    assert not hasattr(ScrapeStore, "rename")
 
 
 def test_scrape_store_surfaces_roster_cwd_and_active(tmp_path: Path) -> None:
