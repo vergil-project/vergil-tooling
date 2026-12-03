@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.370] - 2026-12-03
+
+### Chores
+
+- uv lock --upgrade
+
+### Features
+
+- add the per-org docs site lists and own-org link judgement (#5672)
+- add the transcript archive library with per-session manifests (#5677)
+- add vrg-transcripts: sweep, archive and list (#5679)
+- add the ops_queue library that reads the operations queue (#5599)
+- add the vrg-queue operations view (#5600)
+
+### Refactoring
+
+- remove vrg-vm session --fresh, slot naming, legacy adoption and the store rename (#5678)
+
 ## [2.1.369] - 2026-12-03
 
 ### Documentation
