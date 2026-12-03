@@ -510,7 +510,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             "('owner/repo#N', used as written, or a bare '#N' resolved against "
             "the current repo's epic home, '<org>/.github'). "
             'Emits {"epic": <slug>, "containers": <n>, "children": [{repo, number, title, '
-            "state, open_blockers, blocked}, ...]} — a stable array of objects "
+            "state, open_blockers, blocked, coordinated_release, in_window}, ...]} — a stable "
+            "array of objects "
             "(native sub-issues, with the portable Parent: reflink fallback), so "
             "'.children[] | select(.state==\"OPEN\")' lists the open children "
             "without brittle jq against GitHub's raw subIssues shape. "
@@ -526,7 +527,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             "of every proxy epic the epic's trusted 'Proxy:' comments name are "
             "listed beside its own, and on a proxy the JSON gains a "
             '"primary": <slug> key. A Primary:/Proxy: link that is broken or '
-            "disagrees exits 1 with the problems on stderr and no JSON. Read-only; "
+            "disagrees exits 1 with the problems on stderr and no JSON. coordinated_release "
+            "is the ref a child's 'Coordinated release:' line names (or null), and in_window "
+            "is true while a coordinated release task owns a repo of the child's group. A "
+            "child whose line is untrusted, unreadable or malformed, or an ownership ref held "
+            "but unreadable, exits 1 with no JSON; it is never reported as null. Read-only; "
             "ignores the drift-audit flags."
         ),
     )

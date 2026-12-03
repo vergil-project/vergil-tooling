@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from vergil_tooling.lib import claude_marketplace, vm_packages
 from vergil_tooling.lib.atomic_write import atomic_write_cmd
+from vergil_tooling.lib.shared_paths import VM_FILE_NAME as SHARED_PATHS_FILE_NAME
 from vergil_tooling.lib.trusted_authors import VM_FILE_NAME, render_vm_file
 from vergil_tooling.lib.vm_transport import TransportTimeoutError
 
@@ -197,6 +198,28 @@ def inject_trusted_authors(transport: Transport, authors: TrustedAuthors | None)
         atomic_write_cmd(_TRUSTED_AUTHORS_FILE, 0o600),
         render_vm_file(authors),
     )
+
+
+_SHARED_PATHS_FILE = f"~/.config/vergil/{SHARED_PATHS_FILE_NAME}"
+
+
+def inject_shared_paths(transport: Transport, shared_root: str | None, projects_dir: str) -> None:
+    """Deliver the host's shared root and ``projects_dir`` into the VM.
+
+    Writes ``~/.config/vergil/shared-paths.toml`` (mode 600) holding
+    ``projects_dir`` and, when set, ``shared_root``, with a header comment naming
+    its source. ``vergil_tooling.lib.shared_paths.load_shared_paths`` reads it
+    in the VM, so no shared path is built from the guest's ``~``.
+    """
+    lines = [
+        "# Delivered by vrg-vm from the host's identities.toml; do not edit.",
+        f"projects_dir = {json.dumps(projects_dir, ensure_ascii=False)}",
+    ]
+    if shared_root is not None:
+        lines.append(f"shared_root = {json.dumps(shared_root, ensure_ascii=False)}")
+    print("  Injecting shared paths...")
+    transport.run("bash", "-c", "mkdir -p ~/.config/vergil")
+    transport.pipe(atomic_write_cmd(_SHARED_PATHS_FILE, 0o600), "\n".join(lines) + "\n")
 
 
 _BASHRC_CONAN_SOURCE_LINE = "[ -f ~/.config/vergil/conan.env ] && . ~/.config/vergil/conan.env"

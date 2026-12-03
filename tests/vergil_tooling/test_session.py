@@ -5,16 +5,19 @@ import pytest
 from vergil_tooling.lib.session import (
     SLOT_MAX,
     Create,
+    LabelSpec,
     Refuse,
     Resume,
     SessionRow,
     Slot,
     build_slots,
+    classify_label,
     filter_recent,
     list_rows,
     make_label_name,
     make_name,
     parse_name,
+    parse_session_name,
     plan_session,
     select,
     select_by_name,
@@ -67,19 +70,65 @@ def test_validate_instance_rejects_malformed(bad: str) -> None:
         validate_instance(bad)
 
 
-def test_validate_label_clean_epic() -> None:
-    assert validate_label("epic-213-x") == []
+# --- the closed session label table (issue #5649) ---
 
 
-def test_validate_label_clean_adhoc() -> None:
-    assert validate_label("adhoc-spike") == []
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("epic-create-12", LabelSpec("epic-create-12", "archived", "epic-create", 12)),
+        ("epic-create-12-foo", LabelSpec("epic-create-12-foo", "archived", "epic-create", 12)),
+        ("epic-implement-7", LabelSpec("epic-implement-7", "archived", "epic-implement", 7)),
+        (
+            "epic-implement-7-bar-2",
+            LabelSpec("epic-implement-7-bar-2", "archived", "epic-implement", 7),
+        ),
+        ("epic-implement-adhoc", LabelSpec("epic-implement-adhoc", "reused", "reused", None)),
+        ("adhoc-intake", LabelSpec("adhoc-intake", "temporary", "adhoc", None)),
+        ("adhoc-spike-2", LabelSpec("adhoc-spike-2", "temporary", "adhoc", None)),
+        ("epic-review-intake", LabelSpec("epic-review-intake", "reused", "reused", None)),
+        ("epic-review-planning", LabelSpec("epic-review-planning", "reused", "reused", None)),
+        ("epic-review-deferred", LabelSpec("epic-review-deferred", "reused", "reused", None)),
+        (
+            "epic-review-operations",
+            LabelSpec("epic-review-operations", "reused", "reused", None),
+        ),
+        ("hoshin-kanri", LabelSpec("hoshin-kanri", "reused", "reused", None)),
+    ],
+)
+def test_classify_label_table(label: str, expected: LabelSpec) -> None:
+    assert classify_label(label) == expected
 
 
-def test_validate_label_warns_non_convention() -> None:
-    warnings = validate_label("scratch")
-    # Non-empty, and every warning names the epic-/adhoc- convention.
-    assert warnings
-    assert all("epic-" in w or "adhoc-" in w for w in warnings)
+@pytest.mark.parametrize(
+    "label",
+    [
+        "epic-create-x",
+        "epic-implement-x",
+        "epic-1467-trusted",
+        "epic-create-",
+        "epic-review-other",
+        "adhoc-",
+        "adhoc-Intake",
+        "scratch",
+        "",
+    ],
+)
+def test_classify_label_outside_table_is_none(label: str) -> None:
+    assert classify_label(label) is None
+
+
+def test_validate_label_returns_spec_for_table_label() -> None:
+    assert validate_label("epic-create-213") == LabelSpec(
+        "epic-create-213", "archived", "epic-create", 213
+    )
+
+
+def test_validate_label_refuses_off_table() -> None:
+    with pytest.raises(ValueError, match="session label table"):
+        validate_label("scratch")
+    with pytest.raises(ValueError, match="session label table"):
+        validate_label("epic-implement-x")
 
 
 def test_validate_label_rejects_colon() -> None:
@@ -97,6 +146,22 @@ def test_validate_label_rejects_empty() -> None:
         validate_label("")
     with pytest.raises(ValueError, match="empty"):
         validate_label("   ")
+
+
+def test_parse_session_name_two_and_three_fields() -> None:
+    assert parse_session_name("adhoc-x:o/r") == ("adhoc-x", "o/r", None)
+    assert parse_session_name("adhoc-x:o/r:cloud") == ("adhoc-x", "o/r", "cloud")
+
+
+@pytest.mark.parametrize("name", ["adhoc-x", "a:b:c:d", ":o/r", "adhoc-x:", "adhoc-x::cloud"])
+def test_parse_session_name_rejects_malformed(name: str) -> None:
+    assert parse_session_name(name) is None
+
+
+def test_parse_session_name_does_not_classify() -> None:
+    # A slot-style name parses as fields; its label is refused only at classification.
+    assert parse_session_name("vergil:01:p") == ("vergil", "01", "p")
+    assert classify_label("vergil") is None
 
 
 def test_make_name_zero_pads_slot() -> None:

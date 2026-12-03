@@ -1,4 +1,4 @@
-"""Repo ownership for coordinated releases: take, give-up, handoff and status.
+"""Repo ownership for coordinated releases: take, give-up, handoff, break, status, group and member.
 
 Epic vergil-project/.github#1818, spec §5.2.
 

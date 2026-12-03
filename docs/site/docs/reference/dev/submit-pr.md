@@ -544,6 +544,24 @@ closes the planning issue on merge, and
 open. `vrg-pr-workflow report-ready` previews the result in its response as
 `planning_close`.
 
+## The coordinated-release guard
+
+A task that carries a `Coordinated release:` line is a member of a
+coordinated release task's group (epic vergil-project/.github#1818, spec §5.5).
+Its PR ships only while that task owns the repo. Before anything is pushed,
+`vrg-submit-pr` reads every issue the PR closes through the trust layer, and:
+
+- an issue with no line is not a member and is not read against ownership;
+- a member is refused unless its repo's ownership record names the task the
+  line names; the refusal names that task and the repo's owner (or says the
+  repo is unowned, or that its ownership cannot be read);
+- two members naming different coordinated release tasks are refused;
+- a line or an ownership ref that cannot be read fails closed, so the submit
+  is refused rather than passed.
+
+A refusal pushes nothing and opens no PR. The guard runs first in the gates
+step, before the fetch and before any push.
+
 ## Exit Codes
 
 Submit returns finalize's exit status, with two adjustments: when any PR

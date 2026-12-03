@@ -93,6 +93,8 @@ _LEGACY_GITIGNORE_PATTERNS: tuple[str, ...] = (
     "docs/site/site/",
     "docs/site/docs/changelog.md",
     "docs/site/docs/releases/",
+    "docs/site/docs/repositories.md",
+    "docs/site/overrides.staged/",
     "mkdocs.staged.yml",
     "node_modules/",
     "*.tsbuildinfo",
@@ -256,6 +258,20 @@ def test_compose_every_language_ignores_paad_code_reviews() -> None:
     """Every composed fence, base-only included, ignores ``paad/code-reviews/``."""
     for lang in (*gitignore.FRAGMENT_LANGS, None):
         assert "paad/code-reviews/" in gitignore.compose(lang)
+
+
+def test_base_ignores_docs_staging_outputs() -> None:
+    """Staging writes these two paths, so they must be ignored in every repo."""
+    base = gitignore.load_base()
+    assert "docs/site/docs/repositories.md" in base
+    assert "docs/site/overrides.staged/" in base
+
+
+def test_rendered_block_ignores_docs_staging_outputs() -> None:
+    """The rendered managed block lists both docs staging outputs."""
+    lines = gitignore.render_block("python").splitlines()
+    assert "docs/site/docs/repositories.md" in lines
+    assert "docs/site/overrides.staged/" in lines
 
 
 def test_compose_unknown_language_is_base_only() -> None:

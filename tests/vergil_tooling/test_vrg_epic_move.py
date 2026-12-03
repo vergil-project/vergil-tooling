@@ -49,7 +49,9 @@ def queue_kind() -> Iterator[MagicMock]:
 def no_release_group(monkeypatch: pytest.MonkeyPatch) -> None:
     """TASK is in no epic, so its release-group read finds no group; a test may stub it."""
     monkeypatch.setattr(
-        epics, "task_epic", lambda task: epics.TaskEpic(task, None, epics.NO_PARENT_KIND, None)
+        epics,
+        "task_epic",
+        lambda task: epics.TaskEpic(task, None, epics.NO_PARENT_KIND, None, "OPEN"),
     )
 
 
@@ -668,9 +670,13 @@ def test_move_after_dissolve_allowed(
         skipped=(),
     )
     monkeypatch.setattr(trust, "read_comment_stream", lambda repo, number, **_: stream)
-    monkeypatch.setattr(epics, "epic_kind", lambda epic: (epic, epics.DEVELOPMENT_KIND))
     monkeypatch.setattr(
-        epics, "task_epic", lambda task: epics.TaskEpic(task, OLD, epics.DEVELOPMENT_KIND, OLD)
+        epics, "epic_kind", lambda epic: epics.EpicKind(epic, epics.DEVELOPMENT_KIND, "OPEN")
+    )
+    monkeypatch.setattr(
+        epics,
+        "task_epic",
+        lambda task: epics.TaskEpic(task, OLD, epics.DEVELOPMENT_KIND, OLD, "OPEN"),
     )
     assert _run_move() == 0
     assert graph.mutations == [("reparent", NEW, TASK)]

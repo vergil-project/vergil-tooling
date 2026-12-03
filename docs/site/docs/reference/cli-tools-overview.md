@@ -199,6 +199,15 @@ may submit only in template mode (and its `--all`/`--select` batch), after
 `--release` are refused to every agent, and the audit agent is refused
 outright (epic vergil-project/.github#1384).
 
+**Coordinated release guard** (epic vergil-project/.github#1818, spec §5.5).
+Before anything is pushed, a PR that closes a task whose `Coordinated release:`
+line names a coordinated release task is refused unless the repo's ownership
+record names that task. The refusal names the task and the repo's owner. A PR
+that closes no such member is not read against ownership. Two members naming
+different coordinated release tasks are refused. A line, or an ownership ref,
+that cannot be read fails closed: the PR is refused, with nothing pushed and no
+PR opened.
+
 Every mode takes one path (epic vergil-project/.github#1218): one
 table of the selection (no confirmation prompt and no PR-body preview),
 then for each PR the push, `gh pr create`, the provenance check (a violation
@@ -680,7 +689,8 @@ as one object: `repo`, `action` (`break`), `old_sha`, `tracking_issue`,
 ### vrg-repo-owner
 
 Take, give up, hand off, break and read the ownership of repos for a coordinated
-release (epic vergil-project/.github#1818). The ownership of each repo is the
+release, and read a coordinated release task's group and set its members'
+`Coordinated release:` lines (epic vergil-project/.github#1818). The ownership of each repo is the
 ref `refs/vergil/repo-owner` on its origin, with its history in
 `refs/vergil/repo-owner-history`; nothing else records it. `take` takes every
 repo of a coordinated group for one release task, all or nothing, in sorted
@@ -706,13 +716,39 @@ with no `--repo` it covers the fleet's repos under the roots, and with
 `--repo` it reads those alone, needing no clone. Every take and give-up is
 recorded in the history with its actor.
 
+`group --epic <ref> --task <ref> [--json]` is read-only. It prints a coordinated
+release task's group as its members' `Coordinated release:` lines show it, checked
+for one share per repo: each member with its line, then each repo with its
+members. Exit 0, or 1 naming what refuses the group. `member --task <ref>
+(--set <ref> | --clear) [--json]` sets, replaces or clears a task's one
+`Coordinated release:` line. It is the only writer of that line. It refuses with
+exit 3, naming the repo, when a repo of the group is owned by the group's task,
+or when a repo's ownership ref cannot be read. When the task already carries the
+line it exits 0 with no write.
+
+**Reading the ownership history.** `status` shows only each repo's current owner,
+and no command prints the history. The history is the ref
+`refs/vergil/repo-owner-history` on the repo's origin, with one commit per entry,
+each on the entry before it. Each commit holds one file, `repo-owner-history.json`,
+with the keys `action` (`take`, `give-up`, `break` or `break-not-applied`),
+`record`, `actor`, `at` and `reason`. To read it, fetch the ref, then list and
+show its commits:
+
+```bash
+vrg-git fetch origin refs/vergil/repo-owner-history
+vrg-git log FETCH_HEAD
+vrg-git show <commit>:repo-owner-history.json
+```
+
+This reads the history with no trusted-author check.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_repo_owner` (`lib/repo_owner/`: `run.py`, `clones.py`, `take.py`, `stale.py`, `status.py`) |
-| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo`; `break --repo <owner>/<repo> --reason "<why>"` (human only) |
+| Args | `take --epic <ref> --task <ref> --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--root DIR` (repeatable), `--wait` and `--json`; `give-up --task <ref> --run-dir <path>` with `--repo` (repeatable; default: the repos `taken.json` lists); `handoff --run-dir <path> --repo <owner>/<repo>` (repeatable), with `--check`; `status` with `--repo` (repeatable), or `--root` and `--json` with no `--repo`; `break --repo <owner>/<repo> --reason "<why>"` (human only); `group --epic <ref> --task <ref>` with `--json`; `member --task <ref>` with `--set <ref>` or `--clear`, and `--json` |
 | Preconditions | `gh` authenticated and `git` able to read the origins over HTTPS; `take` and status without `--repo` also need the repos' main clones under the roots (default: the platform's repo roots) |
 | Failure mode | A ref that cannot be read or parsed is held and reported, never read as free: `take` reports it as `unreadable` and `status` as an error for that repo. A failed give-back names each repo still held. A failed read prints `vrg-repo-owner:` on stderr |
-| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). `break`: 0 broken, 1 a refusal, a failed record or a delete that did not apply. 2 usage error |
+| Exit codes | `take`: 0 taken, 3 held by another task only, 4 held by another run of this task (or by this task with another group), 5 a ref unreadable, 1 any other failure. `give-up` and `handoff`: 0, or 1 naming what is still held or differs. `status`: 0 on a complete read, 1 if any repo could not be read (the rest are still printed). `break`: 0 broken, 1 a refusal, a failed record or a delete that did not apply. `group`: 0, or 1 naming what refuses the group. `member`: 0 (set, replaced, cleared, or unchanged), 3 refused naming the repo, 1 a line or group that cannot be read. 2 usage error |
 | Status | Active |
 
 ### vrg-release-record
@@ -1095,13 +1131,20 @@ It is the sanctioned issue-creation path: `vrg-gh` denies raw
 operations epic, `Epic (operations): <org>`, also always in `<org>/.github`
 and created on first use), `#N` (read against the target repo's epic home) or
 `owner/repo#N`. A `planning` item is created in the planning epic's home, `<org>/.github`, even when `--repo` names a member repo, because the planning epic's docs PR can close only an item in its own repo; a stderr note says so. `--kind` stamps an
-operational (`validation`, `deployment`) or `retrospective` label and body
-scaffold, and `--blocked-by` stamps a `Blocked-by:` reference. With
-`--kind validation` or `--kind deployment`, `--body-file` fills the scaffold
-from a file's `## Intro`, `## Preconditions`, `## Procedure` and
-`## Acceptance` sections (all required) and, for deployment only, an optional
-`## Human-run steps`; the scaffold keeps its frame. `--kind retrospective`
-refuses `--body-file`. The issue is linked into the epic's
+operational (`validation`, `deployment` or `coordinated-release`) or
+`retrospective` label and body scaffold, and `--blocked-by` stamps a
+`Blocked-by:` reference. With `--kind validation`, `--kind deployment` or
+`--kind coordinated-release`, `--body-file` fills the scaffold from a file's
+`## Intro`, `## Preconditions`, `## Procedure` and `## Acceptance` sections (all
+required) and, for deployment only, an optional `## Human-run steps`, or, for
+coordinated-release only, an optional `## Release order`; the scaffold keeps its
+frame, and an omitted optional section is dropped. `--kind retrospective`
+refuses `--body-file`. A `--kind coordinated-release` task submits a coordinated
+release group (epic vergil-project/.github#1818): its procedure runs the
+`issue-coordinated-release` skill, which reads the group with
+`vrg-repo-owner group`. With `--kind coordinated-release`, `--blocked-by`
+refuses a ref that carries a `Coordinated release:` line, because such a ref is
+a member of a coordinated group and the members' lines are that link. The issue is linked into the epic's
 [chain](../standards/github-issues.md#chained-epics), and the chain's capacity
 is checked before the issue is created: a closed epic (never reopened) and an
 epic at GitHub's nesting limit are refused by name with nothing created. If the link fails after creation, the
@@ -1112,7 +1155,7 @@ the same way.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_issue_create` |
-| Args | `--epic` (required), `--title` (required), `--body` / `--body-file`, `--label` (repeatable), `--assignee` (repeatable), `--repo OWNER/NAME`, `--kind {task,validation,deployment,retrospective}`, `--blocked-by REF` (repeatable) |
+| Args | `--epic` (required), `--title` (required), `--body` / `--body-file`, `--label` (repeatable), `--assignee` (repeatable), `--repo OWNER/NAME`, `--kind {task,coordinated-release,deployment,validation,retrospective}`, `--blocked-by REF` (repeatable) |
 | Preconditions | GitHub App credentials for the target org |
 | Failure mode | Refusals (a closed epic among them, before anything is created) and a failed link are reported on stderr; a failed link names the created issue |
 | Exit codes | 0 created and linked, 1 error |
@@ -2845,7 +2888,7 @@ command is run from.
 
 `--epic REF` is a separate read-only mode: it prints one epic's children as
 JSON (`{"epic": <slug>, "containers": <n>, "children": [{repo, number,
-title, state, open_blockers, blocked}, …], "groups": [{group, rev, members,
+title, state, open_blockers, blocked, coordinated_release, in_window}, …], "groups": [{group, rev, members,
 runnable, blocked_by}, …]}`) and skips the drift audit. A
 bare `#N` resolves against the current repo's epic home, and a
 continuation's ref resolves to its chain's head. `containers` counts the
@@ -2877,6 +2920,14 @@ it names must exist, be a proxy and carry a `Primary:` line naming it; on a
 proxy, its primary must carry the matching `Proxy:` comment. A link that
 disagrees, cannot be parsed or cannot be read exits 1, with the problems on
 stderr and no JSON, so the retrospective gate stops on it.
+
+Each child also carries `coordinated_release` and `in_window`
+(epic vergil-project/.github#1818, spec §5.4). `coordinated_release` is the ref
+the child's `Coordinated release:` line names, or `null` when it has none.
+`in_window` is true while a coordinated release task owns a repo of the child's
+group. A child whose line is untrusted, unreadable or malformed fails the
+listing with exit 1 and no JSON, and an ownership ref that is held but unreadable
+fails it the same way. A failed read is never reported as `null`.
 
 `--untrusted --since ISO [--org ORG]` is the **outsider report**, another
 separate read-only mode, which `hoshin start` runs. Across the repos of every

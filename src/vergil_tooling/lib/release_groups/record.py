@@ -241,7 +241,8 @@ def _may_hold(task: epics.IssueRef, records: Sequence[ParsedRecord]) -> bool:
 def _read(epic: epics.IssueRef, authors: TrustedAuthors | None) -> _Read:
     """Read *epic*'s group log and the readable records of each group."""
     with github.target_org(epic.owner):
-        head, kind = epics.epic_kind(epic)
+        found = epics.epic_kind(epic)
+        head, kind = found.head, found.kind
         stream = trust.read_comment_stream(
             f"{head.owner}/{head.repo}", head.number, roles=_ROLES, authors=authors
         )
@@ -376,7 +377,7 @@ def _not_group_epic(head: epics.IssueRef, kind: str) -> str | None:
     except proxies.ProxyLinkError as exc:
         return f"its Primary link is broken: {exc}"
     with github.target_org(primary.owner):
-        primary_kind = epics.epic_kind(primary)[1]
+        primary_kind = epics.epic_kind(primary).kind
     if primary_kind != epics.DEVELOPMENT_KIND:
         return f"its Primary {primary.slug} is a {primary_kind} epic, not a development epic"
     return None

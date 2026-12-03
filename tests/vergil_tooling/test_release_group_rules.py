@@ -87,14 +87,15 @@ class World:
         if reader in self.failures:
             raise self.failures[reader]
 
-    def epic_kind(self, epic: IssueRef) -> tuple[IssueRef, str]:
+    def epic_kind(self, epic: IssueRef) -> epics.EpicKind:
         self._fail("epic_kind")
-        return self.kinds.get(epic, (epic, epics.NOT_EPIC_KIND))
+        head, kind = self.kinds.get(epic, (epic, epics.NOT_EPIC_KIND))
+        return epics.EpicKind(head, kind, "OPEN")
 
     def task_epic(self, task: IssueRef) -> TaskEpic:
         self._fail("task_epic")
         head = self.parents.get(task, EPIC)
-        return TaskEpic(task, head, epics.DEVELOPMENT_KIND, head)
+        return TaskEpic(task, head, epics.DEVELOPMENT_KIND, head, "OPEN")
 
     def issue_state(self, issue: IssueRef) -> str:
         self._fail("issue_state")
@@ -314,6 +315,20 @@ def test_proxy_with_broken_primary_refused(world: World) -> None:
 
 
 def test_proxy_of_a_non_development_epic_refused(world: World) -> None:
+    world.kinds[PROXY] = (PROXY, epics.PROXY_LABEL)
+    world.kinds[PRIMARY] = (PRIMARY, epics.ADHOC.key)
+    world.under(PROXY, ref(1), ref(2))
+    assert _rules(check_group_rules(PROXY, GROUP, [ref(1), ref(2)])) == {"group's epic"}
+
+
+def test_rules_use_epic_kind_fields(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Both kind reads of the rules (the group's epic and a proxy's Primary) take the head and
+    # the kind of a real EpicKind. An EpicKind is not a tuple, so unpacking it would fail here.
+    def as_epic_kind(epic: IssueRef) -> epics.EpicKind:
+        head, kind = world.kinds.get(epic, (epic, epics.NOT_EPIC_KIND))
+        return epics.EpicKind(head, kind, "OPEN")
+
+    monkeypatch.setattr(epics, "epic_kind", as_epic_kind)
     world.kinds[PROXY] = (PROXY, epics.PROXY_LABEL)
     world.kinds[PRIMARY] = (PRIMARY, epics.ADHOC.key)
     world.under(PROXY, ref(1), ref(2))

@@ -22,11 +22,13 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from vergil_tooling.lib import epics
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.session import (
     Create,
     Decision,
+    LabelSpec,
     Refuse,
     build_slots,
     make_label_name,
@@ -599,11 +601,71 @@ def _name_taken(store: SessionStore, name: str) -> bool:
         return True
 
 
+class LabelRefusedError(Exception):
+    """A ``--label`` refused by its GitHub check (issue #5649); the message is the reason."""
+
+
+def check_label_issue(spec: LabelSpec, org: str) -> None:
+    """Check the epic issue an archived *spec* names against GitHub, before anything launches.
+
+    Only an ``archived`` label names an issue, and it is read in ``<org>/.github``.
+    ``epic-create-<M>`` must be an open issue of the planning queue: its native
+    parent's kind is :data:`epics.PLANNING`. ``epic-implement-<N>`` must be an open
+    development epic: its kind is :data:`epics.DEVELOPMENT_KIND`. Any other label
+    passes without a read. A refusal, or a read that fails, raises
+    :class:`LabelRefusedError`; a failed read carries its error in the message.
+    """
+    if spec.cls != "archived" or spec.number is None:
+        return
+    ref = epics.IssueRef(owner=org, repo=".github", number=spec.number)
+    try:
+        if spec.kind == "epic-create":
+            issue = epics.task_epic(ref)
+            kind, state = issue.kind, issue.state
+        else:
+            found = epics.epic_kind(ref)
+            kind, state = found.kind, found.state
+    except Exception as exc:
+        msg = f"label {spec.label!r} cannot be checked: could not read {ref.slug}: {exc}"
+        raise LabelRefusedError(msg) from exc
+    if spec.kind == "epic-create":
+        if kind != epics.PLANNING.key:
+            msg = (
+                f"label {spec.label!r} needs an open issue in the planning queue, "
+                f"but {ref.slug} is not one (its epic kind is {kind!r})"
+            )
+            raise LabelRefusedError(msg)
+    elif kind != epics.DEVELOPMENT_KIND:
+        msg = (
+            f"label {spec.label!r} needs an open development epic, "
+            f"but {ref.slug} is a {kind!r} epic"
+        )
+        raise LabelRefusedError(msg)
+    if state != "OPEN":
+        msg = f"label {spec.label!r} needs an open issue, but {ref.slug} is closed"
+        raise LabelRefusedError(msg)
+
+
+def _label_refusal(label: str, path: str) -> str | None:
+    """Why the ``--label`` *label* must not launch in workspace *path*, or ``None`` when it may.
+
+    The label is validated against the closed table first, then checked against GitHub
+    (:func:`check_label_issue`) with the workspace's first path segment as the org.
+    """
+    try:
+        spec = validate_label(label)
+        check_label_issue(spec, path.split("/", 1)[0])
+    except (ValueError, LabelRefusedError) as exc:
+        return str(exc)
+    return None
+
+
 def _resolve_label(path: str, label: str, extra: list[str], instance: str | None = None) -> int:
     """Create a purpose-named ``label:workspace`` session, enforcing uniqueness.
 
-    The named-creation path (``--label``): validate the label slug (soft-warning
-    an off-convention prefix, failing loud on a structurally invalid one), compose
+    The named-creation path (``--label``): validate the label against the closed
+    session label table and check its issue against GitHub (:func:`_label_refusal`),
+    refusing with no reservation and no launch; compose
     ``label:workspace``, and refuse if a **visible** session already holds that
     name — creation must never silently shadow an existing session, so a collision
     (one match, or ambiguously many) is an error directing the user to ``--resume``
@@ -621,13 +683,10 @@ def _resolve_label(path: str, label: str, extra: list[str], instance: str | None
     beside it would leave two sessions for one purpose, so the user is directed to
     ``--resume`` it, which renames it to the instance-qualified name (#3066).
     """
-    try:
-        warnings = validate_label(label)
-    except ValueError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+    refusal = _label_refusal(label, path)
+    if refusal is not None:
+        print(f"ERROR: {refusal}", file=sys.stderr)
         return 1
-    for warning in warnings:
-        print(f"WARNING: {warning}", file=sys.stderr)
     name = make_label_name(label, path, instance)
     store = _store(_project_slug(str(Path.cwd())))
     if _name_taken(store, name):
@@ -706,21 +765,19 @@ def _resolve_fresh(
 ) -> int:
     """Create a fresh ``label:workspace`` session, retiring any prior one by name.
 
-    The ``--fresh --label`` path: validate the label (soft-warn an off-convention
-    prefix, fail loud on a structurally invalid slug), compose ``label:workspace``,
-    and plan a retire-rename via the seam. A prior visible session of that name is
-    renamed to ``<name>~<stamp>`` through ``store.rename`` — a supported rename,
-    so the transcript is never deleted — then a fresh session with the clean name
-    is created. Ambiguity fails loud (never renames when it cannot tell which
-    session to retire).
+    The ``--fresh --label`` path: validate the label against the closed session
+    label table and check its issue against GitHub (:func:`_label_refusal`), so a
+    refused label retires nothing and launches nothing. Then compose
+    ``label:workspace``, and plan a retire-rename via the seam. A prior visible
+    session of that name is renamed to ``<name>~<stamp>`` through ``store.rename``
+    — a supported rename, so the transcript is never deleted — then a fresh session
+    with the clean name is created. Ambiguity fails loud (never renames when it
+    cannot tell which session to retire).
     """
-    try:
-        warnings = validate_label(label)
-    except ValueError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+    refusal = _label_refusal(label, path)
+    if refusal is not None:
+        print(f"ERROR: {refusal}", file=sys.stderr)
         return 1
-    for warning in warnings:
-        print(f"WARNING: {warning}", file=sys.stderr)
     name = make_label_name(label, path, instance)
     store = _store(_project_slug(str(Path.cwd())))
     try:

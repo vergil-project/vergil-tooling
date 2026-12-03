@@ -225,13 +225,15 @@ def test_parent_read_without_parent_field_raises(monkeypatch: pytest.MonkeyPatch
         "labels": {"totalCount": 1, "nodes": [{"name": "epic"}]},
     }
     monkeypatch.setattr(epics, "_node_id", lambda _ref: "I_1")
-    monkeypatch.setattr(github, "graphql", lambda *_a, **_k: {"node": {"parent": parent}})
+    monkeypatch.setattr(
+        github, "graphql", lambda *_a, **_k: {"node": {"state": "OPEN", "parent": parent}}
+    )
     with pytest.raises(RuntimeError, match="did not say whether org/.github#40 has one"):
         epics.task_epic(TASK)
 
 
 def test_line_without_a_ref_raises() -> None:
-    found = epics.TaskEpic(task=TASK, epic=None, kind="development", container=None)
+    found = epics.TaskEpic(task=TASK, epic=None, kind="development", container=None, state="OPEN")
     with pytest.raises(RuntimeError, match="no ref to print"):
         _as_line(found)
 
