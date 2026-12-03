@@ -4011,8 +4011,9 @@ language's install, lint, typecheck, build, test and audit commands
 (build only for a language that turns it on: Rust, TypeScript and Python), the
 semgrep scan of PR CI's `security / semgrep` gate, the Trivy
 vulnerability scan of its `security / trivy` gate, the strict mkdocs
-build of its `docs / docs` gate (a notice and a pass when there is no
-`docs/site/mkdocs.yml`), and last the repository's custom validator (`scripts/bin/validate-custom` or
+build of its `docs / docs` gate and the [docs navigation
+check](#vrg-docs-nav-check) of the site that build produced (a notice and
+a pass when there is no `docs/site/mkdocs.yml`), and last the repository's custom validator (`scripts/bin/validate-custom` or
 `vrg-validate-custom` on `PATH`) when it has one. `--check` runs one
 stage. `--check custom` runs the install stage (when the language has
 one) and then the custom stage; with no custom validator it prints one
@@ -4352,6 +4353,40 @@ action.
 | Preconditions | The docs directory exists; GitHub credentials for evidence linking |
 | Failure mode | Exit 1 when the docs directory is missing or `gh` is not authenticated |
 | Exit codes | 0 success, 1 error |
+| Status | Active |
+
+### vrg-docs-nav-check
+
+Judge one built docs site against the
+[navigation standard](https://vergil-project.github.io/docs/management/navigation-standard/).
+The check reads the site's HTML and judges four rules: every page is
+reachable from the home page (orphans); the home page's own content links
+to every top-level section (the home-page map); the tab row has at most 7
+top-level entries, Home included (the tab cap); and every page of a member
+site carries the header link to its org's hub (the hub link). It needs no
+network. A site it cannot judge, one that cannot be read or has no home
+page, is an `unjudged` finding, never a pass.
+
+`vrg-validate`'s docs stage runs the check on the site its strict build
+produced. The command judges the site directory it is given. The org and
+repo come from the checkout's GitHub origin unless `--org` and `--repo`
+name them. The mode is the org's, from the lists: findings in a
+report-only org print `WARNING: docs-nav: <rule>: <path>: <message>`
+lines and exit 0, and in an enforcing org they print `ERROR:` lines and
+exit 1. An org the lists do not know is report-only and gets a notice saying so. A
+checkout with no GitHub origin has no identified org or repo (nothing is
+taken from its directory name), so it is report-only too, with a notice
+saying its org and repo could not be identified. An org is report-only
+until the lists switch it to enforcing, and `--report-only` forces
+report-only.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_docs_nav_check` |
+| Args | `--site-dir DIR` (required), `--report-only`, `--org OWNER`, `--repo NAME` (the last two default to the checkout's GitHub origin) |
+| Preconditions | `DIR` is the built site directory; run inside a checkout when `--org` or `--repo` is omitted |
+| Failure mode | An internal error (a traceback, or an unreadable or missing `DIR`) exits 2 in either mode, so the docs stage fails; it is never a pass |
+| Exit codes | 0 no findings, or findings in a report-only org; 1 findings in an enforcing org; 2 internal error or unusable argument |
 | Status | Active |
 
 ### vrg-docs-patch-nav
