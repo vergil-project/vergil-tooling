@@ -5,15 +5,13 @@ import datetime
 import json
 import os
 import textwrap
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from vergil_tooling.bin import vrg_vm_resolve_session as r
 from vergil_tooling.lib import epics
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 UTC = datetime.UTC
 
@@ -1833,3 +1831,53 @@ def test_main_passes_instance(monkeypatch: pytest.MonkeyPatch) -> None:
     passed = seen["args"]
     assert isinstance(passed, tuple)
     assert passed[-1] == "cloud"  # instance is the final positional arg
+
+
+# --- a failed read raises, never reads as "nothing" (transcript archive) ---
+
+
+def _unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def deny(self: Path, *args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(13, "denied", str(self))
+
+    monkeypatch.setattr(Path, "open", deny)
+
+
+def test_last_session_name_unreadable_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    f = tmp_path / "s.jsonl"
+    f.write_text('{"type":"custom-title","customTitle":"a:b"}\n')
+    _unreadable(monkeypatch)
+    with pytest.raises(PermissionError):
+        r._last_session_name(f)
+
+
+def test_last_activity_unreadable_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    f = tmp_path / "s.jsonl"
+    f.write_text('{"timestamp":"2026-05-02T00:00:00Z"}\n')
+    _unreadable(monkeypatch)
+    with pytest.raises(PermissionError):
+        r._last_activity(f)
+
+
+def test_name_by_session_unreadable_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    slug = tmp_path / "slug"
+    slug.mkdir()
+    (slug / "s.jsonl").write_text('{"type":"custom-title","customTitle":"a:b"}\n')
+    _unreadable(monkeypatch)
+    with pytest.raises(PermissionError):
+        r.name_by_session(tmp_path)
+
+
+def test_first_activity_reads_first_timestamped_entry(tmp_path: Path) -> None:
+    f = tmp_path / "s.jsonl"
+    f.write_text(
+        '{"type":"summary"}\nnot json "timestamp"\n'
+        '{"timestamp":"2026-05-01T00:00:00Z"}\n{"timestamp":"2026-05-02T00:00:00Z"}\n'
+    )
+    with f.open("rb") as fh:
+        assert r._first_activity_from(fh) == datetime.datetime(2026, 5, 1, tzinfo=UTC).timestamp()
+    f.write_text('{"type":"summary"}\n["timestamp"]\n')
+    with f.open("rb") as fh:
+        assert r._first_activity_from(fh) is None
