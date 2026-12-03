@@ -8,6 +8,7 @@ import os
 import signal
 import subprocess
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, mock_open, patch
@@ -54,9 +55,10 @@ from vergil_tooling.bin.vrg_validate import (
     check_rust_lockfile,
     main,
 )
-from vergil_tooling.lib import languages
+from vergil_tooling.lib import doc_sites, languages
 from vergil_tooling.lib.config import ConfigError, TestConfig
 from vergil_tooling.lib.container_cache import unbootstrapped_manifests
+from vergil_tooling.lib.docs_nav import Finding
 from vergil_tooling.lib.languages import (
     RUST_COVERAGE_FULL_CLEAN_CMD,
     RUST_COVERAGE_TOOLCHAIN_STAMP,
@@ -3544,6 +3546,80 @@ def test_run_docs_build_refuses_unignored_staging_paths(
     # Nothing was staged.
     assert not (repo / "docs" / "site" / "docs" / "changelog.md").exists()
     assert not (repo / "docs" / "site" / "mkdocs.staged.yml").exists()
+
+
+# -- docs navigation check in the docs stage (epic .github#1668, Task 4) ----------
+
+_ORIGIN = "vergil_tooling.lib.doc_sites.repo_origin"
+_CHECK = "vergil_tooling.lib.docs_nav.check_site"
+_STRAY = Finding(rule="orphan", path="logbook/stray.html", message="not reachable")
+
+
+def test_validate_docs_stage_runs_check_after_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _docs_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+    log = _fake_tool(tmp_path, monkeypatch, "mkdocs")
+
+    with (
+        patch(_ORIGIN, return_value=("logical-minds-foundry", "mq-x")),
+        patch(_CHECK, return_value=[_STRAY]) as m_check,
+    ):
+        _run_docs_build("rust", repo)
+
+    # The check judges the site the build wrote, and the org is report-only, so
+    # the stage passes with the finding as a warning.
+    site = Path(json.loads(log.read_text())["argv"][5])
+    m_check.assert_called_once_with(site, org="logical-minds-foundry", repo="mq-x")
+    err = capsys.readouterr().err
+    assert "WARNING: docs-nav: orphan: logbook/stray.html: not reachable" in err
+
+
+def test_validate_docs_stage_enforcing_org_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+    _fake_tool(tmp_path, monkeypatch, "mkdocs")
+    enforced = replace(doc_sites.ORGS["logical-minds-foundry"], enforcing=True)
+
+    with (
+        patch.dict(doc_sites.ORGS, {"logical-minds-foundry": enforced}),
+        patch(_ORIGIN, return_value=("logical-minds-foundry", "mq-x")),
+        patch(_CHECK, return_value=[_STRAY]),
+        pytest.raises(ValidationError, match=r"^docs navigation check failed: 1 finding\(s\)"),
+    ):
+        _run_docs_build("rust", repo)
+
+
+def test_docs_nav_check_skipped_when_build_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+    _fake_tool(tmp_path, monkeypatch, "mkdocs", rc=1)
+
+    with (
+        patch(_CHECK) as m_check,
+        pytest.raises(ValidationError, match=r"^strict mkdocs build of docs/site/mkdocs\.yml"),
+    ):
+        _run_docs_build("rust", repo)
+    m_check.assert_not_called()
+
+
+def test_docs_nav_internal_error_fails_the_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+    _fake_tool(tmp_path, monkeypatch, "mkdocs")
+
+    with (
+        patch(_CHECK, side_effect=RuntimeError("boom")),
+        pytest.raises(ValidationError, match=r"^docs navigation check could not run: boom$"),
+    ):
+        _run_docs_build("rust", repo)
 
 
 # -- TypeScript pre-gate stage (epic vergil-project/.github#1174, spec §6.3) ---------

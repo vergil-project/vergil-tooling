@@ -81,6 +81,8 @@ from typing import TYPE_CHECKING
 from vergil_tooling.lib import (
     audit_retry,
     config,
+    doc_sites,
+    docs_nav,
     git,
     progress,
     rust_coverage,
@@ -1379,7 +1381,9 @@ def _run_docs_build(language: str | None, repo_root: Path) -> None:
     ``--frozen`` so it never rewrites ``uv.lock`` in the working tree. A
     Python repo with no mkdocs in its environment, like any other repo, uses
     the dev image's mkdocs-material. The site goes to a temporary directory,
-    never the working tree.
+    never the working tree. The navigation check (epic .github#1668) judges
+    that site before the directory is removed, and only after a build that
+    succeeded: a failed build already fails the stage.
     """
     config = repo_root / _MKDOCS_CONFIG
     if not config.is_file():
@@ -1398,8 +1402,30 @@ def _run_docs_build(language: str | None, repo_root: Path) -> None:
         except FileNotFoundError as exc:
             msg = f"{mkdocs[0]} not found: {exc}"
             raise ValidationError(msg) from exc
-    if rc != 0:
-        msg = f"strict mkdocs build of {_MKDOCS_CONFIG} exited {rc}"
+        if rc != 0:
+            msg = f"strict mkdocs build of {_MKDOCS_CONFIG} exited {rc}"
+            raise ValidationError(msg)
+        _run_docs_nav_check(repo_root, Path(tmp))
+
+
+def _run_docs_nav_check(repo_root: Path, site: Path) -> None:
+    """Judge the built *site* with the navigation check, as the docs stage's gate.
+
+    The org and repo come from the checkout's origin, so the org's mode is
+    the lists'. Findings print as warnings, and fail the stage only in an
+    enforcing org. A check that cannot run fails the stage in either mode.
+    """
+    try:
+        org, repo = docs_nav.checkout_identity(repo_root)
+        findings = docs_nav.check_site(site, org=org, repo=repo)
+    except Exception as exc:
+        msg = f"docs navigation check could not run: {exc}"
+        raise ValidationError(msg) from exc
+    notice = docs_nav.org_notice(org)
+    if notice is not None:
+        print(notice)
+    if docs_nav.report(findings, enforcing=doc_sites.is_enforcing(org)):
+        msg = f"docs navigation check failed: {len(findings)} finding(s) in {org}"
         raise ValidationError(msg)
 
 

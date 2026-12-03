@@ -1989,7 +1989,7 @@ and `--sort`, `--size` and `--root` are refused with it.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_queue` (views: `lib/queue_view.py`) |
-| Args | `{intake,planning,deferred,adhoc,hoshin,operations}` (optional; default: intake, planning and deferred); `--repo OWNER/NAME` (that repo's org's `.github` queues, for `adhoc` the repo's own ad-hoc epic, and for `hoshin` the org's hoshin epic narrowed to the repo's tasks; default: the current org's `.github` queues); `--root DIR` (`adhoc` and `hoshin` only, repeatable: where to find each repo's main clone; default: the platform's repo roots); `--sort age\|size\|tasks` and `--size LIST` (`planning` only; refused with any other queue or with none); `--json` (a list of items; with no queue named, an object keyed by queue, `null` for a missing one; `hoshin` an object `{tasks, owned_repos}`) |
+| Args | `{intake,planning,deferred,adhoc,hoshin,operations}` (optional; default: intake, planning and deferred); `--repo OWNER/NAME` (that repo's org's `.github` queues, for `adhoc` the repo's own ad-hoc epic, for `hoshin` the org's hoshin epic narrowed to the repo's tasks, and for `operations` that repo's owner alone, needing no current repo; default: the current org's `.github` queues); `--root DIR` (`adhoc` and `hoshin` only, repeatable: where to find each repo's main clone; default: the platform's repo roots); `--sort age\|size\|tasks` and `--size LIST` (`planning` only; refused with any other queue or with none); `--json` (a list of items; with no queue named, an object keyed by queue, `null` for a missing one; `hoshin` an object `{tasks, owned_repos}`; `operations` an object `{orgs, flags, rows, others}`, printed even on exit 1 with each org's read status) |
 | Preconditions | GitHub App credentials for the target org. The intake, planning and deferred views read the configured trusted authors (the VM's `trusted-authors.toml`, else the host's `identities.toml` stanza). The planning view also reads the org's advisories when its `.github` exists, or when a planning item has an advisory line: the identity needs Repository security advisories access |
 | Failure mode | A named queue whose home has no live queue epic exits 1 naming the missing epic; with no queue named, a missing queue prints `<queue> queue for <name> in <home>: no queue yet` and the run exits 0. A queue that cannot be read (a failed GitHub call, including the advisory read; an advisory line naming another org; a malformed response; trusted authors not configured or invalid) is named on stderr as `vrg-queue: <queue> queue for <name> in <home> could not be read: <reason>` and the run exits 1; with no queue named, a text run still lists the other queues and prints `<queue> queue for <name> in <home>: not shown (failed; see stderr)` in its place, and a `--json` run prints nothing on stdout. An item whose comments the trust layer cannot read in full is **stopped**, not its queue (a batch run stops the item, not the run): a text run lists the rest, the header reads `<N> open item(s), <K> stopped` (`<N>` counting the stopped items; a filtered planning header then adds `, <M> shown`), each stopped item follows the listed ones as `<ref>  stopped: its comments could not be read (see stderr)`, and after every listing each stop is named on stderr as `stopped on a read failure: <ref> on comments: <reason>` (under GitHub Actions, `stopped <K> item(s) (read-failure: <K>)` and `stopped on a read failure: <ref>`); the run exits 1. A planning item whose body the trust layer does not trust is stopped the same way, shown as `<ref>  stopped: its body is untrusted (see stderr)` and named on stderr as `stopped: <ref> <kind> <login> at <time> on body (<cause>)` (`<kind>` is `issue`, or `edit` for an untrusted editor); under GitHub Actions it is counted (`stopped <K> item(s) (untrusted: <K>)`) and never named, on stdout or stderr. A `--json` run with any stopped item, named queue or bare, prints nothing on stdout, names every stop on stderr, adds `vrg-queue: <queue> queue for <name> in <home>: <K> item(s) stopped, so no JSON is printed (a list without them is not the whole queue)`, and exits 1. For `adhoc` and `hoshin`, a task whose body is untrusted or cannot be read in full is **stopped**, as above, never the view. For `adhoc`, a failed read of the epics, a task's sub-issues, a task or a blocker's state, an epic search that reaches its listing limit, two live ad-hoc epics for one repo, a failed read of any in-flight source (the open PRs, the remote refs, a relay payload, a clone's branches or remotes), a malformed relay payload, repo roots that cannot be determined (no `--root` on a physical host) or do not exist, or a repo with open ad-hoc tasks and no clone, or two, under the repo roots is reported the same way (`adhoc queue for <name> in <home> could not be read`) and exits 1; no ad-hoc epic is an empty list and exit 0. For `hoshin`, the same task, blocker and in-flight failures, a hoshin epic search that reaches its listing limit, or two live hoshin epics, are reported as `hoshin queue for <name> in <home> could not be read`; no hoshin epic is an empty list and exit 0. When every queue was read but an item's sizing is in error, the full listing is printed (`--json` included), each such item is named on stderr as `vrg-queue: <ref>: <error>`, and the run exits 2. `--sort` or `--size` with a queue other than `planning`, or with none, and an unknown `--size` token exit 1. Nothing is created |
 | Exit codes | 0 success; 2 every queue read in full, one or more items' sizing in error; 1 a queue could not be read, an item or task was stopped, or bad arguments (every usage error exits 1, never 2). 1 wins over 2, so 2 always means a complete listing |
@@ -3874,6 +3874,15 @@ instead and flags it with a `DEV tooling` banner, and a plain
 `vrg-vm update` returns the VM to its release. See
 [VM Spec](vm-spec.md#vergil-tooling-inside-the-vm).
 
+`vrg-vm list --sessions` lists the named Claude sessions across the identity
+VMs, one row per name: the name's newest session (a live one first, then the
+most recently active), its `STATE` (`active` is a session open now), its
+idle age, the first 8 characters of its session ID, and `(+<k> earlier)` when
+`k` older sessions share the name. A legend under the table explains `active`.
+There is no recency window, so a name idle for months is still listed.
+`--all` lists every session on its own row, ungrouped; `--active` and `--idle`
+filter by state before grouping.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_vm` |
@@ -3888,8 +3897,10 @@ instead and flags it with a `DEV tooling` banner, and a plain
 The in-VM half of `vrg-vm session`. It runs inside the identity VM, reads
 the VM-local session roster and transcripts, resolves the `--label` or
 `--resume` name for a workspace path to one session, and execs Claude Code.
-Vergil never renames a session or writes into its transcript. With
-`--list-json` it prints every named session's state for
+Vergil never renames a session or writes into its transcript. With no verb it
+lists the workspace's sessions one row per name (the newest, its idle age, the
+first 8 characters of its ID, and `(+<k> earlier)`), with a `*` legend for a
+session open now. With `--list-json` it prints every named session's state for
 `vrg-vm list --sessions`. Not run by hand.
 
 | Attribute | Value |
@@ -4000,8 +4011,9 @@ language's install, lint, typecheck, build, test and audit commands
 (build only for a language that turns it on: Rust, TypeScript and Python), the
 semgrep scan of PR CI's `security / semgrep` gate, the Trivy
 vulnerability scan of its `security / trivy` gate, the strict mkdocs
-build of its `docs / docs` gate (a notice and a pass when there is no
-`docs/site/mkdocs.yml`), and last the repository's custom validator (`scripts/bin/validate-custom` or
+build of its `docs / docs` gate and the [docs navigation
+check](#vrg-docs-nav-check) of the site that build produced (a notice and
+a pass when there is no `docs/site/mkdocs.yml`), and last the repository's custom validator (`scripts/bin/validate-custom` or
 `vrg-validate-custom` on `PATH`) when it has one. `--check` runs one
 stage. `--check custom` runs the install stage (when the language has
 one) and then the custom stage; with no custom validator it prints one
@@ -4341,6 +4353,40 @@ action.
 | Preconditions | The docs directory exists; GitHub credentials for evidence linking |
 | Failure mode | Exit 1 when the docs directory is missing or `gh` is not authenticated |
 | Exit codes | 0 success, 1 error |
+| Status | Active |
+
+### vrg-docs-nav-check
+
+Judge one built docs site against the
+[navigation standard](https://vergil-project.github.io/docs/management/navigation-standard/).
+The check reads the site's HTML and judges four rules: every page is
+reachable from the home page (orphans); the home page's own content links
+to every top-level section (the home-page map); the tab row has at most 7
+top-level entries, Home included (the tab cap); and every page of a member
+site carries the header link to its org's hub (the hub link). It needs no
+network. A site it cannot judge, one that cannot be read or has no home
+page, is an `unjudged` finding, never a pass.
+
+`vrg-validate`'s docs stage runs the check on the site its strict build
+produced. The command judges the site directory it is given. The org and
+repo come from the checkout's GitHub origin unless `--org` and `--repo`
+name them. The mode is the org's, from the lists: findings in a
+report-only org print `WARNING: docs-nav: <rule>: <path>: <message>`
+lines and exit 0, and in an enforcing org they print `ERROR:` lines and
+exit 1. An org the lists do not know is report-only and gets a notice saying so. A
+checkout with no GitHub origin has no identified org or repo (nothing is
+taken from its directory name), so it is report-only too, with a notice
+saying its org and repo could not be identified. An org is report-only
+until the lists switch it to enforcing, and `--report-only` forces
+report-only.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_docs_nav_check` |
+| Args | `--site-dir DIR` (required), `--report-only`, `--org OWNER`, `--repo NAME` (the last two default to the checkout's GitHub origin) |
+| Preconditions | `DIR` is the built site directory; run inside a checkout when `--org` or `--repo` is omitted |
+| Failure mode | An internal error (a traceback, or an unreadable or missing `DIR`) exits 2 in either mode, so the docs stage fails; it is never a pass |
+| Exit codes | 0 no findings, or findings in a report-only org; 1 findings in an enforcing org; 2 internal error or unusable argument |
 | Status | Active |
 
 ### vrg-docs-patch-nav

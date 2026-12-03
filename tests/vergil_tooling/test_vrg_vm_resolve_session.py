@@ -5,6 +5,7 @@ import datetime
 import json
 import os
 import textwrap
+import time
 from pathlib import Path
 from typing import Any
 
@@ -911,6 +912,43 @@ def test_no_verb_lists_and_guides(
     assert capture_exec == []
 
 
+def test_in_vm_list_groups_and_legend(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # One row per name: the live session is the newest of epic-1:w, so its id
+    # prefix and "(+1 earlier)" show; the older idle copy is not listed. An
+    # unnamed session is not listed (it cannot be resumed by name). The legend
+    # explains the * marker.
+    now = time.time()
+    store = _FakeStore(
+        [
+            _info("live0001-x", "epic-1:w", True, now - 100),
+            _info("idle0002-x", "epic-1:w", False, now - 3600),
+            _info("idle0003-x", "epic-2:w", False, now - 60 * DAY),
+            _info("unnamed0-x", None, True, None),
+        ]
+    )
+    monkeypatch.setattr(r, "ScrapeStore", lambda *_a, **_k: store)
+    assert _resolve("w") == 1
+    assert capture_exec == []
+    err = capsys.readouterr().err
+    lines = err.splitlines()
+    epic1 = [line for line in lines if "epic-1:w" in line]
+    assert len(epic1) == 1
+    assert "* " in epic1[0]
+    assert "live0001" in epic1[0]
+    assert "(+1 earlier)" in epic1[0]
+    assert "idle0002" not in err
+    epic2 = [line for line in lines if "epic-2:w" in line]
+    assert len(epic2) == 1
+    assert "idle0003" in epic2[0]
+    assert "60d" in epic2[0]
+    assert "unnamed0" not in err
+    assert "* = a session open now" in err
+
+
 def test_resume_by_name_skips_chdir_when_cwd_unknown(
     monkeypatch: pytest.MonkeyPatch, capture_exec: list[list[str]]
 ) -> None:
@@ -1109,7 +1147,7 @@ def test_list_json_emits_session_info_rows(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # list_json now emits raw SessionInfo rows (name/cwd/active/lastActive); the
-    # host applies the recency filter. A legacy archived@ name rides as an opaque
+    # host groups the rows by name. A legacy archived@ name rides as an opaque
     # string — no archived state, no archivedAt field.
     rows = [
         _info("s1", "epic-1:p", True, 1748000000.0, cwd="/w"),

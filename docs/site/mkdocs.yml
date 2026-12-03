@@ -170,6 +170,7 @@ nav:
       - Agent VM Claude Share Set: guides/agent-vm-claude-share-set.md
   - Guides:
       - Git Workflow: guides/git-workflow.md
+      - Sessions and Transcripts: guides/sessions-and-transcripts.md
       - Security Records: guides/security-records.md
       - Human Replies: guides/human-replies.md
       - Merge Review: guides/merge-review.md

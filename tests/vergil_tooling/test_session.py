@@ -4,8 +4,9 @@ import pytest
 
 from vergil_tooling.lib.session import (
     LabelSpec,
+    NameGroup,
     classify_label,
-    filter_recent,
+    group_by_name,
     make_label_name,
     parse_session_name,
     validate_instance,
@@ -148,38 +149,42 @@ DAY = 86400.0
 NOW = 100 * DAY
 
 
-# --- filter_recent (display recency band, issue #2608) ---
+# --- group_by_name (one list row per name, issue #5651) ---
 
 
-def _si(sid: str, active: bool, last: float | None) -> SessionInfo:
-    return SessionInfo(sid, f"name-{sid}", "/w", active, last)
+def _named(sid: str, name: str | None, active: bool, last: float | None) -> SessionInfo:
+    return SessionInfo(sid, name, "/w", active, last)
 
 
-def test_filter_recent_keeps_recent_idle_drops_old() -> None:
-    rows = [_si("a", False, NOW - 2 * DAY), _si("b", False, NOW - 20 * DAY)]
-    out = filter_recent(rows, NOW, 7)
-    assert [r.session_id for r in out] == ["a"]
+def test_group_by_name() -> None:
+    rows = [
+        _named("old", "epic-1:w", False, NOW - 30 * DAY),
+        _named("new", "epic-1:w", False, NOW - 1 * DAY),
+        _named("mid", "epic-1:w", False, NOW - 5 * DAY),
+        _named("other", "epic-2:w", False, NOW - 2 * DAY),
+    ]
+    assert group_by_name(rows) == [
+        NameGroup("epic-1:w", rows[1], 2),
+        NameGroup("epic-2:w", rows[3], 0),
+    ]
 
 
-def test_filter_recent_all_returns_everything() -> None:
-    rows = [_si("a", False, NOW - 20 * DAY), _si("b", False, NOW - 99 * DAY)]
-    assert filter_recent(rows, NOW, 7, all=True) == rows
+def test_group_by_name_live_older_session_is_newest() -> None:
+    rows = [
+        _named("live-old", "epic-1:w", True, NOW - 20 * DAY),
+        _named("idle-new", "epic-1:w", False, NOW - 1 * DAY),
+    ]
+    assert group_by_name(rows) == [NameGroup("epic-1:w", rows[0], 1)]
 
 
-def test_filter_recent_keeps_active_regardless_of_age() -> None:
-    rows = [_si("a", True, NOW - 99 * DAY)]
-    assert filter_recent(rows, NOW, 7) == rows
-
-
-def test_filter_recent_keeps_unknown_age() -> None:
-    rows = [_si("a", False, None)]
-    assert filter_recent(rows, NOW, 7) == rows
-
-
-def test_filter_recent_boundary_is_inclusive() -> None:
-    # Exactly recent_days old is still within the window (>= cutoff).
-    rows = [_si("a", False, NOW - 7 * DAY)]
-    assert filter_recent(rows, NOW, 7) == rows
+def test_group_by_name_unnamed_rows_stay_one_per_row() -> None:
+    rows = [
+        _named("u-idle", None, False, NOW - 1 * DAY),
+        _named("u-live", None, True, None),
+    ]
+    groups = group_by_name(rows)
+    assert [g.newest.session_id for g in groups] == ["u-live", "u-idle"]
+    assert all(g.earlier == 0 for g in groups)
 
 
 # --- plan_session (legacy --fresh slot machinery; archive removed) ---

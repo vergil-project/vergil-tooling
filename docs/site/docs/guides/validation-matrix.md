@@ -513,6 +513,20 @@ with no `mkdocs` in its environment, uses the dev image's
 mkdocs-material. The site is built in a temporary directory, never the
 working tree.
 
+After a successful build, the stage runs the
+[docs navigation check](../reference/cli-tools-overview.md#vrg-docs-nav-check)
+on the site that build produced, while the temporary directory still
+exists. It judges four rules of the
+[navigation standard](https://vergil-project.github.io/docs/management/navigation-standard/):
+every page is reachable from the home page, the home page links to every
+top-level section, the tab row has at most 7 entries, and a member site
+links to its org's hub in the header. The check needs no network. Its
+findings are warnings, and the stage still passes, in an org the lists
+do not mark enforcing, which includes any org they do not list; in an
+enforcing org any finding fails the stage. A failed build skips the
+check, since the build already failed the stage. A check that cannot run
+fails the stage in either mode.
+
 ### Custom validator
 
 Last, `vrg-validate` runs the repository's custom validator, when it has
