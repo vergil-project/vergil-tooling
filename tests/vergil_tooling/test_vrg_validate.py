@@ -23,7 +23,6 @@ from vergil_tooling.bin.vrg_validate import (
     _CONAN_AUDIT_TOKEN_ENV,
     ValidationError,
     _build_stages,
-    build_site,
     _check_custom_validator,
     _clean_rust_coverage_on_toolchain_change,
     _command_stage,
@@ -54,6 +53,7 @@ from vergil_tooling.bin.vrg_validate import (
     _stage_trivy_target,
     _test_context,
     _trivy_stage,
+    build_site,
     check_rust_lockfile,
     main,
 )

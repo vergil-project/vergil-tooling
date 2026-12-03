@@ -10,16 +10,23 @@ the org's mode in :mod:`vergil_tooling.lib.doc_sites`.
 from __future__ import annotations
 
 import posixpath
+import re
+import shutil
 import sys
-from dataclasses import dataclass, field
+import urllib.error
+import urllib.request
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from html import unescape
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
-from vergil_tooling.lib import doc_sites
+from vergil_tooling.lib import doc_sites, github
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Mapping, Sequence
+    from collections.abc import Container, Iterable, Mapping, Sequence
     from pathlib import Path
 
 #: The hub's page on the navigation standard, named by every finding.
@@ -360,8 +367,21 @@ def check_site(site_dir: Path, *, org: str | None, repo: str | None) -> list[Fin
         pages = _read_site(site_dir)
     except (OSError, UnicodeDecodeError) as exc:
         return [_finding("unjudged", str(site_dir), f"cannot read the site: {exc}")]
+    return judge_pages(pages, org=org, repo=repo, where=str(site_dir))
+
+
+def judge_pages(
+    pages: Mapping[str, str], *, org: str | None, repo: str | None, where: str
+) -> list[Finding]:
+    """Judge the four rules over *pages*, a site's HTML keyed by site-relative
+    path, and return the findings. *where* names the site for the one finding a
+    site without a home page gets.
+
+    The gate reads its pages off disk (:func:`check_site`) and the audit fetches
+    them (:func:`audit_published`); the rules are the same either way.
+    """
     if HOME not in pages:
-        return [_finding("unjudged", str(site_dir), f"no {HOME} to start the crawl from")]
+        return [_finding("unjudged", where, f"no {HOME} to start the crawl from")]
     parsed = {path: _anchors(html) for path, html in pages.items()}
     return [
         *_orphans(parsed),
@@ -402,3 +422,278 @@ def report(findings: Sequence[Finding], *, enforcing: bool) -> bool:
         line = f"{label}: docs-nav: {finding.rule}: {finding.path}: {finding.message}"
         print(line, file=sys.stderr)
     return enforcing and bool(findings)
+
+
+# -- the audit (epic .github#1668, Task 5) -----------------------------------------
+
+#: The most pages one published crawl fetches before it stops and reports the site unjudged.
+PAGE_CAP = 5000
+
+#: The most repositories one ``gh repo list`` call reads. A list this long may be truncated.
+REPO_LIST_LIMIT = 1000
+
+#: How long one published fetch may take before it is a fetch failure.
+FETCH_TIMEOUT_SECS = 30
+
+#: The sitemap every mkdocs site writes at its root, listing its pages.
+_SITEMAP = "sitemap.xml"
+
+_LOC = re.compile(r"<loc>\s*([^<\s]+?)\s*</loc>")
+
+
+class FetchError(Exception):
+    """A published page that cannot be fetched: an HTTP error, a network failure,
+    or text that is not UTF-8."""
+
+
+class BuildError(Exception):
+    """The checkout's strict build failed, so its site cannot be judged."""
+
+
+#: A fetcher takes a URL and returns the URL it finally landed on after any
+#: redirects, with the page's text. It raises :class:`FetchError` on failure.
+Fetch = Callable[[str], tuple[str, str]]
+
+
+def http_fetch(url: str) -> tuple[str, str]:
+    """Fetch *url* over HTTPS, following redirects, and return the final URL and
+    the page's text.
+
+    This is plain, unauthenticated HTTPS to a public Pages site. Every failure
+    raises :class:`FetchError`.
+    """
+    request = urllib.request.Request(url, headers={"User-Agent": "vergil-docs-nav"})  # noqa: S310
+    try:
+        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECS) as response:  # noqa: S310
+            final = response.geturl()
+            text = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        msg = f"HTTP {exc.code}"
+        raise FetchError(msg) from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise FetchError(str(exc)) from exc
+    return final, text
+
+
+def _site_key(start: str, url: str) -> str | None:
+    """Return the site-relative key of the HTML page at *url* under *start*, the
+    site's URL ending in ``/``; ``None`` when *url* is not such a page.
+
+    It is not a page when it lies outside the site's prefix (another version, or
+    another site), or names a file that is not HTML, such as a stylesheet. A
+    query and a fragment name the same page, so neither is kept.
+    """
+    parts = urlsplit(url)
+    absolute = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+    if not absolute.startswith(start):
+        return None
+    rel = unquote(absolute[len(start) :])
+    if not rel or rel.endswith("/"):
+        return rel + HOME
+    last = rel.rsplit("/", 1)[-1]
+    if last.endswith(".html"):
+        return rel
+    if "." in last:
+        return None
+    return f"{rel}/{HOME}"
+
+
+def _queue_key(start: str, url: str, keys: set[str], todo: deque[str]) -> None:
+    key = _site_key(start, url)
+    if key is not None and key not in keys:
+        keys.add(key)
+        todo.append(key)
+
+
+def _queue_links(start: str, base: str, text: str, keys: set[str], todo: deque[str]) -> None:
+    for anchor in _anchors(text):
+        if anchor.href is not None:
+            _queue_key(start, urljoin(base, anchor.href), keys, todo)
+
+
+def fetch_published(
+    start: str, *, fetch: Fetch = http_fetch, page_cap: int = PAGE_CAP
+) -> tuple[dict[str, str], list[Finding]]:
+    """Fetch the published site at *start*, its URL ending in ``/``, and return
+    its pages and the findings of the fetch.
+
+    The pages are keyed as :func:`judge_pages` keys a built site. The crawl
+    starts at the home page and follows every link to a page under *start*, so
+    it never reaches another version such as ``/latest/``. The sitemap also
+    names pages to fetch, so a page that nothing links to is still fetched and
+    judged. A fetch that fails, a page that redirects outside the site, and a
+    crawl that reaches *page_cap* pages are each an unjudged finding. A home page
+    that cannot be fetched leaves no pages.
+    """
+    try:
+        landed, home = fetch(start)
+    except FetchError as exc:
+        return {}, [_finding("unjudged", start, f"cannot fetch the published home page: {exc}")]
+    if _site_key(start, landed) is None:
+        detail = f"the published home page redirects outside the site to {landed}"
+        return {}, [_finding("unjudged", start, detail)]
+    pages = {HOME: home}
+    findings: list[Finding] = []
+    keys = {HOME}
+    todo: deque[str] = deque()
+    _queue_links(start, landed, home, keys, todo)
+    sitemap = start + _SITEMAP
+    try:
+        _, xml = fetch(sitemap)
+    except FetchError as exc:
+        findings.append(_finding("unjudged", sitemap, f"cannot fetch the sitemap: {exc}"))
+    else:
+        for loc in _LOC.findall(xml):
+            _queue_key(start, unescape(loc), keys, todo)
+    while todo:
+        if len(pages) >= page_cap:
+            detail = (
+                f"the site has more than {page_cap} pages; the crawl stopped "
+                "and the site is not fully judged"
+            )
+            findings.append(_finding("unjudged", start, detail))
+            break
+        key = todo.popleft()
+        url = start + key
+        try:
+            landed, text = fetch(url)
+        except FetchError as exc:
+            findings.append(_finding("unjudged", url, f"cannot fetch {url}: {exc}"))
+            continue
+        if _site_key(start, landed) is None:
+            detail = f"{url} redirects outside the published site to {landed}"
+            findings.append(_finding("unjudged", url, detail))
+            continue
+        pages[key] = text
+        _queue_links(start, landed, text, keys, todo)
+    return pages, findings
+
+
+def _labelled(findings: list[Finding], source: Source) -> list[Finding]:
+    return [replace(finding, source=source) for finding in findings]
+
+
+def audit_published(
+    start: str,
+    *,
+    org: str | None,
+    repo: str | None,
+    fetch: Fetch = http_fetch,
+    page_cap: int = PAGE_CAP,
+) -> list[Finding]:
+    """Judge the published site at *start*: the four rules over its fetched pages,
+    and the fetch's own findings, all labelled ``published``."""
+    pages, findings = fetch_published(start, fetch=fetch, page_cap=page_cap)
+    if HOME in pages:
+        findings = [*findings, *judge_pages(pages, org=org, repo=repo, where=start)]
+    return _labelled(findings, "published")
+
+
+def audit_published_site(
+    org: str | None,
+    repo: str | None,
+    *,
+    fetch: Fetch = http_fetch,
+    page_cap: int = PAGE_CAP,
+) -> list[Finding]:
+    """Judge the published site of the checkout identified by *org* and *repo*.
+
+    A versioned repo's site is crawled under ``dev``, and any other under its
+    root. A checkout whose org or repo is not identified, or whose org the lists
+    do not know, has no site the audit can name, which is unjudged.
+    """
+    if org is None or repo is None:
+        detail = "the checkout's org and repo are not identified (no GitHub origin)"
+    elif doc_sites.org_docs(org) is None:
+        detail = f"org {org} is not in the docs lists"
+    else:
+        version = "dev" if repo in doc_sites.versioned_sites(org) else None
+        start = doc_sites.site_url(org, repo, version=version)
+        return audit_published(start, org=org, repo=repo, fetch=fetch, page_cap=page_cap)
+    detail = f"{detail}, so its published site is not known"
+    return _labelled([_finding("unjudged", "published site", detail)], "published")
+
+
+def audit_build(
+    build: Callable[[], Path], *, org: str | None, repo: str | None, where: str
+) -> list[Finding]:
+    """Judge the checkout's built site, labelled ``build``.
+
+    *build* builds the site and returns its directory, which this removes once
+    judged. A build that fails is one unjudged finding at *where*, and the audit
+    goes on to the checkout's other sites and passes.
+    """
+    try:
+        site = build()
+    except BuildError as exc:
+        return _labelled([_finding("unjudged", where, f"the strict build failed: {exc}")], "build")
+    try:
+        findings = check_site(site, org=org, repo=repo)
+    finally:
+        shutil.rmtree(site)
+    return _labelled(findings, "build")
+
+
+def coverage(org: str, repos: Iterable[str], sites: Iterable[str]) -> list[Finding]:
+    """Return the findings of *org*'s repositories against the docs lists.
+
+    A repository of the org that the lists do not name is a finding, and so is a
+    repository with a ``docs/site/mkdocs.yml`` that the lists do not mark
+    ``docs_site``. An org the lists do not know lists no repository.
+    """
+    found = doc_sites.org_docs(org)
+    listed = {repo.name: repo for repo in found.repos} if found is not None else {}
+    findings: list[Finding] = []
+    for name in sorted(set(repos)):
+        if name not in listed:
+            detail = f"repository {name} of {org} is not in the docs lists"
+            findings.append(_coverage_finding(name, detail))
+    for name in sorted(set(sites)):
+        entry = listed.get(name)
+        if entry is None or not entry.docs_site:
+            detail = f"{name} has docs/site/mkdocs.yml, but the docs lists do not mark it docs_site"
+            findings.append(_coverage_finding(name, detail))
+    return findings
+
+
+def _coverage_finding(path: str, detail: str) -> Finding:
+    return Finding(rule="coverage", path=path, message=detail, source="coverage")
+
+
+def org_inventory(org: str) -> tuple[list[str], list[str]]:
+    """Return the names of *org*'s non-archived repositories, and of those whose
+    ``develop`` branch has a ``docs/site/mkdocs.yml``, read from GitHub with the
+    host's credentials.
+
+    A 404 on the contents lookup means no such file. Any other failure raises,
+    and so does a repository list that may be truncated or is malformed: the
+    coverage check never reports less than it read.
+    """
+    rows = github.read_json(
+        "repo", "list", org, "--json", "name,isArchived", "--limit", str(REPO_LIST_LIMIT)
+    )
+    if not isinstance(rows, list) or len(rows) >= REPO_LIST_LIMIT:
+        msg = f"gh repo list for {org} returned no complete list (it may be truncated)"
+        raise ValueError(msg)
+    repos: list[str] = []
+    sites: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            msg = f"unexpected row from gh repo list for {org}: {row!r}"
+            raise ValueError(msg)
+        if not isinstance(row.get("isArchived"), bool):
+            msg = f"unexpected archived flag from gh repo list for {org}: {row!r}"
+            raise ValueError(msg)
+        if row["isArchived"]:
+            continue
+        name = str(row["name"])
+        repos.append(name)
+        if _has_docs_site(org, name):
+            sites.append(name)
+    return repos, sites
+
+
+def _has_docs_site(org: str, repo: str) -> bool:
+    endpoint = f"repos/{org}/{repo}/contents/docs/site/mkdocs.yml?ref=develop"
+    result = github.run_tolerating(("gh", "api", "-i", endpoint), is_answer=github.is_http_404)  # noqa: S607
+    return result.returncode == 0
