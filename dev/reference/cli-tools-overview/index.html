@@ -24598,6 +24598,23 @@ task stopped on untrusted content is counted and never named, on stdout or
 stderr. A <code>--json</code> run with a stopped task prints nothing on stdout, names
 the stops on stderr with the same <code>no JSON is printed</code> line as the queues, and
 exits 1.</p>
+<p><code>vrg-queue operations</code> shows the operations queue
+(<code>vergil_tooling.lib.ops_queue.read_operations</code>, epic
+vergil-project/.github#1954) of every Vergil org (the trusted-authors
+configuration's <code>vergil_orgs</code>), or with <code>--repo OWNER/REPO</code> that repo's owner
+alone. It needs no current repo, so it runs outside a checkout. A text run
+prints the flags first, one line each, then the open ops issues as one table in
+review order (failing first, newest report first), then the hand-filed items,
+then each org with no open items (<code>&lt;org&gt;: no open items</code>) or not read
+(<code>&lt;org&gt;: not read: &lt;error&gt;</code>). Its <code>--json</code> object has <code>orgs</code>, <code>flags</code>, <code>rows</code>
+and <code>others</code>, with datetimes as ISO 8601 UTC (<code>Z</code>) and dates as <code>YYYY-MM-DD</code>.
+It is printed on every exit once the scope is resolved, exit 1 included, since
+each org's <code>status</code> says whether it was read; this is the one view whose JSON is
+not withheld on a failure. Exit codes: <strong>0</strong> every org read and nothing
+flagged; <strong>2</strong> every org read and one or more flags; <strong>1</strong> an org or item not
+read (a <code>not read</code> flag counts), or a usage or trusted-authors configuration
+error, which prints no JSON. 1 wins over 2. A bare <code>vrg-queue</code> never shows it,
+and <code>--sort</code>, <code>--size</code> and <code>--root</code> are refused with it.</p>
 <table>
 <thead>
 <tr>
@@ -24612,7 +24629,7 @@ exits 1.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>{intake,planning,deferred,adhoc,hoshin}</code> (optional; default: intake, planning and deferred); <code>--repo OWNER/NAME</code> (that repo's org's <code>.github</code> queues, for <code>adhoc</code> the repo's own ad-hoc epic, and for <code>hoshin</code> the org's hoshin epic narrowed to the repo's tasks; default: the current org's <code>.github</code> queues); <code>--root DIR</code> (<code>adhoc</code> and <code>hoshin</code> only, repeatable: where to find each repo's main clone; default: the platform's repo roots); <code>--sort age\|size\|tasks</code> and <code>--size LIST</code> (<code>planning</code> only; refused with any other queue or with none); <code>--json</code> (a list of items; with no queue named, an object keyed by queue, <code>null</code> for a missing one; <code>hoshin</code> an object <code>{tasks, owned_repos}</code>)</td>
+<td><code>{intake,planning,deferred,adhoc,hoshin,operations}</code> (optional; default: intake, planning and deferred); <code>--repo OWNER/NAME</code> (that repo's org's <code>.github</code> queues, for <code>adhoc</code> the repo's own ad-hoc epic, and for <code>hoshin</code> the org's hoshin epic narrowed to the repo's tasks; default: the current org's <code>.github</code> queues); <code>--root DIR</code> (<code>adhoc</code> and <code>hoshin</code> only, repeatable: where to find each repo's main clone; default: the platform's repo roots); <code>--sort age\|size\|tasks</code> and <code>--size LIST</code> (<code>planning</code> only; refused with any other queue or with none); <code>--json</code> (a list of items; with no queue named, an object keyed by queue, <code>null</code> for a missing one; <code>hoshin</code> an object <code>{tasks, owned_repos}</code>)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
