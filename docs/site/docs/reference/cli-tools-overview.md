@@ -1131,13 +1131,20 @@ It is the sanctioned issue-creation path: `vrg-gh` denies raw
 operations epic, `Epic (operations): <org>`, also always in `<org>/.github`
 and created on first use), `#N` (read against the target repo's epic home) or
 `owner/repo#N`. A `planning` item is created in the planning epic's home, `<org>/.github`, even when `--repo` names a member repo, because the planning epic's docs PR can close only an item in its own repo; a stderr note says so. `--kind` stamps an
-operational (`validation`, `deployment`) or `retrospective` label and body
-scaffold, and `--blocked-by` stamps a `Blocked-by:` reference. With
-`--kind validation` or `--kind deployment`, `--body-file` fills the scaffold
-from a file's `## Intro`, `## Preconditions`, `## Procedure` and
-`## Acceptance` sections (all required) and, for deployment only, an optional
-`## Human-run steps`; the scaffold keeps its frame. `--kind retrospective`
-refuses `--body-file`. The issue is linked into the epic's
+operational (`validation`, `deployment` or `coordinated-release`) or
+`retrospective` label and body scaffold, and `--blocked-by` stamps a
+`Blocked-by:` reference. With `--kind validation`, `--kind deployment` or
+`--kind coordinated-release`, `--body-file` fills the scaffold from a file's
+`## Intro`, `## Preconditions`, `## Procedure` and `## Acceptance` sections (all
+required) and, for deployment only, an optional `## Human-run steps`, or, for
+coordinated-release only, an optional `## Release order`; the scaffold keeps its
+frame, and an omitted optional section is dropped. `--kind retrospective`
+refuses `--body-file`. A `--kind coordinated-release` task submits a coordinated
+release group (epic vergil-project/.github#1818): its procedure runs the
+`issue-coordinated-release` skill, which reads the group with
+`vrg-repo-owner group`. With `--kind coordinated-release`, `--blocked-by`
+refuses a ref that carries a `Coordinated release:` line, because such a ref is
+a member of a coordinated group and the members' lines are that link. The issue is linked into the epic's
 [chain](../standards/github-issues.md#chained-epics), and the chain's capacity
 is checked before the issue is created: a closed epic (never reopened) and an
 epic at GitHub's nesting limit are refused by name with nothing created. If the link fails after creation, the
@@ -1148,7 +1155,7 @@ the same way.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_issue_create` |
-| Args | `--epic` (required), `--title` (required), `--body` / `--body-file`, `--label` (repeatable), `--assignee` (repeatable), `--repo OWNER/NAME`, `--kind {task,validation,deployment,retrospective}`, `--blocked-by REF` (repeatable) |
+| Args | `--epic` (required), `--title` (required), `--body` / `--body-file`, `--label` (repeatable), `--assignee` (repeatable), `--repo OWNER/NAME`, `--kind {task,coordinated-release,deployment,validation,retrospective}`, `--blocked-by REF` (repeatable) |
 | Preconditions | GitHub App credentials for the target org |
 | Failure mode | Refusals (a closed epic among them, before anything is created) and a failed link are reported on stderr; a failed link names the created issue |
 | Exit codes | 0 created and linked, 1 error |
