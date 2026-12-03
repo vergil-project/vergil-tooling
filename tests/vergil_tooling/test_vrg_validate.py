@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 from contextlib import contextmanager
@@ -22,6 +23,7 @@ from vergil_tooling.bin.vrg_validate import (
     _CONAN_AUDIT_TOKEN_ENV,
     ValidationError,
     _build_stages,
+    build_site,
     _check_custom_validator,
     _clean_rust_coverage_on_toolchain_change,
     _command_stage,
@@ -3546,6 +3548,36 @@ def test_run_docs_build_refuses_unignored_staging_paths(
     # Nothing was staged.
     assert not (repo / "docs" / "site" / "docs" / "changelog.md").exists()
     assert not (repo / "docs" / "site" / "mkdocs.staged.yml").exists()
+
+
+def test_build_site_returns_the_built_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+    log = _fake_tool(tmp_path, monkeypatch, "mkdocs")
+
+    site = build_site(repo, language="rust")
+    try:
+        argv = json.loads(log.read_text())["argv"]
+        assert argv[:4] == ["build", "--strict", "-f", str(repo / "docs/site/mkdocs.staged.yml")]
+        assert site == Path(argv[5])
+        assert site.is_dir()
+        assert not site.is_relative_to(repo)
+    finally:
+        shutil.rmtree(site)
+
+
+def test_build_site_failure_removes_its_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _docs_repo(tmp_path / "repo")
+    monkeypatch.chdir(repo)
+    log = _fake_tool(tmp_path, monkeypatch, "mkdocs", rc=1)
+
+    with pytest.raises(ValidationError, match=r"exited 1$"):
+        build_site(repo, language="rust")
+    assert not Path(json.loads(log.read_text())["argv"][5]).exists()
 
 
 # -- docs navigation check in the docs stage (epic .github#1668, Task 4) ----------
