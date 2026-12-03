@@ -1,20 +1,22 @@
 from __future__ import annotations
 
+import datetime
 import json
-from typing import TYPE_CHECKING
+import os
+from pathlib import Path
 
 import pytest
 
+from vergil_tooling.lib import session_store as store
 from vergil_tooling.lib.session_store import (
     _RESERVATION_TTL_SECONDS,
     AmbiguousSessionError,
     ScrapeStore,
     SessionInfo,
     resolve_over,
+    session_trees,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from vergil_tooling.lib.shared_paths import SharedPathsError
 
 
 def _s(sid: str, name: str | None, active: bool, last: float | None) -> SessionInfo:
@@ -317,3 +319,236 @@ def test_malformed_reservations_are_ignored_and_unreadable_ones_swept(tmp_path: 
     store.reserve_name("s1", "epic-1:w", "/w")  # triggers the sweep
     assert not (reservations / "bad.json").exists()  # unreadable -> swept
     assert (reservations / "s1.json").exists()
+
+
+# --- session_trees: the transcript files of each session ---
+
+SID = "11111111-1111-4111-8111-111111111111"
+SID_B = "22222222-2222-4222-8222-222222222222"
+
+
+def _live(tmp_path: Path) -> Path:
+    live = tmp_path / "home" / ".claude" / "projects"
+    live.mkdir(parents=True)
+    return live
+
+
+def _write_session(project: Path, sid: str = SID, name: str = "org:repo") -> None:
+    project.mkdir(exist_ok=True)
+    (project / f"{sid}.jsonl").write_text(
+        json.dumps(
+            {"type": "custom-title", "customTitle": name, "timestamp": "2026-05-01T00:00:00Z"}
+        )
+        + "\n"
+        + json.dumps({"type": "user", "timestamp": "2026-05-02T00:00:00Z"})
+        + "\n"
+    )
+
+
+def test_session_trees_lists_files_and_facts(tmp_path: Path) -> None:
+    live = _live(tmp_path)
+    project = live / "slug"
+    _write_session(project)
+    (project / SID / "subagents").mkdir(parents=True)
+    (project / SID / "subagents" / "a.jsonl").write_text("{}\n")
+    (project / SID / "tool.txt").write_text("t")
+    trees, skips = session_trees(live)
+    assert skips == []
+    (tree,) = trees
+    assert tree.session_id == SID
+    assert tree.name == "org:repo"
+    assert tree.project_dir == project
+    assert tree.files == (
+        Path(f"{SID}.jsonl"),
+        Path(f"{SID}/subagents/a.jsonl"),
+        Path(f"{SID}/tool.txt"),
+    )
+    assert tree.dirs == (Path(SID), Path(f"{SID}/subagents"))
+    assert tree.first_ts == datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC).timestamp()
+    assert tree.last_ts == datetime.datetime(2026, 5, 2, tzinfo=datetime.UTC).timestamp()
+
+
+def test_session_trees_skips(tmp_path: Path) -> None:
+    live = _live(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.jsonl").write_text("secret")
+    project = live / "slug"
+    _write_session(project, SID)
+    (project / SID_B).mkdir()  # a folder with no transcript beside it
+    (project / "33333333-3333-4333-8333-333333333333.jsonl").symlink_to(outside / "secret.jsonl")
+    (project / "notes.jsonl").write_text("n")
+    (project / "..jsonl").write_text("n")
+    (project / "stray.txt").write_text("n")
+    (project / "memory.txt").write_text("n")
+
+    _write_session(project, "44444444-4444-4444-8444-444444444444")
+    (project / "44444444-4444-4444-8444-444444444444" / "d").mkdir(parents=True)
+    (project / "44444444-4444-4444-8444-444444444444" / "d" / "link").symlink_to(outside)
+    (project / "44444444-4444-4444-8444-444444444444" / "fifo").parent.mkdir(exist_ok=True)
+    os.mkfifo(project / "44444444-4444-4444-8444-444444444444" / "fifo")
+
+    trees, skips = session_trees(live)
+    assert [t.session_id for t in trees] == [SID]
+    assert all(f.parts[0] in {f"{SID}.jsonl"} or f.parts[0] == SID for t in trees for f in t.files)
+    skipped = {s.path.name: s.reason for s in skips}
+    assert set(skipped) == {
+        SID_B,
+        "33333333-3333-4333-8333-333333333333.jsonl",
+        "notes.jsonl",
+        "..jsonl",
+        "stray.txt",
+        "memory.txt",
+        "link",
+        "fifo",
+    }
+    assert "symbolic link" in skipped["link"]
+    assert "non-regular" in skipped["fifo"]
+    assert (outside / "secret.jsonl").read_text() == "secret"
+
+
+def test_session_trees_skips_stray_entries_of_the_store(tmp_path: Path) -> None:
+    live = _live(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (live / "linked").symlink_to(outside)
+    (live / "file.txt").write_text("x")
+    trees, skips = session_trees(live)
+    assert trees == []
+    assert {s.path.name for s in skips} == {"linked", "file.txt"}
+
+
+def test_session_trees_from_real_live_store(tmp_path: Path) -> None:
+    live = _live(tmp_path)
+    _write_session(live / "slug")
+    vm_home = tmp_path / "vm-home" / ".claude"
+    vm_home.mkdir(parents=True)
+    (vm_home / "projects").symlink_to(live)
+    trees, _ = session_trees(live)
+    assert [t.session_id for t in trees] == [SID]
+
+    # The VM's own ~/.claude/projects is a symlink, so it is refused, never read as empty.
+    with pytest.raises(SharedPathsError):
+        session_trees(vm_home / "projects")
+    with pytest.raises(SharedPathsError):
+        session_trees(tmp_path / "absent")
+    plain = tmp_path / "plain"
+    plain.write_text("x")
+    with pytest.raises(SharedPathsError):
+        session_trees(plain)
+
+
+def test_session_trees_ignores_memory(tmp_path: Path) -> None:
+    live = _live(tmp_path)
+    project = live / "slug"
+    _write_session(project)
+    (project / "memory").mkdir()
+    (project / "memory" / "MEMORY.md").write_text("m")
+    (project / "memory" / "link").symlink_to(tmp_path)
+    (project / "unknown").mkdir()
+    trees, skips = session_trees(live)
+    assert [t.session_id for t in trees] == [SID]
+    assert [s.path.name for s in skips] == ["unknown"]
+
+
+def test_session_trees_reports_a_symlinked_memory(tmp_path: Path) -> None:
+    live = _live(tmp_path)
+    project = live / "slug"
+    project.mkdir()
+    (project / "memory").symlink_to(tmp_path)
+    _, skips = session_trees(live)
+    assert [s.path.name for s in skips] == ["memory"]
+
+
+def test_session_trees_timestamps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    live = _live(tmp_path)
+    project = live / "slug"
+    project.mkdir()
+    (project / f"{SID}.jsonl").write_text('{"type":"summary"}\n')
+    (tree,) = session_trees(live)[0]
+    assert tree.last_ts is None
+    assert tree.first_ts is None
+    assert tree.name == ""
+
+    from vergil_tooling.bin import vrg_vm_resolve_session as res
+
+    def broken(fh: object) -> float | None:
+        msg = "io error"
+        raise OSError(msg)
+
+    monkeypatch.setattr(res, "_last_activity_from", broken)
+    with pytest.raises(OSError, match="io error"):
+        session_trees(live)
+
+
+def test_session_trees_dir_swapped_while_listing_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = _live(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    project = live / "slug"
+    _write_session(project)
+    (project / SID / "d").mkdir(parents=True)
+    real_lstat = store._lstat
+
+    def swapping(dir_fd: int, name: str) -> os.stat_result | None:
+        result = real_lstat(dir_fd, name)
+        if name == "d":
+            (project / SID / "d").rmdir()
+            (project / SID / "d").symlink_to(outside)
+        return result
+
+    monkeypatch.setattr(store, "_lstat", swapping)
+    trees, skips = session_trees(live)
+    assert trees == []
+    assert [s.path.name for s in skips] == [SID]
+
+
+def test_is_session_id() -> None:
+    assert store.is_session_id(SID)
+    assert not store.is_session_id("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".upper())
+    assert not store.is_session_id(".")
+    assert not store.is_session_id("notes")
+
+
+def test_session_trees_entries_that_vanish_while_listing_are_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = _live(tmp_path)
+    project = live / "slug"
+    _write_session(project)
+    (project / SID / "d").mkdir(parents=True)
+    real_list = store.list_dir
+
+    def with_ghost(fd: int) -> list[str]:
+        return [*real_list(fd), "zz-ghost"]
+
+    monkeypatch.setattr(store, "list_dir", with_ghost)
+    trees, skips = session_trees(live)
+    assert [t.session_id for t in trees] == [SID]
+    assert skips == []
+
+
+def test_session_trees_project_swapped_while_listing_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = _live(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    project = live / "slug"
+    _write_session(project)
+    real_lstat = store._lstat
+
+    def swapping(dir_fd: int, name: str) -> os.stat_result | None:
+        result = real_lstat(dir_fd, name)
+        if name == "slug":
+            (project / f"{SID}.jsonl").unlink()
+            project.rmdir()
+            project.symlink_to(outside)
+        return result
+
+    monkeypatch.setattr(store, "_lstat", swapping)
+    trees, skips = session_trees(live)
+    assert trees == []
+    assert [s.path.name for s in skips] == ["slug"]

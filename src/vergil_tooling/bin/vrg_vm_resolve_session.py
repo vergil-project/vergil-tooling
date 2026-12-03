@@ -21,6 +21,7 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from vergil_tooling.lib import epics
 from vergil_tooling.lib.cli import cli_main
@@ -125,8 +126,8 @@ def _name_from_line(raw: bytes) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _last_session_name(transcript: Path) -> str | None:
-    """Return the last session-name value in a transcript, or ``None``.
+def _last_session_name_from(fh: BinaryIO) -> str | None:
+    """Return the last session-name value in an open transcript, or ``None``.
 
     The last naming event in file order wins, regardless of which of the two
     event types (``agent-name`` or ``custom-title``) carries it. The file is
@@ -135,29 +136,42 @@ def _last_session_name(transcript: Path) -> str | None:
     not be read in full. This matters because the resume path runs this for
     every transcript in a project slug, and that history accumulates on a
     persistent volume across VM rebuilds; a full forward read of all of it is
-    what stalls reconnect before Claude starts.
+    what stalls reconnect before Claude starts. A failed read raises
+    :class:`OSError`.
+    """
+    fh.seek(0, 2)
+    pos = fh.tell()
+    block = 64 * 1024
+    data = b""
+    while pos > 0:
+        step = min(block, pos)
+        pos -= step
+        fh.seek(pos)
+        data = fh.read(step) + data
+        lines = data.split(b"\n")
+        data = lines[0] if pos > 0 else b""
+        candidates = lines[1:] if pos > 0 else lines
+        for raw in reversed(candidates):
+            name = _name_from_line(raw)
+            if name is not None:
+                return name
+    return None
+
+
+def _last_session_name(transcript: Path) -> str | None:
+    """Return the last session-name value in a transcript, or ``None`` when it has none.
+
+    A transcript that cannot be read raises :class:`OSError`: an unreadable file
+    is not the same as one that names no session, and a caller that took it for
+    one would act on a wrong name. A transcript that is absent is the one
+    exception and gives ``None``: callers ask after sessions a roster or a
+    reservation names before claude has written a transcript.
     """
     try:
         with transcript.open("rb") as fh:
-            fh.seek(0, 2)
-            pos = fh.tell()
-            block = 64 * 1024
-            data = b""
-            while pos > 0:
-                step = min(block, pos)
-                pos -= step
-                fh.seek(pos)
-                data = fh.read(step) + data
-                lines = data.split(b"\n")
-                data = lines[0] if pos > 0 else b""
-                candidates = lines[1:] if pos > 0 else lines
-                for raw in reversed(candidates):
-                    name = _name_from_line(raw)
-                    if name is not None:
-                        return name
-    except OSError:
+            return _last_session_name_from(fh)
+    except FileNotFoundError:
         return None
-    return None
 
 
 def name_by_session(projects_dir: Path, slug: str | None = None) -> dict[str, str]:
@@ -187,40 +201,68 @@ def _parse_ts(value: object) -> float | None:
         return None
 
 
-def _last_activity(transcript: Path) -> float | None:
-    """Epoch seconds of the last *timestamped* entry, via a bounded tail read.
+def _line_timestamp(raw: bytes) -> float | None:
+    """The epoch seconds of one transcript line's ``timestamp``, or ``None``."""
+    line = raw.strip()
+    if not line or b'"timestamp"' not in line:
+        return None
+    try:
+        entry = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(entry, dict):
+        return None
+    return _parse_ts(entry.get("timestamp"))
+
+
+def _last_activity_from(fh: BinaryIO) -> float | None:
+    """Epoch seconds of the last *timestamped* entry of an open transcript.
 
     Reads the file end-first in chunks so large transcripts stay cheap, scanning
-    backward for the most recent line that carries a ``timestamp``.
+    backward for the most recent line that carries a ``timestamp``. A failed read
+    raises :class:`OSError`.
+    """
+    fh.seek(0, 2)
+    pos = fh.tell()
+    block = 64 * 1024
+    data = b""
+    while pos > 0:
+        step = min(block, pos)
+        pos -= step
+        fh.seek(pos)
+        data = fh.read(step) + data
+        lines = data.split(b"\n")
+        data = lines[0] if pos > 0 else b""
+        candidates = lines[1:] if pos > 0 else lines
+        for raw in reversed(candidates):
+            ts = _line_timestamp(raw)
+            if ts is not None:
+                return ts
+    return None
+
+
+def _first_activity_from(fh: BinaryIO) -> float | None:
+    """Epoch seconds of the first *timestamped* entry of an open transcript, or ``None``."""
+    fh.seek(0)
+    for raw in fh:
+        ts = _line_timestamp(raw)
+        if ts is not None:
+            return ts
+    return None
+
+
+def _last_activity(transcript: Path) -> float | None:
+    """Epoch seconds of the last timestamped entry; ``None`` when it has none.
+
+    A transcript that cannot be read raises :class:`OSError`, so ``None`` means
+    a transcript that holds no timestamped line, or one that is absent (callers
+    ask after sessions a roster names before claude has written a transcript).
     """
     try:
         with transcript.open("rb") as fh:
-            fh.seek(0, 2)
-            pos = fh.tell()
-            block = 64 * 1024
-            data = b""
-            while pos > 0:
-                step = min(block, pos)
-                pos -= step
-                fh.seek(pos)
-                data = fh.read(step) + data
-                lines = data.split(b"\n")
-                data = lines[0] if pos > 0 else b""
-                candidates = lines[1:] if pos > 0 else lines
-                for raw in reversed(candidates):
-                    line = raw.strip()
-                    if not line or b'"timestamp"' not in line:
-                        continue
-                    try:
-                        entry = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    ts = _parse_ts(entry.get("timestamp"))
-                    if ts is not None:
-                        return ts
-    except OSError:
+            return _last_activity_from(fh)
+    except FileNotFoundError:
         return None
-    return None
 
 
 def transcript_cwd(transcript: Path) -> str | None:
