@@ -282,4 +282,14 @@ fields = ["headRefName"]
 reason = """vrg-repo-status's open-PR view: the head branch is shown in its row and \
 sets the row's displayed type. The view writes nothing and decides nothing."""
 
+[[exempt]]
+path = "lib/transcript_sweep.py"
+function = "_read_status"
+fields = ["body"]
+reason = """The sweep needs the HTTP status line (a definite 404 for a number that is \
+not an issue) and the issue's state_reason, a value GitHub sets when the issue is \
+closed. The REST answer carries the issue body too, which is discarded unread: no \
+text anyone wrote is parsed, shown or acted on. The comments that name a closed \
+planning issue's epic are read through trust.read_issue (_planned_as)."""
+
 # --- pending ---------------------------------------------------------------------

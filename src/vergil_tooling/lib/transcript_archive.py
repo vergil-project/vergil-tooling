@@ -135,7 +135,7 @@ def _check_target(org: str, target: ArchiveTarget) -> tuple[str, str]:
     return item, part
 
 
-def _check_tree(tree: SessionTree) -> None:
+def check_tree(tree: SessionTree) -> None:
     """Every file and directory of the tree lies strictly below the session's own names."""
     transcript = tree.session_id + ".jsonl"
     for rel in tree.files:
@@ -156,7 +156,7 @@ def _check_tree(tree: SessionTree) -> None:
 
 
 @contextmanager
-def _source_dir(project_fd: int, parts: tuple[str, ...]) -> Generator[int]:
+def source_dir(project_fd: int, parts: tuple[str, ...]) -> Generator[int]:
     """The directory ``parts`` below the project folder, opened one component at a time."""
     opened: list[int] = []
     fd = project_fd
@@ -279,7 +279,7 @@ def _write_manifest(
 
 
 def _delete_file(project_fd: int, rel: Path, source: _Source) -> None:
-    with _source_dir(project_fd, rel.parts[:-1]) as dir_fd:
+    with source_dir(project_fd, rel.parts[:-1]) as dir_fd:
         try:
             st = os.stat(rel.name, dir_fd=dir_fd, follow_symlinks=False)
         except FileNotFoundError:
@@ -295,7 +295,7 @@ def _delete_file(project_fd: int, rel: Path, source: _Source) -> None:
 
 
 def _remove_dir(project_fd: int, rel: Path) -> None:
-    with _source_dir(project_fd, rel.parts[:-1]) as parent_fd:
+    with source_dir(project_fd, rel.parts[:-1]) as parent_fd:
         try:
             os.rmdir(rel.name, dir_fd=parent_fd)
         except FileNotFoundError:
@@ -320,7 +320,7 @@ def move_session(
     prefix of the source, and otherwise raises :class:`ArchiveConflictError`.
     """
     item, part = _check_target(org, target)
-    _check_tree(tree)
+    check_tree(tree)
     live_store = paths.live_store
     if tree.project_dir.parent != live_store:
         msg = f"{tree.project_dir} is not a project folder of the live store {live_store}"
@@ -334,7 +334,7 @@ def move_session(
         sources: dict[Path, _Source] = {}
         for rel in tree.files:
             with (
-                _source_dir(project_fd, rel.parts[:-1]) as source_fd,
+                source_dir(project_fd, rel.parts[:-1]) as source_fd,
                 _dest_dir(paths, part_rel.joinpath(*rel.parts[:-1])) as dest_fd,
             ):
                 sources[rel] = _copy_file(source_fd, dest_fd, rel)

@@ -2027,6 +2027,35 @@ returns is split by date and read in full.
 | Exit codes | 0 success, 1 error |
 | Status | Active |
 
+### vrg-transcripts
+
+Sweep, archive and list the Claude Code session transcripts of the Vergil
+orgs, which every VM shares through the host's `~/.claude/projects`. `sweep`
+makes one pass per org (every org the trusted authors list, or each `--org`
+named): it moves the quiet sessions of closed epics, and of the planning
+issues that became them, into the transcript archive
+(`<projects_dir>/.vergil-transcripts/<org>/`), deletes temporary (`adhoc-`)
+sessions and older copies of reused labels once idle past their periods, and
+deletes the sessions of abandoned planning; it reports off-convention names,
+skipped entries and per-item failures. A session open on this box, or active
+in the last 24 hours, is never moved or deleted as an archived-class session.
+`archive <ref>` moves, by hand, the quiet sessions of one closed epic or one
+closed planning issue that became an epic. `list` prints what the archive
+holds, per item, from its manifests. The command acts only on regular files
+inside a session's tree and never follows a symbolic link. It runs only on the
+Mac, on the host or in a Lima VM, and refuses on a cloud box; it does not
+check the identity mode, so an agent may run it (its GitHub reads use the
+running identity).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_transcripts` |
+| Args | `sweep [--org ORG]... [--json]`, `archive <owner>/.github#<N>`, `list [--org ORG]... [--json]` |
+| Preconditions | `shared_root` and `projects_dir` configured (`~/.config/vergil/shared-paths.toml` in a VM, else the host's `identities.toml`); the trusted authors configured; a live transcript store that is a real directory; GitHub access for the swept orgs |
+| Failure mode | A refusal (cloud box, missing configuration, absent live store, an item `archive` will not move) on stderr; a failure on one item is listed in the report and the pass goes on; an authentication failure stops the command with the report so far |
+| Exit codes | 0 done with no failure, 1 refusal, item failure or authentication stop |
+| Status | Active |
+
 ### vrg-trusted-authors
 
 The one accessor for the trusted-authors configuration: the GitHub identities
