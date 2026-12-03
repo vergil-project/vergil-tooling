@@ -68,7 +68,8 @@ The main modules under `src/vergil_tooling/lib/`:
   primary's trusted `Proxy:` comments (`epics.is_proxy` is the label test every development-epic check skips).
 - **`epic_audit.py`**, **`intake_route.py`** and **`queue_view.py`** build
   on `epics.py`: the `vrg-epic-audit` drift report and orphan pass, the
-  `vrg-intake-route` mechanics and route table, and the `vrg-queue` views.
+  `vrg-intake-route` mechanics and route table, and the `vrg-queue` views
+  (the operations view is read by `ops_queue.py`).
 - **`epic_size.py`**: the epic-size scale, the sizing comment and cleared
   marker formats, and an item's size record, shared by the
   `vrg-intake-route` `size` route and the `vrg-queue` size column.
@@ -76,6 +77,11 @@ The main modules under `src/vergil_tooling/lib/`:
   unattended job, the lookup of its open ops issue through the trust layer
   (`trust.py`), and the failure, cancel and recovery reports. It never
   closes an issue.
+- **`ops_queue.py`**: reads the operations queue behind `vrg-queue operations`:
+  the open ops issues of an org as rows, the hand-filed children of its
+  operations epic, and the flags for anything a human must look at, every read
+  through the trust layer (`trust.py`), with an org that could not be read
+  named and never taken for an empty one.
 - **`security_records.py`**: `vrg-security-record`, including the
   security-records pass of `vrg-security-record sync` (previewed by the
   read-only `vrg-epic-audit`).
