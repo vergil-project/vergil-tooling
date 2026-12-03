@@ -28246,19 +28246,19 @@ report-only.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--site-dir DIR</code> (required), <code>--report-only</code>, <code>--org OWNER</code>, <code>--repo NAME</code> (the last two default to the checkout's GitHub origin)</td>
+<td>One mode: <code>--site-dir DIR</code>, <code>--audit</code>, <code>--coverage ORG</code>, or <code>--merge JSON [JSON ...]</code>. Also <code>--report-only</code> (with <code>--site-dir</code>), <code>--json</code> (with <code>--audit</code> or <code>--coverage</code>), and <code>--org OWNER</code>, <code>--repo NAME</code> (with <code>--site-dir</code> and <code>--audit</code>; both default to the checkout's GitHub origin)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td><code>DIR</code> is the built site directory; run inside a checkout when <code>--org</code> or <code>--repo</code> is omitted</td>
+<td><code>DIR</code> is the built site directory; <code>--audit</code> runs inside one checkout through <code>vrg-container-run</code>; <code>--coverage</code> runs on the host, where <code>vrg-gh</code> has its credentials</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>An internal error (a traceback, or an unreadable or missing <code>DIR</code>) exits 2 in either mode, so the docs stage fails; it is never a pass</td>
+<td>An internal error (a traceback, an unreadable or missing <code>DIR</code>, or a missing or unreadable <code>--merge</code> input) exits 2 in every mode, so the docs stage fails; it is never a pass</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 no findings, or findings in a report-only org; 1 findings in an enforcing org; 2 internal error or unusable argument</td>
+<td><code>--site-dir</code>: 0 no findings, or findings in a report-only org; 1 findings in an enforcing org. <code>--audit</code>, <code>--coverage</code>, <code>--merge</code>: 1 on any finding, 0 otherwise. 2 internal error or unusable argument, in every mode</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -28266,6 +28266,33 @@ report-only.</p>
 </tr>
 </tbody>
 </table>
+<p>The audit modes judge more than the docs stage's one site. They never enforce:
+they print every finding, labelled by its source, and exit 1 when there is any.</p>
+<ul>
+<li><code>--audit</code> runs inside one checkout, through <code>vrg-container-run</code>, which mounts
+  only that checkout. It judges the checkout's strict build (source <code>build</code>),
+  its published site (source <code>published</code>), and the docs-link check over its
+  markdown (source <code>links</code>), with the checkout's org judged as enforcing. A
+  checkout with no <code>vergil.toml</code> is one <code>unjudged</code> finding (source <code>build</code>)
+  that its config is missing, and nothing else is judged. A checkout with no
+  <code>docs/site/mkdocs.yml</code> gets only <code>links</code> findings. A
+  versioned repository's published site is its <code>dev</code> version; any other site
+  is crawled from its root. The crawl is plain HTTPS with no credentials, and it
+  never leaves that site's URL prefix, so a link into <code>/latest/</code> or another
+  version is not followed. A failed build, a page that cannot be fetched, and a
+  crawl that reaches 5000 pages are each an <code>unjudged</code> finding, and the audit
+  goes on to the next part.</li>
+<li><code>--coverage ORG</code> reports the org's non-archived repositories that the
+  <a href="#vrg-docs-nav-check">docs lists</a> do not name, and each repository whose
+  <code>develop</code> branch has <code>docs/site/mkdocs.yml</code> that the lists do not mark
+  <code>docs_site</code>. Both are rule <code>coverage</code>.</li>
+<li><code>--merge JSON [JSON ...]</code> combines the reports that <code>--audit --json</code> and
+  <code>--coverage ORG --json</code> wrote into one report.</li>
+</ul>
+<p>Text output prints one line per finding, as
+<code>docs-nav: &lt;source&gt;: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>. <code>--json</code> prints the report as
+a JSON object with <code>mode</code>, <code>org</code>, <code>repo</code> and a <code>findings</code> list of <code>source</code>,
+<code>rule</code>, <code>path</code> and <code>message</code>.</p>
 <h3 id="vrg-docs-patch-nav">vrg-docs-patch-nav<a class="headerlink" href="#vrg-docs-patch-nav" title="Permanent link">&para;</a></h3>
 <p>Add the release version pages to the <code>mkdocs.yml</code> nav. Used by the
 docs-stage action.</p>
