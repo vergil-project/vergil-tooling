@@ -1021,12 +1021,45 @@ def test_run_all_non_executable_custom_validator_fails(tmp_path: Path) -> None:
 # -- Config error handling ---------------------------------------------------
 
 
-def test_missing_config_uses_empty_language(tmp_path: Path) -> None:
+def test_missing_config_is_a_loud_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No vergil.toml is an error, not a default language (#5690): the run names the
+    missing file and the repo root, and runs no stage."""
     with (
         patch(_MOD + ".git.repo_root", return_value=tmp_path),
+        patch(_MOD + ".progress.run_pipeline") as m_pipeline,
     ):
         result = main(["--check", "lint"])
+    assert result == 1
+    assert f"ERROR: vergil.toml not found at {tmp_path}" in capsys.readouterr().err
+    m_pipeline.assert_not_called()
+
+
+@pytest.mark.parametrize("check", ["build", "common", "custom", "test"])
+def test_missing_config_is_a_loud_error_for_every_check(
+    tmp_path: Path, check: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        patch(_MOD + ".git.repo_root", return_value=tmp_path),
+        patch(_MOD + ".progress.run_pipeline") as m_pipeline,
+    ):
+        result = main(["--check", check])
+    assert result == 1
+    assert "vergil.toml not found" in capsys.readouterr().err
+    m_pipeline.assert_not_called()
+
+
+def test_config_without_primary_language_keeps_no_language_message(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A vergil.toml with no primary-language is still ordinary input: no language
+    stages run, and the message names the repo root it ran against (#4594)."""
+    _write_config(tmp_path)
+    with patch(_MOD + ".git.repo_root", return_value=tmp_path):
+        result = main(["--check", "build"])
     assert result == 0
+    assert f"(repo root: {tmp_path})" in capsys.readouterr().out
 
 
 def test_config_error_returns_1(tmp_path: Path) -> None:

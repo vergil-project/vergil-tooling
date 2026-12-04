@@ -233,21 +233,17 @@ def main(argv: list[str] | None = None) -> int:
 
     repo_root = git.repo_root()
 
-    cpp_std: str | None = None
-    cpp_stdlib: str | None = None
-    test_config = config.TestConfig()
-    vergil_config: config.VergilConfig | None = None
     try:
         vergil_config = config.read_config(repo_root)
-        language = vergil_config.project.primary_language
-        cpp_std = vergil_config.cpp.std
-        cpp_stdlib = vergil_config.cpp.stdlib
-        test_config = vergil_config.test
-    except FileNotFoundError:
-        language = None
-    except config.ConfigError as exc:
+    except (FileNotFoundError, config.ConfigError) as exc:
+        # A missing vergil.toml is an error, not a default (#5690): the message
+        # names the file and the repo root it was looked for in.
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    language = vergil_config.project.primary_language
+    cpp_std = vergil_config.cpp.std
+    cpp_stdlib = vergil_config.cpp.stdlib
+    test_config = vergil_config.test
 
     if args.all_versions and language != "python":
         print(
@@ -258,11 +254,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     ci_versions: tuple[str, ...] = ()
-    if vergil_config is not None:
-        resolved = _versions_resolve(vergil_config, repo_root)
-        if resolved is None:
-            return 1
-        ci_versions = resolved
+    resolved = _versions_resolve(vergil_config, repo_root)
+    if resolved is None:
+        return 1
+    ci_versions = resolved
 
     try:
         test_workers, test_workers_source = _resolve_test_workers(test_config)
