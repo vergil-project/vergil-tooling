@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import epic_audit, epics, github, issue_body
+from vergil_tooling.lib import epic_audit, epics, github, issue_body, proxies
 from vergil_tooling.lib.release_groups import record
 
 if TYPE_CHECKING:
@@ -120,10 +120,15 @@ def find_group(epic: str, task: str) -> Group:
     The members are the tasks of *epic* and of its proxies (as
     :func:`~vergil_tooling.lib.epic_audit.epic_children` lists them), each read
     for its line. An untrusted or unreadable line raises, so a group is never
-    found short of a member. A GitHub API error while listing the tasks or reading
-    a line is a :class:`GroupError` naming the epic and chained from the API error:
-    the group cannot be read, so it is never taken as having fewer members
-    (no silent failures).
+    found short of a member. A GitHub API error, a broken proxy link
+    (:class:`~vergil_tooling.lib.proxies.ProxyLinkError`) or a native blocked-by
+    read that cannot be completed (:class:`~vergil_tooling.lib.epics.NativeBlockersReadError`)
+    while listing the tasks or reading a line is a :class:`GroupError` naming the
+    epic and chained from that error: the group cannot be read, so it is never
+    taken as having fewer members (no silent failures). The auth and trust errors
+    (no installation, app auth, untrusted content, trust read) are not caught
+    here: they reach the command's :func:`~vergil_tooling.lib.cli.cli_main`
+    boundary as a named exit 1.
     """
     primary = _ref(epic)
     coordinated = _ref(task)
@@ -133,7 +138,11 @@ def find_group(epic: str, task: str) -> Group:
             line = line_of(child.ref.slug)
             if line is not None and target_of(line).casefold() == coordinated.slug.casefold():
                 members[child.ref.slug.casefold()] = child.ref.slug
-    except github.GitHubAPIError as exc:
+    except (
+        github.GitHubAPIError,
+        proxies.ProxyLinkError,
+        epics.NativeBlockersReadError,
+    ) as exc:
         msg = (
             f"{primary.slug}: its tasks and their lines cannot be read, so the group of"
             f" {coordinated.slug} cannot be found: {exc}"

@@ -207,6 +207,36 @@ def test_find_group_api_error_on_a_proxy_read_is_a_named_group_error(
     assert caught.value.__cause__ is api_error
 
 
+def test_find_group_broken_proxy_link_is_a_named_group_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The proxy's Primary: line names another epic, so epic_children raises ProxyLinkError.
+    proxy = _ref("org/other#50")
+    monkeypatch.setattr(epic_audit.proxies, "proxies_of", lambda _primary: (proxy,))
+    monkeypatch.setattr(epic_audit.proxies, "primary_of", lambda _proxy: _ref("org/.github#999"))
+    monkeypatch.setattr(epics, "child_states", lambda _epic: [])
+    with pytest.raises(cr.GroupError, match=EPIC) as caught:
+        cr.find_group(EPIC, COORD)
+    assert "lists the proxy org/other#50" in str(caught.value)
+    assert isinstance(caught.value.__cause__, epic_audit.proxies.ProxyLinkError)
+
+
+def test_find_group_unreadable_native_blockers_is_a_named_group_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A native blocked-by list that cannot be read in full, raised while listing the tasks.
+    read_error = epics.NativeBlockersReadError(f"no blockedBy list for {EPIC}: None")
+
+    def failing(_epic: IssueRef) -> list[epics.ChildState]:
+        raise read_error
+
+    monkeypatch.setattr(epic_audit, "epic_children", failing)
+    with pytest.raises(cr.GroupError, match=EPIC) as caught:
+        cr.find_group(EPIC, COORD)
+    assert "no blockedBy list" in str(caught.value)
+    assert caught.value.__cause__ is read_error
+
+
 def test_find_group_api_error_reading_a_member_line_is_a_named_group_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
