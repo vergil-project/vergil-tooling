@@ -26995,8 +26995,12 @@ local strict build passes or fails where CI's does:</p>
 <ol>
 <li><code>vrg-docs-stage</code> copies <code>CHANGELOG.md</code> to <code>&lt;config dir&gt;/docs/changelog.md</code>
    and <code>releases/*.md</code> to <code>&lt;config dir&gt;/docs/releases/</code>, and writes the
-   release index. In the hub of an org that has one (the <code>docs</code> repo of
-   vergil-project, for example), it also writes <code>&lt;config dir&gt;/docs/repositories.md</code>,
+   release index. A repo with no <code>CHANGELOG.md</code> yet (before its first
+   release) gets a placeholder <code>&lt;config dir&gt;/docs/changelog.md</code> in its
+   place, a heading and a line saying there are no releases yet, so the
+   nav's Changelog entry still builds under <code>mkdocs build --strict</code>.
+   In the hub of an org that has one (the <code>docs</code> repo of vergil-project,
+   for example), it also writes <code>&lt;config dir&gt;/docs/repositories.md</code>,
    the Repositories page: one row per repo of the org, linking each repo's
    docs site or, where it has none, its GitHub page. The org's list of
    repos is <code>vergil_tooling.lib.doc_sites</code>, so the page is as current as
@@ -28257,7 +28261,9 @@ release workflow.</p>
 </table>
 <h3 id="vrg-docs-stage">vrg-docs-stage<a class="headerlink" href="#vrg-docs-stage" title="Permanent link">&para;</a></h3>
 <p>Stage the changelog and release notes into the docs build directory,
-linking each release page to its CI-evidence bundle. In the hub of an org
+linking each release page to its CI-evidence bundle. When the repo has no
+<code>CHANGELOG.md</code> yet, it writes a placeholder changelog page (<code>changelog.md</code>)
+in its place, so a brand-new repo's nav still builds. In the hub of an org
 that has one, it also writes the Repositories page (<code>repositories.md</code>),
 generated from the org's docs inventory. Used by the docs-stage action.</p>
 <p>On a member site of an org with a hub, it also stages the header link to the
