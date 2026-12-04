@@ -526,8 +526,9 @@ def test_coverage_of_vergil_services_is_clean_once_listed() -> None:
     org = doc_sites.org_docs("vergil-project")
     assert org is not None
     repos = [repo.name for repo in org.repos]
+    sites = [repo.name for repo in org.repos if repo.docs_site]
     assert "vergil-services" in repos
-    assert coverage("vergil-project", repos, doc_sites.published_sites("vergil-project")) == []
+    assert coverage("vergil-project", repos, sites) == []
 
 
 def test_coverage_of_unknown_org_lists_every_repo() -> None:
