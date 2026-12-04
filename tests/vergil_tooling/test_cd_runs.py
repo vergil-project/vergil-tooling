@@ -384,7 +384,9 @@ def test_nightly_list_of_a_repo_without_the_ops_workflow_is_empty() -> None:
     "response",
     [
         CompletedProcess(args=(), returncode=1, stdout="", stderr="HTTP 502"),
-        CompletedProcess(args=(), returncode=1, stdout="", stderr="HTTP 500: Internal Server Error"),
+        CompletedProcess(
+            args=(), returncode=1, stdout="", stderr="HTTP 500: Internal Server Error"
+        ),
         CompletedProcess(args=(), returncode=1, stdout="", stderr=_NO_WORKFLOW_CI),
         CompletedProcess(args=(), returncode=0, stdout="not json"),
         CompletedProcess(args=(), returncode=0, stdout='{"runs": []}'),

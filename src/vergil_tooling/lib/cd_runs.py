@@ -149,7 +149,9 @@ _NIGHTLY_SCHEDULE_EVENT = "schedule"
 # ``HTTP 404: workflow ops.yml not found on the default branch (<url>)``.
 # Only this anchored message means "no such workflow"; any other failure,
 # including a 404 for another workflow, stays a lookup error.
-_NO_WORKFLOW_RE = re.compile(r"^HTTP 404: workflow " + re.escape(_OPS_WORKFLOW_FILE) + r" not found")
+_NO_WORKFLOW_RE = re.compile(
+    r"^HTTP 404: workflow " + re.escape(_OPS_WORKFLOW_FILE) + r" not found"
+)
 
 
 def list_nightly_runs(*, repo: str, branch: str) -> list[dict[str, object]]:
