@@ -782,6 +782,15 @@ def test_request_fails_on_broken_markers_in_steering(repo: Path, capsys: Cap) ->
     assert "CLAUDE.md" in err
 
 
+def test_read_repo_steering_refuses_a_base_without_claude_md(repo: Path) -> None:
+    _git(repo, "checkout", "-q", "develop")
+    _git(repo, "rm", "-q", "CLAUDE.md")
+    base = _commit(repo, "drop claude")
+    with pytest.raises(req.RequestError, match="CLAUDE.md at .*no CLAUDE.md") as exc:
+        req.read_repo_steering(repo, base)
+    assert exc.value.exit_code == 1
+
+
 def _branch_with_claude_md(repo: Path, text: str | None) -> None:
     """Commit *text* as CLAUDE.md on develop (none: delete it), then branch from it."""
     _git(repo, "checkout", "-q", "develop")
