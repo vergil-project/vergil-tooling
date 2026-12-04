@@ -58,6 +58,12 @@ same section). It refuses when that CLAUDE.md has no region, a broken one,
 or no such section, or when the section is repeated or has no text; the
 field is never empty.
 
+It also carries ``repo_steering``: the task repo's own steering, the text of
+CLAUDE.md outside its template region as committed at ``base_sha``, raw and
+not framed (``vrg-repo-steering --rev`` prints the same text). It is ``""``
+when the repo wrote none, and is always present. It refuses when that
+CLAUDE.md is missing or has no region or a broken one.
+
 ``--pr`` names the open PR of a fix to an open PR, by number or URL; the
 PR must be in the ``--issue`` repository, open, and headed by the current
 branch. When its body has more than one ``Closes`` line it is a batch PR:
@@ -295,6 +301,7 @@ def _build(args: argparse.Namespace, issue: IssueRef) -> Path:
         )
     )
     principles = req.read_engineering_principles(worktree, base_sha)
+    steering = req.read_repo_steering(worktree, base_sha)
     request = req.build_request(
         req.RequestFields(
             request_id=secrets.token_hex(16),
@@ -313,6 +320,7 @@ def _build(args: argparse.Namespace, issue: IssueRef) -> Path:
             validate_stages=list(record.passed),
             epic_open_tasks=task.epic_open_tasks,
             engineering_principles=principles,
+            repo_steering=steering,
             batch=batch_request,
             fix=fix_fields,
         ),
