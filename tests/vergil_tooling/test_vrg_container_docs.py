@@ -640,6 +640,19 @@ def test_stage_sources_stages_like_ci_without_dirtying_the_tree(
     no_evidence.assert_called_once()
 
 
+def test_stage_sources_writes_placeholder_changelog_in_a_new_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_evidence: MagicMock
+) -> None:
+    # Before its first release a repo has no CHANGELOG.md; the nav's Changelog
+    # entry still needs a page, so staging writes a placeholder and it is gitignored.
+    repo = _docs_repo(tmp_path, monkeypatch, changelog=False, origin=_HUBLESS_ORIGIN)
+    assert _real_stage_sources(repo, "docs/site/mkdocs.yml") == "docs/site/mkdocs.staged.yml"
+
+    docs = repo / "docs" / "site" / "docs"
+    assert (docs / "changelog.md").read_text() == "# Changelog\n\nNo releases yet.\n"
+    assert _git(repo, "status", "--porcelain") == ""
+
+
 def test_stage_sources_refuses_unignored_paths_before_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -652,8 +665,8 @@ def test_stage_sources_refuses_unignored_paths_before_writing(
     assert "docs/site/mkdocs.staged.yml" in err
     assert "docs/site/docs/releases/index.md" in err
     assert "docs/site/docs/releases/v1.0.0.md" in err
-    # No CHANGELOG.md, so no staged changelog is written or checked.
-    assert "changelog.md" not in err
+    # No CHANGELOG.md, but the placeholder changelog page is a staging output too.
+    assert "docs/site/docs/changelog.md" in err
     assert "vrg-git rm --cached" in err
     assert "fence on develop is fixed by vrg-github-repo-config update" in err
     assert "bring this branch up to date with develop" in err

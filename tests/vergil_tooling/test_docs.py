@@ -152,7 +152,7 @@ class TestStageDocs:
         assert (docs_dir / "releases" / "v1.0.0.md").is_file()
         assert (docs_dir / "releases" / "index.md").is_file()
 
-    def test_no_changelog(self, tmp_path: Path) -> None:
+    def test_no_changelog_writes_placeholder(self, tmp_path: Path) -> None:
         docs_dir = tmp_path / "docs"
         docs_dir.mkdir()
         releases = tmp_path / "releases"
@@ -160,7 +160,34 @@ class TestStageDocs:
         (releases / "v1.0.0.md").write_text("# Release 1.0.0 (2026-01-01)\n")
         count = stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=None, repo=_MEMBER)
         assert count == 1
-        assert not (docs_dir / "changelog.md").exists()
+        assert (docs_dir / "changelog.md").read_text() == (
+            "# Changelog\n\nNo releases yet.\n"
+        )
+
+    def test_missing_changelog_file_writes_placeholder(self, tmp_path: Path) -> None:
+        docs_dir = tmp_path / "docs"
+        docs_dir.mkdir()
+        releases = tmp_path / "releases"
+        releases.mkdir()
+        stage_docs(
+            docs_dir=docs_dir,
+            releases_dir=releases,
+            changelog=tmp_path / "CHANGELOG.md",
+            repo=_MEMBER,
+        )
+        assert (docs_dir / "changelog.md").read_text() == (
+            "# Changelog\n\nNo releases yet.\n"
+        )
+
+    def test_present_changelog_is_copied_not_replaced(self, tmp_path: Path) -> None:
+        docs_dir = tmp_path / "docs"
+        docs_dir.mkdir()
+        releases = tmp_path / "releases"
+        releases.mkdir()
+        changelog = tmp_path / "CHANGELOG.md"
+        changelog.write_text("# Changelog\n\n## v1.0.0\n\nFirst.\n")
+        stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=changelog, repo=_MEMBER)
+        assert (docs_dir / "changelog.md").read_text() == changelog.read_text()
 
     def test_empty_releases(self, tmp_path: Path) -> None:
         docs_dir = tmp_path / "docs"
@@ -304,7 +331,7 @@ class TestRepositoriesPage:
         assert "docs/repositories.md" in error
 
         (tmp_path / ".gitignore").write_text(
-            "mkdocs.staged.yml\ndocs/releases/\ndocs/repositories.md\n"
+            "mkdocs.staged.yml\ndocs/releases/\ndocs/changelog.md\ndocs/repositories.md\n"
         )
         assert unignored_staging_error(tmp_path, outputs) is None
 
@@ -314,7 +341,7 @@ class TestRepositoriesPage:
         subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
         monkeypatch.chdir(tmp_path)
         (tmp_path / ".gitignore").write_text(
-            "docs/site/mkdocs.staged.yml\ndocs/site/docs/releases/\n"
+            "docs/site/mkdocs.staged.yml\ndocs/site/docs/releases/\ndocs/site/docs/changelog.md\n"
         )
         for owner in (_MEMBER, StagedRepo(owner="nobody-org", name="docs")):
             outputs = staging_outputs(
@@ -745,3 +772,17 @@ class TestStagingOutputsHubLink:
         assert not any("overrides.staged" in str(p) for p in staging_outputs(**base))
         listed = staging_outputs(**base, hub_link_dir=site / HUB_OVERRIDES_DIR)
         assert site / HUB_OVERRIDES_DIR / "partials" / "source.html" in listed
+
+    def test_lists_the_changelog_whether_or_not_it_exists(self, tmp_path: Path) -> None:
+        site = tmp_path / "docs" / "site"
+        base: dict[str, Any] = {
+            "staged_config": site / "mkdocs.staged.yml",
+            "docs_dir": site / "docs",
+            "releases_dir": tmp_path / "releases",
+            "repo": _MEMBER,
+        }
+        changelog_page = site / "docs" / "changelog.md"
+        assert changelog_page in staging_outputs(**base, changelog=tmp_path / "CHANGELOG.md")
+        present = tmp_path / "CHANGELOG.md"
+        present.write_text("# Changelog\n")
+        assert changelog_page in staging_outputs(**base, changelog=present)

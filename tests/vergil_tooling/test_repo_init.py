@@ -2490,7 +2490,14 @@ def _top_level_pages(config: Path) -> list[str]:
 class TestRenderedSiteNavCheck:
     """A new repo's rendered docs site passes the navigation check (epic #1668, Task 7)."""
 
-    def test_rendered_site_passes_nav_check(self, tmp_path: Path) -> None:
+    @staticmethod
+    def _build_staged_site(tmp_path: Path, *, released: bool) -> Path:
+        """Render a new member site, stage its docs as a member's are, and build it strictly.
+
+        A released repo has a CHANGELOG.md and one release note. A brand-new repo
+        has neither, so the Changelog page is the placeholder staging writes.
+        Returns the built site directory.
+        """
         mkdocs = shutil.which("mkdocs")
         assert mkdocs is not None, "mkdocs is not on PATH; the nav-check test needs its Material"
         ctx = RepoInitContext(org="vergil-project", name="vergil-vm")
@@ -2504,11 +2511,11 @@ class TestRenderedSiteNavCheck:
         config = site / "mkdocs.yml"
         releases = tmp_path / "releases"
         releases.mkdir()
-        (releases / "v0.1.0.md").write_text("# v0.1.0\n\nFirst release.\n", encoding="utf-8")
-
-        # A member site has a changelog to stage, as the template's Changelog entry needs.
-        changelog = tmp_path / "CHANGELOG.md"
-        changelog.write_text("# Changelog\n\n## v0.1.0\n\nFirst release.\n", encoding="utf-8")
+        changelog: Path | None = None
+        if released:
+            (releases / "v0.1.0.md").write_text("# v0.1.0\n\nFirst release.\n", encoding="utf-8")
+            changelog = tmp_path / "CHANGELOG.md"
+            changelog.write_text("# Changelog\n\n## v0.1.0\n\nFirst release.\n", encoding="utf-8")
 
         # Staged as vrg-docs-stage and vrg-docs-patch-nav stage a member site's docs.
         repo = StagedRepo.from_slug("vergil-project/vergil-vm")
@@ -2531,9 +2538,20 @@ class TestRenderedSiteNavCheck:
             env={**os.environ, "NO_MKDOCS_2_WARNING": "1"},
         )
         assert built.returncode == 0, built.stderr
+        return out
+
+    @pytest.mark.parametrize("released", [True, False], ids=["released", "brand-new"])
+    def test_rendered_site_passes_nav_check(self, tmp_path: Path, released: bool) -> None:
+        out = self._build_staged_site(tmp_path, released=released)
 
         findings = check_site(out, org="vergil-project", repo="vergil-vm")
         assert findings == [], findings
+
+    def test_brand_new_site_builds_the_placeholder_changelog(self, tmp_path: Path) -> None:
+        out = self._build_staged_site(tmp_path, released=False)
+
+        page = (out / "changelog" / "index.html").read_text(encoding="utf-8")
+        assert "No releases yet." in page
 
     def test_rendered_index_links_every_top_level_nav_entry(self, tmp_path: Path) -> None:
         ctx = RepoInitContext(org="vergil-project", name="vergil-vm")
