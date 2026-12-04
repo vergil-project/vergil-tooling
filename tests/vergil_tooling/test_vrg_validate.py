@@ -1021,12 +1021,43 @@ def test_run_all_non_executable_custom_validator_fails(tmp_path: Path) -> None:
 # -- Config error handling ---------------------------------------------------
 
 
-def test_missing_config_uses_empty_language(tmp_path: Path) -> None:
+def test_missing_config_is_a_loud_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """No vergil.toml is an error, not a default language (#5690): the run names the
+    missing file and the repo root, and runs no stage."""
     with (
         patch(_MOD + ".git.repo_root", return_value=tmp_path),
+        patch(_MOD + ".progress.run_pipeline") as m_pipeline,
     ):
         result = main(["--check", "lint"])
+    assert result == 1
+    assert f"ERROR: vergil.toml not found at {tmp_path}" in capsys.readouterr().err
+    m_pipeline.assert_not_called()
+
+
+@pytest.mark.parametrize("check", ["build", "common", "custom", "test"])
+def test_missing_config_is_a_loud_error_for_every_check(
+    tmp_path: Path, check: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        patch(_MOD + ".git.repo_root", return_value=tmp_path),
+        patch(_MOD + ".progress.run_pipeline") as m_pipeline,
+    ):
+        result = main(["--check", check])
+    assert result == 1
+    assert "vergil.toml not found" in capsys.readouterr().err
+    m_pipeline.assert_not_called()
+
+
+def test_config_without_primary_language_keeps_no_language_message(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A vergil.toml with no primary-language is still ordinary input: no language
+    stages run, and the message names the repo root it ran against (#4594)."""
+    _write_config(tmp_path)
+    with patch(_MOD + ".git.repo_root", return_value=tmp_path):
+        result = main(["--check", "build"])
     assert result == 0
+    assert f"(repo root: {tmp_path})" in capsys.readouterr().out
 
 
 def test_config_error_returns_1(tmp_path: Path) -> None:
@@ -1959,6 +1990,7 @@ def test_all_versions_rejects_non_python(
 def test_all_versions_rejects_missing_language(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    _write_config(tmp_path)  # a vergil.toml that declares no primary-language
     with (
         patch(_MOD + ".git.repo_root", return_value=tmp_path),
         patch(_MOD + ".progress.run_pipeline", return_value=0) as m_pipeline,
@@ -2211,15 +2243,14 @@ def test_check_build_nothing_to_run(tmp_path: Path, capsys: pytest.CaptureFixtur
 
 
 @pytest.mark.parametrize("kind", ["lint", "typecheck", "test"])
-@pytest.mark.parametrize("with_config", [True, False])
 def test_check_no_language_names_repo_root(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str, with_config: bool
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
 ) -> None:
     # No language still exits 0 (repos that declare none run these checks in
     # CI), but the message names the repo root resolved, so a run against the
-    # wrong repo shows in its own output (#4594).
-    if with_config:
-        _write_config(tmp_path)
+    # wrong repo shows in its own output (#4594). The vergil.toml is present:
+    # a missing one is an error (#5690), not a no-language run.
+    _write_config(tmp_path)
     with (
         patch(_MOD + ".git.repo_root", return_value=tmp_path),
         patch(_MOD + "._find_custom_validator", return_value=None),
