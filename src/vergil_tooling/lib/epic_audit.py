@@ -695,7 +695,9 @@ def child_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> ChildStatu
     )
 
 
-def operational_pending(org: str, *, stops: trust.BatchStops) -> list[OperationalStatus]:
+def operational_pending(
+    org: str, *, stops: trust.BatchStops, failures: list[str]
+) -> list[OperationalStatus]:
     """Open finite epics with outstanding operational children.
 
     Reports the "code-complete, operation-pending" state that keeps an epic
@@ -705,10 +707,28 @@ def operational_pending(org: str, *, stops: trust.BatchStops) -> list[Operationa
     Only epics with at least one open operational child appear, a stopped one
     included; each stop is added to *stops*. Scoped to ``<org>/.github``, the
     home of every epic.
+
+    An epic whose status cannot be read (its coordinated-release reads raise
+    :class:`~vergil_tooling.lib.pr_workflow.reported.ReportError`,
+    :class:`~vergil_tooling.lib.repo_owner.model.OwnerReadError` or
+    :class:`~vergil_tooling.lib.coordinated_release.GroupError`) is a failure on that
+    epic alone: ``<slug>: <error>`` is added to *failures*, the other epics are still
+    audited, and the epic is never read as met or not owned.
     """
+    from vergil_tooling.lib import coordinated_release  # it imports this module, so not at the top
+
     pending: list[OperationalStatus] = []
     for summary in roadmap.gather(org):
-        status = operational_status(epics.IssueRef(org, ".github", summary.number), stops=stops)
+        epic = epics.IssueRef(org, ".github", summary.number)
+        try:
+            status = operational_status(epic, stops=stops)
+        except (
+            coordinated_release.GroupError,
+            reported.ReportError,
+            OwnerReadError,
+        ) as exc:
+            failures.append(f"{epic.slug}: {exc}")
+            continue
         if status.pending:
             pending.append(status)
     return pending

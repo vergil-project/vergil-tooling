@@ -293,7 +293,13 @@ def _audit(args: argparse.Namespace, org: str) -> int:
     stray = epic_audit.stray_dotgithub_issue(org)
     # An operational child whose body is untrusted is counted in the report,
     # named on stderr, and exits 1 (#4971).
-    pending_operational = epic_audit.operational_pending(org, stops=stops)
+    # An epic whose status cannot be read is named on stderr and exits 1; the rest are audited.
+    pending_failures: list[str] = []
+    pending_operational = epic_audit.operational_pending(
+        org, stops=stops, failures=pending_failures
+    )
+    for failure in pending_failures:
+        print(f"vrg-epic-audit: operational status cannot be read: {failure}", file=sys.stderr)
     closed_operational_no_success = epic_audit.closed_operational_without_success(org)
     # Read-only preview of the ad-hoc drain the --close sweep would perform (epic
     # #238): apply=False mutates nothing. It reads under the org's token, as
@@ -347,9 +353,11 @@ def _audit(args: argparse.Namespace, org: str) -> int:
     if group_problems:
         print(group_audit.render_findings(group_problems))
     stops.print_summary(sys.stderr)
-    # A preview with a broken proxy link, a stopped item or a release-group finding never
-    # exits clean.
-    return 1 if proxy_errors or stops.stopped or group_problems else security_rc
+    # A preview with a broken proxy link, a stopped item, an unreadable epic or a release-group
+    # finding never exits clean.
+    if proxy_errors or stops.stopped or pending_failures or group_problems:
+        return 1
+    return security_rc
 
 
 def _close(  # noqa: PLR0913 - the passes' shared reads, made once by _audit
