@@ -79,6 +79,54 @@ are VM sessions the human moves onto the host for supervised admin or
 debugging work. That is a deliberate, accepted exception, and the recurring
 review treats it as correct.
 
+## How a repo's own CLAUDE.md reaches agents
+
+A session loads the `CLAUDE.md` of its own repo only. A task run drives a
+task in a member repo from a session that may have started in another repo
+(usually `.github`), so the repo's own text does not arrive by that route.
+Its `CLAUDE.md` outside the managed template region and standard header is
+delivered another way, as the repo's **steering**.
+
+- **Task runs and writers.** The `guard-task-dispatch` hook in
+  vergil-claude-plugin appends the task repo's own steering to the `prompt`
+  of every task run (`vergil:task-runner`) and every writer
+  (`vergil:implementer`, described as `Write <owner>/<repo>#<N>`) dispatch.
+  It does so by running `vrg-repo-steering --task-repo <owner>/<repo>
+  --project-dir <dir>`. See
+  [`vrg-repo-steering`](../reference/cli-tools-overview.md#vrg-repo-steering)
+  and the
+  [hook's docs](https://github.com/vergil-project/vergil-claude-plugin/blob/develop/docs/site/docs/hooks/index.md#the-steering-step).
+  A re-dispatched or escalated writer gets the same text again. When the
+  task repo is the session's own, nothing is appended, because the session
+  already has that text.
+- **Merge review.** `vrg-merge-review-request` puts the task repo's own
+  steering in the request file as `repo_steering`, read at the request's
+  base revision. The merge reviewer judges the change against it too. Where
+  it differs from the engineering principles, `repo_steering` governs that
+  repo's work.
+- **Merged text only.** Both paths read the text as committed on
+  `origin/develop` (the base revision for merge review), never a worktree's
+  copy. An edit that is not yet merged reaches no agent.
+- **Not delivered.** Two kinds of work get no steering:
+  - out-of-band work: ad-hoc work in the main session, and a skill run
+    directly in the main session on a member-repo task, such as
+    `issue-implement` or a standalone `pr-repair`, whose driver gets no
+    steering;
+  - coordinated-release runs. Their task lives in `.github`, the session's
+    own repo, so the hook adds nothing. Each member PR was already written
+    and reviewed with its repo's steering.
+- **Refusal.** A repo whose `CLAUDE.md` lacks the template markers, or has
+  a broken template region, has its dispatches refused. `vrg-repo-steering`
+  exits 4, and the hook denies with `cannot deliver the steering for
+  <repo>: <reason>`. The merge-review request is refused likewise. The
+  refusal lasts until the template sync or the config audit's fix brings the
+  file in line. Repos not actively developed are caught up by per-repo
+  catch-up issues, not by this change.
+
+The delivered text is why the "rest of repo `CLAUDE.md`" row of the
+ownership table matters: what an agent needs to work in that repo belongs
+there.
+
 ## Platform facts
 
 Each fact below is what the cited page said on 2026-10-27.
@@ -305,3 +353,9 @@ prompt-audit` itself is tracked in intake item
   settings and `CLAUDE.md` from the templates
 - [Agent VM `.claude` Share Set](agent-vm-claude-share-set.md): how the
   user file and plugins reach agent VMs
+- [vrg-repo-steering](../reference/cli-tools-overview.md#vrg-repo-steering):
+  prints the repo's own steering that task runs, writers and merge review
+  receive
+- [`guard-task-dispatch` hook](https://github.com/vergil-project/vergil-claude-plugin/blob/develop/docs/site/docs/hooks/index.md#the-steering-step):
+  the hook in vergil-claude-plugin that delivers that steering to task runs
+  and writers
