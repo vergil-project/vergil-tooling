@@ -2370,13 +2370,27 @@ committed plays no part. A repo with nothing outside the template prints
 nothing and exits 0. The reader is `own_steering_at`, shared by the commands
 that need a repo's own text.
 
+The dispatch mode, `--task-repo <owner>/<repo> --project-dir <path>`, is for the
+hook that appends a repo's steering to a task run's or a writer's prompt.
+`--project-dir` is the session's launch directory. The projects root is the
+grandparent of that repo's main clone, as a physical path with symlinks resolved,
+so it holds on the host, local VMs and cloud VMs. The task repo's main clone is
+found there by its origin, and the repo must be a fleet repo: `vergil.toml` at
+its `origin/develop`, and its org's `.github` clone under the root, checked with
+no network call. The command prints the repo's own steering at `origin/develop`
+(reviewed, merged text only, never a worktree's copy), framed to append to the
+prompt. A task repo that is the session's own prints nothing. `<owner>` and
+`<repo>` must each be one plain path component. `--deadline-seconds` (default 20)
+bounds the whole run with `signal.alarm`, so a slow lookup fails closed with
+exit 5 rather than running past the hook's own timeout.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_repo_steering` (library: `lib/repo_steering.py`, `own_steering_at`) |
-| Args | `--rev REV [--repo-root PATH]` (`--repo-root` defaults to the current directory) |
-| Preconditions | The repository is a git repository, and `REV` names a commit. An empty or option-like `REV` is refused |
-| Failure mode | `vrg-repo-steering: <repo or path>: <cause>` on stderr, one line per failure, naming a git failure or an unknown revision (exit 1), a refused `REV` (exit 2), no `CLAUDE.md` at `REV` (exit 3), or a missing or broken template region (exit 4) |
-| Exit codes | 0 the steering was printed (nothing when the repo has none outside the template), 1 a read failure, 2 bad arguments or a refused `REV`, 3 no `CLAUDE.md` at `REV`, 4 a missing or broken template region, 5 unresolved (reserved for a later mode; this command does not produce it) |
+| Args | `--rev REV [--repo-root PATH]` (`--repo-root` defaults to the current directory), or `--task-repo OWNER/REPO --project-dir PATH [--deadline-seconds N]`; the two modes are mutually exclusive |
+| Preconditions | The repository is a git repository, and `REV` names a commit. An empty or option-like `REV` is refused. In the dispatch mode the task repo's main clone is under the projects root, and it is a fleet repo |
+| Failure mode | `vrg-repo-steering: <repo or path>: <cause>` on stderr, one line per failure, naming a git failure or an unknown revision (exit 1), a refused `REV` (exit 2), no `CLAUDE.md` at `REV` (exit 3), a missing or broken template region (exit 4), or, in the dispatch mode, a root, clone or fleet check that cannot be resolved, or a passed deadline (exit 5). Exit 4's message names the fix: the template sync or the config audit's fix, then a fetch of the repo's main clone |
+| Exit codes | 0 the steering was printed (nothing when the repo has none outside the template, or in the dispatch mode when the task repo is the session's own), 1 a read failure, 2 bad arguments or a refused `REV`, 3 no `CLAUDE.md` at `REV` (`origin/develop` in the dispatch mode), 4 a missing or broken template region, 5 unresolved (dispatch mode only: no root, clone or fleet repo, two clones, or the deadline passed) |
 | Status | Active |
 
 ### vrg-change-class
