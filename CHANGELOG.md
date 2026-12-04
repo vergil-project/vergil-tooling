@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.373] - 2026-12-04
+
+### Bug fixes
+
+- find the CD run on main and develop without the branch filter (#5726)
+- fail loudly when vergil.toml is missing (#5727)
+- report a delete whose lease saw an absent ref as already absent (#5610)
+- turn the group's remaining read errors into a named exit 1 (#5611)
+- an epic whose status cannot be read no longer aborts the operational sweep (#5617)
+- compare the cross-org guard's owners case-insensitively (#5632)
+- treat the staged changelog and release pages as generated (#5729) (#5742)
+
+### Chores
+
+- uv lock --upgrade
+
+### Documentation
+
+- fix the dead epic-implement anchor in standards/github-issues (#5735)
+- say how a repo's own CLAUDE.md reaches agents (#5663) (#5736)
+- link the Standards, Identity & Permissions and Guides sections from the home page (#5738) (#5743)
+
+### Features
+
+- report the last nightly publish-gate result in the vrg-release preflight (#5734)
+- list vergil-services and publish the logical-minds-foundry packages output (#5740)
+- mark logical-minds-foundry mq-resiliency-observability as versioned (#5744)
+
+### Refactoring
+
+- refuse the transitional identities.toml layout (#5712)
+
 ## [2.1.372] - 2026-12-04
 
 ### Documentation
