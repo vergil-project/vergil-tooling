@@ -57,8 +57,6 @@ CD_TIMEOUT_ENV = "VRG_CD_TIMEOUT"
 _CD_POLL_INTERVAL_SECS = 10
 
 _CD_PASSING_CONCLUSIONS = ("success", "skipped", "neutral")
-# The ``--json`` fields every run listing reads.
-_RUN_LIST_FIELDS = "conclusion,databaseId,headSha,status,createdAt,url"
 
 
 class CDRunLookupError(Exception):
@@ -130,16 +128,22 @@ def _list_cd_runs(target_branch: str, *, repo: str | None = None) -> list[dict[s
         "--limit",
         "30",
         "--json",
-        _RUN_LIST_FIELDS,
+        "conclusion,databaseId,headSha,status,createdAt,url",
     )
-    return _gh_run_list(command, repo=repo, what="the CD runs")
+    owner = repo.split("/", 1)[0] if repo is not None else None
+    try:
+        with github.target_org(owner):
+            result = github.run_tolerating(command, is_answer=_any_exit)
+    except _CREDENTIAL_ERRORS as exc:
+        msg = f"no credentials to list the CD runs (`{' '.join(command)}`): {exc}"
+        raise CDRunLookupError(msg) from exc
+    return _parse_run_list(result, command)
 
 
 # The workflow file of the nightly rebuilds (vergil-containers' ops.yml, which
 # schedules them). Its jobs are named ``nightly-rebuild-<target>``.
 _OPS_WORKFLOW_FILE = "ops.yml"
 _NIGHTLY_SCHEDULE_EVENT = "schedule"
-_NIGHTLY_RUN_LIMIT = "10"
 # ``gh run list --workflow`` names the workflow it could not find, in these
 # words, when the repo has no such workflow file (exit 1). Only this message
 # means "no such workflow"; any other failure stays a lookup error.
@@ -168,33 +172,30 @@ def list_nightly_runs(*, repo: str, branch: str) -> list[dict[str, object]]:
         "--event",
         _NIGHTLY_SCHEDULE_EVENT,
         "--limit",
-        _NIGHTLY_RUN_LIMIT,
+        "10",
         "--json",
-        _RUN_LIST_FIELDS,
+        "conclusion,databaseId,headSha,status,createdAt,url",
     )
-    return _gh_run_list(command, repo=repo, what="the nightly runs", absent=_NO_WORKFLOW_RE)
-
-
-def _gh_run_list(
-    command: tuple[str, ...],
-    *,
-    repo: str | None,
-    what: str,
-    absent: re.Pattern[str] | None = None,
-) -> list[dict[str, object]]:
-    """Run a ``gh run list`` *command* with the token for *repo* and parse its runs.
-
-    *what* names the runs in the error for missing credentials. With *absent*,
-    a failure whose message matches it is an empty list (the workflow does not
-    exist), not an error.
-    """
-    owner = repo.split("/", 1)[0] if repo is not None else None
     try:
-        with github.target_org(owner):
+        with github.target_org(repo.split("/", 1)[0]):
             result = github.run_tolerating(command, is_answer=_any_exit)
     except _CREDENTIAL_ERRORS as exc:
-        msg = f"no credentials to list {what} (`{' '.join(command)}`): {exc}"
+        msg = f"no credentials to list the nightly runs (`{' '.join(command)}`): {exc}"
         raise CDRunLookupError(msg) from exc
+    return _parse_run_list(result, command, absent=_NO_WORKFLOW_RE)
+
+
+def _parse_run_list(
+    result: subprocess.CompletedProcess[str],
+    command: tuple[str, ...],
+    *,
+    absent: re.Pattern[str] | None = None,
+) -> list[dict[str, object]]:
+    """The runs a ``gh run list`` *command* printed, from its *result*.
+
+    With *absent*, a failure whose message matches it is an empty list (the
+    workflow does not exist), not an error.
+    """
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         if absent is not None and absent.search(detail):

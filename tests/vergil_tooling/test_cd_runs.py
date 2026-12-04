@@ -353,7 +353,7 @@ def test_nightly_list_asks_for_the_scheduled_ops_runs_on_the_branch() -> None:
     with patch(_GH_RUN, side_effect=fake):
         assert cd_runs.list_nightly_runs(repo="o/r", branch="develop") == runs
     command = fake.calls[0]
-    assert command[:5] == ["gh", "run", "list", "--repo", "o/r"]
+    assert list(command[:5]) == ["gh", "run", "list", "--repo", "o/r"]
     assert command[command.index("--workflow") + 1] == "ops.yml"
     assert command[command.index("--branch") + 1] == "develop"
     assert command[command.index("--event") + 1] == "schedule"

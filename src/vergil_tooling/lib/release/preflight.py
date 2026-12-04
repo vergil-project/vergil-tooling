@@ -2179,11 +2179,8 @@ def check_nightly_publish_gate(repo: str) -> None:
     if not nightly:
         print(f"No nightly publish-gate result for {repo}; skipping.")
         return
-    failed = list(
-        dict.fromkeys(
-            str(job.get("name")) for job in nightly if job.get("conclusion") != "success"
-        )
-    )
+    not_green = [job for job in nightly if job.get("conclusion") != "success"]
+    failed = list(dict.fromkeys(str(job.get("name")) for job in not_green))
     if not failed:
         print(f"The last nightly publish gate is green ({created}): {url}")
         return
@@ -2214,6 +2211,9 @@ def _nightly_lookup[T](call: Callable[[], T]) -> T:
         raise ReleaseError(
             phase="preflight",
             command=_NIGHTLY_RUNS_COMMAND,
-            message="Could not read the nightly publish-gate result; refusing to release without it.",
+            message=(
+                "Could not read the nightly publish-gate result; "
+                "refusing to release without it."
+            ),
             detail=error_text(exc),
         ) from exc
