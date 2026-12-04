@@ -86,6 +86,19 @@ def test_host_refuses_per_identity_projects_dir(
     assert "'a'" in capsys.readouterr().err
 
 
+def test_host_load_top_level_projects_dir_without_shared_root(
+    home: Path, tmp_path: Path
+) -> None:
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    _write_host(
+        home,
+        f'projects_dir = "{projects}"\n[identities.a]\nvm_instance = "a"\n',
+    )
+
+    assert load_shared_paths() == SharedPaths(shared_root=None, projects_dir=projects)
+
+
 def test_load_refuses_missing_vm_file(home: Path) -> None:
     # No VM file and no host config: the message names the VM provisioning command.
     with pytest.raises(SharedPathsError, match=r"vrg-vm update --all"):
