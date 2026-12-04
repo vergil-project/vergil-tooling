@@ -2212,8 +2212,7 @@ def _nightly_lookup[T](call: Callable[[], T]) -> T:
             phase="preflight",
             command=_NIGHTLY_RUNS_COMMAND,
             message=(
-                "Could not read the nightly publish-gate result; "
-                "refusing to release without it."
+                "Could not read the nightly publish-gate result; refusing to release without it."
             ),
             detail=error_text(exc),
         ) from exc
