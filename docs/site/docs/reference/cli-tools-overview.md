@@ -3636,8 +3636,12 @@ local strict build passes or fails where CI's does:
 
 1. `vrg-docs-stage` copies `CHANGELOG.md` to `<config dir>/docs/changelog.md`
    and `releases/*.md` to `<config dir>/docs/releases/`, and writes the
-   release index. In the hub of an org that has one (the `docs` repo of
-   vergil-project, for example), it also writes `<config dir>/docs/repositories.md`,
+   release index. A repo with no `CHANGELOG.md` yet (before its first
+   release) gets a placeholder `<config dir>/docs/changelog.md` in its
+   place, a heading and a line saying there are no releases yet, so the
+   nav's Changelog entry still builds under `mkdocs build --strict`.
+   In the hub of an org that has one (the `docs` repo of vergil-project,
+   for example), it also writes `<config dir>/docs/repositories.md`,
    the Repositories page: one row per repo of the org, linking each repo's
    docs site or, where it has none, its GitHub page. The org's list of
    repos is `vergil_tooling.lib.doc_sites`, so the page is as current as
@@ -4361,7 +4365,9 @@ release workflow.
 ### vrg-docs-stage
 
 Stage the changelog and release notes into the docs build directory,
-linking each release page to its CI-evidence bundle. In the hub of an org
+linking each release page to its CI-evidence bundle. When the repo has no
+`CHANGELOG.md` yet, it writes a placeholder changelog page (`changelog.md`)
+in its place, so a brand-new repo's nav still builds. In the hub of an org
 that has one, it also writes the Repositories page (`repositories.md`),
 generated from the org's docs inventory. Used by the docs-stage action.
 
