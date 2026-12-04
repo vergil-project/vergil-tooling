@@ -2353,6 +2353,7 @@ def test_docs_link_findings_judge_the_org_as_enforcing(tmp_path: Path) -> None:
     """A logical-minds-foundry checkout with no docs site: a link to its own
     unpublished site is a docs-link finding from the links source, though the org
     is not enforcing."""
+    (tmp_path / "vergil.toml").write_text(_MINIMAL_TOML)
     _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
     findings = docs_link_findings(tmp_path, org="logical-minds-foundry")
     assert [(f.rule, f.source, f.path) for f in findings] == [("docs-link", "links", "README.md:3")]
@@ -2360,5 +2361,14 @@ def test_docs_link_findings_judge_the_org_as_enforcing(tmp_path: Path) -> None:
 
 
 def test_docs_link_findings_clean_checkout_has_none(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_MINIMAL_TOML)
     _md(tmp_path, "README.md", f"# R\n\nSee <{_LATEST}>.\n")
     assert docs_link_findings(tmp_path, org="vergil-project") == []
+
+
+def test_docs_link_findings_without_vergil_toml_is_an_error(tmp_path: Path) -> None:
+    """No vergil.toml is not a checkout that publishes no docs (#5690): the findings
+    cannot be judged, so the missing file raises rather than defaulting."""
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
+    with pytest.raises(FileNotFoundError, match="vergil.toml not found"):
+        docs_link_findings(tmp_path, org="logical-minds-foundry")

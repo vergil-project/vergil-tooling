@@ -137,8 +137,73 @@ def _list_cd_runs(target_branch: str, *, repo: str | None = None) -> list[dict[s
     except _CREDENTIAL_ERRORS as exc:
         msg = f"no credentials to list the CD runs (`{' '.join(command)}`): {exc}"
         raise CDRunLookupError(msg) from exc
+    return _parse_run_list(result, command)
+
+
+# The workflow file of the nightly rebuilds (vergil-containers' ops.yml, which
+# schedules them). Its jobs are named ``nightly-rebuild-<target>``.
+_OPS_WORKFLOW_FILE = "ops.yml"
+_NIGHTLY_SCHEDULE_EVENT = "schedule"
+# ``gh run list --workflow`` answers with an HTTP 404 that names the workflow
+# it could not find, when the repo has no such workflow file (exit 1), e.g.
+# ``HTTP 404: workflow ops.yml not found on the default branch (<url>)``.
+# Only this anchored message means "no such workflow"; any other failure,
+# including a 404 for another workflow, stays a lookup error.
+_NO_WORKFLOW_RE = re.compile(
+    r"^HTTP 404: workflow " + re.escape(_OPS_WORKFLOW_FILE) + r" not found"
+)
+
+
+def list_nightly_runs(*, repo: str, branch: str) -> list[dict[str, object]]:
+    """List the 10 most recent scheduled ``ops.yml`` runs on *branch* of *repo*, newest first.
+
+    These are the nightly rebuilds the schedule started. A repo with no
+    ``ops.yml`` workflow has no nightly runs, so the list is empty; any other
+    ``gh`` failure, missing credentials (:data:`_CREDENTIAL_ERRORS`) or a
+    malformed response raises :class:`CDRunLookupError` with the reason. The
+    token is the same one :func:`_list_cd_runs` runs ``gh`` with.
+    """
+    command = (
+        "gh",
+        "run",
+        "list",
+        "--repo",
+        repo,
+        "--workflow",
+        _OPS_WORKFLOW_FILE,
+        "--branch",
+        branch,
+        "--event",
+        _NIGHTLY_SCHEDULE_EVENT,
+        "--limit",
+        "10",
+        "--json",
+        "conclusion,databaseId,headSha,status,createdAt,url",
+    )
+    try:
+        with github.target_org(repo.split("/", 1)[0]):
+            result = github.run_tolerating(command, is_answer=_any_exit)
+    except _CREDENTIAL_ERRORS as exc:
+        msg = f"no credentials to list the nightly runs (`{' '.join(command)}`): {exc}"
+        raise CDRunLookupError(msg) from exc
+    return _parse_run_list(result, command, absent=_NO_WORKFLOW_RE)
+
+
+def _parse_run_list(
+    result: subprocess.CompletedProcess[str],
+    command: tuple[str, ...],
+    *,
+    absent: re.Pattern[str] | None = None,
+) -> list[dict[str, object]]:
+    """The runs a ``gh run list`` *command* printed, from its *result*.
+
+    With *absent*, a failure whose message matches it is an empty list (the
+    workflow does not exist), not an error.
+    """
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
+        if absent is not None and absent.search(detail):
+            return []
         msg = f"`{' '.join(command)}` failed (exit {result.returncode}): {detail}"
         raise CDRunLookupError(msg)
     stdout = result.stdout or ""

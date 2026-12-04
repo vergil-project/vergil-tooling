@@ -674,7 +674,7 @@ A plan is edited freely until its first task ships; from then on it evolves
 append-only, each change logged as a dated what/why entry in an `## Evolution
 during execution` section at the bottom of `plan.md`, while the epic's
 sub-issues stay the live task list. The
-[`epic-implement` skill](https://github.com/vergil-project/vergil-claude-plugin/blob/develop/skills/epic-implement/SKILL.md#2-reconstruct-state-from-github-starting-at-the-epic-issue)
+[`epic-implement` skill](https://github.com/vergil-project/vergil-claude-plugin/blob/develop/skills/epic-implement/SKILL.md#1-reconstruct-state-from-github-starting-at-the-epic-issue)
 owns that rule.
 
 ### The bookend convention

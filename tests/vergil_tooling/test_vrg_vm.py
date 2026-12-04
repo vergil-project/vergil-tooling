@@ -122,12 +122,12 @@ def config_file(tmp_path: Path) -> Path:
         default_identity = "vergil"
         vergil = "v2.0"
 
+        projects_dir = "/home/user/projects"
         [identities.vergil]
         vm_instance = "vergil-agent"
         auth_type = "app"
         app_id = 12345
         private_key_path = "~/.config/vergil/keys/vergil-agent.pem"
-        projects_dir = "/home/user/projects"
     """)
     )
     return p
@@ -141,9 +141,9 @@ def config_file_model(tmp_path: Path) -> Path:
         default_identity = "vergil"
         vergil = "v2.0"
 
+        projects_dir = "/home/user/projects"
         [identities.vergil]
         vm_instance = "vergil-agent"
-        projects_dir = "/home/user/projects"
         model = "sonnet"
     """)
     )
@@ -159,13 +159,12 @@ def config_file_two(tmp_path: Path) -> Path:
         default_identity = "vergil"
         vergil = "v2.0"
 
+        projects_dir = "/home/user/projects"
         [identities.vergil]
         vm_instance = "vergil-agent"
-        projects_dir = "/home/user/projects"
 
         [identities.audit]
         vm_instance = "audit-agent"
-        projects_dir = "/home/user/projects"
     """)
     )
     return p
@@ -180,9 +179,9 @@ def config_file_top_model(tmp_path: Path) -> Path:
         vergil = "v2.0"
         model = "opus"
 
+        projects_dir = "/home/user/projects"
         [identities.vergil]
         vm_instance = "vergil-agent"
-        projects_dir = "/home/user/projects"
     """)
     )
     return p
@@ -411,9 +410,9 @@ class TestCreate:
         p = tmp_path / "identities.toml"
         p.write_text(
             textwrap.dedent("""\
+            projects_dir = "/home/user/projects"
             [identities.vergil]
             vm_instance = "vergil-agent"
-            projects_dir = "/home/user/projects"
         """)
         )
         with pytest.raises(SystemExit):
@@ -442,9 +441,9 @@ class TestCreate:
             textwrap.dedent("""\
             vergil = "v2.0"
 
+            projects_dir = "/home/user/projects"
             [identities.vergil]
             vm_instance = "vergil-agent"
-            projects_dir = "/home/user/projects"
             vergil = "v2.2"
         """)
         )
@@ -481,9 +480,9 @@ class TestCreate:
             vergil = "v2.0"
             vergil-vm = "v2.1"
 
+            projects_dir = "/home/user/projects"
             [identities.vergil]
             vm_instance = "vergil-agent"
-            projects_dir = "/home/user/projects"
         """)
         )
         template = tmp_path / "template.yaml"
@@ -518,9 +517,9 @@ class TestCreate:
             textwrap.dedent("""\
             vergil = "v2.0"
 
+            projects_dir = "/home/user/projects"
             [identities.vergil]
             vm_instance = "vergil-agent"
-            projects_dir = "/home/user/projects"
             cpus = 12
             memory = "32GiB"
             disk = "100GiB"
@@ -1114,6 +1113,7 @@ def trusted_config_file(tmp_path: Path) -> Path:
         textwrap.dedent("""\
         default_identity = "vergil"
         vergil = "v2.0"
+        projects_dir = "/home/user/projects"
 
         [trusted_authors]
         human = ["example-human"]
@@ -1127,7 +1127,6 @@ def trusted_config_file(tmp_path: Path) -> Path:
         auth_type = "app"
         app_id = 12345
         private_key_path = "~/.config/vergil/keys/vergil-agent.pem"
-        projects_dir = "/home/user/projects"
     """)
     )
     return p
@@ -1535,9 +1534,9 @@ class TestRebuild:
             textwrap.dedent("""\
             vergil = "v2.0"
 
+            projects_dir = "/home/user/projects"
             [identities.vergil]
             vm_instance = "vergil-agent"
-            projects_dir = "/home/user/projects"
             cpus = 8
             memory = "24GiB"
         """)
@@ -1585,7 +1584,7 @@ class TestRebuild:
             memory="4GiB",
             disk="100GiB",
         )
-        ident = Identity(vm_instance="vergil-agent", projects_dir="/home/user/projects")
+        ident = Identity(vm_instance="vergil-agent")
         base = next(r for r in _list_rows("vergil", ident, [], {}, {}) if r["scope"] == "base")
         created = mock_create.call_args.kwargs
         assert (base["cpus"], base["memory"], base["disk"]) == (
@@ -2474,14 +2473,13 @@ def config_file_multi(tmp_path: Path) -> Path:
         default_identity = "vergil"
         vergil = "v2.0"
 
+        projects_dir = "/home/user/projects"
         [identities.vergil]
         vm_instance = "vergil-agent"
-        projects_dir = "/home/user/projects"
 
         [identities.audit]
         vm_instance = "audit-agent"
         vergil = "v2.5"
-        projects_dir = "/home/user/projects"
     """)
     )
     return p
@@ -3015,10 +3013,11 @@ class TestOffPlatformFallback:
     def _config(self) -> IdentityConfig:
         return IdentityConfig(
             identities={
-                "lmf": Identity(vm_instance="lmf-agent", projects_dir="/p", vergil="v3.0"),
+                "lmf": Identity(vm_instance="lmf-agent", vergil="v3.0"),
             },
             default_identity="lmf",
             vergil="v2.0",
+            projects_dir="/p",
         )
 
     def _vm(self, identity: str | None) -> OffPlatformVm:
@@ -3618,9 +3617,9 @@ def _identities(tmp_path: Path, projects: Path) -> Path:
         default_identity = "vergil-user"
         vergil = "v2.0"
 
+        projects_dir = "{projects}"
         [identities.vergil-user]
         vm_instance = "vergil-user"
-        projects_dir = "{projects}"
     """)
     )
     return p
@@ -4204,7 +4203,7 @@ class TestCreateDedicated:
 
 
 def _target(*, dedicated: bool, under: tuple[str, ...] = (), fingerprint: str = "fp") -> Target:
-    ident = Identity(vm_instance="vergil-user", projects_dir="/projects")
+    ident = Identity(vm_instance="vergil-user")
     spec = ComposedSpec(
         cpus=12,
         memory="64GiB",
@@ -4399,10 +4398,9 @@ class TestBaseFootprint:
 
 
 class TestListRows:
-    def _identity(self, projects: Path, **over: Any) -> Identity:
+    def _identity(self, **over: Any) -> Identity:
         base: dict[str, Any] = {
             "vm_instance": "vergil-user",
-            "projects_dir": str(projects),
             "cpus": 4,
             "memory": "4GiB",
             "disk": "50GiB",
@@ -4421,7 +4419,7 @@ class TestListRows:
     @patch("vergil_tooling.bin.vrg_vm.spec_fingerprint", return_value="fp")
     def test_base_and_present_running_ok(self, _fp: MagicMock, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
-        ident = self._identity(projects)
+        ident = self._identity()
         dedic = self._present(projects)
         status = {"vergil-user": "Running", "vergil-user.lmf.mq": "Running"}
         probes = {"vergil-user": (2, 1, None), "vergil-user.lmf.mq": (2, 1, "fp")}
@@ -4437,7 +4435,7 @@ class TestListRows:
     @patch("vergil_tooling.bin.vrg_vm.spec_fingerprint", return_value="fp")
     def test_present_running_needs_rebuild(self, _fp: MagicMock, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
-        ident = self._identity(projects)
+        ident = self._identity()
         dedic = self._present(projects)
         status = {"vergil-user.lmf.mq": "Running"}
         probes = {"vergil-user.lmf.mq": (0, 0, "stale")}
@@ -4449,7 +4447,7 @@ class TestListRows:
         self, _fp: MagicMock, tmp_path: Path
     ) -> None:
         projects = tmp_path / "projects"
-        ident = self._identity(projects)
+        ident = self._identity()
         dedic = self._present(projects)
         status = {"vergil-user.lmf.mq": "Running"}
         probes = {"vergil-user.lmf.mq": (0, 0, None)}
@@ -4459,7 +4457,7 @@ class TestListRows:
     @patch("vergil_tooling.bin.vrg_vm.spec_fingerprint", return_value="fp")
     def test_present_running_under(self, _fp: MagicMock, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
-        ident = self._identity(projects, overrides={("lmf", "mq"): {"memory": "32GiB"}})
+        ident = self._identity(overrides={("lmf", "mq"): {"memory": "32GiB"}})
         dedic = self._present(projects)
         status = {"vergil-user.lmf.mq": "Running"}
         probes = {"vergil-user.lmf.mq": (0, 0, "fp")}
@@ -4468,23 +4466,23 @@ class TestListRows:
 
     def test_present_not_running_is_ok(self, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
-        ident = self._identity(projects)
+        ident = self._identity()
         dedic = self._present(projects)
         rows = _list_rows("vergil-user", ident, dedic, {}, {})  # nothing running
         ded = self._row(rows, "lmf/mq")
         assert ded["spec"] == "ok"
         assert ded["agents"] == "—"
 
-    def test_present_without_stanza_uses_base(self, tmp_path: Path) -> None:
+    def test_present_without_stanza_uses_base(self) -> None:
         # An unverified present row (broken config -> stanza None) falls back
         # to the base footprint.
-        ident = self._identity(tmp_path / "projects")
+        ident = self._identity()
         dedic = [DedicatedRow("lmf", "mq", "vergil-user.lmf.mq", "present", None)]
         rows = _list_rows("vergil-user", ident, dedic, {}, {})
         assert self._row(rows, "lmf/mq")["cpus"] == 4  # stanza None -> base footprint
 
-    def test_orphaned(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")
+    def test_orphaned(self) -> None:
+        ident = self._identity()
         dedic = [DedicatedRow("o", "gone", "vergil-user.o.gone", "orphaned")]
         rows = _list_rows("vergil-user", ident, dedic, {}, {})
         assert self._row(rows, "o/gone")["spec"] == "orphaned"
@@ -4492,7 +4490,7 @@ class TestListRows:
     @patch("vergil_tooling.bin.vrg_vm.spec_fingerprint", return_value="fp")
     def test_a_failed_probe_shows_an_error_marker(self, _fp: MagicMock, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
-        ident = self._identity(projects)
+        ident = self._identity()
         dedic = self._present(projects)
         status = {"vergil-user": "Running", "vergil-user.lmf.mq": "Running"}
         probes = {"vergil-user": ProbeError("x"), "vergil-user.lmf.mq": ProbeError("y")}
@@ -4503,50 +4501,48 @@ class TestListRows:
         assert (ded["agents"], ded["humans"]) == ("error", "error")
         assert ded["spec"] == "unknown (probe failed)"
 
-    def test_orphaned_running_shows_occupancy(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")
+    def test_orphaned_running_shows_occupancy(self) -> None:
+        ident = self._identity()
         dedic = [DedicatedRow("o", "gone", "vergil-user.o.gone", "orphaned")]
         status = {"vergil-user.o.gone": "Running"}
         probes = {"vergil-user.o.gone": (1, 0, None)}
         rows = _list_rows("vergil-user", ident, dedic, status, probes)
         assert self._row(rows, "o/gone")["agents"] == "1"
 
-    def test_disk_shows_the_actual_lima_size_when_it_matches(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")  # configured 50GiB
+    def test_disk_shows_the_actual_lima_size_when_it_matches(self) -> None:
+        ident = self._identity()  # configured 50GiB
         rows = _list_rows("vergil-user", ident, [], {}, {}, {"vergil-user": 50 * 1024**3})
         assert self._row(rows, "base")["disk"] == "50GiB"
 
-    def test_disk_marks_an_actual_size_that_differs_from_the_configured(
-        self, tmp_path: Path
-    ) -> None:
+    def test_disk_marks_an_actual_size_that_differs_from_the_configured(self) -> None:
         # A base box created at 50GiB before its identity moved to 100GiB: list
         # must not claim the configured 100GiB it does not have (#5031).
-        ident = self._identity(tmp_path / "projects", disk="100GiB")
+        ident = self._identity(disk="100GiB")
         rows = _list_rows("vergil-user", ident, [], {}, {}, {"vergil-user": 50 * 1024**3})
         assert self._row(rows, "base")["disk"] == "50GiB≠100GiB"
 
     def test_disk_marks_a_dedicated_vm_whose_disk_differs(self, tmp_path: Path) -> None:
         projects = tmp_path / "projects"
-        ident = self._identity(projects)  # the mq repo declares 300GiB
+        ident = self._identity()  # the mq repo declares 300GiB
         dedic = self._present(projects)
         disks = {"vergil-user.lmf.mq": 200 * 1024**3}
         rows = _list_rows("vergil-user", ident, dedic, {}, {}, disks)
         assert self._row(rows, "lmf/mq")["disk"] == "200GiB≠300GiB"
 
-    def test_disk_shows_a_fractional_size_to_one_decimal(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")
+    def test_disk_shows_a_fractional_size_to_one_decimal(self) -> None:
+        ident = self._identity()
         disks = {"vergil-user": 50 * 1024**3 + 512 * 1024**2}
         rows = _list_rows("vergil-user", ident, [], {}, {}, disks)
         assert self._row(rows, "base")["disk"] == "50.5GiB≠50GiB"
 
-    def test_disk_is_the_configured_size_without_a_lima_record(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")
+    def test_disk_is_the_configured_size_without_a_lima_record(self) -> None:
+        ident = self._identity()
         rows = _list_rows("vergil-user", ident, [], {}, {})  # VM never created
         assert self._row(rows, "base")["disk"] == "50GiB"
 
-    def test_orphaned_disk_shows_the_actual_size(self, tmp_path: Path) -> None:
+    def test_orphaned_disk_shows_the_actual_size(self) -> None:
         # An orphaned VM has no configured size; its actual one is still shown.
-        ident = self._identity(tmp_path / "projects")
+        ident = self._identity()
         dedic = [DedicatedRow("o", "gone", "vergil-user.o.gone", "orphaned")]
         rows = _list_rows("vergil-user", ident, dedic, {}, {}, {"vergil-user.o.gone": 30 * 1024**3})
         assert self._row(rows, "o/gone")["disk"] == "30GiB"
@@ -4657,7 +4653,7 @@ class TestListRows:
 
 class TestProbeRunning:
     def _identity(self, tmp_path: Path) -> Identity:
-        return Identity(vm_instance="vergil-user", projects_dir=str(tmp_path / "projects"))
+        return Identity(vm_instance="vergil-user")
 
     @patch("vergil_tooling.bin.vrg_vm.vm_probe")
     def test_probes_running_only_with_fingerprint_for_present(
@@ -4743,9 +4739,9 @@ def _lifecycle_target(tmp_path: Path) -> Any:
         default_identity = "vergil"
         vergil = "v2.0"
 
+        projects_dir = "/home/user/projects"
         [identities.vergil]
         vm_instance = "vergil-agent"
-        projects_dir = "/home/user/projects"
     """)
     )
     config = load_config(p)
@@ -6443,11 +6439,12 @@ def _config_with_gcp_instance(
     """IdentityConfig whose identity declares a GCP named instance."""
     projects = tmp_path / "projects"
     _make_classify_repo(projects, org, repo, _GCP_NAMED_INSTANCE_VM)
-    ident = Identity(
-        vm_instance=identity_name,
+    ident = Identity(vm_instance=identity_name)
+    return IdentityConfig(
+        identities={identity_name: ident},
+        default_identity=identity_name,
         projects_dir=str(projects),
     )
-    return IdentityConfig(identities={identity_name: ident}, default_identity=identity_name)
 
 
 def _config_with_azure_instance(
@@ -6456,22 +6453,24 @@ def _config_with_azure_instance(
     """IdentityConfig whose identity declares an Azure named instance."""
     projects = tmp_path / "projects"
     _make_classify_repo(projects, org, repo, _AZURE_NAMED_INSTANCE_VM)
-    ident = Identity(
-        vm_instance=identity_name,
+    ident = Identity(vm_instance=identity_name)
+    return IdentityConfig(
+        identities={identity_name: ident},
+        default_identity=identity_name,
         projects_dir=str(projects),
     )
-    return IdentityConfig(identities={identity_name: ident}, default_identity=identity_name)
 
 
 def _config_no_repo_vm(identity_name: str, org: str, repo: str, tmp_path: Path) -> IdentityConfig:
     """IdentityConfig whose identity has a repo with no [vm] stanza."""
     projects = tmp_path / "projects"
     _make_classify_repo(projects, org, repo, "")
-    ident = Identity(
-        vm_instance=identity_name,
+    ident = Identity(vm_instance=identity_name)
+    return IdentityConfig(
+        identities={identity_name: ident},
+        default_identity=identity_name,
         projects_dir=str(projects),
     )
-    return IdentityConfig(identities={identity_name: ident}, default_identity=identity_name)
 
 
 def _config_no_vergil_toml(
@@ -6482,11 +6481,12 @@ def _config_no_vergil_toml(
     # Create the repo dir but no vergil.toml
     repo_dir = projects / org / repo
     repo_dir.mkdir(parents=True, exist_ok=True)
-    ident = Identity(
-        vm_instance=identity_name,
+    ident = Identity(vm_instance=identity_name)
+    return IdentityConfig(
+        identities={identity_name: ident},
+        default_identity=identity_name,
         projects_dir=str(projects),
     )
-    return IdentityConfig(identities={identity_name: ident}, default_identity=identity_name)
 
 
 # ---------------------------------------------------------------------------
@@ -6628,8 +6628,12 @@ def test_classify_off_platform_config_error_returns_ok_with_warning(
     repo_dir.mkdir(parents=True, exist_ok=True)
     (repo_dir / "vergil.toml").write_text("[invalid toml")  # malformed -> ConfigError on read
 
-    ident = Identity(vm_instance="vergil-user", projects_dir=str(projects))
-    config = IdentityConfig(identities={"vergil-user": ident}, default_identity="vergil-user")
+    ident = Identity(vm_instance="vergil-user")
+    config = IdentityConfig(
+        identities={"vergil-user": ident},
+        default_identity="vergil-user",
+        projects_dir=str(projects),
+    )
 
     vm = vrg_vm.OffPlatformVm(
         name="vergil-user--lmf--mq--cloud-x86",
@@ -7765,7 +7769,6 @@ def _cp_target(
     """
     backend = types.SimpleNamespace(transport=lambda instance=None: transport)
     return types.SimpleNamespace(
-        identity=types.SimpleNamespace(projects_dir="/Users/me/projects"),
         identity_name="vergil-user",
         config=types.SimpleNamespace(projects_dir="/Users/me/projects"),
         org=org,

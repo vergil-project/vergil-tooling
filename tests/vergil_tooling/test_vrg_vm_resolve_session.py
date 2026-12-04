@@ -1374,9 +1374,9 @@ def _make_identity_config(tmp_path: Path, projects: Path) -> Path:
         default_identity = "vergil-user"
         vergil = "v2.0"
 
+        projects_dir = "{projects}"
         [identities.vergil-user]
         vm_instance = "vergil-user"
-        projects_dir = "{projects}"
     """)
     )
     return p

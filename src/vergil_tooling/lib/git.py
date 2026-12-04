@@ -104,6 +104,15 @@ def is_fetch_ref_lock_race(subcommand: str, returncode: int, stderr: str | None)
     return lock_lines > 0
 
 
+def was_retried(exc: subprocess.CalledProcessError) -> bool:
+    """Whether *exc* was raised by a retried network call, so an earlier attempt may have landed.
+
+    True once :func:`_retry_network` had already re-run the command when it raised *exc*. An
+    error that did not come through the retry layer reads as not retried.
+    """
+    return getattr(exc, "retried", False) is True
+
+
 def _retry_network[T](subcommand: str, run_once: Callable[[], T]) -> T:
     """Invoke *run_once* for a network *subcommand*, retrying transient failures.
 
@@ -123,6 +132,7 @@ def _retry_network[T](subcommand: str, run_once: Callable[[], T]) -> T:
         try:
             return run_once()
         except subprocess.CalledProcessError as exc:
+            exc.__dict__["retried"] = network_retries + lock_race_retries > 0
             if is_fetch_ref_lock_race(subcommand, exc.returncode, exc.stderr):
                 if lock_race_retries == LOCK_RACE_RETRIES:
                     raise

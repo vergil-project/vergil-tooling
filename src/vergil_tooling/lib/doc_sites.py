@@ -73,7 +73,8 @@ def _no_site(name: str) -> Repo:
 
 # Inventory taken 2026-12-03 (issue #5229, plan step 1): the non-archived repos
 # of each org, and for each whether develop has docs/site/mkdocs.yml and
-# whether its cd.yml deploys versioned docs. No org enforces yet.
+# whether its cd.yml deploys versioned docs. vergil-services was added later
+# (issue #5737) as a no-site repo. No org enforces yet.
 ORGS: dict[str, OrgDocs] = {
     "vergil-project": OrgDocs(
         org="vergil-project",
@@ -85,6 +86,7 @@ ORGS: dict[str, OrgDocs] = {
             _no_site("packages"),
             _no_site(".github"),
             _no_site("vergil-python"),
+            _no_site("vergil-services"),
             _versioned("vergil-actions"),
             _versioned("vergil-claude-plugin"),
             _versioned("vergil-containers"),
@@ -107,11 +109,11 @@ ORGS: dict[str, OrgDocs] = {
         repos=(
             _unversioned("docs"),
             _unversioned("mq-resiliency-lab-for-linux"),
-            _unversioned("mq-resiliency-observability"),
+            _versioned("mq-resiliency-observability"),
             _no_site("mq-gateway-replay-lab"),
             _no_site(".github"),
         ),
-        other_pages=frozenset(),
+        other_pages=frozenset({"packages"}),
     ),
     "mnemosys-project": OrgDocs(
         org="mnemosys-project",

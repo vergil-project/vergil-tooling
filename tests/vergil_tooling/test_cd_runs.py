@@ -344,6 +344,77 @@ def test_run_view_without_credentials_raises(monkeypatch: pytest.MonkeyPatch) ->
         watch_run("12345", timeout=0)
 
 
+# -- nightly runs (issue vergil-project/vergil-tooling#5629) -------------------
+
+
+_NO_WORKFLOW_OPS = (
+    "HTTP 404: workflow ops.yml not found on the default branch "
+    "(https://api.github.com/repos/o/r/actions/workflows/ops.yml)"
+)
+_NO_WORKFLOW_CI = (
+    "HTTP 404: workflow ci.yml not found on the default branch "
+    "(https://api.github.com/repos/o/r/actions/workflows/ci.yml)"
+)
+
+
+def test_nightly_list_asks_for_the_scheduled_ops_runs_on_the_branch() -> None:
+    runs = [{"databaseId": 21, "status": "completed"}]
+    fake = _FakeGh(lists=[runs])
+    with patch(_GH_RUN, side_effect=fake):
+        assert cd_runs.list_nightly_runs(repo="o/r", branch="develop") == runs
+    command = fake.calls[0]
+    assert list(command[:5]) == ["gh", "run", "list", "--repo", "o/r"]
+    assert command[command.index("--workflow") + 1] == "ops.yml"
+    assert command[command.index("--branch") + 1] == "develop"
+    assert command[command.index("--event") + 1] == "schedule"
+    assert command[command.index("--limit") + 1] == "10"
+    assert command[command.index("--json") + 1] == (
+        "conclusion,databaseId,headSha,status,createdAt,url"
+    )
+
+
+def test_nightly_list_of_a_repo_without_the_ops_workflow_is_empty() -> None:
+    # gh names the workflow it could not find: no nightly runs, not an error.
+    missing = CompletedProcess(args=(), returncode=1, stdout="", stderr=_NO_WORKFLOW_OPS)
+    with patch(_GH_RUN, side_effect=_FakeGh(lists=[missing])):
+        assert cd_runs.list_nightly_runs(repo="o/r", branch="develop") == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        CompletedProcess(args=(), returncode=1, stdout="", stderr="HTTP 502"),
+        CompletedProcess(
+            args=(), returncode=1, stdout="", stderr="HTTP 500: Internal Server Error"
+        ),
+        CompletedProcess(args=(), returncode=1, stdout="", stderr=_NO_WORKFLOW_CI),
+        CompletedProcess(args=(), returncode=0, stdout="not json"),
+        CompletedProcess(args=(), returncode=0, stdout='{"runs": []}'),
+    ],
+)
+def test_nightly_list_failure_raises(response: CompletedProcess) -> None:
+    with (
+        patch(_GH_RUN, side_effect=_FakeGh(lists=[response])),
+        pytest.raises(CDRunLookupError, match="gh run list --repo o/r --workflow ops.yml"),
+    ):
+        cd_runs.list_nightly_runs(repo="o/r", branch="develop")
+
+
+def test_nightly_list_without_credentials_names_the_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = github.AppAuthError("o", "12345", Path("app.pem"), "the key was rejected")
+
+    def no_token(*_: object, **__: object) -> None:
+        raise error
+
+    monkeypatch.setattr(github, "get_installation_token", no_token)
+    with (
+        patch(_GH_RUN, side_effect=AssertionError("gh must not run")),
+        pytest.raises(CDRunLookupError, match="no credentials to list the nightly runs") as raised,
+    ):
+        cd_runs.list_nightly_runs(repo="o/r", branch="develop")
+    assert str(error) in str(raised.value)
+
+
 # -- job classification -------------------------------------------------------
 
 

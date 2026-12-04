@@ -363,8 +363,9 @@ def docs_link_findings(repo_root: Path, *, org: str | None) -> list[Finding]:
     The audit judges the checkout's own org as enforcing, so every hit is a
     finding, and the findings are labelled with the ``links`` source. The
     checkout's own site is judged as :func:`_check_docs_links` judges it. A
-    checkout with no ``vergil.toml`` publishes no docs, as the config's default
-    says, so it has no own site.
+    checkout with no ``vergil.toml`` is not judged here: the missing file
+    raises :class:`FileNotFoundError` from :func:`read_config`, and the audit
+    reports such a checkout as unjudged before it calls this.
     """
     publishes = _read_publishes_docs(repo_root)
     own_site = _own_docs_site(repo_root, publishes_docs=publishes)
@@ -381,12 +382,12 @@ def docs_link_findings(repo_root: Path, *, org: str | None) -> list[Finding]:
 
 
 def _read_publishes_docs(repo_root: Path) -> bool:
-    """Return whether the checkout's ``vergil.toml`` says it publishes docs; a
-    checkout with no ``vergil.toml`` publishes none, as the default says."""
-    try:
-        return read_config(repo_root).publish.docs
-    except FileNotFoundError:
-        return False
+    """Return whether the checkout's ``vergil.toml`` says it publishes docs.
+
+    A missing ``vergil.toml`` raises :class:`FileNotFoundError` (issue #5690):
+    it is not a checkout that publishes no docs.
+    """
+    return read_config(repo_root).publish.docs
 
 
 def _published_label(owner: str) -> str:

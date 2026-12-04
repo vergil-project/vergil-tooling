@@ -1133,6 +1133,30 @@ def test_main_explicit_same_org_epic_proceeds(graph: FakeSubIssueGraph) -> None:
     _assert_linked(graph, EPIC, epics.IssueRef("org", "repo", 123))
 
 
+def test_main_miscased_repo_owner_is_not_cross_org(graph: FakeSubIssueGraph) -> None:
+    """A --repo owner typed with other casing is the epic's owner, not a cross-org ref (#5632)."""
+    with (
+        patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),
+        patch(f"{_MOD}.github.create_issue", return_value=_URL) as mock_create,
+    ):
+        rc = main(["--repo", "Org/Repo", "--epic", "org/repo#710", "--title", "T"])
+    assert rc == 0
+    assert mock_create.call_args.kwargs["repo"] == "Org/Repo"
+    _assert_linked(graph, EPIC, epics.IssueRef("org", "repo", 123))
+
+
+def test_main_genuinely_different_owner_is_still_cross_org() -> None:
+    """A --repo owner that differs from the epic's owner, ignoring case, is refused (#5632)."""
+    with (
+        patch(f"{_MOD}.epics.resolve_epic_ref") as mock_resolve,
+        patch(f"{_MOD}.github.create_issue") as mock_create,
+    ):
+        rc = main(["--repo", "Org/Repo", "--epic", "other-org/repo#710", "--title", "T"])
+    assert rc == 1
+    mock_resolve.assert_not_called()
+    mock_create.assert_not_called()
+
+
 def test_main_rejects_bad_epic_ref() -> None:
     with (
         patch(f"{_MOD}.github.current_repo", return_value="org/repo"),

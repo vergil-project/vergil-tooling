@@ -363,13 +363,13 @@ projects_dir = "~/dev/projects"    # the directory holding your checkouts
   repos under (`<projects_dir>/<org>/<repo>`). The transcript archive is
   `<projects_dir>/.vergil-transcripts`. A leading `~` is expanded when the
   file loads.
-- **Transitional layout.** Until the per-identity setting is retired
-  (vergil-project/vergil-tooling#5640), a `projects_dir` set on an identity
-  is still read when there is no top-level value. Every identity that sets
-  one must give the same value, and a per-identity value that differs from
-  the top-level one is refused, naming the identities and the top-level
-  setting. Check that your identities agree before you install a release that
-  reads the new layout.
+- **`projects_dir` is a top-level setting only, and it is required.** Callers
+  that need the directory refuse without it. A `projects_dir` set on an
+  identity stanza is refused at load, naming the identity and the top-level
+  setting, even when it agrees with the top-level value: move it to the top
+  level and delete it from the identity. A leftover `session_recent_days` is
+  refused at load as removed, naming where it is set (the top level or an
+  identity): delete that line from `identities.toml`.
 - **Delivery into VMs.** `vrg-vm` writes both settings into every VM as
   `~/.config/vergil/shared-paths.toml` (mode 600) wherever it delivers the
   trusted authors (`create`, `start`, `restart`, `rebuild`, the cloud

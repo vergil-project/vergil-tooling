@@ -39,6 +39,15 @@ def test_org_docs_vergil_project_matches_today() -> None:
     assert org.other_pages == frozenset({"packages"})
 
 
+def test_vergil_services_is_listed_as_a_no_site_repo() -> None:
+    """A repo with no docs site is listed, so coverage does not report it."""
+    org = doc_sites.org_docs("vergil-project")
+    assert org is not None
+    assert Repo(name="vergil-services", docs_site=False, versioned=False) in org.repos
+    assert "vergil-services" not in doc_sites.published_sites("vergil-project")
+    assert "vergil-services" not in doc_sites.versioned_sites("vergil-project")
+
+
 def test_org_docs_unknown_org_is_report_only() -> None:
     assert doc_sites.org_docs("nope") is None
     assert doc_sites.is_enforcing("nope") is False
@@ -84,9 +93,11 @@ def test_inventory_lists_every_org_in_scope() -> None:
 
 def test_other_orgs_published_and_versioned_sites() -> None:
     assert doc_sites.published_sites("logical-minds-foundry") == frozenset(
-        {"docs", "mq-resiliency-lab-for-linux", "mq-resiliency-observability"}
+        {"docs", "mq-resiliency-lab-for-linux", "mq-resiliency-observability", "packages"}
     )
-    assert doc_sites.versioned_sites("logical-minds-foundry") == frozenset()
+    assert doc_sites.versioned_sites("logical-minds-foundry") == frozenset(
+        {"mq-resiliency-observability"}
+    )
     assert doc_sites.published_sites("mnemosys-project") == frozenset({"docs"})
     assert doc_sites.versioned_sites("mq-rest-admin-project") == frozenset(
         {
@@ -97,6 +108,11 @@ def test_other_orgs_published_and_versioned_sites() -> None:
             "mq-rest-admin-rust",
         }
     )
+
+
+def test_logical_minds_lab_for_linux_stays_unversioned() -> None:
+    assert "mq-resiliency-lab-for-linux" in doc_sites.published_sites("logical-minds-foundry")
+    assert "mq-resiliency-lab-for-linux" not in doc_sites.versioned_sites("logical-minds-foundry")
 
 
 def test_published_sites_unknown_org_refused() -> None:

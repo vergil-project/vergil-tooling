@@ -65,7 +65,8 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(f"vrg-issue-create: {exc}", file=sys.stderr)
             return 1
-        if epic_owner != owner:
+        # GitHub owner names are case-insensitive: compare them without case (#5632).
+        if epic_owner.lower() != owner.lower():
             print(
                 "vrg-issue-create: cross-org operation is out of scope: issue owner "
                 f"{owner!r} != epic owner {epic_owner!r}",
