@@ -2360,6 +2360,25 @@ section at the review's base, as `engineering_principles`.
 | Exit codes | 0 the section was printed, 1 error, 2 bad arguments |
 | Status | Active |
 
+### vrg-repo-steering
+
+Prints the repo's own steering: its CLAUDE.md at a revision, with the managed
+template region and the standard header above it cut out. `--rev` names the
+revision, such as `origin/develop`, and the text is read with
+`git show <rev>:CLAUDE.md`, never from the working tree, so an edit not yet
+committed plays no part. A repo with nothing outside the template prints
+nothing and exits 0. The reader is `own_steering_at`, shared by the commands
+that need a repo's own text.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_repo_steering` (library: `lib/repo_steering.py`, `own_steering_at`) |
+| Args | `--rev REV [--repo-root PATH]` (`--repo-root` defaults to the current directory) |
+| Preconditions | The repository is a git repository, and `REV` names a commit. An empty or option-like `REV` is refused |
+| Failure mode | `vrg-repo-steering: <repo or path>: <cause>` on stderr, one line per failure, naming a git failure or an unknown revision (exit 1), a refused `REV` (exit 2), no `CLAUDE.md` at `REV` (exit 3), or a missing or broken template region (exit 4) |
+| Exit codes | 0 the steering was printed (nothing when the repo has none outside the template), 1 a read failure, 2 bad arguments or a refused `REV`, 3 no `CLAUDE.md` at `REV`, 4 a missing or broken template region, 5 unresolved (reserved for a later mode; this command does not produce it) |
+| Status | Active |
+
 ### vrg-change-class
 
 The merge-review change classifier (epic vergil-project/.github#881): it
