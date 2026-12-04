@@ -1354,7 +1354,8 @@ def _stage_docs_sources(repo_root: Path, config: Path) -> Path:
 
     CI's ``actions/shared/docs/stage`` copies the changelog and release notes
     into ``<config dir>/docs`` and patches the release versions into the nav.
-    Here the nav patch goes to a sibling copy of the config, never the
+    When the repo has no CHANGELOG.md, a placeholder changelog page is staged
+    instead. Here the nav patch goes to a sibling copy of the config, never the
     tracked one, and staging is offline: CI also appends a CI-evidence
     download line to each release page, an external link that a strict build
     does not check, so it is left out rather than asking GitHub for it. Every
@@ -1384,7 +1385,6 @@ def _stage_docs_sources(repo_root: Path, config: Path) -> Path:
         staged_config=staged,
         docs_dir=docs_dir,
         releases_dir=releases_dir,
-        changelog=changelog,
         repo=repo,
         hub_link_dir=config.parent / HUB_OVERRIDES_DIR if link is not None else None,
     )

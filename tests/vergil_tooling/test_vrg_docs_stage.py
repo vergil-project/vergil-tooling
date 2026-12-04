@@ -189,7 +189,7 @@ def test_missing_changelog(tmp_path: Path) -> None:
             ]
         )
     assert rc == 0
-    assert not (docs / "changelog.md").exists()
+    assert (docs / "changelog.md").read_text() == "# Changelog\n\nNo releases yet.\n"
 
 
 def test_empty_releases_makes_no_api_call(tmp_path: Path) -> None:

@@ -272,11 +272,15 @@ this tool — it is language-specific and belongs in
 
 Material theme, standard extensions (admonition, pymdownx
 highlight/superfences/tabbed/snippets, tables, toc), strict mode,
-standard navigation skeleton. `site_name` derived from repo name.
+navigation skeleton: Home, Getting Started, Changelog and Release Notes
+(the release index, under which each release is listed). `site_name`
+derived from repo name.
 
 ### docs/site/docs/index.md
 
-Minimal placeholder page with the repo name as heading.
+A welcome page with the repo name as heading, and a map linking each
+top-level nav entry (Getting Started, Changelog, Release Notes). The
+nav and the map are both rendered from one list, so they cannot drift.
 
 ## GitHub Pages Setup (Step 9)
 

@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         "--changelog",
         type=Path,
         default=Path("CHANGELOG.md"),
-        help="Source changelog file",
+        help="Source changelog file; when it is absent a placeholder changelog page is staged",
     )
     parser.add_argument(
         "--repo",

@@ -165,21 +165,26 @@ def evidence_link_line(repo: str, tag: str, *, has_asset: bool) -> str | None:
     return f"**CI Evidence:** All gates passed — full audit bundle available. [Download →]({url})"
 
 
+#: The changelog page staged for a repo with no CHANGELOG.md yet (before its
+#: first release), so the nav's Changelog entry still resolves in a strict build.
+CHANGELOG_PLACEHOLDER = "# Changelog\n\nNo releases yet.\n"
+
+
 def staging_outputs(
     *,
     staged_config: Path,
     docs_dir: Path,
     releases_dir: Path,
-    changelog: Path,
     repo: StagedRepo,
     hub_link_dir: Path | None = None,
 ) -> list[Path]:
     """The paths that staging the docs sources in place writes.
 
-    :func:`stage_docs` writes the release index, the changelog when there is
-    one, one page per release note and, for an org's hub, the Repositories
-    page into *docs_dir*; the nav patch goes to *staged_config*, a sibling
-    copy of the tracked mkdocs config. When the hub link is staged
+    :func:`stage_docs` writes the changelog page (a copy of the changelog, or
+    a placeholder when there is none), the release index, one page per release
+    note and, for an org's hub, the Repositories page into *docs_dir*; the nav
+    patch goes to *staged_config*, a sibling copy of the tracked mkdocs config.
+    When the hub link is staged
     (*hub_link_dir* is the overrides directory beside the config, see
     :func:`hub_link_for`), the directory's partial is listed. It is listed as
     a file inside the directory: git reads a directory path that does not
@@ -187,9 +192,7 @@ def staging_outputs(
     A caller that stages in the working tree checks that each is gitignored
     before writing any, so staging never dirties it.
     """
-    paths = [staged_config, docs_dir / "releases" / "index.md"]
-    if changelog.is_file():
-        paths.append(docs_dir / "changelog.md")
+    paths = [staged_config, docs_dir / "releases" / "index.md", docs_dir / "changelog.md"]
     paths += [docs_dir / "releases" / e.filename for e in collect_releases(releases_dir)]
     if _hub_of(repo) is not None:
         paths.append(docs_dir / REPOSITORIES_PAGE)
@@ -229,6 +232,10 @@ def stage_docs(
 ) -> int:
     """Stage changelog and release notes into the docs build directory.
 
+    *changelog* is the source CHANGELOG.md, or ``None`` (or a path that is not a
+    file) for a repo with none yet: the changelog page is then the placeholder
+    :data:`CHANGELOG_PLACEHOLDER`, so the nav's Changelog entry still builds.
+
     When *has_evidence_asset* is given, each staged release page gets a
     CI-evidence download line appended (via :func:`evidence_link_line`) if the
     release carries the evidence asset — ``has_evidence_asset(tag)`` resolves
@@ -241,8 +248,10 @@ def stage_docs(
     docs_releases = docs_dir / "releases"
     docs_releases.mkdir(parents=True, exist_ok=True)
 
-    if changelog and changelog.is_file():
+    if changelog is not None and changelog.is_file():
         shutil.copy2(changelog, docs_dir / "changelog.md")
+    else:
+        (docs_dir / "changelog.md").write_text(CHANGELOG_PLACEHOLDER, encoding="utf-8")
 
     entries = collect_releases(releases_dir)
     for entry in entries:
