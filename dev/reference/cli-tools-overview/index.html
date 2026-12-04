@@ -25383,6 +25383,19 @@ revision, such as <code>origin/develop</code>, and the text is read with
 committed plays no part. A repo with nothing outside the template prints
 nothing and exits 0. The reader is <code>own_steering_at</code>, shared by the commands
 that need a repo's own text.</p>
+<p>The dispatch mode, <code>--task-repo &lt;owner&gt;/&lt;repo&gt; --project-dir &lt;path&gt;</code>, is for the
+hook that appends a repo's steering to a task run's or a writer's prompt.
+<code>--project-dir</code> is the session's launch directory. The projects root is the
+grandparent of that repo's main clone, as a physical path with symlinks resolved,
+so it holds on the host, local VMs and cloud VMs. The task repo's main clone is
+found there by its origin, and the repo must be a fleet repo: <code>vergil.toml</code> at
+its <code>origin/develop</code>, and its org's <code>.github</code> clone under the root, checked with
+no network call. The command prints the repo's own steering at <code>origin/develop</code>
+(reviewed, merged text only, never a worktree's copy), framed to append to the
+prompt. A task repo that is the session's own prints nothing. <code>&lt;owner&gt;</code> and
+<code>&lt;repo&gt;</code> must each be one plain path component. <code>--deadline-seconds</code> (default 20)
+bounds the whole run with <code>signal.alarm</code>, so a slow lookup fails closed with
+exit 5 rather than running past the hook's own timeout.</p>
 <table>
 <thead>
 <tr>
@@ -25397,19 +25410,19 @@ that need a repo's own text.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--rev REV [--repo-root PATH]</code> (<code>--repo-root</code> defaults to the current directory)</td>
+<td><code>--rev REV [--repo-root PATH]</code> (<code>--repo-root</code> defaults to the current directory), or <code>--task-repo OWNER/REPO --project-dir PATH [--deadline-seconds N]</code>; the two modes are mutually exclusive</td>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>The repository is a git repository, and <code>REV</code> names a commit. An empty or option-like <code>REV</code> is refused</td>
+<td>The repository is a git repository, and <code>REV</code> names a commit. An empty or option-like <code>REV</code> is refused. In the dispatch mode the task repo's main clone is under the projects root, and it is a fleet repo</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td><code>vrg-repo-steering: &lt;repo or path&gt;: &lt;cause&gt;</code> on stderr, one line per failure, naming a git failure or an unknown revision (exit 1), a refused <code>REV</code> (exit 2), no <code>CLAUDE.md</code> at <code>REV</code> (exit 3), or a missing or broken template region (exit 4)</td>
+<td><code>vrg-repo-steering: &lt;repo or path&gt;: &lt;cause&gt;</code> on stderr, one line per failure, naming a git failure or an unknown revision (exit 1), a refused <code>REV</code> (exit 2), no <code>CLAUDE.md</code> at <code>REV</code> (exit 3), a missing or broken template region (exit 4), or, in the dispatch mode, a root, clone or fleet check that cannot be resolved, or a passed deadline (exit 5). Exit 4's message names the fix: the template sync or the config audit's fix, then a fetch of the repo's main clone</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 the steering was printed (nothing when the repo has none outside the template), 1 a read failure, 2 bad arguments or a refused <code>REV</code>, 3 no <code>CLAUDE.md</code> at <code>REV</code>, 4 a missing or broken template region, 5 unresolved (reserved for a later mode; this command does not produce it)</td>
+<td>0 the steering was printed (nothing when the repo has none outside the template, or in the dispatch mode when the task repo is the session's own), 1 a read failure, 2 bad arguments or a refused <code>REV</code>, 3 no <code>CLAUDE.md</code> at <code>REV</code> (<code>origin/develop</code> in the dispatch mode), 4 a missing or broken template region, 5 unresolved (dispatch mode only: no root, clone or fleet repo, two clones, or the deadline passed)</td>
 </tr>
 <tr>
 <td>Status</td>
