@@ -1544,6 +1544,8 @@
       
         
       
+        
+      
     
     
     
@@ -1596,6 +1598,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.373/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.373
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20412,13 +20442,13 @@ guest's home, and <code>~/.claude/projects</code> there is a symlink onto the ho
   repos under (<code>&lt;projects_dir&gt;/&lt;org&gt;/&lt;repo&gt;</code>). The transcript archive is
   <code>&lt;projects_dir&gt;/.vergil-transcripts</code>. A leading <code>~</code> is expanded when the
   file loads.</li>
-<li><strong>Transitional layout.</strong> Until the per-identity setting is retired
-  (vergil-project/vergil-tooling#5640), a <code>projects_dir</code> set on an identity
-  is still read when there is no top-level value. Every identity that sets
-  one must give the same value, and a per-identity value that differs from
-  the top-level one is refused, naming the identities and the top-level
-  setting. Check that your identities agree before you install a release that
-  reads the new layout.</li>
+<li><strong><code>projects_dir</code> is a top-level setting only, and it is required.</strong> Callers
+  that need the directory refuse without it. A <code>projects_dir</code> set on an
+  identity stanza is refused at load, naming the identity and the top-level
+  setting, even when it agrees with the top-level value: move it to the top
+  level and delete it from the identity. A leftover <code>session_recent_days</code> is
+  refused at load as removed, naming where it is set (the top level or an
+  identity): delete that line from <code>identities.toml</code>.</li>
 <li><strong>Delivery into VMs.</strong> <code>vrg-vm</code> writes both settings into every VM as
   <code>~/.config/vergil/shared-paths.toml</code> (mode 600) wherever it delivers the
   trusted authors (<code>create</code>, <code>start</code>, <code>restart</code>, <code>rebuild</code>, the cloud

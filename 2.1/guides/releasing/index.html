@@ -1542,6 +1542,8 @@
       
         
       
+        
+      
     
     
     
@@ -1594,6 +1596,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.373/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.373
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19999,6 +20029,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#the-nightly-publish-gate-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The nightly publish-gate check
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -20623,6 +20664,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#the-nightly-publish-gate-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The nightly publish-gate check
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -20952,7 +21004,7 @@ stages not recorded done.</p>
 <tr>
 <td><code>preflight</code></td>
 <td>fail-fast</td>
-<td>Checks the host prerequisites, <code>gh</code> auth and <code>vergil.toml</code>. A <a href="#resuming-a-release">resume</a> runs only these checks. A fresh start then checks that the root checkout is a clean <code>develop</code>, <a href="#the-develop-sync">brings it up to <code>origin/develop</code></a>, runs the <a href="#the-maindevelop-divergence-check">main/develop divergence check</a>, checks the version is not tagged, checks that <a href="#one-release-at-a-time">no other release is open</a>, runs the <a href="#the-package-re-publish-check">package re-publish check</a>, runs the <a href="#the-dependency-update-gate">dependency-update gate</a>, and last runs the <a href="#the-develop-cd-gate">develop-CD gate</a>. It then takes the <a href="#the-release-lock">release lock</a>, quiesces <code>develop</code> and judges the dependency-update gate again before the cut. Creates the <code>release/&lt;version&gt;</code> managed worktree, or adopts one an <a href="#an-interrupted-release">interrupted run</a> left with nothing on it. On a fresh start it then reads the release's <a href="#release-tracking-artifacts">contents</a>, pinned to the commit the branch is cut from, and prints them: the pending-release table and, under it, the <a href="#the-issue-list">issue list</a>. A resume whose <code>unlock</code> is not done, and that starts before it, adopts or re-takes its own lock (see <a href="#resuming-and-superseding-under-the-lock">Resuming and superseding under the lock</a>)</td>
+<td>Checks the host prerequisites, <code>gh</code> auth and <code>vergil.toml</code>. A <a href="#resuming-a-release">resume</a> runs only these checks. A fresh start then checks that the root checkout is a clean <code>develop</code>, <a href="#the-develop-sync">brings it up to <code>origin/develop</code></a>, runs the <a href="#the-maindevelop-divergence-check">main/develop divergence check</a>, checks the version is not tagged, checks that <a href="#one-release-at-a-time">no other release is open</a>, runs the <a href="#the-package-re-publish-check">package re-publish check</a>, runs the <a href="#the-dependency-update-gate">dependency-update gate</a>, runs the <a href="#the-develop-cd-gate">develop-CD gate</a>, and last reports the <a href="#the-nightly-publish-gate-check">nightly publish-gate check</a> as a warning. It then takes the <a href="#the-release-lock">release lock</a>, quiesces <code>develop</code> and judges the dependency-update gate again before the cut. Creates the <code>release/&lt;version&gt;</code> managed worktree, or adopts one an <a href="#an-interrupted-release">interrupted run</a> left with nothing on it. On a fresh start it then reads the release's <a href="#release-tracking-artifacts">contents</a>, pinned to the commit the branch is cut from, and prints them: the pending-release table and, under it, the <a href="#the-issue-list">issue list</a>. A resume whose <code>unlock</code> is not done, and that starts before it, adopts or re-takes its own lock (see <a href="#resuming-and-superseding-under-the-lock">Resuming and superseding under the lock</a>)</td>
 </tr>
 <tr>
 <td><code>prepare</code></td>
@@ -22115,6 +22167,30 @@ by its commit, the way <code>vrg-finalize-pr</code> finds the synced head's run:
 <p>If the gate cannot list the runs or read a run's jobs, it refuses
 rather than skipping. A resume skips the gate: the release it adopts
 already passed it.</p>
+<h3 id="the-nightly-publish-gate-check">The nightly publish-gate check<a class="headerlink" href="#the-nightly-publish-gate-check" title="Permanent link">&para;</a></h3>
+<p>Right after the develop-CD gate, a fresh start reports the last nightly
+publish-gate result, so a failure is seen before anything publishes. The
+nightly rebuilds are the scheduled <code>ops.yml</code> runs on <code>develop</code>. The check
+takes the newest completed one and judges its <code>nightly-rebuild-</code> jobs,
+which run the container publish gate:</p>
+<ul>
+<li><strong>All succeeded.</strong> Preflight prints that the nightly publish gate is
+  green, with the run's link and time.</li>
+<li><strong>Any failed, was cancelled or timed out.</strong> Preflight prints a warning
+  naming the run and the failed jobs, and the release goes ahead. The
+  check warns rather than blocks: a release publishes through the same
+  gate, so it may fail to publish, and the warning says to fix it first
+  if you can. The severity is one setting in the preflight code, so a
+  later change can make it refuse instead.</li>
+<li><strong>No nightly result.</strong> A repo with no <code>ops.yml</code> workflow, no scheduled
+  run on <code>develop</code>, only in-progress runs, or a latest completed run with
+  no <code>nightly-rebuild-</code> job skips the check, printing that there is no
+  nightly publish-gate result for the repo.</li>
+</ul>
+<p>It applies to every repo, and acts only where such a result exists. A
+lookup that fails (no credentials, a <code>gh</code> failure, a response it cannot
+read) refuses the release rather than reading as green or as absent. A
+resume skips the check, as it skips the gate above.</p>
 <h2 id="documentation-publication">Documentation publication<a class="headerlink" href="#documentation-publication" title="Permanent link">&para;</a></h2>
 <p>The Documentation workflow (<code>.github/workflows/docs.yml</code>) deploys
 the MkDocs site to GitHub Pages on every push to <code>develop</code> and
