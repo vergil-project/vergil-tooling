@@ -39,13 +39,14 @@ from vergil_tooling.lib import (
     github,
     identity_mode,
     issue_body,
+    proxies,
     trust,
 )
 from vergil_tooling.lib.repo_owner import refs, run, stale, status, take
 from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerRecord, RunIdentity
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
 _STATUS_KEYS = {
     "repo",
@@ -938,3 +939,130 @@ def test_member_api_error_exits_1_naming_the_epic(
     err = capsys.readouterr().err
     assert _PRIMARY in err
     assert "HTTP 502" in err
+
+
+# The read errors on the group's read path (#5611). Each is injected at the real read that raises
+# it: the task listing, a proxy's trusted comments, or a proxy's Primary: line. ``member --set``
+# reads the same group for its owner check, so each error is checked through both commands.
+_PROXY = "org/.github#50"
+_OTHER_PRIMARY = "org/.github#999"
+_COMMAND_ARGV = {
+    "group": ["group", "--epic", _PRIMARY, "--task", _GROUP],
+    "member": ["member", "--task", _MEMBER, "--set", _GROUP],
+}
+
+
+def _item() -> trust.Skipped:
+    return trust.Skipped(
+        repo="org/.github",
+        number=50,
+        kind="issue",
+        login="someone",
+        at="",
+        field="body",
+        cause=trust.UNTRUSTED,
+    )
+
+
+def _no_installation(monkeypatch: pytest.MonkeyPatch) -> None:
+    def listing(_epic: epics.IssueRef) -> list[epics.ChildState]:
+        raise github.NoInstallationError("org", ["org/other"])
+
+    monkeypatch.setattr(epics, "child_states", listing)
+
+
+def _app_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    def listing(_epic: epics.IssueRef) -> list[epics.ChildState]:
+        raise github.AppAuthError("org", "123", Path("/keys/app.pem"), "the key was rejected")
+
+    monkeypatch.setattr(epics, "child_states", listing)
+
+
+def _untrusted_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    def primary_of(_proxy: epics.IssueRef) -> epics.IssueRef:
+        raise trust.UntrustedContentError(_item(), "the body's author holds no role")
+
+    monkeypatch.setattr(epics, "child_states", lambda _epic: [])
+    monkeypatch.setattr(proxies, "proxies_of", lambda _primary: (_ref(_PROXY),))
+    monkeypatch.setattr(proxies, "primary_of", primary_of)
+
+
+def _trust_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    def proxies_of(_primary: epics.IssueRef) -> tuple[epics.IssueRef, ...]:
+        raise trust.TrustReadError("gh api graphql", "the comments were cut short")
+
+    monkeypatch.setattr(epics, "child_states", lambda _epic: [])
+    monkeypatch.setattr(proxies, "proxies_of", proxies_of)
+
+
+def _broken_proxy_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(epics, "child_states", lambda _epic: [])
+    monkeypatch.setattr(proxies, "proxies_of", lambda _primary: (_ref(_PROXY),))
+    monkeypatch.setattr(proxies, "primary_of", lambda _proxy: _ref(_OTHER_PRIMARY))
+
+
+def _unreadable_blockers(monkeypatch: pytest.MonkeyPatch) -> None:
+    def listing(_epic: epics.IssueRef) -> list[epics.ChildState]:
+        raise epics.NativeBlockersReadError(f"no blockedBy list for {_PRIMARY}: None")
+
+    monkeypatch.setattr(epics, "child_states", listing)
+
+
+def _prepare_member(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(issue_body, "read_body", lambda *_args, **_kwargs: "Intro\n")
+    monkeypatch.setattr(epics, "task_epic", lambda _task: SimpleNamespace(epic=_ref(_PRIMARY)))
+
+
+@pytest.mark.parametrize("command", ["group", "member"])
+@pytest.mark.parametrize(
+    ("install", "fragment"),
+    [
+        pytest.param(_no_installation, "has no installation for owner 'org'", id="no-installation"),
+        pytest.param(_app_auth, "the key was rejected", id="app-auth"),
+        pytest.param(_untrusted_proxy, "stopped before any write", id="untrusted-content"),
+        pytest.param(_trust_read, "the comments were cut short", id="trust-read"),
+    ],
+)
+def test_group_and_member_cli_boundary_errors_exit_1(
+    command: str,
+    install: Callable[[pytest.MonkeyPatch], None],
+    fragment: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # These escape main to the cli_main boundary: one line on stderr, exit 1, no traceback.
+    if command == "member":
+        _prepare_member(monkeypatch)
+    install(monkeypatch)
+    with pytest.raises(SystemExit) as caught:
+        vrg_repo_owner.main(_COMMAND_ARGV[command])
+    assert caught.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-repo-owner: ")
+    assert fragment in err
+
+
+@pytest.mark.parametrize("command", ["group", "member"])
+@pytest.mark.parametrize(
+    ("install", "fragment"),
+    [
+        pytest.param(_broken_proxy_link, "names org/.github#999", id="proxy-link"),
+        pytest.param(_unreadable_blockers, "no blockedBy list", id="native-blockers"),
+    ],
+)
+def test_group_and_member_read_errors_exit_1_naming_the_epic(
+    command: str,
+    install: Callable[[pytest.MonkeyPatch], None],
+    fragment: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Converted to a GroupError that names the epic: a named message on stderr, exit 1.
+    if command == "member":
+        _prepare_member(monkeypatch)
+    install(monkeypatch)
+    rc = vrg_repo_owner.main(_COMMAND_ARGV[command])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"vrg-repo-owner: {_PRIMARY}: ")
+    assert fragment in err
