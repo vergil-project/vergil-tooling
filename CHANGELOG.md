@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.372] - 2026-12-04
+
+### Documentation
+
+- note the detached-rename consumers were removed (#5697)
+
+### Features
+
+- add audit, coverage and merge modes to vrg-docs-nav-check (#5692)
+- stage the hub's generated Repositories page (#5693)
+- stage the header link to the hub on member sites (#5698)
+- add vrg-repo-steering to print a repo's own steering at a revision (#5699)
+- bring the docs site template to the navigation standard (#5700)
+- carry the task repo's own steering as repo_steering in the request (#5708)
+- add the dispatch mode that finds the task repo's clone and frames its steering (#5710)
+
 ## [2.1.371] - 2026-12-03
 
 ### Documentation

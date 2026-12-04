@@ -892,7 +892,7 @@ wheels = [
 
 [[package]]
 name = "vergil-tooling"
-version = "2.1.372"
+version = "2.1.373"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
