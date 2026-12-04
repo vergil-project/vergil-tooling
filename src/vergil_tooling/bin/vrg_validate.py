@@ -1384,7 +1384,6 @@ def _stage_docs_sources(repo_root: Path, config: Path) -> Path:
         staged_config=staged,
         docs_dir=docs_dir,
         releases_dir=releases_dir,
-        changelog=changelog,
         repo=repo,
         hub_link_dir=config.parent / HUB_OVERRIDES_DIR if link is not None else None,
     )

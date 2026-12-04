@@ -248,7 +248,6 @@ def _stage_sources(repo_root: Path, config: str) -> str | None:
         staged_config=staged_config,
         docs_dir=docs_dir,
         releases_dir=releases_dir,
-        changelog=changelog,
         repo=repo,
         hub_link_dir=source_config.parent / HUB_OVERRIDES_DIR if link is not None else None,
     )

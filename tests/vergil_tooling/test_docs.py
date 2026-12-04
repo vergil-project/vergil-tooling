@@ -160,9 +160,7 @@ class TestStageDocs:
         (releases / "v1.0.0.md").write_text("# Release 1.0.0 (2026-01-01)\n")
         count = stage_docs(docs_dir=docs_dir, releases_dir=releases, changelog=None, repo=_MEMBER)
         assert count == 1
-        assert (docs_dir / "changelog.md").read_text() == (
-            "# Changelog\n\nNo releases yet.\n"
-        )
+        assert (docs_dir / "changelog.md").read_text() == ("# Changelog\n\nNo releases yet.\n")
 
     def test_missing_changelog_file_writes_placeholder(self, tmp_path: Path) -> None:
         docs_dir = tmp_path / "docs"
@@ -175,9 +173,7 @@ class TestStageDocs:
             changelog=tmp_path / "CHANGELOG.md",
             repo=_MEMBER,
         )
-        assert (docs_dir / "changelog.md").read_text() == (
-            "# Changelog\n\nNo releases yet.\n"
-        )
+        assert (docs_dir / "changelog.md").read_text() == ("# Changelog\n\nNo releases yet.\n")
 
     def test_present_changelog_is_copied_not_replaced(self, tmp_path: Path) -> None:
         docs_dir = tmp_path / "docs"
@@ -322,7 +318,6 @@ class TestRepositoriesPage:
             staged_config=tmp_path / "mkdocs.staged.yml",
             docs_dir=tmp_path / "docs",
             releases_dir=tmp_path / "releases",
-            changelog=tmp_path / "CHANGELOG.md",
             repo=_HUB,
         )
         assert tmp_path / "docs" / "repositories.md" in outputs
@@ -348,7 +343,6 @@ class TestRepositoriesPage:
                 staged_config=tmp_path / "docs/site/mkdocs.staged.yml",
                 docs_dir=tmp_path / "docs/site/docs",
                 releases_dir=tmp_path / "releases",
-                changelog=tmp_path / "CHANGELOG.md",
                 repo=owner,
             )
             assert all(p.name != "repositories.md" for p in outputs)
@@ -766,23 +760,20 @@ class TestStagingOutputsHubLink:
             "staged_config": site / "mkdocs.staged.yml",
             "docs_dir": site / "docs",
             "releases_dir": tmp_path / "releases",
-            "changelog": tmp_path / "CHANGELOG.md",
             "repo": _MEMBER,
         }
         assert not any("overrides.staged" in str(p) for p in staging_outputs(**base))
         listed = staging_outputs(**base, hub_link_dir=site / HUB_OVERRIDES_DIR)
         assert site / HUB_OVERRIDES_DIR / "partials" / "source.html" in listed
 
-    def test_lists_the_changelog_whether_or_not_it_exists(self, tmp_path: Path) -> None:
+    def test_always_lists_the_changelog_page(self, tmp_path: Path) -> None:
+        # Staging writes the changelog page whether or not there is a CHANGELOG.md
+        # to copy (a placeholder is written when there is none), so it is always listed.
         site = tmp_path / "docs" / "site"
-        base: dict[str, Any] = {
-            "staged_config": site / "mkdocs.staged.yml",
-            "docs_dir": site / "docs",
-            "releases_dir": tmp_path / "releases",
-            "repo": _MEMBER,
-        }
-        changelog_page = site / "docs" / "changelog.md"
-        assert changelog_page in staging_outputs(**base, changelog=tmp_path / "CHANGELOG.md")
-        present = tmp_path / "CHANGELOG.md"
-        present.write_text("# Changelog\n")
-        assert changelog_page in staging_outputs(**base, changelog=present)
+        outputs = staging_outputs(
+            staged_config=site / "mkdocs.staged.yml",
+            docs_dir=site / "docs",
+            releases_dir=tmp_path / "releases",
+            repo=_MEMBER,
+        )
+        assert site / "docs" / "changelog.md" in outputs

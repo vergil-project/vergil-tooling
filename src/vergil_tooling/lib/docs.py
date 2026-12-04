@@ -175,7 +175,6 @@ def staging_outputs(
     staged_config: Path,
     docs_dir: Path,
     releases_dir: Path,
-    changelog: Path,
     repo: StagedRepo,
     hub_link_dir: Path | None = None,
 ) -> list[Path]:
@@ -194,7 +193,7 @@ def staging_outputs(
     before writing any, so staging never dirties it.
     """
     paths = [staged_config, docs_dir / "releases" / "index.md", docs_dir / "changelog.md"]
-    paths +=[docs_dir / "releases" / e.filename for e in collect_releases(releases_dir)]
+    paths += [docs_dir / "releases" / e.filename for e in collect_releases(releases_dir)]
     if _hub_of(repo) is not None:
         paths.append(docs_dir / REPOSITORIES_PAGE)
     if hub_link_dir is not None:
