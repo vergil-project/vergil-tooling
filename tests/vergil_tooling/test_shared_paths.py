@@ -86,9 +86,7 @@ def test_host_refuses_per_identity_projects_dir(
     assert "'a'" in capsys.readouterr().err
 
 
-def test_host_load_top_level_projects_dir_without_shared_root(
-    home: Path, tmp_path: Path
-) -> None:
+def test_host_load_top_level_projects_dir_without_shared_root(home: Path, tmp_path: Path) -> None:
     projects = tmp_path / "projects"
     projects.mkdir()
     _write_host(
