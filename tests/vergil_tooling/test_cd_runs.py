@@ -347,6 +347,16 @@ def test_run_view_without_credentials_raises(monkeypatch: pytest.MonkeyPatch) ->
 # -- nightly runs (issue vergil-project/vergil-tooling#5629) -------------------
 
 
+_NO_WORKFLOW_OPS = (
+    "HTTP 404: workflow ops.yml not found on the default branch "
+    "(https://api.github.com/repos/o/r/actions/workflows/ops.yml)"
+)
+_NO_WORKFLOW_CI = (
+    "HTTP 404: workflow ci.yml not found on the default branch "
+    "(https://api.github.com/repos/o/r/actions/workflows/ci.yml)"
+)
+
+
 def test_nightly_list_asks_for_the_scheduled_ops_runs_on_the_branch() -> None:
     runs = [{"databaseId": 21, "status": "completed"}]
     fake = _FakeGh(lists=[runs])
@@ -365,9 +375,7 @@ def test_nightly_list_asks_for_the_scheduled_ops_runs_on_the_branch() -> None:
 
 def test_nightly_list_of_a_repo_without_the_ops_workflow_is_empty() -> None:
     # gh names the workflow it could not find: no nightly runs, not an error.
-    missing = CompletedProcess(
-        args=(), returncode=1, stdout="", stderr="could not find any workflows named ops.yml"
-    )
+    missing = CompletedProcess(args=(), returncode=1, stdout="", stderr=_NO_WORKFLOW_OPS)
     with patch(_GH_RUN, side_effect=_FakeGh(lists=[missing])):
         assert cd_runs.list_nightly_runs(repo="o/r", branch="develop") == []
 
@@ -376,9 +384,8 @@ def test_nightly_list_of_a_repo_without_the_ops_workflow_is_empty() -> None:
     "response",
     [
         CompletedProcess(args=(), returncode=1, stdout="", stderr="HTTP 502"),
-        CompletedProcess(
-            args=(), returncode=1, stdout="", stderr="could not find any workflows named ci.yml"
-        ),
+        CompletedProcess(args=(), returncode=1, stdout="", stderr="HTTP 500: Internal Server Error"),
+        CompletedProcess(args=(), returncode=1, stdout="", stderr=_NO_WORKFLOW_CI),
         CompletedProcess(args=(), returncode=0, stdout="not json"),
         CompletedProcess(args=(), returncode=0, stdout='{"runs": []}'),
     ],

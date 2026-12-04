@@ -2618,7 +2618,13 @@ def test_nightly_judges_the_newest_completed_run(capsys: pytest.CaptureFixture[s
 def test_nightly_workflow_not_found_skips(capsys: pytest.CaptureFixture[str]) -> None:
     # A repo with no ops.yml has no nightly result: gh says so, which is not an error.
     missing = subprocess.CompletedProcess(
-        args=(), returncode=1, stdout="", stderr="could not find any workflows named ops.yml"
+        args=(),
+        returncode=1,
+        stdout="",
+        stderr=(
+            "HTTP 404: workflow ops.yml not found on the default branch "
+            "(https://api.github.com/repos/o/r/actions/workflows/ops.yml)"
+        ),
     )
     with (
         patch(_CD + ".github.target_org"),

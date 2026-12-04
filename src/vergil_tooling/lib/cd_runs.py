@@ -144,10 +144,12 @@ def _list_cd_runs(target_branch: str, *, repo: str | None = None) -> list[dict[s
 # schedules them). Its jobs are named ``nightly-rebuild-<target>``.
 _OPS_WORKFLOW_FILE = "ops.yml"
 _NIGHTLY_SCHEDULE_EVENT = "schedule"
-# ``gh run list --workflow`` names the workflow it could not find, in these
-# words, when the repo has no such workflow file (exit 1). Only this message
-# means "no such workflow"; any other failure stays a lookup error.
-_NO_WORKFLOW_RE = re.compile(r"could not find any workflows named " + re.escape(_OPS_WORKFLOW_FILE))
+# ``gh run list --workflow`` answers with an HTTP 404 that names the workflow
+# it could not find, when the repo has no such workflow file (exit 1), e.g.
+# ``HTTP 404: workflow ops.yml not found on the default branch (<url>)``.
+# Only this anchored message means "no such workflow"; any other failure,
+# including a 404 for another workflow, stays a lookup error.
+_NO_WORKFLOW_RE = re.compile(r"^HTTP 404: workflow " + re.escape(_OPS_WORKFLOW_FILE) + r" not found")
 
 
 def list_nightly_runs(*, repo: str, branch: str) -> list[dict[str, object]]:
