@@ -67,18 +67,27 @@ def test_global_paths_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert cfg.projects_dir == "/home/example/dev/projects"
 
 
-def test_old_layout_still_loads(tmp_path: Path) -> None:
+def test_missing_projects_dir_loads_empty(tmp_path: Path) -> None:
+    # The refusal for a missing projects_dir lives with its callers (vrg-vm,
+    # load_shared_paths), not at load, so conan_token can still read the file.
+    cfg = load_config(_identities(tmp_path, '[identities.a]\nvm_instance = "a"\n'))
+
+    assert cfg.projects_dir == ""
+    assert cfg.shared_root is None
+
+
+def test_top_level_projects_dir_only_loads(tmp_path: Path) -> None:
     cfg = load_config(
         _identities(
             tmp_path,
             """\
+            projects_dir = "/p"
+
             [identities.a]
             vm_instance = "a"
-            projects_dir = "/p"
 
             [identities.b]
             vm_instance = "b"
-            projects_dir = "/p"
             """,
         )
     )
@@ -87,32 +96,7 @@ def test_old_layout_still_loads(tmp_path: Path) -> None:
     assert cfg.shared_root is None
 
 
-def test_disagreeing_projects_dir_refused(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = _identities(
-        tmp_path,
-        """\
-        [identities.a]
-        vm_instance = "a"
-        projects_dir = "/p"
-
-        [identities.b]
-        vm_instance = "b"
-        projects_dir = "/q"
-        """,
-    )
-
-    with pytest.raises(SystemExit):
-        load_config(path)
-
-    err = capsys.readouterr().err
-    assert "a='/p'" in err
-    assert "b='/q'" in err
-    assert "top-level projects_dir" in err
-
-
-def test_per_identity_differing_from_top_level_refused(
+def test_per_identity_projects_dir_refused_naming_identity(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = _identities(
@@ -126,7 +110,6 @@ def test_per_identity_differing_from_top_level_refused(
 
         [identities.b]
         vm_instance = "b"
-        projects_dir = "/p"
         """,
     )
 
@@ -139,11 +122,51 @@ def test_per_identity_differing_from_top_level_refused(
     assert "top-level projects_dir" in err
 
 
-def test_missing_projects_dir_loads_empty(tmp_path: Path) -> None:
-    cfg = load_config(_identities(tmp_path, '[identities.a]\nvm_instance = "a"\n'))
+def test_per_identity_projects_dir_refused_even_when_it_agrees(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _identities(
+        tmp_path,
+        """\
+        projects_dir = "/p"
 
-    assert cfg.projects_dir == ""
-    assert cfg.shared_root is None
+        [identities.a]
+        vm_instance = "a"
+        projects_dir = "/p"
+        """,
+    )
+
+    with pytest.raises(SystemExit):
+        load_config(path)
+
+    err = capsys.readouterr().err
+    assert "'a'" in err
+    assert "top-level projects_dir" in err
+
+
+def test_per_identity_projects_dir_refused_without_top_level(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _identities(
+        tmp_path,
+        """\
+        [identities.a]
+        vm_instance = "a"
+        projects_dir = "/p"
+
+        [identities.b]
+        vm_instance = "b"
+        projects_dir = "/q"
+        """,
+    )
+
+    with pytest.raises(SystemExit):
+        load_config(path)
+
+    err = capsys.readouterr().err
+    assert "'a'" in err
+    assert "'b'" in err
+    assert "top-level projects_dir" in err
 
 
 def test_identity_fields(config_file: Path) -> None:
@@ -225,16 +248,16 @@ def test_load_config_expands_tilde_in_projects_dir(tmp_path: Path) -> None:
     p = tmp_path / "identities.toml"
     p.write_text(
         textwrap.dedent("""\
+        projects_dir = "~/dev/projects"
+
         [identities.anonymous]
         vm_instance = "anonymous"
         auth_type = "none"
-        projects_dir = "~/dev/projects"
     """)
     )
     cfg = load_config(p)
-    projects_dir = cfg.identities["anonymous"].projects_dir
-    assert not projects_dir.startswith("~")
-    assert projects_dir == str(Path.home() / "dev" / "projects")
+    assert not cfg.projects_dir.startswith("~")
+    assert cfg.projects_dir == str(Path.home() / "dev" / "projects")
 
 
 def test_load_config_preserves_empty_projects_dir(tmp_path: Path) -> None:
@@ -242,27 +265,30 @@ def test_load_config_preserves_empty_projects_dir(tmp_path: Path) -> None:
     p = tmp_path / "identities.toml"
     p.write_text(
         textwrap.dedent("""\
+        projects_dir = ""
+
         [identities.anonymous]
         vm_instance = "anonymous"
         auth_type = "none"
     """)
     )
     cfg = load_config(p)
-    assert cfg.identities["anonymous"].projects_dir == ""
+    assert cfg.projects_dir == ""
 
 
 def test_load_config_leaves_absolute_projects_dir_unchanged(tmp_path: Path) -> None:
     p = tmp_path / "identities.toml"
     p.write_text(
         textwrap.dedent("""\
+        projects_dir = "/Users/someone/dev/projects"
+
         [identities.anonymous]
         vm_instance = "anonymous"
         auth_type = "none"
-        projects_dir = "/Users/someone/dev/projects"
     """)
     )
     cfg = load_config(p)
-    assert cfg.identities["anonymous"].projects_dir == "/Users/someone/dev/projects"
+    assert cfg.projects_dir == "/Users/someone/dev/projects"
 
 
 def test_load_config_rejects_unknown_auth_type(tmp_path: Path) -> None:
@@ -407,24 +433,6 @@ def test_resolve_workspace_relative() -> None:
 
 def test_resolve_workspace_absolute() -> None:
     assert resolve_workspace("/custom/path", "/home/user/dev") == "/custom/path"
-
-
-def test_projects_dir_field(tmp_path: Path) -> None:
-    p = tmp_path / "identities.toml"
-    p.write_text(
-        textwrap.dedent("""\
-        [identities.vergil]
-        vm_instance = "vergil-agent"
-        projects_dir = "/home/user/projects"
-    """)
-    )
-    cfg = load_config(p)
-    assert cfg.identities["vergil"].projects_dir == "/home/user/projects"
-
-
-def test_projects_dir_defaults_empty(config_file: Path) -> None:
-    cfg = load_config(config_file)
-    assert cfg.identities["vergil"].projects_dir == ""
 
 
 def test_default_identity_parsed(tmp_path: Path) -> None:
@@ -853,26 +861,42 @@ def test_resolve_model_none_configured() -> None:
     assert resolve_model(cfg, Identity(vm_instance="x")) == ""
 
 
-def test_session_recent_days_ignored_with_warning(
+def test_session_recent_days_refused_at_top_level(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # A value left from the removed recency window is ignored, not refused: the
-    # load succeeds and the warning names session_recent_days as removed.
     p = tmp_path / "identities.toml"
     p.write_text(
         textwrap.dedent("""\
         session_recent_days = 5
         [identities.vergil]
         vm_instance = "vergil-agent"
-        session_recent_days = 2
     """)
     )
-    cfg = load_config(p)
-    assert cfg.identities["vergil"].vm_instance == "vergil-agent"
-    assert not hasattr(cfg, "session_recent_days")
+    with pytest.raises(SystemExit):
+        load_config(p)
     err = capsys.readouterr().err
     assert "session_recent_days" in err
     assert "removed" in err
+    assert "top level" in err
+
+
+def test_session_recent_days_refused_in_identity(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p = tmp_path / "identities.toml"
+    p.write_text(
+        textwrap.dedent("""\
+        [identities.vergil]
+        vm_instance = "vergil-agent"
+        session_recent_days = 2
+    """)
+    )
+    with pytest.raises(SystemExit):
+        load_config(p)
+    err = capsys.readouterr().err
+    assert "session_recent_days" in err
+    assert "removed" in err
+    assert "identity 'vergil'" in err
 
 
 def test_no_session_recent_days_no_warning(

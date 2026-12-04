@@ -39,7 +39,7 @@ def test_load_prefers_vm_file(home: Path, tmp_path: Path) -> None:
     projects.mkdir()
     _write_vm(home, f'projects_dir = "{projects}"\nshared_root = "{root}"\n')
     # A host file that disagrees must not be read when the VM file exists.
-    _write_host(home, '[identities.a]\nvm_instance = "a"\nprojects_dir = "/nonexistent"\n')
+    _write_host(home, 'projects_dir = "/nonexistent"\n[identities.a]\nvm_instance = "a"\n')
 
     paths = load_shared_paths()
 
@@ -65,7 +65,11 @@ def test_load_falls_back_to_host_config(home: Path, tmp_path: Path) -> None:
     assert load_shared_paths() == SharedPaths(shared_root=root, projects_dir=projects)
 
 
-def test_host_load_old_layout(home: Path, tmp_path: Path) -> None:
+def test_host_refuses_per_identity_projects_dir(
+    home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A per-identity projects_dir is refused at load, so it is never read as the
+    # shared directory: the host file must name the top-level setting instead.
     projects = tmp_path / "projects"
     projects.mkdir()
     _write_host(
@@ -77,7 +81,9 @@ def test_host_load_old_layout(home: Path, tmp_path: Path) -> None:
         """,
     )
 
-    assert load_shared_paths() == SharedPaths(shared_root=None, projects_dir=projects)
+    with pytest.raises(SystemExit):
+        load_shared_paths()
+    assert "'a'" in capsys.readouterr().err
 
 
 def test_load_refuses_missing_vm_file(home: Path) -> None:
