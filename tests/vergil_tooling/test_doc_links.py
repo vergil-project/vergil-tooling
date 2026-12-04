@@ -209,7 +209,11 @@ def test_packages_output_of_listed_org_is_not_a_docs_finding() -> None:
 
 def test_listed_org_sites_use_its_own_lists() -> None:
     mq = f"{_LMF_HOST}/mq-resiliency-observability/guides/x/"
-    assert doc_links.unversioned_links(f"<{mq}>\n", owner="logical-minds-foundry") == []
+    versioned = f"{_LMF_HOST}/mq-resiliency-observability/dev/guides/x/"
+    lab = f"{_LMF_HOST}/mq-resiliency-lab-for-linux/guides/x/"
+    assert doc_links.unversioned_links(f"<{mq}>\n", owner="logical-minds-foundry") == [(1, mq)]
+    assert doc_links.unversioned_links(f"<{versioned}>\n", owner="logical-minds-foundry") == []
+    assert doc_links.unversioned_links(f"<{lab}>\n", owner="logical-minds-foundry") == []
     assert doc_links.unpublished_links(f"<{mq}>\n", owner="logical-minds-foundry") == []
     assert doc_links.unpublished_links(f"<{mq}>\n", owner=_OWNER) == []
 

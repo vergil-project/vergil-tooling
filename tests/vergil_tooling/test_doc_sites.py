@@ -95,7 +95,9 @@ def test_other_orgs_published_and_versioned_sites() -> None:
     assert doc_sites.published_sites("logical-minds-foundry") == frozenset(
         {"docs", "mq-resiliency-lab-for-linux", "mq-resiliency-observability", "packages"}
     )
-    assert doc_sites.versioned_sites("logical-minds-foundry") == frozenset()
+    assert doc_sites.versioned_sites("logical-minds-foundry") == frozenset(
+        {"mq-resiliency-observability"}
+    )
     assert doc_sites.published_sites("mnemosys-project") == frozenset({"docs"})
     assert doc_sites.versioned_sites("mq-rest-admin-project") == frozenset(
         {
@@ -106,6 +108,11 @@ def test_other_orgs_published_and_versioned_sites() -> None:
             "mq-rest-admin-rust",
         }
     )
+
+
+def test_logical_minds_lab_for_linux_stays_unversioned() -> None:
+    assert "mq-resiliency-lab-for-linux" in doc_sites.published_sites("logical-minds-foundry")
+    assert "mq-resiliency-lab-for-linux" not in doc_sites.versioned_sites("logical-minds-foundry")
 
 
 def test_published_sites_unknown_org_refused() -> None:

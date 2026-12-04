@@ -109,7 +109,7 @@ ORGS: dict[str, OrgDocs] = {
         repos=(
             _unversioned("docs"),
             _unversioned("mq-resiliency-lab-for-linux"),
-            _unversioned("mq-resiliency-observability"),
+            _versioned("mq-resiliency-observability"),
             _no_site("mq-gateway-replay-lab"),
             _no_site(".github"),
         ),
