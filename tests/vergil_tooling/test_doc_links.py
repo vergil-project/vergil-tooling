@@ -199,6 +199,14 @@ def test_other_org_host_not_judged_under_this_owner() -> None:
     ]
 
 
+def test_packages_output_of_listed_org_is_not_a_docs_finding() -> None:
+    """The org's ``packages`` Pages output is listed as published, so a link to
+    it is not an unpublished-site finding for that org."""
+    pkgs = f"{_LMF_HOST}/packages/simple/"
+    assert doc_links.unpublished_links(f"<{pkgs}>\n", owner="logical-minds-foundry") == []
+    assert doc_links.unversioned_links(f"<{pkgs}>\n", owner="logical-minds-foundry") == []
+
+
 def test_listed_org_sites_use_its_own_lists() -> None:
     mq = f"{_LMF_HOST}/mq-resiliency-observability/guides/x/"
     assert doc_links.unversioned_links(f"<{mq}>\n", owner="logical-minds-foundry") == []
