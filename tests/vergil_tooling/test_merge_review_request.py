@@ -697,6 +697,7 @@ def test_review_request_fields(repo: Path, tmp_path: Path, capsys: Cap) -> None:
         "validate_stages",
         "epic_open_tasks",
         "engineering_principles",
+        "repo_steering",
     }
     assert request["schema"] == "merge-review-request/1"
     assert len(request["request_id"]) == 32
@@ -742,6 +743,52 @@ def test_request_reads_engineering_principles_at_base_not_head(repo: Path, capsy
     request = _built(_argv(repo), capsys)
     assert request["engineering_principles"] == expected
     assert "head rule" not in request["engineering_principles"]
+
+
+_OWN_STEERING = "## Local rules\n\n- Use the repo's own wrapper.\n"
+
+
+def _claude_md_with_own(text: str = _OWN_STEERING) -> str:
+    """The test CLAUDE.md with *text* below its template region."""
+    return f"# CLAUDE.md\n\nThis file provides guidance to Claude Code.\n\n{_CLAUDE_MD}\n{text}"
+
+
+def test_request_repo_steering_is_empty_without_own_text(repo: Path, capsys: Cap) -> None:
+    request = _built(_argv(repo), capsys)
+    assert request["repo_steering"] == ""
+
+
+def test_request_carries_repo_steering(repo: Path, capsys: Cap) -> None:
+    _branch_with_claude_md(repo, _claude_md_with_own())
+    request = _built(_argv(repo), capsys)
+    assert request["repo_steering"] == _OWN_STEERING
+
+
+def test_request_reads_repo_steering_at_base_not_head(repo: Path, capsys: Cap) -> None:
+    _branch_with_claude_md(repo, _claude_md_with_own())
+    _write(repo, "CLAUDE.md", _claude_md_with_own("## Head rule\n"))
+    _commit(repo, "edit the steering")
+    _record(repo)
+    request = _built(_argv(repo), capsys)
+    assert request["repo_steering"] == _OWN_STEERING
+
+
+def test_request_fails_on_broken_markers_in_steering(repo: Path, capsys: Cap) -> None:
+    broken = _claude_md_with_own().replace(repo_config.CLAUDE_MD_MARKER_END, "")
+    _branch_with_claude_md(repo, broken)
+    code, out, err = _run(_argv(repo), capsys)
+    assert code == 1
+    assert out == ""
+    assert "CLAUDE.md" in err
+
+
+def test_read_repo_steering_refuses_a_base_without_claude_md(repo: Path) -> None:
+    _git(repo, "checkout", "-q", "develop")
+    _git(repo, "rm", "-q", "CLAUDE.md")
+    base = _commit(repo, "drop claude")
+    with pytest.raises(req.RequestError, match="CLAUDE.md at .*no CLAUDE.md") as exc:
+        req.read_repo_steering(repo, base)
+    assert exc.value.exit_code == 1
 
 
 def _branch_with_claude_md(repo: Path, text: str | None) -> None:

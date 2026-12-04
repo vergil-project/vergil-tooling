@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -24,6 +25,15 @@ from vergil_tooling.lib import (
     version,
 )
 from vergil_tooling.lib.config import _ENUMS, CiConfig, ProjectConfig, _parse_raw_config
+from vergil_tooling.lib.docs import (
+    StagedRepo,
+    apply_hub_link,
+    hub_link_for,
+    patch_nav,
+    stage_docs,
+    stage_hub_link,
+)
+from vergil_tooling.lib.docs_nav import check_site
 from vergil_tooling.lib.github_config import ClassicProtectionReport
 from vergil_tooling.lib.languages import CheckKind, language_commands
 from vergil_tooling.lib.repo_init import (
@@ -2463,6 +2473,99 @@ class TestStepDocsSite:
             step_docs_site(ctx)
 
         assert not (tmp_path / "docs" / "site" / "mkdocs.yml").exists()
+
+
+def _top_level_pages(config: Path) -> list[str]:
+    """The page each top-level ``nav`` entry names; a section names its first page."""
+    # safe_load cannot read mkdocs' ``!relative`` tag, so it is dropped to its plain value.
+    text = config.read_text(encoding="utf-8").replace("!relative ", "")
+    nav = yaml.safe_load(text)["nav"]
+    pages: list[str] = []
+    for entry in nav:
+        (value,) = entry.values()
+        pages.append(value if isinstance(value, str) else value[0])
+    return pages
+
+
+class TestRenderedSiteNavCheck:
+    """A new repo's rendered docs site passes the navigation check (epic #1668, Task 7)."""
+
+    @staticmethod
+    def _build_staged_site(tmp_path: Path, *, released: bool) -> Path:
+        """Render a new member site, stage its docs as a member's are, and build it strictly.
+
+        A released repo has a CHANGELOG.md and one release note. A brand-new repo
+        has neither, so the Changelog page is the placeholder staging writes.
+        Returns the built site directory.
+        """
+        mkdocs = shutil.which("mkdocs")
+        assert mkdocs is not None, "mkdocs is not on PATH; the nav-check test needs its Material"
+        ctx = RepoInitContext(org="vergil-project", name="vergil-vm")
+        ctx.work_dir = tmp_path
+        ctx.publish_docs = True
+        with patch("vergil_tooling.lib.repo_init.git.run"):
+            step_docs_site(ctx)
+
+        site = tmp_path / "docs" / "site"
+        docs = site / "docs"
+        config = site / "mkdocs.yml"
+        releases = tmp_path / "releases"
+        releases.mkdir()
+        changelog: Path | None = None
+        if released:
+            (releases / "v0.1.0.md").write_text("# v0.1.0\n\nFirst release.\n", encoding="utf-8")
+            changelog = tmp_path / "CHANGELOG.md"
+            changelog.write_text("# Changelog\n\n## v0.1.0\n\nFirst release.\n", encoding="utf-8")
+
+        # Staged as vrg-docs-stage and vrg-docs-patch-nav stage a member site's docs.
+        repo = StagedRepo.from_slug("vergil-project/vergil-vm")
+        stage_docs(docs_dir=docs, releases_dir=releases, changelog=changelog, repo=repo)
+        link = hub_link_for(org="vergil-project", repo="vergil-vm", config=config)
+        assert link is not None, "a member site of vergil-project takes the hub link"
+        stage_hub_link(link, site)
+        staged = site / "mkdocs.staged.yml"
+        shutil.copyfile(config, staged)
+        patch_nav(staged, docs / "releases")
+        apply_hub_link(staged, org="vergil-project", repo="vergil-vm")
+
+        out = tmp_path / "built"
+        built = subprocess.run(  # noqa: S603
+            [mkdocs, "build", "--strict", "-f", str(staged), "-d", str(out)],
+            cwd=site,
+            check=False,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "NO_MKDOCS_2_WARNING": "1"},
+        )
+        assert built.returncode == 0, built.stderr
+        return out
+
+    @pytest.mark.parametrize("released", [True, False], ids=["released", "brand-new"])
+    def test_rendered_site_passes_nav_check(self, tmp_path: Path, released: bool) -> None:
+        out = self._build_staged_site(tmp_path, released=released)
+
+        findings = check_site(out, org="vergil-project", repo="vergil-vm")
+        assert findings == [], findings
+
+    def test_brand_new_site_builds_the_placeholder_changelog(self, tmp_path: Path) -> None:
+        out = self._build_staged_site(tmp_path, released=False)
+
+        page = (out / "changelog" / "index.html").read_text(encoding="utf-8")
+        assert "No releases yet." in page
+
+    def test_rendered_index_links_every_top_level_nav_entry(self, tmp_path: Path) -> None:
+        ctx = RepoInitContext(org="vergil-project", name="vergil-vm")
+        ctx.work_dir = tmp_path
+        ctx.publish_docs = True
+        with patch("vergil_tooling.lib.repo_init.git.run"):
+            step_docs_site(ctx)
+
+        index = (tmp_path / "docs" / "site" / "docs" / "index.md").read_text(encoding="utf-8")
+        pages = _top_level_pages(tmp_path / "docs" / "site" / "mkdocs.yml")
+        assert [page for page in pages if page != "index.md"]
+        for page in pages:
+            if page != "index.md":
+                assert f"]({page})" in index, f"index.md does not link {page}"
 
 
 #: The suffixes of the files repo-init writes that Prettier parses with no plugin.

@@ -26,8 +26,10 @@ from vergil_tooling.bin.validate_common import (
     _find_yaml_files,
     _has_ansible_content,
     _own_docs_site,
+    docs_link_findings,
     lint_markdown,
     main,
+    scan_docs_links,
 )
 from vergil_tooling.lib import dependabot, doc_sites
 from vergil_tooling.lib.config import ConfigError
@@ -2318,3 +2320,45 @@ def test_own_site_applies_to_listed_org_host(tmp_path: Path) -> None:
     with _enforcing("logical-minds-foundry"):
         assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 1
         assert _check_docs_links(tmp_path, org="logical-minds-foundry", own_site="mq-new") == 0
+
+
+# -- scan_docs_links and docs_link_findings (epic .github#1668, Task 5) -------
+
+
+def test_scan_returns_hits_as_data(tmp_path: Path) -> None:
+    """The scan collects each hit as data, with its repo-relative path, line and
+    whether it is enforced; it prints nothing."""
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
+    scan = scan_docs_links(tmp_path, org="logical-minds-foundry")
+    assert len(scan.files) == 1
+    assert [(hit.path, hit.line, hit.enforced) for hit in scan.hits] == [("README.md", 3, False)]
+    assert "links to nope" in scan.hits[0].message
+
+
+def test_scan_enforce_org_marks_every_hit_enforced(tmp_path: Path) -> None:
+    """With enforce_org the checkout's own org is judged as enforcing, though the
+    inventory does not enforce it yet (the audit's rule)."""
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
+    scan = scan_docs_links(tmp_path, org="logical-minds-foundry", enforce_org=True)
+    assert [hit.enforced for hit in scan.hits] == [True]
+
+
+def test_scan_without_markdown_has_no_files(tmp_path: Path) -> None:
+    scan = scan_docs_links(tmp_path)
+    assert scan.files == []
+    assert scan.hits == []
+
+
+def test_docs_link_findings_judge_the_org_as_enforcing(tmp_path: Path) -> None:
+    """A logical-minds-foundry checkout with no docs site: a link to its own
+    unpublished site is a docs-link finding from the links source, though the org
+    is not enforcing."""
+    _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
+    findings = docs_link_findings(tmp_path, org="logical-minds-foundry")
+    assert [(f.rule, f.source, f.path) for f in findings] == [("docs-link", "links", "README.md:3")]
+    assert "links to nope" in findings[0].message
+
+
+def test_docs_link_findings_clean_checkout_has_none(tmp_path: Path) -> None:
+    _md(tmp_path, "README.md", f"# R\n\nSee <{_LATEST}>.\n")
+    assert docs_link_findings(tmp_path, org="vergil-project") == []

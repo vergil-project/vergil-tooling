@@ -10,7 +10,13 @@ from typing import TYPE_CHECKING, Any, cast
 from vergil_tooling.lib import github
 from vergil_tooling.lib.ci_evidence import evidence_asset_name
 from vergil_tooling.lib.cli import cli_main
-from vergil_tooling.lib.docs import stage_docs
+from vergil_tooling.lib.docs import (
+    DocsStagingError,
+    StagedRepo,
+    hub_link_for,
+    stage_docs,
+    stage_hub_link,
+)
 from vergil_tooling.lib.github import GitHubAPIError
 from vergil_tooling.lib.output import emit_error, write_output
 
@@ -40,13 +46,14 @@ def main(argv: list[str] | None = None) -> int:
         "--changelog",
         type=Path,
         default=Path("CHANGELOG.md"),
-        help="Source changelog file",
+        help="Source changelog file; when it is absent a placeholder changelog page is staged",
     )
     parser.add_argument(
         "--repo",
         default=None,
         help="owner/name of the repo (default: resolved from the git remote); "
-        "used to link each release page to its CI-evidence bundle",
+        "used to link each release page to its CI-evidence bundle and to tell "
+        "whether the repo is its org's hub",
     )
     args = parser.parse_args(argv)
 
@@ -55,25 +62,41 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     changelog = args.changelog if args.changelog.is_file() else None
-    repo = args.repo or github.current_repo()
+    repo = StagedRepo.from_slug(args.repo or github.current_repo())
     try:
         # Mint the App token for the repo's owner, not the cwd org (#3220). A
         # missing installation for that owner fails loudly (cli_main).
-        with github.target_org(repo.split("/", 1)[0]):
+        with github.target_org(repo.owner):
             count = stage_docs(
                 docs_dir=args.docs_dir,
                 releases_dir=args.releases_dir,
                 changelog=changelog,
                 repo=repo,
-                has_evidence_asset=_evidence_resolver(repo),
+                has_evidence_asset=_evidence_resolver(repo.slug),
             )
+        _stage_hub_link(args.docs_dir, repo)
     except GitHubAPIError as exc:
         if _is_auth_error(exc):
             emit_error("GH_TOKEN required for evidence linking; gh is not authenticated")
             return 1
         raise
+    except DocsStagingError as exc:
+        emit_error(str(exc))
+        return 1
     write_output("releases_staged", str(count))
     return 0
+
+
+def _stage_hub_link(docs_dir: Path, repo: StagedRepo) -> None:
+    """Stage the hub link's overrides directory beside the site's mkdocs config.
+
+    The config is the one ``docs_dir`` sits in. ``vrg-docs-patch-nav`` merges the
+    link into the config afterwards, using the same predicate, so the two agree.
+    """
+    config = docs_dir.parent / "mkdocs.yml"
+    link = hub_link_for(org=repo.owner, repo=repo.name, config=config)
+    if link is not None:
+        stage_hub_link(link, docs_dir.parent)
 
 
 def _evidence_asset_tags(repo: str) -> frozenset[str]:

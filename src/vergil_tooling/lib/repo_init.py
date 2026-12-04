@@ -923,15 +923,50 @@ def render_mkdocs_yml(ctx: RepoInitContext) -> str:
         "  - toc:\n"
         "      permalink: true\n"
         "\n"
-        "nav:\n"
-        "  - Home: index.md\n"
-        "  - Getting Started: getting-started.md\n"
+        f"{_render_nav()}"
     )
 
 
+_HOME_PAGE = "index.md"
+
+#: The top-level ``nav`` of a new repo's docs site, in order. A title maps to its
+#: page; a section (a tuple) lists its pages, and patch_nav adds one entry per
+#: release under Release Notes. render_mkdocs_yml writes this list and
+#: render_docs_index links it, so the nav and the home page's map cannot drift.
+_DOCS_NAV: tuple[tuple[str, str | tuple[str, ...]], ...] = (
+    ("Home", _HOME_PAGE),
+    ("Getting Started", "getting-started.md"),
+    ("Changelog", "changelog.md"),
+    ("Release Notes", ("releases/index.md",)),
+)
+
+
+def _nav_page(target: str | tuple[str, ...]) -> str:
+    """The page a top-level nav entry opens: the entry's page, or a section's first page."""
+    return target if isinstance(target, str) else target[0]
+
+
+def _render_nav() -> str:
+    """Render the ``nav:`` block of docs/site/mkdocs.yml from :data:`_DOCS_NAV`."""
+    lines = ["nav:"]
+    for title, target in _DOCS_NAV:
+        if isinstance(target, str):
+            lines.append(f"  - {title}: {target}")
+        else:
+            lines.append(f"  - {title}:")
+            lines.extend(f"      - {page}" for page in target)
+    return "\n".join(lines) + "\n"
+
+
 def render_docs_index(ctx: RepoInitContext) -> str:
-    """Render docs/site/docs/index.md."""
-    return f"# {ctx.name}\n\nWelcome to the {ctx.name} documentation.\n"
+    """Render docs/site/docs/index.md: a welcome, and a map linking each top-level nav entry."""
+    lines = [f"# {ctx.name}", "", f"Welcome to the {ctx.name} documentation.", "", "## Map", ""]
+    lines += [
+        f"- [{title}]({_nav_page(target)})"
+        for title, target in _DOCS_NAV
+        if _nav_page(target) != _HOME_PAGE
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def step_create_repo(ctx: RepoInitContext) -> None:
@@ -1626,6 +1661,11 @@ def step_ci_cd_workflows(ctx: RepoInitContext) -> None:
     print("  Workflows committed.")
 
 
+def render_getting_started(ctx: RepoInitContext) -> str:
+    """Render docs/site/docs/getting-started.md: a placeholder until the repo writes its guide."""
+    return f"# Getting Started\n\nTODO: Add getting started guide for {ctx.name}.\n"
+
+
 def step_docs_site(ctx: RepoInitContext) -> None:
     """Step 7: Scaffold the docs site."""
     if not ctx.publish_docs:
@@ -1646,9 +1686,7 @@ def step_docs_site(ctx: RepoInitContext) -> None:
     index = render_docs_index(ctx)
     (docs_dir / "index.md").write_text(index)
 
-    (docs_dir / "getting-started.md").write_text(
-        f"# Getting Started\n\nTODO: Add getting started guide for {ctx.name}.\n"
-    )
+    (docs_dir / "getting-started.md").write_text(render_getting_started(ctx))
 
     git.run("add", "-A")
     git.run("commit", "-m", "chore(init): step 7 - docs site")

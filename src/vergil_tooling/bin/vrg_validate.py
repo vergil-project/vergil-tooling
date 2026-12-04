@@ -92,8 +92,14 @@ from vergil_tooling.lib import (
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.container_cache import language_sources, unbootstrapped_manifests
 from vergil_tooling.lib.docs import (
+    HUB_OVERRIDES_DIR,
+    DocsStagingError,
+    apply_hub_link,
+    checkout_repo,
+    hub_link_for,
     patch_nav,
     stage_docs,
+    stage_hub_link,
     staging_outputs,
     unignored_staging_error,
 )
@@ -1348,54 +1354,80 @@ def _stage_docs_sources(repo_root: Path, config: Path) -> Path:
 
     CI's ``actions/shared/docs/stage`` copies the changelog and release notes
     into ``<config dir>/docs`` and patches the release versions into the nav.
-    Here the nav patch goes to a sibling copy of the config, never the
+    When the repo has no CHANGELOG.md, a placeholder changelog page is staged
+    instead. Here the nav patch goes to a sibling copy of the config, never the
     tracked one, and staging is offline: CI also appends a CI-evidence
     download line to each release page, an external link that a strict build
     does not check, so it is left out rather than asking GitHub for it. Every
     path staging writes must be gitignored, so the working tree stays clean.
+
+    The hub link is staged as CI stages it: on a member site of an org with a
+    hub, the overrides directory is written and the staged config takes the link
+    (see :func:`~vergil_tooling.lib.docs.hub_link_for`), identified from the
+    checkout's origin.
     """
     staged = config.with_name(_STAGED_MKDOCS_CONFIG)
     docs_dir = config.parent / "docs"
     releases_dir = repo_root / "releases"
     changelog = repo_root / "CHANGELOG.md"
+    repo = checkout_repo(repo_root)
+    if repo is None:
+        msg = (
+            "docs staging needs the checkout's origin on github.com, to name the repo "
+            "and its org (the hub's Repositories page depends on it); none found"
+        )
+        raise ValidationError(msg)
+    try:
+        link = hub_link_for(org=repo.owner, repo=repo.name, config=config)
+    except DocsStagingError as exc:
+        raise ValidationError(str(exc)) from exc
     outputs = staging_outputs(
-        staged_config=staged, docs_dir=docs_dir, releases_dir=releases_dir, changelog=changelog
+        staged_config=staged,
+        docs_dir=docs_dir,
+        releases_dir=releases_dir,
+        repo=repo,
+        hub_link_dir=config.parent / HUB_OVERRIDES_DIR if link is not None else None,
     )
     error = unignored_staging_error(repo_root, outputs)
     if error is not None:
         raise ValidationError(error)
-    stage_docs(docs_dir=docs_dir, releases_dir=releases_dir, changelog=changelog)
-    shutil.copyfile(config, staged)
-    patch_nav(staged, docs_dir / "releases")
+    stage_docs(docs_dir=docs_dir, releases_dir=releases_dir, changelog=changelog, repo=repo)
+    try:
+        if link is not None:
+            stage_hub_link(link, config.parent)
+        shutil.copyfile(config, staged)
+        patch_nav(staged, docs_dir / "releases")
+        apply_hub_link(staged, org=repo.owner, repo=repo.name)
+    except DocsStagingError as exc:
+        raise ValidationError(str(exc)) from exc
     return staged
 
 
-def _run_docs_build(language: str | None, repo_root: Path) -> None:
-    """Run the strict mkdocs build of PR CI's ``docs / docs`` gate (issue #4446).
+def build_site(repo_root: Path, *, language: str | None = None) -> Path:
+    """Stage the docs sources and run the strict mkdocs build; return the site.
 
-    A repo with no ``docs/site/mkdocs.yml`` has no docs build, and CI's job
-    passes as a no-op, so the stage passes with a notice. Otherwise the
-    sources are staged as CI stages them and ``mkdocs build --strict`` runs,
+    This is the one build path of PR CI's ``docs / docs`` gate (issue #4446),
+    shared by the docs stage and by the navigation audit. The repo must have
+    ``docs/site/mkdocs.yml``; a caller without one has no build to run. The
+    sources are staged as CI stages them, and ``mkdocs build --strict`` runs,
     through ``uv run`` for a Python repo as in CI, so a broken internal link
-    or nav entry fails here before the PR is opened. ``uv run`` takes
-    ``--frozen`` so it never rewrites ``uv.lock`` in the working tree. A
-    Python repo with no mkdocs in its environment, like any other repo, uses
-    the dev image's mkdocs-material. The site goes to a temporary directory,
-    never the working tree. The navigation check (epic .github#1668) judges
-    that site before the directory is removed, and only after a build that
-    succeeded: a failed build already fails the stage.
+    or nav entry fails before the PR is opened. ``uv run`` takes ``--frozen``
+    so it never rewrites ``uv.lock`` in the working tree. A Python repo with
+    no mkdocs in its environment, like any other repo, uses the dev image's
+    mkdocs-material.
+
+    The site goes to a new temporary directory, never the working tree, and
+    the caller owns it and removes it. A failed build removes its directory
+    and raises :class:`ValidationError`.
     """
-    config = repo_root / _MKDOCS_CONFIG
-    if not config.is_file():
-        print(f"NOTICE: docs: no {_MKDOCS_CONFIG}; no docs build to run, as in CI")
-        return
-    staged = _stage_docs_sources(repo_root, config)
+    staged = _stage_docs_sources(repo_root, repo_root / _MKDOCS_CONFIG)
     if language == "python":
         mkdocs = ["uv", "run", "--frozen", "--project", str(repo_root), "mkdocs"]
     else:
         mkdocs = ["mkdocs"]
-    with tempfile.TemporaryDirectory(prefix="vrg-validate-docs-") as tmp:
-        cmd = [*mkdocs, "build", "--strict", "-f", str(staged), "-d", tmp]
+    site = Path(tempfile.mkdtemp(prefix="vrg-validate-docs-"))
+    try:
+        cmd = [*mkdocs, "build", "--strict", "-f", str(staged), "-d", str(site)]
         print(f"Running (docs): {' '.join(cmd)}")
         try:
             rc = progress.run(cmd, check=False, env={**os.environ, **_DOCS_ENV})
@@ -1405,7 +1437,29 @@ def _run_docs_build(language: str | None, repo_root: Path) -> None:
         if rc != 0:
             msg = f"strict mkdocs build of {_MKDOCS_CONFIG} exited {rc}"
             raise ValidationError(msg)
-        _run_docs_nav_check(repo_root, Path(tmp))
+    except BaseException:
+        shutil.rmtree(site)
+        raise
+    return site
+
+
+def _run_docs_build(language: str | None, repo_root: Path) -> None:
+    """Run the docs stage: the strict build of :func:`build_site`, then the
+    navigation check (epic .github#1668) on the site it produced.
+
+    A repo with no ``docs/site/mkdocs.yml`` has no docs build, and CI's job
+    passes as a no-op, so the stage passes with a notice. The navigation check
+    judges the built site before its directory is removed, and only after a
+    build that succeeded: a failed build already fails the stage.
+    """
+    if not (repo_root / _MKDOCS_CONFIG).is_file():
+        print(f"NOTICE: docs: no {_MKDOCS_CONFIG}; no docs build to run, as in CI")
+        return
+    site = build_site(repo_root, language=language)
+    try:
+        _run_docs_nav_check(repo_root, site)
+    finally:
+        shutil.rmtree(site)
 
 
 def _run_docs_nav_check(repo_root: Path, site: Path) -> None:

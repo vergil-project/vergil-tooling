@@ -8,7 +8,8 @@ image's mkdocs-material, as CI's docs jobs do (vergil-tooling#3563).
 
 Before mkdocs runs, the docs sources are staged on the host exactly as CI's
 ``actions/shared/docs/stage`` does (vergil-tooling#3439): ``vrg-docs-stage``
-copies the changelog and release notes into the docs dir, and
+copies the changelog and release notes into the docs dir (staging a
+placeholder changelog page when the repo has no CHANGELOG.md), and
 ``vrg-docs-patch-nav`` patches the release versions into the nav. The nav
 patch goes to a sibling copy of the config (``mkdocs.staged.yml``), never the
 tracked ``mkdocs.yml``, and mkdocs is pointed at that copy. Every generated
@@ -33,7 +34,14 @@ from vergil_tooling.lib.container import (
     detect_runtime,
     report_package_json_error,
 )
-from vergil_tooling.lib.docs import staging_outputs, unignored_staging_error
+from vergil_tooling.lib.docs import (
+    HUB_OVERRIDES_DIR,
+    DocsStagingError,
+    checkout_repo,
+    hub_link_for,
+    staging_outputs,
+    unignored_staging_error,
+)
 from vergil_tooling.lib.output import emit_error
 from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.versions.extensions.python import source_env
@@ -224,11 +232,25 @@ def _stage_sources(repo_root: Path, config: str) -> str | None:
     releases_dir = repo_root / "releases"
     changelog = repo_root / "CHANGELOG.md"
 
+    repo = checkout_repo(repo_root)
+    if repo is None:
+        emit_error(
+            "docs staging needs the checkout's origin on github.com, to name the repo "
+            "and its org (the hub's Repositories page depends on it); none found"
+        )
+        return None
+    try:
+        link = hub_link_for(org=repo.owner, repo=repo.name, config=source_config)
+    except DocsStagingError as exc:
+        emit_error(str(exc))
+        return None
+
     generated = staging_outputs(
         staged_config=staged_config,
         docs_dir=docs_dir,
         releases_dir=releases_dir,
-        changelog=changelog,
+        repo=repo,
+        hub_link_dir=source_config.parent / HUB_OVERRIDES_DIR if link is not None else None,
     )
     error = unignored_staging_error(repo_root, generated)
     if error is not None:
@@ -243,6 +265,8 @@ def _stage_sources(repo_root: Path, config: str) -> str | None:
             str(releases_dir),
             "--changelog",
             str(changelog),
+            "--repo",
+            repo.slug,
         ]
     )
     if stage_rc != 0:

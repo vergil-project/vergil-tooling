@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,6 +45,7 @@ import yaml
 from vergil_tooling.bin import repo_profile
 from vergil_tooling.lib import dependabot, doc_links, doc_sites, git, secrets_inherit
 from vergil_tooling.lib.config import ConfigError, read_config
+from vergil_tooling.lib.docs_nav import Finding
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -244,6 +246,60 @@ def _check_docs_links(
     (:func:`_own_docs_site`), is published there. Each hit is named by path and
     line, in line order.
     """
+    scan = scan_docs_links(repo_root, org=org, own_site=own_site)
+    if not scan.files:
+        return 0
+    print(
+        f"Running: docs-links ({len(scan.files)} files in docs/site/, docs/security/, "
+        "README.md, "
+        "epics/ less epics/archive/)"
+    )
+    for hit in scan.hits:
+        if hit.enforced:
+            print(f"{hit.path}:{hit.line}: {hit.message}", file=sys.stderr)
+        else:
+            print(f"{hit.path}:{hit.line}: warning: {hit.message}", file=sys.stderr)
+    return 1 if any(hit.enforced for hit in scan.hits) else 0
+
+
+@dataclass(frozen=True)
+class DocsLinkHit:
+    """One link the docs-link check refuses or warns about.
+
+    *path* is the markdown file's path relative to the repository, *line* its
+    1-based line, *message* the text the check prints, and *enforced* whether the
+    hit fails the check rather than warning.
+    """
+
+    path: str
+    line: int
+    message: str
+    enforced: bool
+
+
+@dataclass(frozen=True)
+class DocsLinkScan:
+    """What the docs-link check read and found: the markdown *files* it scanned,
+    and its *hits* in file order, then line order."""
+
+    files: list[str]
+    hits: list[DocsLinkHit]
+
+
+def scan_docs_links(
+    repo_root: Path,
+    *,
+    org: str | None = None,
+    own_site: str | None = None,
+    enforce_org: bool = False,
+) -> DocsLinkScan:
+    """Collect the docs-link check's hits over the checkout, as data; print nothing.
+
+    This is the one scan of :func:`_check_docs_links`, which prints it, and of
+    the audit (:func:`docs_link_findings`). *enforce_org* judges the checkout's
+    own org as enforcing, whatever the lists say: the audit's rule, under which
+    every hit is a finding. Without it an org is enforced once the lists say so.
+    """
     owners = [doc_sites.VERGIL_PROJECT_ORG]
     if (
         org is not None
@@ -260,25 +316,23 @@ def _check_docs_links(
         for path in _drop_gitignored(repo_root, _find_markdown_files(repo_root))
         if not Path(path).is_relative_to(archive)
     ]
-    if not markdown_files:
-        return 0
-    print(
-        f"Running: docs-links ({len(markdown_files)} files in docs/site/, docs/security/, "
-        "README.md, "
-        "epics/ less epics/archive/)"
-    )
-    failed = False
+    hits: list[DocsLinkHit] = []
     for markdown in markdown_files:
         path = Path(markdown)
         rel = path.relative_to(repo_root).as_posix()
         text = path.read_text(encoding="utf-8")
-        hits: list[tuple[int, str, bool]] = []
+        found: list[tuple[int, str, bool]] = []
         for owner in owners:
             host_own_site = own_site if owner == org else None
             # vergil-project's host is enforced from every org; another listed
-            # org's host is enforced only once that org is.
-            enforced = owner == doc_sites.VERGIL_PROJECT_ORG or doc_sites.is_enforcing(owner)
-            hits += [
+            # org's host is enforced only once that org is, or always when the
+            # caller judges the checkout's own org as enforcing.
+            enforced = (
+                owner == doc_sites.VERGIL_PROJECT_ORG
+                or doc_sites.is_enforcing(owner)
+                or (enforce_org and owner == org)
+            )
+            found += [
                 (
                     line,
                     f"{url} has no version segment and returns 404; "
@@ -289,20 +343,50 @@ def _check_docs_links(
                     text, owner=owner, own_site=host_own_site
                 )
             ]
-            hits += [
+            found += [
                 (line, f"{url} links to {site}, which is not {_published_label(owner)}", enforced)
                 for line, site, url in doc_links.unpublished_links(
                     text, owner=owner, own_site=host_own_site
                 )
             ]
         # Stable sort: two hits on one line keep each kind's text order.
-        for line, message, enforced in sorted(hits, key=lambda hit: hit[0]):
-            if enforced:
-                print(f"{rel}:{line}: {message}", file=sys.stderr)
-                failed = True
-            else:
-                print(f"{rel}:{line}: warning: {message}", file=sys.stderr)
-    return 1 if failed else 0
+        hits += [
+            DocsLinkHit(path=rel, line=line, message=message, enforced=enforced)
+            for line, message, enforced in sorted(found, key=lambda hit: hit[0])
+        ]
+    return DocsLinkScan(files=markdown_files, hits=hits)
+
+
+def docs_link_findings(repo_root: Path, *, org: str | None) -> list[Finding]:
+    """Return the docs-link check's hits over the checkout as audit findings.
+
+    The audit judges the checkout's own org as enforcing, so every hit is a
+    finding, and the findings are labelled with the ``links`` source. The
+    checkout's own site is judged as :func:`_check_docs_links` judges it. A
+    checkout with no ``vergil.toml`` publishes no docs, as the config's default
+    says, so it has no own site.
+    """
+    publishes = _read_publishes_docs(repo_root)
+    own_site = _own_docs_site(repo_root, publishes_docs=publishes)
+    scan = scan_docs_links(repo_root, org=org, own_site=own_site, enforce_org=True)
+    return [
+        Finding(
+            rule="docs-link",
+            path=f"{hit.path}:{hit.line}",
+            message=hit.message,
+            source="links",
+        )
+        for hit in scan.hits
+    ]
+
+
+def _read_publishes_docs(repo_root: Path) -> bool:
+    """Return whether the checkout's ``vergil.toml`` says it publishes docs; a
+    checkout with no ``vergil.toml`` publishes none, as the default says."""
+    try:
+        return read_config(repo_root).publish.docs
+    except FileNotFoundError:
+        return False
 
 
 def _published_label(owner: str) -> str:

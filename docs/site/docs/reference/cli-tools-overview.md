@@ -2360,6 +2360,39 @@ section at the review's base, as `engineering_principles`.
 | Exit codes | 0 the section was printed, 1 error, 2 bad arguments |
 | Status | Active |
 
+### vrg-repo-steering
+
+Prints the repo's own steering: its CLAUDE.md at a revision, with the managed
+template region and the standard header above it cut out. `--rev` names the
+revision, such as `origin/develop`, and the text is read with
+`git show <rev>:CLAUDE.md`, never from the working tree, so an edit not yet
+committed plays no part. A repo with nothing outside the template prints
+nothing and exits 0. The reader is `own_steering_at`, shared by the commands
+that need a repo's own text.
+
+The dispatch mode, `--task-repo <owner>/<repo> --project-dir <path>`, is for the
+hook that appends a repo's steering to a task run's or a writer's prompt.
+`--project-dir` is the session's launch directory. The projects root is the
+grandparent of that repo's main clone, as a physical path with symlinks resolved,
+so it holds on the host, local VMs and cloud VMs. The task repo's main clone is
+found there by its origin, and the repo must be a fleet repo: `vergil.toml` at
+its `origin/develop`, and its org's `.github` clone under the root, checked with
+no network call. The command prints the repo's own steering at `origin/develop`
+(reviewed, merged text only, never a worktree's copy), framed to append to the
+prompt. A task repo that is the session's own prints nothing. `<owner>` and
+`<repo>` must each be one plain path component. `--deadline-seconds` (default 20)
+bounds the whole run with `signal.alarm`, so a slow lookup fails closed with
+exit 5 rather than running past the hook's own timeout.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_repo_steering` (library: `lib/repo_steering.py`, `own_steering_at`) |
+| Args | `--rev REV [--repo-root PATH]` (`--repo-root` defaults to the current directory), or `--task-repo OWNER/REPO --project-dir PATH [--deadline-seconds N]`; the two modes are mutually exclusive |
+| Preconditions | The repository is a git repository, and `REV` names a commit. An empty or option-like `REV` is refused. In the dispatch mode the task repo's main clone is under the projects root, and it is a fleet repo |
+| Failure mode | `vrg-repo-steering: <repo or path>: <cause>` on stderr, one line per failure, naming a git failure or an unknown revision (exit 1), a refused `REV` (exit 2), no `CLAUDE.md` at `REV` (exit 3), a missing or broken template region (exit 4), or, in the dispatch mode, a root, clone or fleet check that cannot be resolved, or a passed deadline (exit 5). Exit 4's message names the fix: the template sync or the config audit's fix, then a fetch of the repo's main clone |
+| Exit codes | 0 the steering was printed (nothing when the repo has none outside the template, or in the dispatch mode when the task repo is the session's own), 1 a read failure, 2 bad arguments or a refused `REV`, 3 no `CLAUDE.md` at `REV` (`origin/develop` in the dispatch mode), 4 a missing or broken template region, 5 unresolved (dispatch mode only: no root, clone or fleet repo, two clones, or the deadline passed) |
+| Status | Active |
+
 ### vrg-change-class
 
 The merge-review change classifier (epic vergil-project/.github#881): it
@@ -3636,11 +3669,31 @@ local strict build passes or fails where CI's does:
 
 1. `vrg-docs-stage` copies `CHANGELOG.md` to `<config dir>/docs/changelog.md`
    and `releases/*.md` to `<config dir>/docs/releases/`, and writes the
-   release index.
+   release index. A repo with no `CHANGELOG.md` yet (before its first
+   release) gets a placeholder `<config dir>/docs/changelog.md` in its
+   place, a heading and a line saying there are no releases yet, so the
+   nav's Changelog entry still builds under `mkdocs build --strict`.
+   In the hub of an org that has one (the `docs` repo of vergil-project,
+   for example), it also writes `<config dir>/docs/repositories.md`,
+   the Repositories page: one row per repo of the org, linking each repo's
+   docs site or, where it has none, its GitHub page. The org's list of
+   repos is `vergil_tooling.lib.doc_sites`, so the page is as current as
+   the vergil-tooling release that staged it. Any other repo, or a `docs`
+   repo of an org with no entry in that list, gets no page (a notice
+   names the unlisted org).
 2. `vrg-docs-patch-nav` patches the release versions into the nav of a
    copy of the config, `mkdocs.staged.yml`, written next to `mkdocs.yml`.
    The tracked `mkdocs.yml` is never modified. mkdocs runs with
    `-f <config dir>/mkdocs.staged.yml`.
+3. On a member site of an org with a hub, both steps also stage the header
+   link to the hub. `vrg-docs-stage` writes the overrides directory
+   `<config dir>/overrides.staged/`, and `vrg-docs-patch-nav` points the
+   staged config at it and adds the hub's URL and label under `extra`. A site
+   that overrides its own header gets no link; the navigation check reports it.
+
+The repo's owner and name come from the checkout's `origin` remote on
+github.com, so the local gate fails when there is none rather than
+guessing the org. CI's `vrg-docs-stage` gets them from `--repo`.
 
 Staging needs authenticated `gh` (or an App token in agent sessions)
 whenever the repo has release notes, because each release page links to
@@ -3650,7 +3703,9 @@ staging.
 Staging must not dirty the working tree, so every generated path has to
 be gitignored. The managed base gitignore covers the default layout
 (`docs/site/docs/changelog.md`, `docs/site/docs/releases/`,
-`mkdocs.staged.yml`). If a generated path is not ignored, including a
+`docs/site/docs/repositories.md`, `mkdocs.staged.yml`, `docs/site/overrides.staged/`). A repo
+that is not a hub never writes `repositories.md`, so its gitignore need not list it.
+If a generated path is not ignored, including a
 staged copy that the repo has committed, the command refuses before
 writing anything and lists the paths. To fix it, stop tracking any
 committed copies (`vrg-git rm --cached <path>`). The managed
@@ -4343,15 +4398,22 @@ release workflow.
 ### vrg-docs-stage
 
 Stage the changelog and release notes into the docs build directory,
-linking each release page to its CI-evidence bundle. Used by the docs-stage
-action.
+linking each release page to its CI-evidence bundle. When the repo has no
+`CHANGELOG.md` yet, it writes a placeholder changelog page (`changelog.md`)
+in its place, so a brand-new repo's nav still builds. In the hub of an org
+that has one, it also writes the Repositories page (`repositories.md`),
+generated from the org's docs inventory. Used by the docs-stage action.
+
+On a member site of an org with a hub, it also stages the header link to the
+hub: the overrides directory `overrides.staged/` beside the site's
+`mkdocs.yml`, whose partial renders the link inside the header.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_stage` |
-| Args | `--docs-dir` (required), `--releases-dir`, `--changelog`, `--repo OWNER/NAME` |
-| Preconditions | The docs directory exists; GitHub credentials for evidence linking |
-| Failure mode | Exit 1 when the docs directory is missing or `gh` is not authenticated |
+| Args | `--docs-dir` (required), `--releases-dir`, `--changelog`, `--repo OWNER/NAME` (the repo; its owner selects the org, and the repo's name `docs` in an org with a hub selects the hub) |
+| Preconditions | The docs directory exists; GitHub credentials for evidence linking; a member site has its `mkdocs.yml` beside the docs directory |
+| Failure mode | Exit 1 when the docs directory is missing, `gh` is not authenticated, or a member site has no `mkdocs.yml` to stage the hub link beside |
 | Exit codes | 0 success, 1 error |
 | Status | Active |
 
@@ -4383,23 +4445,54 @@ report-only.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_nav_check` |
-| Args | `--site-dir DIR` (required), `--report-only`, `--org OWNER`, `--repo NAME` (the last two default to the checkout's GitHub origin) |
-| Preconditions | `DIR` is the built site directory; run inside a checkout when `--org` or `--repo` is omitted |
-| Failure mode | An internal error (a traceback, or an unreadable or missing `DIR`) exits 2 in either mode, so the docs stage fails; it is never a pass |
-| Exit codes | 0 no findings, or findings in a report-only org; 1 findings in an enforcing org; 2 internal error or unusable argument |
+| Args | One mode: `--site-dir DIR`, `--audit`, `--coverage ORG`, or `--merge JSON [JSON ...]`. Also `--report-only` (with `--site-dir`), `--json` (with `--audit` or `--coverage`), and `--org OWNER`, `--repo NAME` (with `--site-dir` and `--audit`; both default to the checkout's GitHub origin) |
+| Preconditions | `DIR` is the built site directory; `--audit` runs inside one checkout through `vrg-container-run`; `--coverage` runs on the host, where `vrg-gh` has its credentials |
+| Failure mode | An internal error (a traceback, an unreadable or missing `DIR`, or a missing or unreadable `--merge` input) exits 2 in every mode, so the docs stage fails; it is never a pass |
+| Exit codes | `--site-dir`: 0 no findings, or findings in a report-only org; 1 findings in an enforcing org. `--audit`, `--coverage`, `--merge`: 1 on any finding, 0 otherwise. 2 internal error or unusable argument, in every mode |
 | Status | Active |
+
+The audit modes judge more than the docs stage's one site. They never enforce:
+they print every finding, labelled by its source, and exit 1 when there is any.
+
+- `--audit` runs inside one checkout, through `vrg-container-run`, which mounts
+  only that checkout. It judges the checkout's strict build (source `build`),
+  its published site (source `published`), and the docs-link check over its
+  markdown (source `links`), with the checkout's org judged as enforcing. A
+  checkout with no `vergil.toml` is one `unjudged` finding (source `build`)
+  that its config is missing, and nothing else is judged. A checkout with no
+  `docs/site/mkdocs.yml` gets only `links` findings. A
+  versioned repository's published site is its `dev` version; any other site
+  is crawled from its root. The crawl is plain HTTPS with no credentials, and it
+  never leaves that site's URL prefix, so a link into `/latest/` or another
+  version is not followed. A failed build, a page that cannot be fetched, and a
+  crawl that reaches 5000 pages are each an `unjudged` finding, and the audit
+  goes on to the next part.
+- `--coverage ORG` reports the org's non-archived repositories that the
+  [docs lists](#vrg-docs-nav-check) do not name, and each repository whose
+  `develop` branch has `docs/site/mkdocs.yml` that the lists do not mark
+  `docs_site`. Both are rule `coverage`.
+- `--merge JSON [JSON ...]` combines the reports that `--audit --json` and
+  `--coverage ORG --json` wrote into one report.
+
+Text output prints one line per finding, as
+`docs-nav: <source>: <rule>: <path>: <message>`. `--json` prints the report as
+a JSON object with `mode`, `org`, `repo` and a `findings` list of `source`,
+`rule`, `path` and `message`.
 
 ### vrg-docs-patch-nav
 
 Add the release version pages to the `mkdocs.yml` nav. Used by the
-docs-stage action.
+docs-stage action. On a member site of an org with a hub, it also merges the
+hub link into the config's `extra` and `theme` mappings, text by text, and
+keeps the rest of the config as it is. `--repo` names the repo that decides
+whether the site is a member; without it, the checkout's GitHub origin does.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_patch_nav` |
-| Args | `--mkdocs-yml` (required), `--releases-dir` (required) |
+| Args | `--mkdocs-yml` (required), `--releases-dir` (required), `--repo OWNER/NAME` |
 | Preconditions | `mkdocs.yml` and the releases directory exist |
-| Failure mode | Exit 1 when either path is missing |
+| Failure mode | Exit 1 when either path is missing, or a member site's config cannot take the hub link (no block `theme:` mapping, or `extra.vergil_hub` already set) |
 | Exit codes | 0 success, 1 error |
 | Status | Active |
 
