@@ -211,6 +211,13 @@ the next develop CD run. With no run for the head, the latest completed
 run on an ancestor must be green. Lookup failures refuse the release.
 See [The develop-CD gate](../../guides/releasing.md#the-develop-cd-gate).
 
+Right after it, preflight reports the last nightly publish-gate result:
+the newest completed scheduled `ops.yml` run on `develop`, judged by its
+`nightly-rebuild-` jobs. A failure there warns and the release goes
+ahead. A repo with no such run skips the check, and a lookup failure
+refuses the release.
+See [The nightly publish-gate check](../../guides/releasing.md#the-nightly-publish-gate-check).
+
 ## Waiting for green
 
 The `merge-release` stage waits for the release PR's checks and merges it

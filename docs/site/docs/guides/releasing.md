@@ -1398,6 +1398,32 @@ If the gate cannot list the runs or read a run's jobs, it refuses
 rather than skipping. A resume skips the gate: the release it adopts
 already passed it.
 
+### The nightly publish-gate check
+
+Right after the develop-CD gate, a fresh start reports the last nightly
+publish-gate result, so a failure is seen before anything publishes. The
+nightly rebuilds are the scheduled `ops.yml` runs on `develop`. The check
+takes the newest completed one and judges its `nightly-rebuild-` jobs,
+which run the container publish gate:
+
+- **All succeeded.** Preflight prints that the nightly publish gate is
+  green, with the run's link and time.
+- **Any failed, was cancelled or timed out.** Preflight prints a warning
+  naming the run and the failed jobs, and the release goes ahead. The
+  check warns rather than blocks: a release publishes through the same
+  gate, so it may fail to publish, and the warning says to fix it first
+  if you can. The severity is one setting in the preflight code, so a
+  later change can make it refuse instead.
+- **No nightly result.** A repo with no `ops.yml` workflow, no scheduled
+  run on `develop`, only in-progress runs, or a latest completed run with
+  no `nightly-rebuild-` job skips the check, printing that there is no
+  nightly publish-gate result for the repo.
+
+It applies to every repo, and acts only where such a result exists. A
+lookup that fails (no credentials, a `gh` failure, a response it cannot
+read) refuses the release rather than reading as green or as absent. A
+resume skips the check, as it skips the gate above.
+
 ## Documentation publication
 
 The Documentation workflow (`.github/workflows/docs.yml`) deploys
