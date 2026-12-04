@@ -109,8 +109,8 @@ def load_shared_paths() -> SharedPaths:
     """Load the shared paths from the first source that exists.
 
     The VM file if it exists; else the host's ``identities.toml``, through
-    :class:`~vergil_tooling.lib.identity.IdentityConfig` so the transitional
-    per-identity ``projects_dir`` is read as ``vrg-vm`` reads it. Raises
+    :class:`~vergil_tooling.lib.identity.IdentityConfig`, which reads the
+    top-level ``projects_dir`` and ``shared_root`` as ``vrg-vm`` does. Raises
     :class:`SharedPathsError` when neither exists, ``projects_dir`` is missing or
     a configured directory does not exist, naming the file and the setting (for
     a VM, also ``vrg-vm update --all``). Never falls back to ``~``.

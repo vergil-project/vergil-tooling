@@ -472,7 +472,7 @@ the VM. It removes cached dev images whose branch is finished and prints what
 it removed. Pass `--no-prune` to skip it.
 
 - An off-platform box prunes against its default repo set,
-  `/vergil/projects`. A Lima box is given its identity's `projects_dir` as
+  `/vergil/projects`. A Lima box is given the top-level `projects_dir` as
   `--root`. That path is mounted at the same location in the VM, and the
   in-VM command does not run from a checkout, so it cannot work out the
   default on its own.

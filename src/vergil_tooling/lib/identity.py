@@ -16,7 +16,7 @@ from vergil_tooling.lib.trusted_authors import TrustedAuthors, orgs_table, parse
 _SIZE_PATTERN = re.compile(r"^\d+GiB$")
 
 # The recency window was removed (the session list groups by name instead). A
-# value left in identities.toml is ignored with a warning, never refused.
+# value left in identities.toml is refused at load, naming it as removed.
 _REMOVED_SESSION_RECENT_DAYS = "session_recent_days"
 
 
@@ -29,7 +29,6 @@ class Identity:
     private_key_path: str = ""
     claude_token_path: str = ""
     conan_audit_token_path: str = ""
-    projects_dir: str = ""
     vergil: str = ""
     vergil_vm: str = ""
     model: str = ""
@@ -52,13 +51,9 @@ class IdentityConfig:
     # The host's home directory, shared with every VM (absolute, ``~``
     # expanded); None when ``identities.toml`` has no top-level ``shared_root``.
     shared_root: str | None = None
-    # The global projects directory, absolute. Resolved in ``__post_init__``:
-    # the top-level value, else (transition) the per-identity value every
-    # identity that sets one agrees on, else "".
+    # The global projects directory from the top-level ``projects_dir``, absolute
+    # (``~`` expanded); "" when unset. Callers that need a directory refuse on "".
     projects_dir: str = ""
-
-    def __post_init__(self) -> None:
-        self.projects_dir = _resolve_projects_dir(self.projects_dir, self.identities)
 
 
 def _expand(value: object) -> str:
@@ -66,45 +61,8 @@ def _expand(value: object) -> str:
     return str(Path(str(value)).expanduser()) if value else ""
 
 
-def _resolve_projects_dir(top_level: str, identities: dict[str, Identity]) -> str:
-    """Return the global ``projects_dir``, reading both layouts during the transition.
-
-    The top-level value wins; with none, the per-identity value, which every
-    identity that sets one must share. Identities that disagree, or a
-    per-identity value that differs from the top-level one, refuse. With no
-    value anywhere the result is ``""`` and the refusal stays with the caller
-    that needs a directory.
-    """
-    per_identity = {
-        name: identity.projects_dir
-        for name, identity in identities.items()
-        if identity.projects_dir
-    }
-    if top_level:
-        differing = sorted(name for name, value in per_identity.items() if value != top_level)
-        if differing:
-            names = ", ".join(repr(n) for n in differing)
-            print(
-                f"ERROR: identities {names} set a projects_dir that differs from the "
-                f"top-level projects_dir ({top_level!r}) in identities.toml; "
-                "remove the per-identity value or make them agree",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-        return top_level
-    if len(set(per_identity.values())) > 1:
-        listing = ", ".join(f"{n}={v!r}" for n, v in sorted(per_identity.items()))
-        print(
-            f"ERROR: identities in identities.toml disagree on projects_dir ({listing}); "
-            "set one top-level projects_dir",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
-    return next(iter(per_identity.values()), "")
-
-
-def _warn_removed_session_recent_days(path: Path, raw: dict[str, Any]) -> None:
-    """Warn, naming each place it is set, that ``session_recent_days`` is removed and ignored."""
+def _refuse_removed_session_recent_days(path: Path, raw: dict[str, Any]) -> None:
+    """Refuse, naming each place it is set, a ``session_recent_days`` left in the file."""
     places: list[str] = []
     if _REMOVED_SESSION_RECENT_DAYS in raw:
         places.append("top level")
@@ -115,11 +73,31 @@ def _warn_removed_session_recent_days(path: Path, raw: dict[str, Any]) -> None:
     )
     if places:
         print(
-            f"WARNING: {path}: {_REMOVED_SESSION_RECENT_DAYS} is removed and ignored "
-            f"(set at {', '.join(places)}); the session list shows every name. "
-            f"Delete the {_REMOVED_SESSION_RECENT_DAYS} line from identities.toml.",
+            f"ERROR: {path}: {_REMOVED_SESSION_RECENT_DAYS} is removed and is no longer "
+            f"read (set at {', '.join(places)}). Delete the {_REMOVED_SESSION_RECENT_DAYS} "
+            "line from identities.toml.",
             file=sys.stderr,
         )
+        raise SystemExit(1)
+
+
+def _refuse_per_identity_projects_dir(path: Path, raw: dict[str, Any]) -> None:
+    """Refuse every identity stanza that sets ``projects_dir``; it is a top-level setting."""
+    names = [
+        name
+        for name, data in raw.get("identities", {}).items()
+        if isinstance(data, dict) and "projects_dir" in data
+    ]
+    if names:
+        listing = ", ".join(f"'{name}'" for name in names)
+        noun, verb = ("identity", "sets") if len(names) == 1 else ("identities", "set")
+        print(
+            f"ERROR: {path}: {noun} {listing} {verb} projects_dir; projects_dir is the "
+            "top-level projects_dir setting in identities.toml, not a per-identity one. "
+            "Set it once at the top level and delete it from each identity stanza.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
 
 _VALID_AUTH_TYPES = ("app", "none")
@@ -181,7 +159,8 @@ def load_config(path: Path) -> IdentityConfig:
     vergil = raw.get("vergil", "")
     vergil_vm = raw.get("vergil-vm", "")
     model = raw.get("model", "")
-    _warn_removed_session_recent_days(path, raw)
+    _refuse_removed_session_recent_days(path, raw)
+    _refuse_per_identity_projects_dir(path, raw)
 
     trusted_authors = _load_trusted_authors_stanza(path, raw)
 
@@ -197,12 +176,6 @@ def load_config(path: Path) -> IdentityConfig:
                 if isinstance(repo_val, dict):
                     overrides[(org_key, repo_key)] = repo_val
 
-        # Expand a leading ~ at load so every consumer gets an absolute path:
-        # Lima rejects a mountPoint starting with ~, and on-disk vergil.toml
-        # lookups (Path joins) won't resolve a literal ~. Keep "" as "" so the
-        # downstream "no projects_dir configured" check still fires.
-        projects_dir = _expand(data.get("projects_dir", ""))
-
         identities[name] = Identity(
             vm_instance=data["vm_instance"],
             auth_type=data.get("auth_type", "app"),
@@ -211,7 +184,6 @@ def load_config(path: Path) -> IdentityConfig:
             private_key_path=data.get("private_key_path", ""),
             claude_token_path=data.get("claude_token_path", ""),
             conan_audit_token_path=data.get("conan_audit_token_path", ""),
-            projects_dir=projects_dir,
             vergil=data.get("vergil", ""),
             vergil_vm=data.get("vergil-vm", ""),
             model=data.get("model", ""),
@@ -222,6 +194,10 @@ def load_config(path: Path) -> IdentityConfig:
         )
         _validate_auth_type(name, identities[name])
         _validate_identity_resources(name, identities[name])
+    # Expand a leading ~ at load so every consumer gets an absolute path: Lima
+    # rejects a mountPoint starting with ~, and on-disk vergil.toml lookups (Path
+    # joins) won't resolve a literal ~. Keep "" as "" so the downstream "no
+    # projects_dir configured" check still fires.
     return IdentityConfig(
         identities=identities,
         default_identity=default_identity,
