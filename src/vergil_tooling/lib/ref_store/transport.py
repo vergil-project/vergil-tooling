@@ -31,6 +31,7 @@ import contextlib
 import re
 import subprocess
 import tempfile
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -148,7 +149,21 @@ def build(
         raise write_error(msg) from exc
 
 
-def write_ref(
+class WriteOutcome(Enum):
+    """What :func:`write_ref_outcome` found. Only ``MISMATCH`` did not land."""
+
+    #: The ref ends at *new*. For a delete, the ref is absent and this write removed it.
+    WRITTEN = "written"
+    #: A delete (*new* ``None``) whose first push attempt git refused as stale
+    #: (``(stale info)``), with the ref absent on re-read: the lease saw an absent ref, so this
+    #: write removed nothing. A refusal after a retry is ``WRITTEN``: an earlier attempt may have
+    #: landed the delete.
+    ABSENT = "absent"
+    #: The ref is not at *new* and this write did not land: a lease mismatch or a lost race.
+    MISMATCH = "mismatch"
+
+
+def write_ref_outcome(
     where: Path,
     ref: str,
     *,
@@ -156,15 +171,17 @@ def write_ref(
     expected: str | None,
     read_error: _Failure,
     write_error: _Failure,
-) -> bool:
+) -> WriteOutcome:
     """Set *ref* on ``origin`` to *new* (``None`` deletes it) if it is at *expected*.
 
-    *expected* ``None`` is a create-only write: the ref must be absent. True
-    when the ref ends at *new*. False on a lease mismatch, and on a lost race:
-    a lease rejection (``(stale info)``) whose re-read still finds the ref at
-    *expected*. A failed push is reconciled by re-reading the ref (see the
-    module docstring); a push that failed otherwise with the ref unchanged, or
-    a re-read that fails, raises *write_error*.
+    *expected* ``None`` is a create-only write: the ref must be absent. Returns
+    the :class:`WriteOutcome`: ``WRITTEN`` when the ref ends at *new*, ``ABSENT``
+    for a delete that git's lease found the ref absent for, and ``MISMATCH``
+    on a lease mismatch or a lost race (a lease rejection, ``(stale info)``,
+    whose re-read still finds the ref at *expected*). A failed push is
+    reconciled by re-reading the ref (see the module docstring); a push that
+    failed otherwise with the ref unchanged, or a re-read that fails, raises
+    *write_error*.
     """
     if expected is not None and not _SHA.fullmatch(expected):
         # git reads an all-zero lease as "must be absent", so it is never let through.
@@ -177,22 +194,53 @@ def write_ref(
     except subprocess.CalledProcessError as exc:
         failure = error_text(exc)
         lease_refused = _lease_rejected(exc)
+        first_attempt = not git.was_retried(exc)
     else:
-        return True
+        return WriteOutcome.WRITTEN
     try:
         now = remote_sha(where, ref, read_error=read_error)
     except read_error as exc:
         msg = f"pushing {ref} failed ({failure}), and re-reading it to reconcile failed: {exc}"
         raise write_error(msg) from exc
     if now == new:
-        return True
+        if new is None and lease_refused and first_attempt:
+            # git refused the delete's lease on its first attempt and the ref is absent: the
+            # lease saw it absent. After a retry, an earlier attempt may have removed it.
+            return WriteOutcome.ABSENT
+        return WriteOutcome.WRITTEN
     if now == expected:
         if lease_refused:
             # A lost race: git refused the lease, and the ref it compared against is still there.
-            return False
+            return WriteOutcome.MISMATCH
         msg = f"pushing {ref} failed: {failure}"
         raise write_error(msg)
-    return False
+    return WriteOutcome.MISMATCH
+
+
+def write_ref(
+    where: Path,
+    ref: str,
+    *,
+    new: str | None,
+    expected: str | None,
+    read_error: _Failure,
+    write_error: _Failure,
+) -> bool:
+    """Set *ref* on ``origin`` to *new* (``None`` deletes it) if it is at *expected*.
+
+    The bool form of :func:`write_ref_outcome` for callers that do not need the
+    absent signal: True unless the write did not land (``MISMATCH``). A delete
+    that found the ref absent under its lease is True, as it always was.
+    """
+    outcome = write_ref_outcome(
+        where,
+        ref,
+        new=new,
+        expected=expected,
+        read_error=read_error,
+        write_error=write_error,
+    )
+    return outcome is not WriteOutcome.MISMATCH
 
 
 def _lease_rejected(exc: subprocess.CalledProcessError) -> bool:
