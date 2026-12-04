@@ -8,7 +8,8 @@ image's mkdocs-material, as CI's docs jobs do (vergil-tooling#3563).
 
 Before mkdocs runs, the docs sources are staged on the host exactly as CI's
 ``actions/shared/docs/stage`` does (vergil-tooling#3439): ``vrg-docs-stage``
-copies the changelog and release notes into the docs dir, and
+copies the changelog and release notes into the docs dir (staging a
+placeholder changelog page when the repo has no CHANGELOG.md), and
 ``vrg-docs-patch-nav`` patches the release versions into the nav. The nav
 patch goes to a sibling copy of the config (``mkdocs.staged.yml``), never the
 tracked ``mkdocs.yml``, and mkdocs is pointed at that copy. Every generated
