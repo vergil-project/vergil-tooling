@@ -17,7 +17,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
-from vergil_tooling.lib import epic_audit, epic_chain, epics, github, proxies, repo_config, trust
+from vergil_tooling.lib import (
+    epic_audit,
+    epic_chain,
+    epics,
+    github,
+    proxies,
+    repo_config,
+    repo_steering,
+    trust,
+)
 from vergil_tooling.lib.epics import parse_issue_ref
 from vergil_tooling.lib.merge_review.capture import capture_path, check_capture
 from vergil_tooling.lib.merge_review.result import ResultError, check_request, parse_result
@@ -133,7 +142,27 @@ def read_engineering_principles(worktree: Path, base_sha: str) -> str:
     try:
         return repo_config.engineering_principles_at(worktree, base_sha)
     except (ClaudeMdMarkerError, EngineeringPrinciplesError) as exc:
-        refuse(f"CLAUDE.md at {base_sha[:12]}: {exc}")
+        _refuse_claude_md(base_sha, exc)
+
+
+def read_repo_steering(worktree: Path, base_sha: str) -> str:
+    """Return the task repo's own steering CLAUDE.md carries at *base_sha*.
+
+    The raw text outside the template region, as ``vrg-repo-steering --rev
+    <base_sha>`` prints it, ``""`` when the repo wrote none. It is read at the
+    base, never the worktree, as the principles are. A missing CLAUDE.md or a
+    missing or broken template region refuses, naming CLAUDE.md at the base.
+    A git failure is left to the caller's handler.
+    """
+    try:
+        return repo_steering.own_steering_at(worktree, base_sha)
+    except (ClaudeMdMarkerError, repo_steering.MissingClaudeMdError) as exc:
+        _refuse_claude_md(base_sha, exc)
+
+
+def _refuse_claude_md(base_sha: str, exc: Exception) -> NoReturn:
+    """Refuse because CLAUDE.md at *base_sha* cannot be read as the request needs."""
+    refuse(f"CLAUDE.md at {base_sha[:12]}: {exc}")
 
 
 def parse_task_issue(ref: str) -> IssueRef:
@@ -618,6 +647,7 @@ class RequestFields:
     validate_stages: list[str]
     epic_open_tasks: list[dict[str, str]]
     engineering_principles: str
+    repo_steering: str
     batch: BatchFields | None = None
     fix: FixFields | None = None
 
@@ -643,6 +673,7 @@ def build_request(fields: RequestFields, check: CheckFields | None) -> dict[str,
         "validate_stages": fields.validate_stages,
         "epic_open_tasks": fields.epic_open_tasks,
         "engineering_principles": fields.engineering_principles,
+        "repo_steering": fields.repo_steering,
     }
     if fields.diff_lines > MAX_READ_LINES:
         request["diff_parts"] = fields.diff_parts
