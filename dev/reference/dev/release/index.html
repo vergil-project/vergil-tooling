@@ -19963,6 +19963,12 @@ failure only in a docs job is a warning. A superseded run is replaced by
 the next develop CD run. With no run for the head, the latest completed
 run on an ancestor must be green. Lookup failures refuse the release.
 See <a href="../../../guides/releasing/#the-develop-cd-gate">The develop-CD gate</a>.</p>
+<p>Right after it, preflight reports the last nightly publish-gate result:
+the newest completed scheduled <code>ops.yml</code> run on <code>develop</code>, judged by its
+<code>nightly-rebuild-</code> jobs. A failure there warns and the release goes
+ahead. A repo with no such run skips the check, and a lookup failure
+refuses the release.
+See <a href="../../../guides/releasing/#the-nightly-publish-gate-check">The nightly publish-gate check</a>.</p>
 <h2 id="waiting-for-green">Waiting for green<a class="headerlink" href="#waiting-for-green" title="Permanent link">&para;</a></h2>
 <p>The <code>merge-release</code> stage waits for the release PR's checks and merges it
 into <code>main</code> once everything is green and current; it refuses a PR whose
