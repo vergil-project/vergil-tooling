@@ -26,6 +26,8 @@ from vergil_tooling.lib import (
     trust,
 )
 from vergil_tooling.lib.epic_audit import TaskDrift
+from vergil_tooling.lib.pr_workflow import reported
+from vergil_tooling.lib.repo_owner.model import OwnerReadError
 from vergil_tooling.lib.trusted_authors import OrgConfig, TrustedAuthors
 
 if TYPE_CHECKING:
@@ -1151,7 +1153,7 @@ def test_operational_pending_collects_only_epics_with_open_validations() -> None
             "vergil_tooling.lib.epic_audit.operational_status", side_effect=fake_status
         ) as status,
     ):
-        pending = epic_audit.operational_pending("org", stops=stops)
+        pending = epic_audit.operational_pending("org", stops=stops, failures=[])
     assert [s.epic.number for s in pending] == [115, 116]
     assert all(call.kwargs["stops"] is stops for call in status.call_args_list)
 
@@ -1318,8 +1320,47 @@ def test_operational_pending_reads_dotgithub_epics() -> None:
         patch("vergil_tooling.lib.epic_audit.roadmap.gather", return_value=[MagicMock(number=5)]),
         patch("vergil_tooling.lib.epic_audit.operational_status", side_effect=fake_status),
     ):
-        epic_audit.operational_pending("org", stops=trust.BatchStops())
+        epic_audit.operational_pending("org", stops=trust.BatchStops(), failures=[])
     assert captured == [epics.IssueRef("org", ".github", 5)]
+
+
+def test_operational_pending_failed_epic_does_not_abort_the_others() -> None:
+    # One epic raising each read error is a failure on that epic alone (#5617): the others are
+    # still audited, and the failure is recorded, never read as met or not owned.
+    ready = epics.IssueRef("org", ".github", 115)
+    val = epics.IssueRef("org", "repo", 7)
+    errors: dict[int, Exception] = {
+        116: coordinated_release.GroupError("group unreadable"),
+        117: reported.ReportError("relay unreadable"),
+        118: OwnerReadError("ownership unreadable"),
+    }
+    captured: list[int] = []
+
+    def fake_status(epic: epics.IssueRef, *, stops: trust.BatchStops) -> Any:
+        captured.append(epic.number)
+        if epic.number in errors:
+            raise errors[epic.number]
+        if epic == ready:
+            return epic_audit.OperationalStatus(epic, (val,), (), {val: "validation"})
+        return epic_audit.OperationalStatus(epic, (), (), {})
+
+    failures: list[str] = []
+    with (
+        patch(
+            "vergil_tooling.lib.epic_audit.roadmap.gather",
+            return_value=[MagicMock(number=n) for n in (115, 116, 117, 118, 119)],
+        ),
+        patch("vergil_tooling.lib.epic_audit.operational_status", side_effect=fake_status),
+    ):
+        pending = epic_audit.operational_pending("org", stops=trust.BatchStops(), failures=failures)
+    # Every epic was audited, the good one is pending, and each failure names its epic.
+    assert captured == [115, 116, 117, 118, 119]
+    assert [s.epic for s in pending] == [ready]
+    assert failures == [
+        "org/.github#116: group unreadable",
+        "org/.github#117: relay unreadable",
+        "org/.github#118: ownership unreadable",
+    ]
 
 
 def test_epic_drift_reads_the_org_roadmap() -> None:

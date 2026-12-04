@@ -228,9 +228,11 @@ def test_main_reads_the_whole_audit_under_the_audited_org_token() -> None:
     )
 
 
-def _stopping_pending(*, org: str, stops: trust.BatchStops) -> list[epic_audit.OperationalStatus]:
+def _stopping_pending(
+    *, org: str, stops: trust.BatchStops, failures: list[str]
+) -> list[epic_audit.OperationalStatus]:
     """``operational_pending`` that stops one untrusted child (#4971) and reports it pending."""
-    del org
+    del org, failures
     child = IssueRef("org", "repo", 9)
     item = trust.Skipped("org/repo", 9, "issue", "drive-by", "2026-11-01", "body", "untrusted")
     stops.add(item, item.cause)
@@ -243,7 +245,9 @@ def _run_stopping_audit(capsys: pytest.CaptureFixture[str]) -> tuple[int, str, s
         _patched(_report_patches()),
         patch(
             f"{_MOD}.epic_audit.operational_pending",
-            side_effect=lambda org, *, stops: _stopping_pending(org=org, stops=stops),
+            side_effect=lambda org, *, stops, failures: _stopping_pending(
+                org=org, stops=stops, failures=failures
+            ),
         ),
         patch(f"{_MOD}.epic_audit.closed_epic_open_child", return_value=[]),
     ):
@@ -269,6 +273,42 @@ def test_main_stopped_child_under_actions_is_counted_only(
     assert err == "stopped 1 item(s) (untrusted: 1)\n"
     assert "org/repo#9" not in out + err
     assert "drive-by" not in out + err
+
+
+def _failing_pending(
+    *, org: str, stops: trust.BatchStops, failures: list[str]
+) -> list[epic_audit.OperationalStatus]:
+    """``operational_pending`` where one epic's status cannot be read; the others are pending."""
+    del org, stops
+    failures.append("org/.github#116: its ownership cannot be read")
+    epic = IssueRef("org", ".github", 115)
+    child = IssueRef("org", "repo", 7)
+    return [epic_audit.OperationalStatus(epic, (child,), (), {child: "validation"})]
+
+
+def test_main_unreadable_epic_is_named_and_the_others_still_audited(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # One epic's read failure is named and exits 1; the rest still audit (#5617).
+    with (
+        _patched(_report_patches()),
+        patch(
+            f"{_MOD}.epic_audit.operational_pending",
+            side_effect=lambda org, *, stops, failures: _failing_pending(
+                org=org, stops=stops, failures=failures
+            ),
+        ),
+        patch(f"{_MOD}.epic_audit.closed_epic_open_child", return_value=[]),
+    ):
+        rc = main([])
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.err == (
+        "vrg-epic-audit: operational status cannot be read: "
+        "org/.github#116: its ownership cannot be read\n"
+    )
+    assert "## Operational tasks pending" in captured.out
+    assert "- org/.github#115 — runnable: org/repo#7 (validation); blocked: none" in captured.out
 
 
 def test_close_does_not_run_the_epic_documents_check() -> None:
