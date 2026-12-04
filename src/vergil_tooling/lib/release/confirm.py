@@ -41,6 +41,12 @@ if TYPE_CHECKING:
 _CD_WORKFLOW = "cd.yml"
 _CD_POLL_INTERVAL = 10
 _CD_POLL_ATTEMPTS = 30
+# The CD run lookup of confirm (_poll_for_run) lists the latest runs without a
+# branch filter, which GitHub can lag on (#5645), so it polls for longer: 60
+# attempts at the same interval, about ten minutes.
+_CD_RUN_LOOKUP_ATTEMPTS = 60
+_CD_RUN_LOOKUP_LIMIT = 20
+_CD_RUN_LOOKUP_FIELDS = "databaseId,headSha,headBranch"
 # A reusable-workflow leaf job's conclusion can lag the run-level status by a
 # few seconds in the jobs API (issue #1611); poll for it to settle.
 _JOB_SETTLE_INTERVAL = 5
@@ -486,7 +492,19 @@ def _cd_head_sha(ctx: ReleaseContext, branch: str) -> str:
 
 
 def _poll_for_run(repo: str, branch: str, head_sha: str) -> str:
-    for _ in range(_CD_POLL_ATTEMPTS):
+    """The ID of CD run for *head_sha* on *branch*, polled until it is listed.
+
+    The listing has no ``--branch`` filter: GitHub's branch-filtered listing can
+    lag well behind a run that already exists (#5645). The run is instead
+    matched on both its head SHA and its head branch, within the latest
+    :data:`_CD_RUN_LOOKUP_LIMIT` runs. No match after the whole lookup budget
+    fails loudly, naming the query and how long it waited.
+    """
+    query = (
+        f"gh run list --repo {repo} --workflow {_CD_WORKFLOW} "
+        f"--limit {_CD_RUN_LOOKUP_LIMIT} --json {_CD_RUN_LOOKUP_FIELDS}"
+    )
+    for _ in range(_CD_RUN_LOOKUP_ATTEMPTS):
         run_id = github.read_output(
             "run",
             "list",
@@ -494,23 +512,30 @@ def _poll_for_run(repo: str, branch: str, head_sha: str) -> str:
             repo,
             "--workflow",
             _CD_WORKFLOW,
-            "--branch",
-            branch,
             "--limit",
-            "5",
+            str(_CD_RUN_LOOKUP_LIMIT),
             "--json",
-            "databaseId,headSha",
+            _CD_RUN_LOOKUP_FIELDS,
             "--jq",
-            f'[.[] | select(.headSha == "{head_sha}")][0].databaseId // empty',
+            (
+                f'[.[] | select(.headSha == "{head_sha}" and .headBranch == "{branch}")]'
+                "[0].databaseId // empty"
+            ),
         )
         if run_id:
             return run_id
         time.sleep(_CD_POLL_INTERVAL)
 
+    waited = _CD_RUN_LOOKUP_ATTEMPTS * _CD_POLL_INTERVAL
     raise ReleaseError(
         phase=f"confirm-{branch}",
-        command=f"gh run list --workflow {_CD_WORKFLOW}",
-        message=f"No CD workflow run found on {branch} for commit {head_sha[:12]}.",
+        command=query,
+        message=(
+            f"No CD workflow run found on {branch} for commit {head_sha[:12]}. "
+            f"Queried `{query}` (no --branch filter), matching the head SHA "
+            f"{head_sha} and head branch '{branch}', and waited {waited} seconds "
+            f"({_CD_RUN_LOOKUP_ATTEMPTS} attempts at {_CD_POLL_INTERVAL} seconds)."
+        ),
     )
 
 

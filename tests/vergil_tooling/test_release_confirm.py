@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 from vergil_tooling.lib import ci_evidence
 from vergil_tooling.lib.release.confirm import (
     _CD_POLL_ATTEMPTS,
+    _CD_POLL_INTERVAL,
+    _CD_RUN_LOOKUP_ATTEMPTS,
     confirm_develop,
     confirm_main,
 )
@@ -308,6 +310,94 @@ def test_settled_run_jobs_polls_until_leaf_conclusion_settles() -> None:
 
 def test_poll_attempts_constant() -> None:
     assert _CD_POLL_ATTEMPTS == 30
+
+
+def test_run_lookup_budget_is_about_ten_minutes() -> None:
+    assert _CD_RUN_LOOKUP_ATTEMPTS == 60
+    assert _CD_RUN_LOOKUP_ATTEMPTS * _CD_POLL_INTERVAL == 600
+
+
+def test_poll_for_run_lists_without_branch_filter_and_matches_head_branch() -> None:
+    """The lookup must not pass --branch (#5645); it matches headSha and headBranch."""
+    from vergil_tooling.lib.release.confirm import _poll_for_run
+
+    with patch(_MOD + ".github.read_output", return_value="777") as read:
+        assert _poll_for_run("owner/repo", "develop", _SHA) == "777"
+
+    args = read.call_args.args
+    assert "--branch" not in args
+    assert args[args.index("--limit") + 1] == "20"
+    assert args[args.index("--json") + 1] == "databaseId,headSha,headBranch"
+    jq = args[args.index("--jq") + 1]
+    assert f'.headSha == "{_SHA}" and .headBranch == "develop"' in jq
+    assert jq.endswith("[0].databaseId // empty")
+
+
+def test_confirm_main_finds_run_the_branch_filtered_listing_omits() -> None:
+    """A run the branch-filtered listing lags on is found via the unfiltered query."""
+    ctx = _ctx()
+    with (
+        patch(
+            _MOD + ".github.read_output",
+            side_effect=[
+                "12345",
+                "https://github.com/o/r/actions/runs/12345",
+                "https://github.com/o/r/releases/tag/v2.1.0",
+            ],
+        ) as read,
+        patch(_MOD + "._fetch_run_jobs", return_value=_MAIN_JOBS_OK),
+        patch(_MOD + ".wait_run_completed", return_value=_DONE),
+        patch(_MOD + ".git.run"),
+        patch(_MOD + ".git.read_output", return_value=_SHA),
+        patch(_MOD + ".git.ref_exists", return_value=True),
+    ):
+        confirm_main(ctx)
+
+    assert ctx.cd_run_id == "12345"
+    list_call = read.call_args_list[0].args
+    assert list_call[:4] == ("run", "list", "--repo", "owner/repo")
+    assert "--branch" not in list_call
+
+
+def test_confirm_develop_finds_run_via_unfiltered_listing() -> None:
+    ctx = _ctx()
+    with (
+        patch(_MOD + ".github.read_output", side_effect=["67890", "https://run/67890"]) as read,
+        patch(_MOD + "._fetch_run_jobs", return_value=_DEVELOP_JOBS_OK),
+        patch(_MOD + ".wait_run_completed", return_value=_DONE),
+        patch(_MOD + ".git.run"),
+        patch(_MOD + ".git.read_output", return_value=_SHA),
+    ):
+        confirm_develop(ctx)
+
+    assert ctx.develop_cd_run_id == "67890"
+    list_call = read.call_args_list[0].args
+    assert "--branch" not in list_call
+    assert f'.headSha == "{_SHA}" and .headBranch == "develop"' in list_call[-1]
+
+
+def test_no_matching_run_fails_naming_query_and_wait() -> None:
+    from vergil_tooling.lib.release.confirm import _poll_for_run
+
+    with (
+        patch(_MOD + ".github.read_output", return_value="") as read,
+        patch(_MOD + ".time.sleep") as sleep,
+        pytest.raises(ReleaseError) as excinfo,
+    ):
+        _poll_for_run("owner/repo", "main", _SHA)
+
+    err = excinfo.value
+    assert err.phase == "confirm-main"
+    assert str(err).startswith(f"No CD workflow run found on main for commit {_SHA[:12]}.")
+    assert err.command == (
+        "gh run list --repo owner/repo --workflow cd.yml --limit 20 "
+        "--json databaseId,headSha,headBranch"
+    )
+    assert err.command in str(err)
+    assert "no --branch filter" in str(err)
+    assert "waited 600 seconds (60 attempts at 10 seconds)" in str(err)
+    assert read.call_count == _CD_RUN_LOOKUP_ATTEMPTS
+    assert sleep.call_count == _CD_RUN_LOOKUP_ATTEMPTS
 
 
 def test_confirm_main_prints_run_url_before_watching(
