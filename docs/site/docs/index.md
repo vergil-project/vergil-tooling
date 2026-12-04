@@ -57,3 +57,6 @@ PreToolUse hook that blocks raw `git` and `gh`, routing through `vrg-*` wrappers
 - [Getting Started](getting-started.md) -- set up a consuming repository
 - [Script Reference](reference/index.md) -- documentation for each tool
 - [Validation Matrix](guides/validation-matrix.md) -- which checks run where
+- [Standards](standards/markdown-authoring.md) -- the conventions the fleet's docs and code follow
+- [Identity & Permissions](guides/identity-architecture.md) -- how human and agent identities are separated
+- [Guides](guides/git-workflow.md) -- how-to guides for the day-to-day workflow
