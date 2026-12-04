@@ -139,6 +139,16 @@ def develop_cd_gate() -> Iterator[MagicMock]:
         yield gate
 
 
+@pytest.fixture(autouse=True)
+def nightly_gate() -> Iterator[MagicMock]:
+    """Stub the nightly publish-gate check, which reads GitHub, out of every preflight run.
+
+    The check's own tests call :func:`check_nightly_publish_gate` directly.
+    """
+    with patch(_MOD + ".check_nightly_publish_gate") as gate:
+        yield gate
+
+
 _JUDGED = "d" * 40
 
 
@@ -2479,6 +2489,227 @@ def test_develop_cd_gate_unreadable_jobs_refuse() -> None:
         pytest.raises(ReleaseError, match="jobs could not be read"),
     ):
         check_develop_cd(_REPO, _CD_HEAD)
+
+
+# --- The nightly publish-gate check (issue vergil-project/vergil-tooling#5629) ---
+
+_REAL_NIGHTLY_GATE = preflight_module.check_nightly_publish_gate
+_NIGHTLY_CREATED = "2026-12-03T02:00:00Z"
+_NIGHTLY_URL = f"https://github.com/{_REPO}/actions/runs/21"
+_NIGHTLY_SKIP = f"No nightly publish-gate result for {_REPO}; skipping.\n"
+
+
+def _nightly_run(
+    run_id: int = 21, *, status: str = "completed", created: str = _NIGHTLY_CREATED
+) -> dict:
+    return {
+        "databaseId": run_id,
+        "headSha": _CD_HEAD,
+        "status": status,
+        "conclusion": None,
+        "createdAt": created,
+        "url": f"https://github.com/{_REPO}/actions/runs/{run_id}",
+    }
+
+
+def _nightly_jobs(*jobs: tuple[str, str | None]) -> dict:
+    return {"jobs": [{"name": n, "status": "completed", "conclusion": c} for n, c in jobs]}
+
+
+_NIGHTLY_OK = _nightly_jobs(
+    ("nightly-rebuild-dev", "success"),
+    ("nightly-rebuild-dev / build", "success"),
+    ("nightly-rebuild-prod / build", "success"),
+)
+
+
+@contextlib.contextmanager
+def _nightly(
+    *, runs: list[dict], jobs: dict | None = None
+) -> Generator[tuple[MagicMock, MagicMock, MagicMock]]:
+    """Fake the nightly lookups; yields the run-list, jobs-read and mark-warn mocks."""
+    with (
+        patch(_CD + ".list_nightly_runs", return_value=runs) as listing,
+        patch(_MOD + ".github.read_json", return_value=jobs) as read,
+        patch(_MOD + ".progress.mark_warn") as warn,
+    ):
+        yield listing, read, warn
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out"])
+def test_nightly_failure_warns_and_does_not_raise(
+    conclusion: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    jobs = _nightly_jobs(
+        ("nightly-rebuild-dev", conclusion),
+        ("nightly-rebuild-dev / build", conclusion),
+        ("nightly-rebuild-prod / build", "success"),
+    )
+    with _nightly(runs=[_nightly_run()], jobs=jobs) as (_listing, _read, warn):
+        _REAL_NIGHTLY_GATE(_REPO)
+    assert capsys.readouterr().err == (
+        f"WARNING: the last nightly publish-gate run ({_NIGHTLY_URL}, {_NIGHTLY_CREATED}) "
+        "failed in nightly-rebuild-dev, nightly-rebuild-dev / build. A release publishes "
+        "through the same gate and may fail to publish; fix it before releasing if you can.\n"
+    )
+    warn.assert_called_once_with(
+        "nightly publish gate failed: nightly-rebuild-dev, nightly-rebuild-dev / build"
+    )
+
+
+def test_nightly_green_passes_quietly_with_its_url(capsys: pytest.CaptureFixture[str]) -> None:
+    with _nightly(runs=[_nightly_run()], jobs=_NIGHTLY_OK) as (_listing, _read, warn):
+        _REAL_NIGHTLY_GATE(_REPO)
+    captured = capsys.readouterr()
+    assert captured.out == (
+        f"The last nightly publish gate is green ({_NIGHTLY_CREATED}): {_NIGHTLY_URL}\n"
+    )
+    assert captured.err == ""
+    warn.assert_not_called()
+
+
+def test_nightly_failure_refuses_when_the_severity_is_flipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(preflight_module, "_NIGHTLY_FAILURE_BLOCKS", True)
+    jobs = _nightly_jobs(("nightly-rebuild-dev", "failure"))
+    with _nightly(runs=[_nightly_run()], jobs=jobs), pytest.raises(ReleaseError) as exc:
+        _REAL_NIGHTLY_GATE(_REPO)
+    assert exc.value.phase == "preflight"
+    assert f"({_NIGHTLY_URL}, {_NIGHTLY_CREATED}) failed in nightly-rebuild-dev" in str(exc.value)
+    assert "Refusing to release" in str(exc.value)
+
+
+def test_nightly_no_scheduled_run_skips(capsys: pytest.CaptureFixture[str]) -> None:
+    with _nightly(runs=[]) as (_listing, read, warn):
+        _REAL_NIGHTLY_GATE(_REPO)
+    assert capsys.readouterr().out == _NIGHTLY_SKIP
+    read.assert_not_called()
+    warn.assert_not_called()
+
+
+def test_nightly_only_in_progress_runs_skip(capsys: pytest.CaptureFixture[str]) -> None:
+    with _nightly(runs=[_nightly_run(22, status="in_progress")]) as (_listing, read, _warn):
+        _REAL_NIGHTLY_GATE(_REPO)
+    assert capsys.readouterr().out == _NIGHTLY_SKIP
+    read.assert_not_called()
+
+
+def test_nightly_latest_run_without_nightly_jobs_skips(capsys: pytest.CaptureFixture[str]) -> None:
+    # A failing job that is not a nightly rebuild is not this check's result.
+    jobs = _nightly_jobs(("lint / lint", "success"), ("build", "failure"))
+    with _nightly(runs=[_nightly_run()], jobs=jobs) as (_listing, _read, warn):
+        _REAL_NIGHTLY_GATE(_REPO)
+    assert capsys.readouterr().out == _NIGHTLY_SKIP
+    warn.assert_not_called()
+
+
+def test_nightly_judges_the_newest_completed_run(capsys: pytest.CaptureFixture[str]) -> None:
+    runs = [
+        _nightly_run(22, status="in_progress", created="2026-12-04T02:00:00Z"),
+        _nightly_run(21),
+    ]
+    with _nightly(runs=runs, jobs=_NIGHTLY_OK) as (_listing, read, _warn):
+        _REAL_NIGHTLY_GATE(_REPO)
+    assert read.call_args.args[:3] == ("run", "view", "21")
+    assert _NIGHTLY_URL in capsys.readouterr().out
+
+
+def test_nightly_workflow_not_found_skips(capsys: pytest.CaptureFixture[str]) -> None:
+    # A repo with no ops.yml has no nightly result: gh says so, which is not an error.
+    missing = subprocess.CompletedProcess(
+        args=(), returncode=1, stdout="", stderr="could not find any workflows named ops.yml"
+    )
+    with (
+        patch(_CD + ".github.target_org"),
+        patch(_CD + ".github.run_tolerating", return_value=missing),
+        patch(_MOD + ".github.read_json") as read,
+    ):
+        _REAL_NIGHTLY_GATE(_REPO)
+    assert capsys.readouterr().out == _NIGHTLY_SKIP
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        CDRunLookupError("`gh run list` failed (exit 1): HTTP 502"),
+        subprocess.CalledProcessError(1, ["gh", "api"], stderr="HTTP 502"),
+    ],
+)
+def test_nightly_listing_failure_refuses(error: Exception) -> None:
+    with (
+        patch(_CD + ".list_nightly_runs", side_effect=error),
+        pytest.raises(ReleaseError, match="Could not read the nightly publish-gate result") as exc,
+    ):
+        _REAL_NIGHTLY_GATE(_REPO)
+    assert exc.value.phase == "preflight"
+    assert "HTTP 502" in (exc.value.detail or "")
+
+
+def test_nightly_unreadable_jobs_refuse() -> None:
+    with (
+        patch(_CD + ".list_nightly_runs", return_value=[_nightly_run()]),
+        patch(_MOD + ".github.read_json", return_value={"jobs": "nope"}),
+        pytest.raises(ReleaseError, match="jobs could not be read"),
+    ):
+        _REAL_NIGHTLY_GATE(_REPO)
+
+
+def test_nightly_jobs_read_failure_refuses() -> None:
+    with (
+        patch(_CD + ".list_nightly_runs", return_value=[_nightly_run()]),
+        patch(
+            _MOD + ".github.read_json",
+            side_effect=json.JSONDecodeError("bad", "", 0),
+        ),
+        pytest.raises(ReleaseError, match="Could not read the nightly publish-gate result"),
+    ):
+        _REAL_NIGHTLY_GATE(_REPO)
+
+
+def test_nightly_gate_runs_after_the_develop_gate_before_the_lock(
+    develop_cd_gate: MagicMock, nightly_gate: MagicMock, release_lock: MagicMock
+) -> None:
+    order: list[str] = []
+    develop_cd_gate.side_effect = lambda _repo: order.append("develop")
+    nightly_gate.side_effect = lambda _repo: order.append("nightly")
+
+    def lock(*_args: object, **_kwargs: object) -> MagicMock:
+        order.append("lock")
+        return MagicMock()
+
+    release_lock.side_effect = lock
+    with contextlib.ExitStack() as stack:
+        _preflight_patches(stack)
+        preflight(version_override=None, repo_root=Path("/tmp/repo"))  # noqa: S108
+    assert order == ["develop", "nightly", "lock"]
+    nightly_gate.assert_called_once_with(_REPO)
+
+
+def test_nightly_gate_is_not_run_on_a_resume(nightly_gate: MagicMock) -> None:
+    _resume(("prepare",))
+    nightly_gate.assert_not_called()
+
+
+def test_nightly_gate_is_not_run_again_when_the_head_moves(
+    develop_cd_gate: MagicMock, nightly_gate: MagicMock
+) -> None:
+    with (
+        patch(_MOD + "._current_version", return_value="2.1.0"),
+        patch(_MOD + "._head_gates"),
+        patch(_MOD + "._develop_head", return_value="e" * 40),
+    ):
+        preflight_module._rejudge_moved_head(
+            _REPO,
+            Path("/tmp/repo"),  # noqa: S108
+            judged=_JUDGED,
+            current_version="2.1.0",
+            release_version="2.1.0",
+            superseded=None,
+        )
+    develop_cd_gate.assert_called_once_with(_REPO)
+    nightly_gate.assert_not_called()
 
 
 # --- The develop sync (_check_branch_and_tree, spec §6.6 of epic #1218) ---

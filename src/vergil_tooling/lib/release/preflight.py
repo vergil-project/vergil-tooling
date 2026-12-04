@@ -174,7 +174,9 @@ def preflight(
     A fresh start last requires a green develop CD run for the develop head it
     releases (:func:`check_develop_cd`, spec §6.6 of epic
     vergil-project/.github#1218). It runs after every other check, since it
-    may wait on a CD run in progress.
+    may wait on a CD run in progress. It is followed by the report of the last
+    nightly publish-gate result (:func:`check_nightly_publish_gate`), which
+    warns on a failure and never refuses, so it runs before the lock is taken.
 
     With *supersede* (``X.Y.Z``), the fresh start takes the place of that
     open release (spec §4.7 of epic vergil-project/.github#1440): its state is
@@ -225,6 +227,7 @@ def preflight(
     _head_gates(repo, repo_root, release_version, superseded)
     deps_gate = _check_pending_deps(repo, allow=allow_pending_deps)
     _develop_cd_gate(repo)
+    check_nightly_publish_gate(repo)
     judged = _develop_head()
 
     # Lock and quiesce, then judge again what is cut (spec §5.3 steps 1.2-1.5).
@@ -2117,3 +2120,100 @@ def _judge_run(
         command=f"gh run view {run_id}",
         message=f"{message}\nRefusing to release from a develop whose CD is not green.",
     )
+
+
+# -- the nightly publish-gate check (issue vergil-project/vergil-tooling#5629) ---
+
+# A nightly rebuild's jobs (vergil-containers' ops.yml) are named
+# ``nightly-rebuild-<target>``; a reusable child job is ``<caller> / <job>``,
+# which starts with the same prefix.
+_NIGHTLY_JOB_PREFIX = "nightly-rebuild-"
+# Severity of a failed last nightly publish gate, in one place. A release
+# publishes through the same gate, so a failure warns (the release goes ahead)
+# unless this is flipped to True, which refuses the release instead.
+_NIGHTLY_FAILURE_BLOCKS = False
+_NIGHTLY_RUNS_COMMAND = (
+    f"gh run list --workflow {cd_runs._OPS_WORKFLOW_FILE} "
+    f"--event {cd_runs._NIGHTLY_SCHEDULE_EVENT} --branch {_DEVELOP}"
+)
+
+
+def check_nightly_publish_gate(repo: str) -> None:
+    """Report the last nightly publish-gate result for *repo*, before a release publishes.
+
+    The newest completed scheduled ``ops.yml`` run on develop is judged: its
+    ``nightly-rebuild-`` jobs, which run the container publish gate. A repo
+    with no such run, or whose latest completed run has no such job, prints a
+    skip line and passes. Every matching job succeeding prints the run's URL
+    as green. Any other conclusion is a failed result: it warns on stderr
+    (:data:`_NIGHTLY_FAILURE_BLOCKS` False) and marks the progress stage
+    ``warn``, and the release goes ahead. A lookup that fails (a missing
+    credential, a ``gh`` failure, malformed JSON) refuses, since an unknown
+    result never reads as green or as absent. A repo with no ``ops.yml`` has
+    no nightly result, so it skips.
+    """
+    runs = _nightly_lookup(lambda: cd_runs.list_nightly_runs(repo=repo, branch=_DEVELOP))
+    completed = [run for run in runs if run.get("status") == "completed"]
+    if not completed:
+        print(f"No nightly publish-gate result for {repo}; skipping.")
+        return
+    run = completed[0]
+    run_id = str(run.get("databaseId"))
+    url = _run_url(repo, run)
+    created = str(run.get("createdAt") or "unknown time")
+    data = _nightly_lookup(
+        lambda: github.read_json("run", "view", run_id, "--repo", repo, "--json", "jobs")
+    )
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    if not isinstance(jobs, list):
+        raise ReleaseError(
+            phase="preflight",
+            command=f"gh run view {run_id} --json jobs",
+            message=f"The last nightly publish-gate run's jobs could not be read. Run: {url}",
+        )
+    nightly = [
+        job
+        for job in jobs
+        if isinstance(job, dict) and str(job.get("name") or "").startswith(_NIGHTLY_JOB_PREFIX)
+    ]
+    if not nightly:
+        print(f"No nightly publish-gate result for {repo}; skipping.")
+        return
+    failed = list(
+        dict.fromkeys(
+            str(job.get("name")) for job in nightly if job.get("conclusion") != "success"
+        )
+    )
+    if not failed:
+        print(f"The last nightly publish gate is green ({created}): {url}")
+        return
+    names = ", ".join(failed)
+    if _NIGHTLY_FAILURE_BLOCKS:
+        raise ReleaseError(
+            phase="preflight",
+            command=f"gh run view {run_id}",
+            message=(
+                f"The last nightly publish-gate run ({url}, {created}) failed in {names}. "
+                "Refusing to release through a publish gate that failed; fix it first."
+            ),
+        )
+    print(
+        f"WARNING: the last nightly publish-gate run ({url}, {created}) failed in {names}. "
+        "A release publishes through the same gate and may fail to publish; fix it before "
+        "releasing if you can.",
+        file=sys.stderr,
+    )
+    progress.mark_warn(f"nightly publish gate failed: {names}")
+
+
+def _nightly_lookup[T](call: Callable[[], T]) -> T:
+    """Run a nightly publish-gate lookup, turning its failure into a preflight refusal."""
+    try:
+        return call()
+    except (cd_runs.CDRunLookupError, subprocess.CalledProcessError, ValueError) as exc:
+        raise ReleaseError(
+            phase="preflight",
+            command=_NIGHTLY_RUNS_COMMAND,
+            message="Could not read the nightly publish-gate result; refusing to release without it.",
+            detail=error_text(exc),
+        ) from exc

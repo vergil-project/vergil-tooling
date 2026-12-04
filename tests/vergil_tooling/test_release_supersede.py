@@ -408,6 +408,7 @@ def _fresh_preflight(
         patch(_PREFLIGHT + "._check_packages_unpublished"),
         patch(_PREFLIGHT + ".pending_deps_prs", return_value=[]),
         patch(_PREFLIGHT + "._develop_cd_gate"),
+        patch(_PREFLIGHT + ".check_nightly_publish_gate"),
         # The lock and quiesce, and the head the gates judged (unmoved), have tests
         # of their own in test_release_preflight.py.
         patch(_PREFLIGHT + "._develop_head", return_value="d" * 40),
@@ -1003,6 +1004,7 @@ def test_supersede_takeover_then_preflight_failure_leaves_no_false_lock_claim(
         patch(_PREFLIGHT + "._head_gates"),
         patch(_PREFLIGHT + ".pending_deps_prs", return_value=[]),
         patch(_PREFLIGHT + "._develop_cd_gate"),
+        patch(_PREFLIGHT + ".check_nightly_publish_gate"),
         patch(_PREFLIGHT + "._develop_head", return_value="d" * 40),
         patch(_PREFLIGHT + "._rejudge_moved_head"),
         patch(_PREFLIGHT + "._acquire_release_worktree", side_effect=failure),
