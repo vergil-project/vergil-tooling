@@ -48,7 +48,7 @@ the dev-tree override venv.
 | [vrg-merge-review-close](cli-tools-overview.md#vrg-merge-review-close) | Post merge review's closing comment with its record line: the head, the change fingerprint and the outcome |
 | [vrg-change-class](cli-tools-overview.md#vrg-change-class) | Print a branch's merge-review change class: `docs-only` or `code` |
 | [vrg-engineering-principles](cli-tools-overview.md#vrg-engineering-principles) | Print CLAUDE.md's engineering principles section as a revision commits it |
-| [vrg-repo-steering](cli-tools-overview.md#vrg-repo-steering) | Print a repo's own CLAUDE.md steering as a revision commits it, outside the template region |
+| [vrg-repo-steering](cli-tools-overview.md#vrg-repo-steering) | Print a repo's own CLAUDE.md steering as a revision commits it, outside the template region, or framed for a dispatch prompt from a task repo's `origin/develop` |
 | [vrg-state-dir](cli-tools-overview.md#vrg-state-dir) | Create and check a skill's private state directory and print its path |
 | [vrg-writer-ledger](cli-tools-overview.md#vrg-writer-ledger) | Record the writer's commits in the `issue-implement` ledger, and check that every commit of a run is on it |
 | [vrg-design-round](cli-tools-overview.md#vrg-design-round) | Clear a design-review round's scratch copy only after its round comment is posted, and list the docs-branch round commits no round comment names |

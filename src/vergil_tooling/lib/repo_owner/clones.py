@@ -27,7 +27,7 @@ class MissingCloneError(RepoOwnerError):
     """A repo of a take has no main clone under the repo roots, so nothing is taken."""
 
 
-def _origin_slug(checkout: Path) -> str | None:
+def origin_slug(checkout: Path) -> str | None:
     """The ``owner/repo`` a checkout's origin names, or ``None`` when it names none on GitHub."""
     try:
         if "origin" not in git.remote_names(checkout):
@@ -42,7 +42,7 @@ def _clones_of(repo: str, roots: Sequence[Path]) -> list[Path]:
     """Checkouts under *roots* whose origin is *repo*, as ``find_clones`` matches them."""
     found: list[Path] = []
     for checkout in live_branches.discover_repos(roots):
-        slug = _origin_slug(checkout)
+        slug = origin_slug(checkout)
         if slug is not None and slug.casefold() == repo.casefold():
             found.append(checkout)
     return found
@@ -77,7 +77,7 @@ def fleet_repos(roots: Sequence[Path]) -> list[str]:
     has_home: dict[str, bool] = {}
     repos: set[str] = set()
     for checkout in live_branches.discover_repos(roots):
-        slug = _origin_slug(checkout)
+        slug = origin_slug(checkout)
         if slug is None:
             continue
         org = slug.split("/", 1)[0]
