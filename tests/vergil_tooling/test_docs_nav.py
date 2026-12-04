@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from vergil_tooling.lib import doc_sites
 from vergil_tooling.lib.docs_nav import (
     REPO_LIST_LIMIT,
     STANDARD_URL,
@@ -517,6 +518,16 @@ def test_coverage_reports_unlisted_repo_and_site() -> None:
         ("coverage", "new-site", "coverage"),
     ]
     assert "docs_site" in findings[1].message
+
+
+def test_coverage_of_vergil_services_is_clean_once_listed() -> None:
+    """vergil-services is a no-site repo of vergil-project, so the listed
+    inventory reports no coverage finding for it."""
+    org = doc_sites.org_docs("vergil-project")
+    assert org is not None
+    repos = [repo.name for repo in org.repos]
+    assert "vergil-services" in repos
+    assert coverage("vergil-project", repos, doc_sites.published_sites("vergil-project")) == []
 
 
 def test_coverage_of_unknown_org_lists_every_repo() -> None:
