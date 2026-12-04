@@ -214,7 +214,7 @@ stages not recorded done.
 | Stage | Mode | What it does |
 |---|---|---|
 | `audit` | fail-fast | Runs `vrg-github-repo-config audit` on the repo. Releasing vergil-tooling itself adds `--in-tree-templates`, so its managed files are checked against the templates being released, not the installed release's (see the [config audit reference](../reference/config-audit.md#auditing-vergil-tooling-against-its-own-templates)). `--skip-audit` skips it |
-| `preflight` | fail-fast | Checks the host prerequisites, `gh` auth and `vergil.toml`. A [resume](#resuming-a-release) runs only these checks. A fresh start then checks that the root checkout is a clean `develop`, [brings it up to `origin/develop`](#the-develop-sync), runs the [main/develop divergence check](#the-maindevelop-divergence-check), checks the version is not tagged, checks that [no other release is open](#one-release-at-a-time), runs the [package re-publish check](#the-package-re-publish-check), runs the [dependency-update gate](#the-dependency-update-gate), and last runs the [develop-CD gate](#the-develop-cd-gate). It then takes the [release lock](#the-release-lock), quiesces `develop` and judges the dependency-update gate again before the cut. Creates the `release/<version>` managed worktree, or adopts one an [interrupted run](#an-interrupted-release) left with nothing on it. On a fresh start it then reads the release's [contents](#release-tracking-artifacts), pinned to the commit the branch is cut from, and prints them: the pending-release table and, under it, the [issue list](#the-issue-list). A resume whose `unlock` is not done, and that starts before it, adopts or re-takes its own lock (see [Resuming and superseding under the lock](#resuming-and-superseding-under-the-lock)) |
+| `preflight` | fail-fast | Checks the host prerequisites, `gh` auth and `vergil.toml`. A [resume](#resuming-a-release) runs only these checks. A fresh start then checks that the root checkout is a clean `develop`, [brings it up to `origin/develop`](#the-develop-sync), runs the [main/develop divergence check](#the-maindevelop-divergence-check), checks the version is not tagged, checks that [no other release is open](#one-release-at-a-time), runs the [package re-publish check](#the-package-re-publish-check), runs the [dependency-update gate](#the-dependency-update-gate), runs the [develop-CD gate](#the-develop-cd-gate), and last reports the [nightly publish-gate check](#the-nightly-publish-gate-check) as a warning. It then takes the [release lock](#the-release-lock), quiesces `develop` and judges the dependency-update gate again before the cut. Creates the `release/<version>` managed worktree, or adopts one an [interrupted run](#an-interrupted-release) left with nothing on it. On a fresh start it then reads the release's [contents](#release-tracking-artifacts), pinned to the commit the branch is cut from, and prints them: the pending-release table and, under it, the [issue list](#the-issue-list). A resume whose `unlock` is not done, and that starts before it, adopts or re-takes its own lock (see [Resuming and superseding under the lock](#resuming-and-superseding-under-the-lock)) |
 | `prepare` | fail-fast | Creates the `release: <version>` tracking issue, with its Contents section, stage checklist and state block, generates the changelog and release notes, and opens the release PR to `main`. It writes the tracking issue into the release lock first, and states the lock in its comment |
 | `merge-release` | fail-fast | Waits for the release PR's checks and merges it. If the PR conflicts with `main`, it merges `main` into the release branch and pushes it. A conflict in `CHANGELOG.md` alone is resolved by keeping the release branch's generated changelog; any other conflict aborts the merge and stops with the commands to resolve it by hand. Before the merge it checks for a [stray merge](#stray-merges), which abandons the release |
 | `confirm-main` | fail-fast | Watches CD on `main`. The release job must succeed: a failed one is recorded in the state block, and recovered by the resume (see [A failed release job](#a-failed-release-job)). Every other failed publish job is recorded in the state block, by its run and full name, and deferred to `cd-publish` (see [Stale job records](#stale-job-records)) |
@@ -1397,6 +1397,32 @@ by its commit, the way `vrg-finalize-pr` finds the synced head's run:
 If the gate cannot list the runs or read a run's jobs, it refuses
 rather than skipping. A resume skips the gate: the release it adopts
 already passed it.
+
+### The nightly publish-gate check
+
+Right after the develop-CD gate, a fresh start reports the last nightly
+publish-gate result, so a failure is seen before anything publishes. The
+nightly rebuilds are the scheduled `ops.yml` runs on `develop`. The check
+takes the newest completed one and judges its `nightly-rebuild-` jobs,
+which run the container publish gate:
+
+- **All succeeded.** Preflight prints that the nightly publish gate is
+  green, with the run's link and time.
+- **Any failed, was cancelled or timed out.** Preflight prints a warning
+  naming the run and the failed jobs, and the release goes ahead. The
+  check warns rather than blocks: a release publishes through the same
+  gate, so it may fail to publish, and the warning says to fix it first
+  if you can. The severity is one setting in the preflight code, so a
+  later change can make it refuse instead.
+- **No nightly result.** A repo with no `ops.yml` workflow, no scheduled
+  run on `develop`, only in-progress runs, or a latest completed run with
+  no `nightly-rebuild-` job skips the check, printing that there is no
+  nightly publish-gate result for the repo.
+
+It applies to every repo, and acts only where such a result exists. A
+lookup that fails (no credentials, a `gh` failure, a response it cannot
+read) refuses the release rather than reading as green or as absent. A
+resume skips the check, as it skips the gate above.
 
 ## Documentation publication
 
