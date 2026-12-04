@@ -4473,16 +4473,16 @@ class TestListRows:
         assert ded["spec"] == "ok"
         assert ded["agents"] == "—"
 
-    def test_present_without_stanza_uses_base(self, tmp_path: Path) -> None:
+    def test_present_without_stanza_uses_base(self) -> None:
         # An unverified present row (broken config -> stanza None) falls back
         # to the base footprint.
-        ident = self._identity(tmp_path / "projects")
+        ident = self._identity()
         dedic = [DedicatedRow("lmf", "mq", "vergil-user.lmf.mq", "present", None)]
         rows = _list_rows("vergil-user", ident, dedic, {}, {})
         assert self._row(rows, "lmf/mq")["cpus"] == 4  # stanza None -> base footprint
 
-    def test_orphaned(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")
+    def test_orphaned(self) -> None:
+        ident = self._identity()
         dedic = [DedicatedRow("o", "gone", "vergil-user.o.gone", "orphaned")]
         rows = _list_rows("vergil-user", ident, dedic, {}, {})
         assert self._row(rows, "o/gone")["spec"] == "orphaned"
@@ -4501,25 +4501,23 @@ class TestListRows:
         assert (ded["agents"], ded["humans"]) == ("error", "error")
         assert ded["spec"] == "unknown (probe failed)"
 
-    def test_orphaned_running_shows_occupancy(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")
+    def test_orphaned_running_shows_occupancy(self) -> None:
+        ident = self._identity()
         dedic = [DedicatedRow("o", "gone", "vergil-user.o.gone", "orphaned")]
         status = {"vergil-user.o.gone": "Running"}
         probes = {"vergil-user.o.gone": (1, 0, None)}
         rows = _list_rows("vergil-user", ident, dedic, status, probes)
         assert self._row(rows, "o/gone")["agents"] == "1"
 
-    def test_disk_shows_the_actual_lima_size_when_it_matches(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")  # configured 50GiB
+    def test_disk_shows_the_actual_lima_size_when_it_matches(self) -> None:
+        ident = self._identity()  # configured 50GiB
         rows = _list_rows("vergil-user", ident, [], {}, {}, {"vergil-user": 50 * 1024**3})
         assert self._row(rows, "base")["disk"] == "50GiB"
 
-    def test_disk_marks_an_actual_size_that_differs_from_the_configured(
-        self, tmp_path: Path
-    ) -> None:
+    def test_disk_marks_an_actual_size_that_differs_from_the_configured(self) -> None:
         # A base box created at 50GiB before its identity moved to 100GiB: list
         # must not claim the configured 100GiB it does not have (#5031).
-        ident = self._identity(tmp_path / "projects", disk="100GiB")
+        ident = self._identity(disk="100GiB")
         rows = _list_rows("vergil-user", ident, [], {}, {}, {"vergil-user": 50 * 1024**3})
         assert self._row(rows, "base")["disk"] == "50GiB≠100GiB"
 
@@ -4531,20 +4529,20 @@ class TestListRows:
         rows = _list_rows("vergil-user", ident, dedic, {}, {}, disks)
         assert self._row(rows, "lmf/mq")["disk"] == "200GiB≠300GiB"
 
-    def test_disk_shows_a_fractional_size_to_one_decimal(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")
+    def test_disk_shows_a_fractional_size_to_one_decimal(self) -> None:
+        ident = self._identity()
         disks = {"vergil-user": 50 * 1024**3 + 512 * 1024**2}
         rows = _list_rows("vergil-user", ident, [], {}, {}, disks)
         assert self._row(rows, "base")["disk"] == "50.5GiB≠50GiB"
 
-    def test_disk_is_the_configured_size_without_a_lima_record(self, tmp_path: Path) -> None:
-        ident = self._identity(tmp_path / "projects")
+    def test_disk_is_the_configured_size_without_a_lima_record(self) -> None:
+        ident = self._identity()
         rows = _list_rows("vergil-user", ident, [], {}, {})  # VM never created
         assert self._row(rows, "base")["disk"] == "50GiB"
 
-    def test_orphaned_disk_shows_the_actual_size(self, tmp_path: Path) -> None:
+    def test_orphaned_disk_shows_the_actual_size(self) -> None:
         # An orphaned VM has no configured size; its actual one is still shown.
-        ident = self._identity(tmp_path / "projects")
+        ident = self._identity()
         dedic = [DedicatedRow("o", "gone", "vergil-user.o.gone", "orphaned")]
         rows = _list_rows("vergil-user", ident, dedic, {}, {}, {"vergil-user.o.gone": 30 * 1024**3})
         assert self._row(rows, "o/gone")["disk"] == "30GiB"
