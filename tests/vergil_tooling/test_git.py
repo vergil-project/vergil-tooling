@@ -898,6 +898,36 @@ def test_dash_c_network_command_is_retried() -> None:
     assert mock_run.call_count == 2
 
 
+def test_was_retried_marks_the_error_of_a_retried_call() -> None:
+    err = subprocess.CalledProcessError(
+        128, ("git", "push"), stderr="fatal: Could not read from remote repository."
+    )
+    with (
+        patch("vergil_tooling.lib.git.github.repo_installation_token", return_value=None),
+        patch("vergil_tooling.lib.git.subprocess.run") as mock_run,
+        patch("vergil_tooling.lib.git.time.sleep"),
+    ):
+        mock_run.side_effect = [err, err, err, err, err, err, err, err]
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            git.read_output("-C", "/r", "ls-remote", "origin")
+    assert git.was_retried(caught.value) is True
+
+
+def test_was_retried_is_false_for_a_first_attempt_failure() -> None:
+    err = subprocess.CalledProcessError(1, ("git", "push"), stderr="rejected (stale info)")
+    with (
+        patch("vergil_tooling.lib.git.github.repo_installation_token", return_value=None),
+        patch("vergil_tooling.lib.git.subprocess.run", side_effect=err),
+        pytest.raises(subprocess.CalledProcessError) as caught,
+    ):
+        git.read_output("-C", "/r", "push", "origin")
+    assert git.was_retried(caught.value) is False
+
+
+def test_was_retried_is_false_for_an_error_outside_the_retry_layer() -> None:
+    assert git.was_retried(subprocess.CalledProcessError(1, ("git", "push"))) is False
+
+
 def test_local_branches_in_another_repo(tmp_path: Path) -> None:
     with patch("vergil_tooling.lib.git.read_output", return_value="develop") as mock:
         assert git.local_branches(tmp_path) == {"develop"}

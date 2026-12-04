@@ -118,8 +118,9 @@ def delete_owner(repo: str, *, expected: str) -> DeleteOutcome:
 
     The ref is read first: absent gives ``ABSENT`` and present at another value gives
     ``NOT_APPLIED``, both without pushing. Otherwise a compare-and-swap delete runs: ``DELETED``
-    once it lands, ``NOT_APPLIED`` when the ref moved first. A failure that leaves the ref held
-    raises :class:`OwnerWriteError`.
+    once it lands, ``NOT_APPLIED`` when the ref moved first, and ``ABSENT`` when the ref
+    vanished between the read and the lease push (the lease saw it absent, so nothing was
+    removed here). A failure that leaves the ref held raises :class:`OwnerWriteError`.
     """
     with transport.scratch(repo, OwnerWriteError) as where:
         now = transport.remote_sha(where, OWNER_REF, read_error=OwnerWriteError)
@@ -127,7 +128,7 @@ def delete_owner(repo: str, *, expected: str) -> DeleteOutcome:
             return DeleteOutcome.ABSENT
         if now != expected:
             return DeleteOutcome.NOT_APPLIED
-        applied = transport.write_ref(
+        outcome = transport.write_ref_outcome(
             where,
             OWNER_REF,
             new=None,
@@ -135,4 +136,8 @@ def delete_owner(repo: str, *, expected: str) -> DeleteOutcome:
             read_error=OwnerReadError,
             write_error=OwnerWriteError,
         )
-        return DeleteOutcome.DELETED if applied else DeleteOutcome.NOT_APPLIED
+        if outcome is transport.WriteOutcome.ABSENT:
+            return DeleteOutcome.ABSENT
+        if outcome is transport.WriteOutcome.WRITTEN:
+            return DeleteOutcome.DELETED
+        return DeleteOutcome.NOT_APPLIED

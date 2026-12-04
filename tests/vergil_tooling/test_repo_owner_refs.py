@@ -75,6 +75,53 @@ def test_delete_owner_never_taken_is_absent(origin: Origin) -> None:
     assert origin.sha(refs.OWNER_REF) is None
 
 
+def test_delete_owner_ref_vanishing_before_lease_push_is_absent(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Another writer deletes the ref after delete_owner's pre-read and before its lease push.
+    # The lease sees it absent and is refused; the re-read then finds it absent, which must be
+    # reported as already absent, not as a delete this call made.
+    sha = refs.take_owner(REPO, _record())
+    assert sha is not None
+    real_remote_sha = transport.remote_sha
+    vanished: list[str] = []
+
+    def vanish_after_pre_read(where: Path, ref: str, *, read_error: type[Exception]) -> str | None:
+        found = real_remote_sha(where, ref, read_error=read_error)
+        if not vanished:
+            vanished.append(ref)
+            origin.git("update-ref", "-d", ref)
+        return found
+
+    monkeypatch.setattr(transport, "remote_sha", vanish_after_pre_read)
+    assert refs.delete_owner(REPO, expected=sha) is refs.DeleteOutcome.ABSENT
+    assert vanished == [refs.OWNER_REF]
+    assert origin.sha(refs.OWNER_REF) is None
+
+
+def test_delete_owner_ref_replaced_before_lease_push_is_not_applied(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Another writer replaces the ref after the pre-read: the lease is refused and the ref is
+    # held by someone else, so the delete did not apply.
+    sha = refs.take_owner(REPO, _record(token="r1"))
+    assert sha is not None
+    real_remote_sha = transport.remote_sha
+    replaced: list[str] = []
+
+    def replace_after_pre_read(where: Path, ref: str, *, read_error: type[Exception]) -> str | None:
+        found = real_remote_sha(where, ref, read_error=read_error)
+        if not replaced:
+            replaced.append(ref)
+            origin.git("update-ref", "-d", ref)
+            assert refs.take_owner(REPO, _record(epic="org/other#1", token="r2")) is not None
+        return found
+
+    monkeypatch.setattr(transport, "remote_sha", replace_after_pre_read)
+    assert refs.delete_owner(REPO, expected=sha) is refs.DeleteOutcome.NOT_APPLIED
+    assert origin.sha(refs.OWNER_REF) is not None
+
+
 def test_read_owner_reports_the_record_it_took(origin: Origin) -> None:
     del origin
     sha = refs.take_owner(REPO, _record())
