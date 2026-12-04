@@ -90,6 +90,26 @@ def test_orphan_page_reported(tmp_path: Path) -> None:
     assert STANDARD_URL in findings[0].message
 
 
+_STAGED_PAGES = ("changelog/index.html", "releases/index.html", "releases/v1.0.0/index.html")
+
+
+def _stage(site: Path, page: str) -> None:
+    """Add *page* to *site* as a copy of the fixture's day page."""
+    (site / page).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(site / "logbook" / "day.html", site / page)
+
+
+def test_staged_changelog_and_release_pages_not_orphans(tmp_path: Path) -> None:
+    site = _member(tmp_path)
+    for page in _STAGED_PAGES:
+        _stage(site, page)
+
+    # Nothing links these pages, and they are generated, so none is an orphan.
+    assert crawl(_pages(site), "index.html").isdisjoint(_STAGED_PAGES)
+    findings = check_site(site, org="vergil-project", repo="vergil-tooling")
+    assert _found(findings, "orphan") == []
+
+
 def test_linked_page_outside_nav_not_orphan(tmp_path: Path) -> None:
     site = _member(tmp_path)
     # day.html is in no navigation, only linked from logbook/index.html's content.
@@ -109,6 +129,26 @@ def test_home_map_tab_only_section_is_finding(tmp_path: Path) -> None:
 
     assert [(f.rule, f.path) for f in findings] == [("home-map", "logbook/index.html")]
     assert "Logbook" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    ("section", "page"),
+    [("releases/", "releases/index.html"), ("changelog/", "changelog/index.html")],
+)
+def test_home_map_generated_section_needs_no_home_link(
+    tmp_path: Path, section: str, page: str
+) -> None:
+    site = _member(tmp_path)
+    _stage(site, page)
+    tab = f'<li class="md-tabs__item"><a href="{section}" class="md-tabs__link">Output</a></li>'
+    nav = f'<li class="md-nav__item"><a href="{section}" class="md-nav__link">Output</a></li>'
+    _rewrite(site / "index.html", _TAB_LAST, _TAB_LAST + tab)
+    _rewrite(site / "index.html", _NAV_LAST, _NAV_LAST + nav)
+    # The home page's content does not link the section, which is generated: only
+    # its tab and navigation entries do.
+    findings = check_site(site, org="vergil-project", repo="vergil-tooling")
+
+    assert _found(findings, "home-map") == []
 
 
 @pytest.mark.parametrize(

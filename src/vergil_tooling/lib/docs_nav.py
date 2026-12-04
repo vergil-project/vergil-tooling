@@ -2,9 +2,13 @@
 
 A check judges one built MkDocs Material site (the standard is on the hub at
 :data:`STANDARD_URL`) by four rules: orphans, the home-page map, the tab cap
-and the hub link. It needs no network. A site it cannot judge is a finding,
-never a pass, and whether findings fail anything is decided by the caller from
-the org's mode in :mod:`vergil_tooling.lib.doc_sites`.
+and the hub link. The generated pages of a site (the 404 and search pages, the
+assets, and the changelog and releases pages that ``vrg-docs-stage`` writes)
+are never orphans, and a top-level section on a generated page needs no
+home-page link. The hub link needs no exemption: the staged header carries it
+on every page. The check needs no network. A site it cannot judge is a
+finding, never a pass, and whether findings fail anything is decided by the
+caller from the org's mode in :mod:`vergil_tooling.lib.doc_sites`.
 """
 
 from __future__ import annotations
@@ -49,11 +53,13 @@ Source = Literal["build", "published", "links", "coverage"]
 
 _HUB_LINK_CLASS = "vrg-hub-link"
 
-# Generated pages that are part of a site but are not content, so they are
-# never orphans: the 404 page and the search page, and everything under the
-# assets and search directories.
-_GENERATED_PAGES = frozenset({"404.html", "search/index.html"})
-_GENERATED_PREFIXES = ("assets/", "search/")
+# Generated pages that are part of a site but are not content, so they are never
+# orphans: the 404 page and the search page, everything under the assets and
+# search directories, and the pages vrg-docs-stage generates from the changelog
+# and the releases (tooling output a repo cannot author, so its home page need
+# not link them).
+_GENERATED_PAGES = frozenset({"404.html", "search/index.html", "changelog/index.html"})
+_GENERATED_PREFIXES = ("assets/", "search/", "releases/")
 
 # HTML elements that never have content and so never close.
 _VOID = frozenset(
@@ -297,14 +303,20 @@ def _section_linked(target: str, linked: set[str]) -> bool:
 
 
 def _home_map(known: Container[str], home: list[_Anchor]) -> list[Finding]:
-    """Every top-level section must be linked from the home page's content."""
+    """Every top-level section must be linked from the home page's content, except
+    a section whose page is generated: the home page cannot author a link to it."""
     linked = _content_links(known, home)
     findings: list[Finding] = []
     for section in _sections(home):
         if section.href is None:
             continue
         target = _target(known, HOME, section.href)
-        if target is None or target == HOME or _section_linked(target, linked):
+        if (
+            target is None
+            or target == HOME
+            or _is_generated(target)
+            or _section_linked(target, linked)
+        ):
             continue
         name = section.text or target
         findings.append(

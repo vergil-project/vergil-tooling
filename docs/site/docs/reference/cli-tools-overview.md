@@ -4429,6 +4429,12 @@ site carries the header link to its org's hub (the hub link). It needs no
 network. A site it cannot judge, one that cannot be read or has no home
 page, is an `unjudged` finding, never a pass.
 
+The pages that `vrg-docs-stage` generates are not content a repo authors, so the
+check exempts them. The changelog page and the releases pages (the releases index
+and each release's page) are never orphans, and a top-level section that leads to
+them needs no link from the home page. The hub link needs no exemption: the
+staged header carries it on every page.
+
 `vrg-validate`'s docs stage runs the check on the site its strict build
 produced. The command judges the site directory it is given. The org and
 repo come from the checkout's GitHub origin unless `--org` and `--repo`
