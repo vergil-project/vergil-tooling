@@ -51,9 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         return _fail(repo, str(exc), EXIT_USAGE)
     except subprocess.CalledProcessError as exc:
-        return _fail(
-            repo, f"git failed (exit {exc.returncode}): {' '.join(exc.cmd)}", EXIT_READ
-        )
+        return _fail(repo, f"git failed (exit {exc.returncode}): {' '.join(exc.cmd)}", EXIT_READ)
     except OSError as exc:
         return _fail(repo, f"could not run git: {exc}", EXIT_READ)
     print(steering, end="")

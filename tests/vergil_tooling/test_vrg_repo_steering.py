@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from vergil_tooling.bin import vrg_repo_steering
-from vergil_tooling.lib import repo_config
+from vergil_tooling.lib import repo_config, repo_steering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -53,9 +53,7 @@ def commit_claude_md(tmp_path: Path) -> Callable[[str], Path]:
     return commit
 
 
-def test_prints_own_text_and_exits_0(
-    commit_claude_md: Callable[[str], Path], capsys: Cap
-) -> None:
+def test_prints_own_text_and_exits_0(commit_claude_md: Callable[[str], Path], capsys: Cap) -> None:
     root = commit_claude_md(
         f"# CLAUDE.md\n\nThis file provides guidance to Claude Code when working.\n\n"
         f"Own rule\n\n{_BEGIN}\n## Memory\n- x\n{_END}\n"
@@ -88,6 +86,25 @@ def test_read_failure_exits_1_with_a_named_line(
     assert code == 1
     assert captured.out == ""
     assert captured.err.startswith(f"vrg-repo-steering: {root}: ")
+
+
+def test_git_that_cannot_run_exits_1(
+    commit_claude_md: Callable[[str], Path], capsys: Cap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = commit_claude_md(f"{_BEGIN}\n- x\n{_END}\n")
+
+    def cannot_run(*_args: object) -> str:
+        msg = "No such file or directory: 'git'"
+        raise FileNotFoundError(msg)
+
+    monkeypatch.setattr(repo_steering, "own_steering_at", cannot_run)
+    code = vrg_repo_steering.main(["--rev", "HEAD", "--repo-root", str(root)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        f"vrg-repo-steering: {root}: could not run git: No such file or directory: 'git'\n"
+    )
 
 
 def test_refused_rev_exits_2(commit_claude_md: Callable[[str], Path], capsys: Cap) -> None:
