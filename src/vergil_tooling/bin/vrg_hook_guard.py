@@ -574,7 +574,12 @@ def _git_target_dir(lead: str, words: list[str], cwd: Path, cd_target: Path | No
 
 def _existing_dir(raw: str, base: Path) -> Path | None:
     """*raw* resolved against *base*, or ``None`` when it is not a directory."""
-    target = _resolved(Path(raw), base)
+    try:
+        target = _resolved(Path(raw), base)
+    except RuntimeError, OSError:
+        # An unknown ``~user`` or a path that cannot be resolved is not a
+        # directory the guard can name: the session's directory decides.
+        return None
     return target if target.is_dir() else None
 
 

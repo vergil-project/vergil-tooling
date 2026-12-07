@@ -460,6 +460,8 @@ class TestGitTarget:
             "cd {forge} && echo x; git push",
             "cd {forge} -P && git push",
             "cd && git push",
+            "git -C ~nosuchuser_xyz/x push",
+            "cd ~nosuchuser_xyz && git push",
         ],
     )
     def test_forms_decided_from_the_cwd_stay_refused(
