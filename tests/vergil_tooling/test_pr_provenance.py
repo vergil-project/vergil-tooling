@@ -692,6 +692,13 @@ def _event(name: str, login: str = _AGENT, at: str = _MERGED_AT) -> dict[str, ob
     return {"event": name, "actor": _bot(login), "created_at": at}
 
 
+def _aware(stamp: str) -> datetime:
+    """Parse a GitHub timestamp, which always carries a UTC offset."""
+    parsed = datetime.fromisoformat(stamp)
+    assert parsed.tzinfo is not None, stamp
+    return parsed
+
+
 def _after_merge(seconds: int) -> str:
     """The timestamp *seconds* after ``_MERGED_AT``, as GitHub writes one."""
     at = datetime.fromisoformat(_MERGED_AT) + timedelta(seconds=seconds)
@@ -707,8 +714,8 @@ def test_recorded_own_pr_merge_close_is_allowed(fixture: str, seconds: int) -> N
     names = [event.get("event") for event in timeline]
     merge = names.index("merged")
     assert names[merge + 1] == "closed"
-    merged_at = datetime.fromisoformat(timeline[merge]["created_at"])
-    closed_at = datetime.fromisoformat(timeline[merge + 1]["created_at"])
+    merged_at = _aware(timeline[merge]["created_at"])
+    closed_at = _aware(timeline[merge + 1]["created_at"])
     assert closed_at - merged_at == timedelta(seconds=seconds)
     view = _view({"login": f"app/{_RECORDED_AGENT}", "is_bot": True})
     with (
