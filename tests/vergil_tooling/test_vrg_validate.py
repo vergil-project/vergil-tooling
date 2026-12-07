@@ -3662,8 +3662,10 @@ def test_validate_docs_stage_runs_check_after_build(
     repo = _docs_repo(tmp_path / "repo")
     monkeypatch.chdir(repo)
     log = _fake_tool(tmp_path, monkeypatch, "mkdocs")
+    report_only = replace(doc_sites.ORGS["logical-minds-foundry"], enforcing=False)
 
     with (
+        patch.dict(doc_sites.ORGS, {"logical-minds-foundry": report_only}),
         patch(_ORIGIN, return_value=("logical-minds-foundry", "mq-x")),
         patch(_CHECK, return_value=[_STRAY]) as m_check,
     ):

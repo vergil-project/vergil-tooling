@@ -2249,9 +2249,17 @@ def test_main_passes_own_site_to_docs_links(tmp_path: Path, docs: str, expected:
 
 @contextmanager
 def _enforcing(org: str) -> Generator[None]:
-    """Patch *org* in the inventory to enforcing, as a later release will."""
+    """Patch *org* in the inventory to enforcing, whatever the inventory says."""
     base = doc_sites.ORGS[org]
     with patch.dict(doc_sites.ORGS, {org: dataclasses.replace(base, enforcing=True)}):
+        yield
+
+
+@contextmanager
+def _report_only(org: str) -> Generator[None]:
+    """Patch *org* in the inventory to report-only, whatever the inventory says."""
+    base = doc_sites.ORGS[org]
+    with patch.dict(doc_sites.ORGS, {org: dataclasses.replace(base, enforcing=False)}):
         yield
 
 
@@ -2264,9 +2272,10 @@ def test_own_org_hits_warn_until_enforcing(
     """A hit on a listed org's own Pages host is a warning, and the check
     passes, until that org is enforcing (issue #5229)."""
     _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
-    assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 0
-    err = capsys.readouterr().err
-    assert f"README.md:3: warning: {_LMF_NOPE} links to nope" in err
+    with _report_only("logical-minds-foundry"):
+        assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 0
+        err = capsys.readouterr().err
+        assert f"README.md:3: warning: {_LMF_NOPE} links to nope" in err
     with _enforcing("logical-minds-foundry"):
         assert _check_docs_links(tmp_path, org="logical-minds-foundry") == 1
     assert "warning" not in capsys.readouterr().err
@@ -2329,7 +2338,8 @@ def test_scan_returns_hits_as_data(tmp_path: Path) -> None:
     """The scan collects each hit as data, with its repo-relative path, line and
     whether it is enforced; it prints nothing."""
     _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
-    scan = scan_docs_links(tmp_path, org="logical-minds-foundry")
+    with _report_only("logical-minds-foundry"):
+        scan = scan_docs_links(tmp_path, org="logical-minds-foundry")
     assert len(scan.files) == 1
     assert [(hit.path, hit.line, hit.enforced) for hit in scan.hits] == [("README.md", 3, False)]
     assert "links to nope" in scan.hits[0].message
@@ -2351,8 +2361,8 @@ def test_scan_without_markdown_has_no_files(tmp_path: Path) -> None:
 
 def test_docs_link_findings_judge_the_org_as_enforcing(tmp_path: Path) -> None:
     """A logical-minds-foundry checkout with no docs site: a link to its own
-    unpublished site is a docs-link finding from the links source, though the org
-    is not enforcing."""
+    unpublished site is a docs-link finding from the links source, the org being
+    judged as enforcing."""
     (tmp_path / "vergil.toml").write_text(_MINIMAL_TOML)
     _md(tmp_path, "README.md", f"# R\n\n<{_LMF_NOPE}>\n")
     findings = docs_link_findings(tmp_path, org="logical-minds-foundry")
