@@ -60,10 +60,13 @@ def test_org_docs_lookup_is_case_insensitive() -> None:
     assert org.org == "vergil-project"
 
 
-def test_no_org_enforces_yet() -> None:
-    assert doc_sites.ORGS
-    assert all(not org.enforcing for org in doc_sites.ORGS.values())
-    assert all(doc_sites.is_enforcing(name) is False for name in doc_sites.ORGS)
+def test_only_in_scope_orgs_enforce() -> None:
+    in_scope = {"vergil-project", "logical-minds-foundry", "mnemosys-project"}
+    enforcing = {name for name, org in doc_sites.ORGS.items() if org.enforcing}
+    assert enforcing == in_scope
+    assert all(doc_sites.is_enforcing(name) is True for name in in_scope)
+    assert doc_sites.is_enforcing("mq-rest-admin-project") is False
+    assert doc_sites.ORGS["mq-rest-admin-project"].enforcing is False
 
 
 def test_versioned_implies_docs_site() -> None:

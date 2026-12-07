@@ -41,6 +41,10 @@ def test_inherit_on_listed_workflow_passes(name: str) -> None:
     assert inherit_violations(_caller(f"{_ACTIONS}/{name}@v2.1")) == []
 
 
+def test_inherit_on_docs_coverage_workflow_passes() -> None:
+    assert inherit_violations(_caller(f"{_ACTIONS}/ops-docs-coverage.yml@v2.1")) == []
+
+
 def test_inherit_on_unlisted_workflow_fails() -> None:
     text = _caller(f"{_ACTIONS}/ci-quality.yml@v2.1")
     assert inherit_violations(text) == [

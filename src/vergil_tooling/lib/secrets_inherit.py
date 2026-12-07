@@ -34,6 +34,7 @@ INHERIT_ALLOWED: tuple[str, ...] = (
     "cd-docs.yml",
     "cd-release.yml",
     "ops-agent-audit.yml",
+    "ops-docs-coverage.yml",
     "ops-epic-rollup.yml",
     "ops-epic-sweep.yml",
     "ops-github-config.yml",
