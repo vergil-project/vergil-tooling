@@ -28394,15 +28394,22 @@ staged header carries it on every page.</p>
 <p><code>vrg-validate</code>'s docs stage runs the check on the site its strict build
 produced. The command judges the site directory it is given. The org and
 repo come from the checkout's GitHub origin unless <code>--org</code> and <code>--repo</code>
-name them. The mode is the org's, from the lists: findings in a
-report-only org print <code>WARNING: docs-nav: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>
+name them. The mode is the org's, from the lists in <code>lib/doc_sites.py</code>:
+findings in a report-only org print <code>WARNING: docs-nav: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>
 lines and exit 0, and in an enforcing org they print <code>ERROR:</code> lines and
-exit 1. An org the lists do not know is report-only and gets a notice saying so. A
-checkout with no GitHub origin has no identified org or repo (nothing is
-taken from its directory name), so it is report-only too, with a notice
-saying its org and repo could not be identified. An org is report-only
-until the lists switch it to enforcing, and <code>--report-only</code> forces
+exit 1. <code>vergil-project</code>, <code>logical-minds-foundry</code> and <code>mnemosys-project</code> are
+enforcing, so a navigation finding fails the docs stage, the PR CI docs job
+and the docs deploy in those orgs. The same flag makes any docs-link finding
+of the org's own repositories fail those gates. <code>mq-rest-admin-project</code> is
+report-only, and so is an org the lists do not know, which gets a notice
+saying so. A checkout with no GitHub origin has no identified org or repo
+(nothing is taken from its directory name), so it is report-only too, with a
+notice saying its org and repo could not be identified. <code>--report-only</code> forces
 report-only.</p>
+<p>To recover from an enforcing finding that blocks an org's gates, ship a patch
+release of vergil-tooling that sets the affected org's <code>enforcing</code> back to
+<code>False</code> in <code>lib/doc_sites.py</code>. Consumers pick it up when they update their
+pinned release, so this is a release action, not a local override.</p>
 <table>
 <thead>
 <tr>
