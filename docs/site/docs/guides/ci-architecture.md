@@ -390,6 +390,7 @@ The allowed workflows are `INHERIT_ALLOWED` in
 | `ops-github-config.yml`, `ops-upstream-refresh.yml` | The App keys |
 | `ops-epic-rollup.yml`, `ops-epic-sweep.yml` | The App keys |
 | `ops-agent-audit.yml` | The App keys |
+| `ops-docs-coverage.yml` | The App keys |
 
 Each must be called from `vergil-project/vergil-actions` (at any ref), or
 as a local `./.github/workflows/` path, the way vergil-actions calls its

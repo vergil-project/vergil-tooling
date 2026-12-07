@@ -222,7 +222,8 @@ dev images come from
     reads the `automation` environment's secrets (`cd-release.yml`,
     `cd-docs.yml`, `cd-docs-refresh.yml`, `publish-index.yml`,
     `ops-github-config.yml`, `ops-upstream-refresh.yml`,
-    `ops-epic-rollup.yml`, `ops-epic-sweep.yml`, `ops-agent-audit.yml`).
+    `ops-epic-rollup.yml`, `ops-epic-sweep.yml`, `ops-agent-audit.yml`,
+    `ops-docs-coverage.yml`).
     Every other caller passes an explicit secrets map; the check names each
     refused `inherit` by path and line. See
     [CD and ops: reusable-workflow secrets](ci-architecture.md#cd-and-ops-reusable-workflow-secrets).
