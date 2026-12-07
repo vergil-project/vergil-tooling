@@ -38,10 +38,19 @@ def _site_with_orphan(tmp_path: Path) -> Path:
 
 
 def _enforcing(org: str) -> Any:  # noqa: ANN401
-    """Patch *org* in the lists to enforcing, as the switch in Task 13 will."""
+    """Patch *org* in the lists to enforcing, whatever the inventory says."""
+    return _with_mode(org, enforcing=True)
+
+
+def _report_only(org: str) -> Any:  # noqa: ANN401
+    """Patch *org* in the lists to report-only, whatever the inventory says."""
+    return _with_mode(org, enforcing=False)
+
+
+def _with_mode(org: str, *, enforcing: bool) -> Any:  # noqa: ANN401
     return patch.dict(
         doc_sites.ORGS,
-        {org: dataclasses.replace(doc_sites.ORGS[org], enforcing=True)},
+        {org: dataclasses.replace(doc_sites.ORGS[org], enforcing=enforcing)},
     )
 
 
@@ -139,6 +148,7 @@ def test_org_and_repo_default_from_origin(
     site = _site_with_orphan(tmp_path)
 
     with (
+        _report_only("vergil-project"),
         patch("vergil_tooling.lib.git.repo_root", return_value=tmp_path),
         patch(
             "vergil_tooling.lib.doc_sites.repo_origin",
@@ -285,7 +295,7 @@ def test_audit_reports_docs_link_findings(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A logical-minds-foundry checkout with no docs site: its unpublished link is a
-    links finding and the audit exits 1, though the org is not enforcing."""
+    links finding and the audit exits 1, the audit judging every org as enforcing."""
     repo = _new_checkout(tmp_path)
     _readme_with_unpublished_link(repo)
 

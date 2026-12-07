@@ -74,13 +74,14 @@ def _no_site(name: str) -> Repo:
 # Inventory taken 2026-12-03 (issue #5229, plan step 1): the non-archived repos
 # of each org, and for each whether develop has docs/site/mkdocs.yml and
 # whether its cd.yml deploys versioned docs. vergil-services was added later
-# (issue #5737) as a no-site repo. No org enforces yet.
+# (issue #5737) as a no-site repo. vergil-project, logical-minds-foundry and
+# mnemosys-project enforce (issue #5236); mq-rest-admin-project stays report-only.
 ORGS: dict[str, OrgDocs] = {
     "vergil-project": OrgDocs(
         org="vergil-project",
         has_hub=True,
         hub_label="Vergil project docs",
-        enforcing=False,
+        enforcing=True,
         repos=(
             _unversioned("docs"),
             _no_site("packages"),
@@ -105,7 +106,7 @@ ORGS: dict[str, OrgDocs] = {
         org="logical-minds-foundry",
         has_hub=True,
         hub_label="Logical Minds Foundry docs",
-        enforcing=False,
+        enforcing=True,
         repos=(
             _unversioned("docs"),
             _unversioned("mq-resiliency-lab-for-linux"),
@@ -119,7 +120,7 @@ ORGS: dict[str, OrgDocs] = {
         org="mnemosys-project",
         has_hub=True,
         hub_label="Mnemosys Project docs",
-        enforcing=False,
+        enforcing=True,
         repos=(
             _unversioned("docs"),
             _no_site("melete"),
