@@ -334,6 +334,197 @@ class TestAcceptedGaps:
         assert out == ""
 
 
+# -- raw git scoped by the command's target ----------------------------------
+#
+# Raw ``git`` is decided from the directory each invocation acts on (a plain
+# ``git -C <path>`` or a single leading ``cd <path> &&``), not from the
+# session's directory. The guard stays accident protection: the server-side
+# gates are the boundary.
+
+
+@pytest.fixture
+def trees(tmp_path: Path) -> tuple[Path, Path]:
+    """A Vergil repository (the session's cwd) and a forge checkout outside it."""
+    vergil = tmp_path / "vergil-repo"
+    vergil.mkdir()
+    (vergil / "vergil.toml").write_text("")
+    forge = tmp_path / "forge-work" / "checkout"
+    forge.mkdir(parents=True)
+    return vergil, forge
+
+
+def _run_real(command: str, cwd: Path, *, agent: bool = False) -> tuple[int, str]:
+    """Run the guard with a real filesystem (no patched ``Path`` or toml walk)."""
+    with (
+        patch("sys.stdin", StringIO(_make_hook_input(command, cwd=str(cwd)))),
+        patch(
+            "vergil_tooling.bin.vrg_hook_guard.identity_mode.any_agent_signal",
+            return_value=agent,
+        ),
+    ):
+        buf = StringIO()
+        with patch("sys.stdout", buf):
+            rc = main()
+    return rc, buf.getvalue()
+
+
+def _denied(command: str, cwd: Path) -> bool:
+    rc, out = _run_real(command, cwd)
+    assert rc == 0
+    if out:
+        decision = json.loads(out)["hookSpecificOutput"]["permissionDecision"]
+        assert decision == "deny"
+        return True
+    return False
+
+
+class TestGitTarget:
+    def test_dash_c_forge_allowed(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert not _denied(f"git -C {forge} push", vergil)
+
+    def test_dash_c_forge_quoted_allowed(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert not _denied(f"git -C '{forge}' push", vergil)
+
+    def test_leading_cd_forge_allowed(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert not _denied(f"cd {forge} && git push", vergil)
+
+    def test_leading_cd_then_chained_git_allowed(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert not _denied(f"cd {forge} && git status && git log", vergil)
+
+    def test_tilde_expanded(
+        self, trees: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        vergil, forge = trees
+        monkeypatch.setenv("HOME", str(forge.parent))
+        assert not _denied(f"git -C ~/{forge.name} push", vergil)
+
+    def test_relative_dash_c_resolved_against_cwd(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        rel = os.path.relpath(forge, vergil)
+        assert not _denied(f"git -C {rel} push", vergil)
+
+    def test_relative_dash_c_after_cd_resolved_against_the_cd_target(
+        self, trees: tuple[Path, Path]
+    ) -> None:
+        vergil, forge = trees
+        assert not _denied(f"cd {forge.parent} && git -C {forge.name} push", vergil)
+
+    def test_dash_c_vergil_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, _ = trees
+        assert _denied(f"git -C {vergil} push", vergil)
+
+    def test_leading_cd_vergil_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, _ = trees
+        assert _denied(f"cd {vergil} && git push", vergil)
+
+    def test_plain_git_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, _ = trees
+        assert _denied("git push", vergil)
+
+    def test_vergil_subdirectory_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, _ = trees
+        sub = vergil / "src"
+        sub.mkdir()
+        assert _denied(f"git -C {sub} push", vergil)
+
+    def test_one_vergil_target_among_forge_targets_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert _denied(f"cd {forge} && git status && git -C {vergil} push", vergil)
+
+    def test_forge_dash_c_chained_with_plain_git_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert _denied(f"git -C {forge} status && git push", vergil)
+
+    def test_forge_dash_c_chained_with_forge_dash_c_allowed(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert not _denied(f"git -C {forge} status && git -C {forge} log", vergil)
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "cd {forge}; git push",
+            "cd {forge} || git push",
+            "echo x | git -C {forge} apply",
+            "echo $(git -C {forge} status)",
+            "(git -C {forge} status)",
+            "git -C {missing} push",
+            "git -C push",
+            "git -C",
+            "git -C $HOME/{name} push",
+            "cd {forge} && cd {vergil} && git push",
+            "cd {forge} && pushd {vergil} && git push",
+            "cd {forge} && echo x; git push",
+            "cd {forge} -P && git push",
+            "cd && git push",
+        ],
+    )
+    def test_forms_decided_from_the_cwd_stay_refused(
+        self, trees: tuple[Path, Path], template: str
+    ) -> None:
+        vergil, forge = trees
+        command = template.format(
+            forge=forge, vergil=vergil, missing=forge / "absent", name=forge.name
+        )
+        assert _denied(command, vergil)
+
+    def test_bash_c_forge_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert _denied(f'bash -c "git -C {forge} push"', vergil)
+
+    def test_forge_git_does_not_hide_a_later_bash_c_git(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert _denied(f'git -C {forge} status && bash -c "git push"', vergil)
+
+    def test_symlink_into_vergil_repo_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        link = forge.parent / "link"
+        link.symlink_to(vergil)
+        assert _denied(f"git -C {link} push", vergil)
+
+    def test_forge_cwd_allows_plain_git(self, trees: tuple[Path, Path]) -> None:
+        _, forge = trees
+        assert not _denied("git push", forge)
+
+    def test_commit_dash_c_is_not_a_target(self, trees: tuple[Path, Path]) -> None:
+        vergil, _ = trees
+        assert _denied("git commit -C HEAD", vergil)
+
+    def test_dash_c_in_quoted_arg_is_not_a_target(self, trees: tuple[Path, Path]) -> None:
+        vergil, _ = trees
+        assert _denied("git log --grep '-C x'", vergil)
+
+    def test_refusal_names_the_target_rule(self, trees: tuple[Path, Path]) -> None:
+        vergil, _ = trees
+        _, out = _run_real("git push", vergil)
+        reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
+        assert "outside every Vergil-managed tree" in reason
+
+    @pytest.mark.parametrize(
+        "template",
+        ["gh pr list", "git -C {forge} status && gh pr list", "cd {forge} && gh pr list"],
+    )
+    def test_raw_gh_from_a_vergil_cwd_refused(
+        self, trees: tuple[Path, Path], template: str
+    ) -> None:
+        vergil, forge = trees
+        assert _denied(template.format(forge=forge), vergil)
+
+    def test_raw_gh_after_dash_c_refused(self, trees: tuple[Path, Path]) -> None:
+        vergil, forge = trees
+        assert _denied(f"gh -C {forge} pr list", vergil)
+
+    def test_accepted_gaps_still_allowed_against_a_vergil_repo(
+        self, trees: tuple[Path, Path]
+    ) -> None:
+        vergil, _ = trees
+        assert not _denied(f"GIT_DIR={vergil}/.git git push", vergil)
+        assert not _denied(f"env git -C {vergil} push", vergil)
+
+
 # -- non-git/gh commands must be allowed --------------------------------------
 
 

@@ -171,6 +171,26 @@ so that content is input to them. This is documented GitHub behaviour.
 - **Tracking:**
   [vergil-project/.github#1467](https://github.com/vergil-project/.github/issues/1467).
 
+## The hook guard is accident protection
+
+The Claude Code hook guard (`vrg-hook-guard`) matches the text of a shell
+command. No text matcher can be complete against an agent set on getting
+around it, so the guard is **accident protection, not a security boundary**.
+It catches an agent that types raw `git` or `gh` out of habit, for example
+after losing its steering in a compaction. The steering and the `vrg-git`
+and `vrg-gh` wrappers keep an agent's intent inside the rules, and the
+server-side gates (branch protection, required checks, the merge model and
+token scope) set what it can do.
+
+The guard decides raw `git` from the repository the command acts on, so a
+Vergil-started session can run raw `git` against a checkout outside every
+Vergil-managed tree (a forge checkout, say) while every Vergil-managed
+repository stays refused. It reads that repository from two plain forms:
+`git -C <path> ...` and a single leading `cd <path> &&`. Any other form is
+decided from the session's working directory, as before. Raw `gh` is
+refused whenever the session's working directory is Vergil-managed.
+See [Git Workflow](git-workflow.md#two-enforcement-layers).
+
 ## Related
 
 - [Permission Model](permission-model.md): the enforcement layers and
