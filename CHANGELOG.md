@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.374] - 2026-12-07
+
+### Chores
+
+- uv lock --upgrade
+
+### Features
+
+- enforce the docs navigation check in the in-scope orgs (#5750)
+- allow secrets: inherit to ops-docs-coverage.yml (#5751)
+
 ## [2.1.373] - 2026-12-04
 
 ### Bug fixes
