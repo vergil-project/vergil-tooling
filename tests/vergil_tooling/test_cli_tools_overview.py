@@ -23,7 +23,8 @@ def _declared_commands() -> set[str]:
 
 
 def _documented_commands() -> list[str]:
-    return _COMMAND_HEADING.findall(_PAGE.read_text())
+    commands: list[str] = _COMMAND_HEADING.findall(_PAGE.read_text())
+    return commands
 
 
 def test_page_lists_commands() -> None:

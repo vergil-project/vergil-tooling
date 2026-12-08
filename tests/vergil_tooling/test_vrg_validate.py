@@ -2072,7 +2072,7 @@ _Ran = list[tuple[list[str], "dict[str, str] | None"]]
 def _version_stage(
     tmp_path: Path, version: str, *, default_version: str = "3.15", parallel: bool = True
 ) -> Callable[[object], None]:
-    return _python_version_test_stage(
+    stage: Callable[[object], None] = _python_version_test_stage(
         version,
         parallel=parallel,
         workers=8,
@@ -2080,6 +2080,7 @@ def _version_stage(
         default_version=lambda: default_version,
         env_root=tmp_path,
     ).fn
+    return stage
 
 
 def _run_version_stage(

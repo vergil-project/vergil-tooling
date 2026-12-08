@@ -1991,8 +1991,8 @@ _NODE_LIMIT = 500_000
 
 
 def _worst_case_nodes(query: str) -> int:
-    total = 0
-    stack = [1]
+    total: int = 0
+    stack: list[int] = [1]
     pending: int | None = None
     for token in re.findall(r"first: (\d+)|([{}])", query):
         first, brace = token

@@ -638,7 +638,9 @@ def _token_call(argv: list[str], *, app_mode: bool = True) -> tuple[int, dict[st
     ):
         mock_run.return_value = _completed()
         rc = main(argv)
-    kwargs = dict(mock_token.call_args.kwargs) if mock_token.call_args else None
+    kwargs: dict[str, object] | None = (
+        dict(mock_token.call_args.kwargs) if mock_token.call_args else None
+    )
     return rc, kwargs
 
 

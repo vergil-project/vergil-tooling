@@ -144,7 +144,10 @@ def _simulated_state(fail: str, fn: Callable[[ReleaseContext], None] | None = No
         if name == fail:
             if fn is not None:
                 return fn
-            return MagicMock(side_effect=ReleaseError(phase=name, command=name, message="boom"))
+            return cast(
+                "Callable[[ReleaseContext], None]",
+                MagicMock(side_effect=ReleaseError(phase=name, command=name, message="boom")),
+            )
         return _FACTS.get(name, lambda _ctx: None)
 
     with contextlib.ExitStack() as stack:

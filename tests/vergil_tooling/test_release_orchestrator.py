@@ -772,7 +772,7 @@ def _run_tail(  # noqa: PLR0913
         rc = progress.run_pipeline(
             state, stages, command="vrg-release", label="vrg-release", args=args, repo_root=tmp_path
         )
-    mocks = {
+    mocks: dict[str, MagicMock | AsyncMock] = {
         "gh": m_gh,
         "complete": m_complete,
         "failed": m_failed,

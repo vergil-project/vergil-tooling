@@ -113,7 +113,8 @@ def _run_dir(home: Path) -> Path:
 
 
 def _run_json(run_dir: Path) -> dict[str, str]:
-    return json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    data: dict[str, str] = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    return data
 
 
 def test_take_cli_success_exit_0_json(
@@ -243,7 +244,7 @@ def test_give_up_cli_by_bound_run_exit_0_other_run_exit_1(
 
 
 def _handoff(run_: RunIdentity, *repos: str, check: bool = False) -> list[str]:
-    args = ["handoff", "--run-dir", run_.run_dir]
+    args: list[str] = ["handoff", "--run-dir", run_.run_dir]
     for repo in repos:
         args += ["--repo", repo]
     return [*args, "--check"] if check else args
@@ -648,7 +649,8 @@ def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     def read_body(owner: str, repo: str, number: int, *, authors: object = None) -> str:
         env.io_scopes.append(env.scope)
-        return env.bodies[f"{owner}/{repo}#{number}"]
+        body: str = env.bodies[f"{owner}/{repo}#{number}"]
+        return body
 
     def write_body(owner: str, repo: str, number: int, body: str) -> None:
         env.io_scopes.append(env.scope)
@@ -656,7 +658,10 @@ def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         env.writes.append(body)
 
     def read_owner(repo: str) -> refs.OwnerState:
-        return env.owners.get(repo, refs.OwnerState(sha=None, record=None, error=""))
+        owner: refs.OwnerState = env.owners.get(
+            repo, refs.OwnerState(sha=None, record=None, error="")
+        )
+        return owner
 
     monkeypatch.setattr(github, "target_org", target_org)
     monkeypatch.setattr(issue_body, "read_body", read_body)

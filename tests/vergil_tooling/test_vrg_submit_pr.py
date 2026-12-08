@@ -5548,10 +5548,12 @@ def coordinated_gate() -> Iterator[dict[str, Any]]:
     def line_of(ref: str) -> str | None:
         if state["read_error"] is not None:
             raise state["read_error"]
-        return state["lines"].get(ref)
+        lines: dict[str, str] = state["lines"]
+        return lines.get(ref)
 
     def read_owner(_repo: str) -> OwnerState:
-        return state["owner"]
+        owner: OwnerState = state["owner"]
+        return owner
 
     with (
         patch(_MOD + "._run_gates", _REAL_RUN_GATES),

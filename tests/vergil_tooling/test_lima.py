@@ -726,7 +726,8 @@ class TestForgeNetworkAndPortForwards:
                 forge_network=forge_network,
                 port_forwards=port_forwards,
             )
-        return tuple(mock.call_args[0])
+        argv: tuple[str, ...] = mock.call_args[0]
+        return argv
 
     @staticmethod
     def _rules(args: tuple[str, ...]) -> list[dict[str, object]]:

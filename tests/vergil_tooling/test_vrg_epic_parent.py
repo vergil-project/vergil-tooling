@@ -36,7 +36,8 @@ def _json(graph: FakeSubIssueGraph, capsys: pytest.CaptureFixture[str]) -> dict[
     rc, out, _ = _run([TASK.slug, "--json"], capsys)
     assert rc == 0
     assert graph.events == []  # a reader: nothing is written
-    return json.loads(out)
+    data: dict[str, object] = json.loads(out)
+    return data
 
 
 def test_task_in_head(graph: FakeSubIssueGraph, capsys: pytest.CaptureFixture[str]) -> None:

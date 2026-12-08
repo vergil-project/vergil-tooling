@@ -508,7 +508,8 @@ def test_an_install_that_cannot_run_raises(stubs: Path, monkeypatch: pytest.Monk
     def run(argv: tuple[str, ...], **kwargs: Any) -> subprocess.CompletedProcess[str]:  # noqa: ANN401
         if argv[:2] == ("uv", "tool"):
             raise FileNotFoundError(2, "No such file or directory", "uv")
-        return real_run(argv, **kwargs)
+        result: subprocess.CompletedProcess[str] = real_run(argv, **kwargs)
+        return result
 
     monkeypatch.setattr(tooling_install.subprocess, "run", run)
     with pytest.raises(ToolingInstallError, match=rf"uv tool install of {_TAG} .*could not run"):

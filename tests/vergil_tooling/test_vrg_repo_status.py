@@ -427,7 +427,7 @@ def _dev_rows(out: str) -> list[list[str]]:
     """The Development table's rows, header first, split on column gaps."""
     lines = out.splitlines()
     start = lines.index("Development") + 1
-    rows = []
+    rows: list[list[str]] = []
     for line in lines[start:]:
         if not line or line.startswith("  note:"):
             break

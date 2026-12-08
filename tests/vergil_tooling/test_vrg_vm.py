@@ -3421,7 +3421,7 @@ class TestSessionStaleness:
 @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
 class TestSession:
     def _inner(self, mock_exec: MagicMock) -> str:
-        cmd = mock_exec.call_args[0][1]
+        cmd: list[str] = mock_exec.call_args[0][1]
         return cmd[cmd.index("-c") + 1]
 
     @patch("vergil_tooling.bin.vrg_vm.update_tooling")

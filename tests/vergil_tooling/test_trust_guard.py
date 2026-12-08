@@ -507,7 +507,7 @@ def _jq_fields(value: Atom) -> set[str] | None:
     text = _text(value)
     if text is None or HOLE in text:
         return None
-    names = set(re.findall(r"\.([A-Za-z_][A-Za-z0-9_]*)", text))
+    names: set[str] = set(re.findall(r"\.([A-Za-z_][A-Za-z0-9_]*)", text))
     names |= set(re.findall(r"[{,]\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?=[,}:])", text))
     return names
 

@@ -185,7 +185,7 @@ def test_intake_create_link_refusal_names_no_move(
     graph = cwd_public["graph"]
 
     def create_then_race(**kwargs: Any) -> str:
-        url = graph.create_issue(**kwargs)
+        url: str = graph.create_issue(**kwargs)
         graph.close(_INTAKE)
         graph.clear_log()
         return url
@@ -279,7 +279,8 @@ def test_main_ensures_extra_labels_in_target_repo_before_create(
 
     def create(**kwargs: Any) -> str:
         order.append("create")
-        return graph.create_issue(**kwargs)
+        url: str = graph.create_issue(**kwargs)
+        return url
 
     cwd_public["create"].side_effect = create
     rc = main(["--title", "T", "--label", "bug"])

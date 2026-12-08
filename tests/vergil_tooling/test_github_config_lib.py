@@ -130,7 +130,7 @@ def _paginated_via_read_json(endpoint: str, key: str | None = None) -> list[obje
     if not isinstance(page, list):
         msg = f"paginated response from {endpoint!r} is not a list: {type(page).__name__}"
         raise ValueError(msg)
-    return page
+    return cast("list[object]", page)
 
 
 _REAL_READ_JSON_PAGINATED = github_config.github.read_json_paginated

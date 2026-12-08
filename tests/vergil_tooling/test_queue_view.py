@@ -1449,20 +1449,22 @@ def _adhoc(
     (none by default); an exception there is raised too.
     """
     gh = _FakeGh(views, listing=listing)
-    blocked = blockers or {}
-    natives = native or {}
+    blocked: Mapping[int, list[IssueRef] | Exception] = blockers or {}
+    natives: Mapping[int, tuple[epics.BlockerState, ...] | Exception] = native or {}
 
     def blockers_of(ref: IssueRef) -> list[IssueRef]:
         found = blocked.get(ref.number, [])
         if isinstance(found, Exception):
             raise found
-        return found
+        checked: list[IssueRef] = found
+        return checked
 
     def native_blockers_of(ref: IssueRef) -> tuple[epics.BlockerState, ...]:
         found = natives.get(ref.number, ())
         if isinstance(found, Exception):
             raise found
-        return found
+        checked: tuple[epics.BlockerState, ...] = found
+        return checked
 
     with (
         patch(f"{_MOD}.github.read_json", side_effect=gh),
