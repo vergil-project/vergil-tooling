@@ -22,7 +22,7 @@ If any precondition is unmet: comment "blocked: preconditions not met —
 
 {procedure}
 
-## Acceptance criteria
+{time_limit}{backout}## Acceptance criteria
 
 {acceptance}
 
