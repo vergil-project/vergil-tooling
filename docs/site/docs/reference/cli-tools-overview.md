@@ -4448,7 +4448,7 @@ pinned release, so this is a release action, not a local override.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_nav_check` |
-| Args | One mode: `--site-dir DIR`, `--audit`, `--coverage ORG`, or `--merge JSON [JSON ...]`. Also `--report-only` (with `--site-dir`), `--json` (with `--audit` or `--coverage`), and `--org OWNER`, `--repo NAME` (with `--site-dir` and `--audit`; both default to the checkout's GitHub origin) |
+| Args | One mode: `--site-dir DIR`, `--audit`, `--coverage ORG`, or `--merge JSON [JSON ...]`. Also `--report-only` (with `--site-dir`), `--json` (with `--audit`, `--coverage` or `--merge`), and `--org OWNER`, `--repo NAME` (with `--site-dir` and `--audit`; both default to the checkout's GitHub origin) |
 | Preconditions | `DIR` is the built site directory; `--audit` runs inside one checkout through `vrg-container-run`; `--coverage` runs on the host, where `vrg-gh` has its credentials |
 | Failure mode | An internal error (a traceback, an unreadable or missing `DIR`, or a missing or unreadable `--merge` input) exits 2 in every mode, so the docs stage fails; it is never a pass |
 | Exit codes | `--site-dir`: 0 no findings, or findings in a report-only org; 1 findings in an enforcing org. `--audit`, `--coverage`, `--merge`: 1 on any finding, 0 otherwise. 2 internal error or unusable argument, in every mode |
@@ -4481,15 +4481,21 @@ they print every finding, labelled by its source, and exit 1 when there is any.
   runs this check daily, from vergil-actions' `ops-docs-coverage.yml`. It fails
   on any finding or internal error, and reports to the org's operations queue.
 - `--merge JSON [JSON ...]` combines the reports that `--audit --json` and
-  `--coverage ORG --json` wrote into one report. Its text output names each
-  finding's source and rule, but not the repo it came from, and `--merge` takes
-  no `--json`: the parser rejects `--json` unless `--audit` or `--coverage` is
-  given. So a merged report across repos is read per input file.
+  `--coverage ORG --json` wrote into one report. Each finding's line starts
+  with the repo it came from, as `docs-nav: <repo label>: <source>: <rule>:
+  <path>: <message>`. The label is `ORG/REPO` for an audit report, `ORG` alone
+  for a coverage report (which has no repo), and the input file's path when
+  the report has no `org` key or a null one, whatever its repo. A report
+  whose `org` or `repo` is neither a string nor null is an internal error
+  (exit 2). A merged report with no findings prints `docs-nav: no findings`.
+  `--merge --json` prints the merged report as a JSON object with `mode`
+  (`merge`) and a `findings` list, each entry carrying `repo` (the label), `source`,
+  `rule`, `path` and `message`. The exit code is 1 on any finding, else 0.
 
-Text output prints one line per finding, as
-`docs-nav: <source>: <rule>: <path>: <message>`. `--json` prints the report as
-a JSON object with `mode`, `org`, `repo` and a `findings` list of `source`,
-`rule`, `path` and `message`.
+Text output of the other modes prints one line per finding, as
+`docs-nav: <source>: <rule>: <path>: <message>`. `--json` with `--audit` or
+`--coverage` prints the report as a JSON object with `mode`, `org`, `repo` and
+a `findings` list of `source`, `rule`, `path` and `message`.
 
 ### vrg-docs-patch-nav
 
