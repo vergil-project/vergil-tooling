@@ -542,7 +542,7 @@ class TestCreate:
 
 
 class TestStart:
-    # The start pipeline includes a warn-mode update-plugins stage; mock it so
+    # The start pipeline includes a fail_fast update-plugins stage; mock it so
     # the pipeline tests don't reach the real claude/limactl call.
     @pytest.fixture(autouse=True)
     def _mock_update_plugins(self) -> Iterator[MagicMock]:
@@ -1379,7 +1379,7 @@ class TestDestroy:
 
 
 class TestRebuild:
-    # The rebuild pipeline includes a warn-mode update-plugins stage; mock it.
+    # The rebuild pipeline includes a fail_fast update-plugins stage; mock it.
     @pytest.fixture(autouse=True)
     def _mock_update_plugins(self) -> Iterator[MagicMock]:
         with patch("vergil_tooling.bin.vrg_vm.update_plugins") as m:
@@ -4822,15 +4822,16 @@ class TestLifecycleStages:
         # spec-check verifies the freshly-booted guest's fingerprint; it is
         # non-fatal (warn) so a drifted-but-running VM stays usable, and it sits
         # immediately after start so the warning surfaces before later work.
-        # update-plugins is warn for the same reason as update-tooling: a failed
-        # plugin refresh must not abort a usable session.
+        # update-plugins is fail_fast (#5562): a session started without its
+        # plugins silently lacks the paad and vergil skills, so a failed refresh
+        # fails the start. update-tooling stays warn.
         assert modes == {
             "start": "fail_fast",
             "spec-check": "warn",
             "credentials": "fail_fast",
             "copy-config": "fail_fast",
             "update-tooling": "warn",
-            "update-plugins": "warn",
+            "update-plugins": "fail_fast",
         }
 
     def test_rebuild_stage_order_and_modes(self) -> None:
@@ -4849,11 +4850,9 @@ class TestLifecycleStages:
             "cycle-ssh",
             "tooling-check",
         ]
-        # All fail_fast except update-plugins, which is warn so a failed plugin
-        # refresh does not abort the rebuild.
-        modes = {s.name: s.mode for s in stages}
-        assert modes["update-plugins"] == "warn"
-        assert all(s.mode == "fail_fast" for s in stages if s.name != "update-plugins")
+        # Every stage is fail_fast: a failed plugin refresh fails the rebuild
+        # (#5562), so the VM never comes up without its plugins.
+        assert all(s.mode == "fail_fast" for s in stages)
 
     def test_st_create_requires_template(self, tmp_path: Path) -> None:
         from vergil_tooling.bin.vrg_vm import _LifecycleState, _st_create
@@ -5004,6 +5003,29 @@ class TestRunLifecycle:
         assert "⚠  warnings (non-fatal):" in out
         assert "update-tooling — RuntimeError: update failed" in out
 
+    @patch("vergil_tooling.bin.vrg_vm.copy_claude_config")
+    @patch("vergil_tooling.bin.vrg_vm.update_tooling")
+    @patch("vergil_tooling.bin.vrg_vm.inject_credentials")
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Stopped")
+    def test_start_plugin_failure_fails_the_start(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        _start: MagicMock,
+        _inject: MagicMock,
+        _update: MagicMock,
+        _copy: MagicMock,
+        _mock_update_plugins: MagicMock,
+        config_file: Path,
+    ) -> None:
+        # #5562: update-plugins is fail_fast, so a failed plugin refresh exits 1
+        # rather than finishing the start with the plugins missing.
+        _mock_update_plugins.side_effect = RuntimeError("plugin refresh failed")
+        result = main(["start", "--config", str(config_file), "--output-format", "plain"])
+        assert result == 1
+
 
 class TestLogRoot:
     def test_inside_repo_uses_toplevel(self, tmp_path: Path) -> None:
@@ -5023,10 +5045,10 @@ class TestPluginStage:
 
         names = [s.name for s in _start_stages()]
         assert "update-plugins" in names
-        # Runs after tooling, in warn mode.
+        # Runs after tooling, in fail_fast mode (#5562).
         assert names.index("update-plugins") > names.index("update-tooling")
         stage = next(s for s in _start_stages() if s.name == "update-plugins")
-        assert stage.mode == "warn"
+        assert stage.mode == "fail_fast"
 
     def test_rebuild_pipeline_includes_update_plugins(self) -> None:
         from vergil_tooling.bin.vrg_vm import _rebuild_stages
@@ -5034,7 +5056,7 @@ class TestPluginStage:
         names = [s.name for s in _rebuild_stages()]
         assert "update-plugins" in names
         stage = next(s for s in _rebuild_stages() if s.name == "update-plugins")
-        assert stage.mode == "warn"
+        assert stage.mode == "fail_fast"
 
 
 # --- Off-platform (cloud) lifecycle ------------------------------------------

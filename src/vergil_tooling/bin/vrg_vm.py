@@ -1029,10 +1029,11 @@ def _st_update_tooling(state: _LifecycleState) -> None:
 
 
 def _st_update_plugins(state: _LifecycleState) -> None:
-    # Warn-mode stage: a failed plugin refresh surfaces as ⚠ and the lifecycle
-    # continues, the same warn-and-continue contract as update-tooling. Plugins
-    # are guest-local; this advances them to the latest published versions over
-    # whichever transport the backend provides (Lima or off-platform IAP).
+    # Fail-fast stage: a failed plugin refresh fails the lifecycle, because a
+    # session started without the plugins silently lacks the paad and vergil
+    # skills (#5562). Plugins are guest-local; this advances them to the latest
+    # published versions over whichever transport the backend provides (Lima or
+    # off-platform IAP).
     transport = state.target.backend.transport(state.target.instance)
     update_plugins(transport)
 
@@ -1078,7 +1079,7 @@ def _start_stages() -> list[Stage]:
         Stage("credentials", _st_credentials, mode="fail_fast"),
         Stage("copy-config", _st_copy_config, mode="fail_fast"),
         Stage("update-tooling", _st_update_tooling, mode="warn"),
-        Stage("update-plugins", _st_update_plugins, mode="warn"),
+        Stage("update-plugins", _st_update_plugins, mode="fail_fast"),
     ]
 
 
@@ -1091,7 +1092,7 @@ def _rebuild_stages() -> list[Stage]:
         Stage("credentials", _st_credentials, mode="fail_fast"),
         Stage("tooling", _st_install_tooling, mode="fail_fast"),
         Stage("copy-config", _st_copy_config, mode="fail_fast"),
-        Stage("update-plugins", _st_update_plugins, mode="warn"),
+        Stage("update-plugins", _st_update_plugins, mode="fail_fast"),
         Stage("cycle-ssh", _st_cycle_ssh, mode="fail_fast"),
         Stage("tooling-check", _st_check_tooling, mode="fail_fast"),
     ]
