@@ -1554,6 +1554,8 @@
       
         
       
+        
+      
     
     
     
@@ -1606,6 +1608,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.377/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.377
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -22320,6 +22350,18 @@ that scaffold section. The tool keeps the frame: the self-check rule, the
 empty section is refused, naming it, and a heading line inside a fenced code
 block is content, not a section. <code>--body</code> and <code>--body-file</code> together are
 refused, since <code>## Intro</code> is the intro.</p>
+<p>For <code>--kind validation</code> and <code>--kind deployment</code>, two more sections are optional:
+<code>## Time limit</code>, how long the task may run before it stops as for a failed
+check, and <code>## Backout</code>, how the whole task is undone, back to the working state
+from before its first change. Both render between the procedure and
+<code>## Acceptance criteria</code>, Time limit then Backout, after any Human-run steps; a
+file without them drops them. <code>--kind coordinated-release</code> refuses both as
+unknown sections. A deployment whose <code>## Intro</code> has a line that is exactly
+<code>Mode: live-change</code> (surrounding whitespace ignored; any other text on the line
+means the line does not count) is a live-change task and must carry
+<code>## Backout</code>: a file without one is refused, naming <code>## Backout</code>. A live-change
+validation does not need one. An empty <code>## Time limit</code> or <code>## Backout</code> is
+refused as empty, like any other section.</p>
 <p>Add a <strong>validation</strong> task when acceptance needs a check the pipeline's own tests
 cannot do (a cold rebuild, a live check, a deploy smoke test); provisioning and
 infrastructure work carry a cold-rebuild validation by default. Add a

@@ -1552,6 +1552,8 @@
       
         
       
+        
+      
     
     
     
@@ -1604,6 +1606,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.377/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.377
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20651,8 +20681,8 @@ template.</p>
 <p><code>.claude/hooks/guard.sh</code> must match the packaged shim,
 <a href="https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/data/hook_guard_shim.sh"><code>hook_guard_shim.sh</code></a>,
 byte for byte. The packaged shim fails closed: when <code>vrg-hook-guard</code> is
-not installed, its <code>jq</code> fallback refuses input it cannot check. An older
-copy that lets such input through, a local edit, or a CRLF copy is drift.
+not installed, its <code>jq</code> fallback refuses every <code>Bash</code> command and any input
+it cannot check. An older copy that lets a raw <code>git</code> or <code>gh</code> through, a local edit, or a CRLF copy is drift.
 The check reports one <code>DiffItem(field="local.hook_guard_shim", ...)</code>:
 <code>missing</code> when the file is absent, <code>unreadable (…)</code> when it cannot be
 read, <code>differs from the packaged shim (stale or locally edited)</code>, or,

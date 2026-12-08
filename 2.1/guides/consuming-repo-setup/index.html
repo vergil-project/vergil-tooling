@@ -1552,6 +1552,8 @@
       
         
       
+        
+      
     
     
     
@@ -1604,6 +1606,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.377/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.377
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20625,8 +20655,8 @@ Code agent sessions, and agents' raw <code>vrg-gh</code> reads of issue and PR
 content (see
 <a href="../../reference/hooks/pre-commit/#raw-content-reads">Raw content reads</a>).
 It delegates to <code>vrg-hook-guard</code> when
-vergil-tooling is installed and otherwise falls back to a <code>jq</code>-based
-hard deny. <code>vrg-github-repo-init</code> writes it, executable, from the
+vergil-tooling is installed and otherwise falls back to refusing every
+<code>Bash</code> command, since shell cannot be checked safely without it. <code>vrg-github-repo-init</code> writes it, executable, from the
 packaged template
 <a href="https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/data/hook_guard_shim.sh"><code>hook_guard_shim.sh</code></a>.
 No per-clone configuration is required. The file is fully managed: the

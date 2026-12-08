@@ -1552,6 +1552,8 @@
       
         
       
+        
+      
     
     
     
@@ -1604,6 +1606,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.377/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.377
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -22945,7 +22975,13 @@ the delete, so a lost delete is retried against a fresh read, up to three
 attempts, while the lock is still the same holder's. A break that still
 loses, finds the lock gone or taken by another holder, or fails once its
 entry is written (the comment, the delete's push or the re-read), records
-a <code>break-failed</code> entry and a comment, exits 1 and re-arms nothing. It is
+a <code>break-failed</code> entry and a comment, exits 1 and re-arms nothing. The one
+exception is a delete whose push and the re-read that would confirm it both
+fail: the lock may or may not have been removed, so the outcome is unknown.
+Then no <code>break-failed</code> entry is written (the <code>break</code> entry stands), a comment
+says the outcome is unknown and names both failures, the command exits 1,
+prints that the outcome is unknown with both failures, tells the human to
+check <code>vrg-release-lock status</code>, and re-arms nothing. It is
 human only: refused under every agent identity and agent signal, as
 <code>vrg-release</code> is. An agent never breaks a lock; it may only reclaim a
 stale one. <code>--json</code> prints the result
@@ -22974,7 +23010,7 @@ as one object: <code>repo</code>, <code>action</code> (<code>break</code>), <cod
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Any failed read (the lock ref, a tracking issue, the open-PR listing or a PR's admission check) or an <code>origin</code> that is not on github.com prints <code>ERROR:</code> on stderr with nothing on stdout; it is never shown as "no release lock held". A <code>break</code> with no lock held, a failed record (nothing is deleted), a delete that did not land, or a failed re-arm sweep after the delete prints <code>ERROR:</code> naming it</td>
+<td>Any failed read (the lock ref, a tracking issue, the open-PR listing or a PR's admission check) or an <code>origin</code> that is not on github.com prints <code>ERROR:</code> on stderr with nothing on stdout; it is never shown as "no release lock held". A <code>break</code> with no lock held, a failed record (nothing is deleted), a delete that did not land, a delete whose outcome is unknown (its push and its re-read both failed, so the lock may or may not be gone), or a failed re-arm sweep after the delete prints <code>ERROR:</code> naming it</td>
 </tr>
 <tr>
 <td>Exit codes</td>
@@ -23676,7 +23712,14 @@ operational (<code>validation</code>, <code>deployment</code> or <code>coordinat
 <code>## Intro</code>, <code>## Preconditions</code>, <code>## Procedure</code> and <code>## Acceptance</code> sections (all
 required) and, for deployment only, an optional <code>## Human-run steps</code>, or, for
 coordinated-release only, an optional <code>## Release order</code>; the scaffold keeps its
-frame, and an omitted optional section is dropped. <code>--kind retrospective</code>
+frame, and an omitted optional section is dropped. For validation and deployment,
+<code>## Time limit</code> (how long the task may run before it stops as for a failed check)
+and <code>## Backout</code> (how the whole task is undone, back to the working state from
+before its first change) are optional and render between the procedure and
+<code>## Acceptance criteria</code>, Time limit then Backout. A deployment whose <code>## Intro</code>
+has a line exactly <code>Mode: live-change</code> (surrounding whitespace ignored) is a
+live-change task and must have <code>## Backout</code>; a file without one is refused,
+naming it. Coordinated-release refuses both sections. <code>--kind retrospective</code>
 refuses <code>--body-file</code>. A <code>--kind coordinated-release</code> task submits a coordinated
 release group (epic vergil-project/.github#1818): its procedure runs the
 <code>issue-coordinated-release</code> skill, which reads the group with
@@ -28458,7 +28501,7 @@ pinned release, so this is a release action, not a local override.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td>One mode: <code>--site-dir DIR</code>, <code>--audit</code>, <code>--coverage ORG</code>, or <code>--merge JSON [JSON ...]</code>. Also <code>--report-only</code> (with <code>--site-dir</code>), <code>--json</code> (with <code>--audit</code> or <code>--coverage</code>), and <code>--org OWNER</code>, <code>--repo NAME</code> (with <code>--site-dir</code> and <code>--audit</code>; both default to the checkout's GitHub origin)</td>
+<td>One mode: <code>--site-dir DIR</code>, <code>--audit</code>, <code>--coverage ORG</code>, or <code>--merge JSON [JSON ...]</code>. Also <code>--report-only</code> (with <code>--site-dir</code>), <code>--json</code> (with <code>--audit</code>, <code>--coverage</code> or <code>--merge</code>), and <code>--org OWNER</code>, <code>--repo NAME</code> (with <code>--site-dir</code> and <code>--audit</code>; both default to the checkout's GitHub origin)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -28504,15 +28547,21 @@ they print every finding, labelled by its source, and exit 1 when there is any.<
   runs this check daily, from vergil-actions' <code>ops-docs-coverage.yml</code>. It fails
   on any finding or internal error, and reports to the org's operations queue.</li>
 <li><code>--merge JSON [JSON ...]</code> combines the reports that <code>--audit --json</code> and
-  <code>--coverage ORG --json</code> wrote into one report. Its text output names each
-  finding's source and rule, but not the repo it came from, and <code>--merge</code> takes
-  no <code>--json</code>: the parser rejects <code>--json</code> unless <code>--audit</code> or <code>--coverage</code> is
-  given. So a merged report across repos is read per input file.</li>
+  <code>--coverage ORG --json</code> wrote into one report. Each finding's line starts
+  with the repo it came from, as <code>docs-nav: &lt;repo label&gt;: &lt;source&gt;: &lt;rule&gt;:
+  &lt;path&gt;: &lt;message&gt;</code>. The label is <code>ORG/REPO</code> for an audit report, <code>ORG</code> alone
+  for a coverage report (which has no repo), and the input file's path when
+  the report has no <code>org</code> key or a null one, whatever its repo. A report
+  whose <code>org</code> or <code>repo</code> is neither a string nor null, or is an empty string, is
+  an internal error (exit 2). A merged report with no findings prints <code>docs-nav: no findings</code>.
+  <code>--merge --json</code> prints the merged report as a JSON object with <code>mode</code>
+  (<code>merge</code>) and a <code>findings</code> list, each entry carrying <code>repo</code> (the label), <code>source</code>,
+  <code>rule</code>, <code>path</code> and <code>message</code>. The exit code is 1 on any finding, else 0.</li>
 </ul>
-<p>Text output prints one line per finding, as
-<code>docs-nav: &lt;source&gt;: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>. <code>--json</code> prints the report as
-a JSON object with <code>mode</code>, <code>org</code>, <code>repo</code> and a <code>findings</code> list of <code>source</code>,
-<code>rule</code>, <code>path</code> and <code>message</code>.</p>
+<p>Text output of the other modes prints one line per finding, as
+<code>docs-nav: &lt;source&gt;: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>. <code>--json</code> with <code>--audit</code> or
+<code>--coverage</code> prints the report as a JSON object with <code>mode</code>, <code>org</code>, <code>repo</code> and
+a <code>findings</code> list of <code>source</code>, <code>rule</code>, <code>path</code> and <code>message</code>.</p>
 <h3 id="vrg-docs-patch-nav">vrg-docs-patch-nav<a class="headerlink" href="#vrg-docs-patch-nav" title="Permanent link">&para;</a></h3>
 <p>Add the release version pages to the <code>mkdocs.yml</code> nav. Used by the
 docs-stage action. On a member site of an org with a hub, it also merges the
