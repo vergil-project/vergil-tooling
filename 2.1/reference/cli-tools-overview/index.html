@@ -1550,6 +1550,8 @@
       
         
       
+        
+      
     
     
     
@@ -1602,6 +1604,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.376/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.376
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -16710,17 +16740,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#vrg-sarif-evaluate" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        vrg-sarif-evaluate
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#vrg-semgrep-scan" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -21786,17 +21805,6 @@
     <span class="md-ellipsis">
       
         vrg-sarif-filter
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#vrg-sarif-evaluate" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        vrg-sarif-evaluate
       
     </span>
   </a>
@@ -27294,8 +27302,9 @@ See <a href="../container-config/#system-packages">Container Config Reference â†
 vergil-tooling, <code>system-packages</code>, and the <code>build-command</code> artifact) that
 <code>vrg-container-run</code> builds over. Subcommands: <code>build</code> (build/refresh the
 cached image for the current branch), <code>clean</code> (remove it), <code>status</code> (show
-cache state and the expected tag), <code>clean-all</code> (remove every image it
-manages), and <code>prune</code> (remove the cached images of finished branches).</p>
+cache state and the expected tag), <code>clean-all</code> (remove every cached image
+Vergil built, in either format; a dry run unless <code>--apply</code>), and <code>prune</code>
+(remove the cached images of finished branches).</p>
 <p>A cached image is named
 <code>&lt;base image&gt;:&lt;base tag&gt;--&lt;branch&gt;--&lt;repository&gt;.&lt;hash&gt;</code>, for example
 <code>ghcr.io/vergil-project/prod-base:latest--develop--vergil-tooling.2fb5421a</code>.
@@ -27347,7 +27356,9 @@ pull fails, does not cover this lookup.</p>
 <code>&lt;base image&gt;:&lt;base tag&gt;--&lt;branch&gt;--&lt;hash&gt;</code>, with no repository. No command
 uses them any more: each repository builds a new image the first time it
 runs, and the old ones are left for <code>prune</code> to remove (see below).
-<code>clean-all</code> removes both kinds.</p>
+<code>clean-all</code> removes both kinds, and no other image: a foreign image is never
+a candidate, whatever its tag. It is a <strong>dry run by default</strong>: it lists the
+cached images and removes nothing; <code>clean-all --apply</code> removes them.</p>
 <p><code>prune</code> covers every cached per-branch image in the local image store,
 whichever repo built it. It is a <strong>dry run by default</strong>: it prints the repo
 set and a keep or remove verdict, with the reason, for each image, and
@@ -27409,7 +27420,7 @@ sweep or removal is a finalize warning, never a failure (issue #3566).</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>build</code> | <code>clean</code> | <code>status</code> | <code>clean-all</code> | <code>prune [--apply] [--root DIR]...</code></td>
+<td><code>build</code> | <code>clean</code> | <code>status</code> | <code>clean-all [--apply]</code> | <code>prune [--apply] [--root DIR]...</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -27421,7 +27432,7 @@ sweep or removal is a finalize warning, never a failure (issue #3566).</p>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success (including a <code>prune</code> dry run); 1 no subcommand, no runtime, a failed removal, or a <code>prune</code> refusal; non-zero on build failure</td>
+<td>0 success (including a <code>prune</code> or <code>clean-all</code> dry run); 1 no subcommand, no runtime, a failed removal, a <code>clean-all</code> listing that fails, or a <code>prune</code> refusal; non-zero on build failure</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -28112,43 +28123,6 @@ original. See
 <tr>
 <td>Exit codes</td>
 <td>0 success, 1 error</td>
-</tr>
-<tr>
-<td>Status</td>
-<td>Active</td>
-</tr>
-</tbody>
-</table>
-<h3 id="vrg-sarif-evaluate">vrg-sarif-evaluate<a class="headerlink" href="#vrg-sarif-evaluate" title="Permanent link">&para;</a></h3>
-<p>Evaluate a SARIF file, or a directory of <code>.sarif</code> files, and report every
-finding at the chosen severities as an error annotation.</p>
-<table>
-<thead>
-<tr>
-<th>Attribute</th>
-<th>Value</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Source</td>
-<td><code>vergil_tooling.bin.vrg_sarif_evaluate</code></td>
-</tr>
-<tr>
-<td>Args</td>
-<td><code>path</code> (positional), <code>--severity LEVEL...</code> (default <code>warning error</code>)</td>
-</tr>
-<tr>
-<td>Preconditions</td>
-<td>None</td>
-</tr>
-<tr>
-<td>Failure mode</td>
-<td>Exit 2 when the path does not exist</td>
-</tr>
-<tr>
-<td>Exit codes</td>
-<td>0 no findings, 1 findings, 2 path not found</td>
 </tr>
 <tr>
 <td>Status</td>

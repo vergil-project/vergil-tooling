@@ -1550,6 +1550,8 @@
       
         
       
+        
+      
     
     
     
@@ -1602,6 +1604,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.376/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.376
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19375,6 +19405,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#the-local-forge-forge_token_path-and-forge_username" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The local forge: forge_token_path and forge_username
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -20022,6 +20063,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#the-local-forge-forge_token_path-and-forge_username" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The local forge: forge_token_path and forge_username
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -20601,6 +20653,64 @@ Skills read issue and PR content through
 <code>vrg-epic-audit --untrusted</code> lists the untrusted activity in an org's
 repos for the morning review. With no configuration, every reader fails
 rather than guess.</p>
+<h3 id="the-local-forge-forge_token_path-and-forge_username">The local forge: <code>forge_token_path</code> and <code>forge_username</code><a class="headerlink" href="#the-local-forge-forge_token_path-and-forge_username" title="Permanent link">&para;</a></h3>
+<p>An identity that works on the local forge (epic
+<a href="https://github.com/vergil-project/.github/issues/1996">vergil-project/.github#1996</a>)
+sets two more keys in its stanza:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">[identities.vergil-user]</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="c1"># ... the keys above ...</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">forge_token_path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/.config/vergil/forge/agent-user.token"</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">forge_username</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"agent-user"</span>
+</code></pre></div>
+<ul>
+<li><strong><code>forge_token_path</code></strong> is the host file holding the identity's forge
+  token. It must exist and be mode <code>0600</code>; <code>vrg-vm</code> refuses a token
+  file with any other mode, naming it. Keep it outside the projects
+  directory and every other path the VMs mount.</li>
+<li><strong><code>forge_username</code></strong> is the forge account the token belongs to
+  (letters, digits, <code>.</code>, <code>_</code> and <code>-</code>).</li>
+<li><strong>Set both or neither.</strong> A stanza that sets one without the other
+  fails to load, naming the missing key. An identity that sets both is a
+  <em>forge identity</em>; today that is <code>vergil-user</code> only. The audit identity
+  sets neither.</li>
+</ul>
+<p>For a forge identity, <code>vrg-vm</code> gives its <strong>Lima</strong> VMs, at create,
+start, rebuild, update and every session launch:</p>
+<ul>
+<li>the shared VM network (<code>user-v2</code>, which needs no root-installed helper
+  on the Mac), attached when the VM is created;</li>
+<li>the services host's hosts lines, read from
+  <code>~/.config/vergil/services-hosts</code>, in a <code># vergil-services</code> block of
+  the VM's <code>/etc/hosts</code>;</li>
+<li>the token, at <code>~/.config/vergil/forge-token</code> in the VM (mode <code>0600</code>),
+  a git credential helper scoped to the forge's origin (read from
+  <code>~/.config/vergil/services-forge-origin</code>), and the same token for
+  <code>fj</code>, scoped to that origin. A VM built before the <code>fj</code> template gets
+  a warning naming <code>vrg-vm rebuild</code> and no <code>fj</code> credential.</li>
+</ul>
+<p>An identity with no forge settings gets none of this. <code>vrg-vm</code> prints
+one line saying the identity has no forge account, and removes any
+forge access an earlier run left (the token file, the credential helper,
+the <code>fj</code> credential and the hosts block), naming what it removed, so
+an identity whose settings are taken away holds no forge access after
+its next start or session. A cloud VM never receives any of it: a cloud
+box cannot reach the forge.</p>
+<p><strong>The forge port is never forwarded to the Mac.</strong> Only the services VM
+may hold the Mac's <code>127.0.0.1:&lt;FORGE_PORT&gt;</code> (<code>FORGE_PORT</code> is the port in
+<code>services-forge-origin</code>, <code>3300</code> when that file does not exist). Every
+Lima VM of every identity, forge account or not, is created with Lima's
+ignore-all <code>portForwards</code> rule after its repository's own <code>port_forwards</code>
+entries, so it forwards only what its repository lists and no
+automatic forward ever reaches the Mac. <code>vrg-vm</code> refuses a repository
+<code>port_forwards</code> entry on <code>FORGE_PORT</code>.</p>
+<div class="admonition warning">
+<p class="admonition-title">Rebuild every Lima VM once, and after any change of <code>FORGE_PORT</code></p>
+<p>The forward rule and the network are set when a VM is created, and
+nothing checks a VM's stored rule at run time. After the release
+that adds them, rebuild every Lima VM on the Mac, of every identity
+(<code>vrg-vm rebuild</code>), or leave it stopped until it is rebuilt. A later
+change to <code>FORGE_PORT</code> needs the same rebuild of every Lima VM.</p>
+</div>
 <h2 id="verification-checklist">Verification checklist<a class="headerlink" href="#verification-checklist" title="Permanent link">&para;</a></h2>
 <p>After both Apps are registered, installed, and configured:</p>
 <ul>
@@ -20618,6 +20728,9 @@ rather than guess.</p>
       accepted the change</li>
 <li>[ ] Both Apps are installed on every account that owns repos the
       agents will operate on</li>
+<li>[ ] Only an identity that works on the local forge sets
+      <code>forge_token_path</code> and <code>forge_username</code> (together), and its token
+      file is mode <code>0600</code></li>
 <li>[ ] The reserved <code>&lt;username&gt;-vergil-admin</code> App was <strong>not</strong> created</li>
 </ul>
 <p>Full end-to-end verification requires the agent VMs to be provisioned

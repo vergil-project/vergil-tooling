@@ -1550,6 +1550,8 @@
       
         
       
+        
+      
     
     
     
@@ -1602,6 +1604,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.376/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.376
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19164,6 +19194,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-forge-token" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The forge token
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#security-model" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19940,6 +19981,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-forge-token" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The forge token
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#security-model" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -20244,6 +20296,37 @@ ambient auth for it. Some human-run commands and anonymous fetches
 of public repos rely on this. A command that names the owner
 explicitly fails with <code>the GitHub App has no installation for owner</code>
 instead.</p>
+<h2 id="the-forge-token">The forge token<a class="headerlink" href="#the-forge-token" title="Permanent link">&para;</a></h2>
+<p>The GitHub App key is still the only credential on GitHub. An identity
+that works on the local forge (epic
+<a href="https://github.com/vergil-project/.github/issues/1996">vergil-project/.github#1996</a>)
+also holds one static forge token, the one exception to "no static
+tokens" above. Its handling:</p>
+<ul>
+<li><strong>One identity, one token.</strong> Only an identity whose stanza sets
+  <code>forge_token_path</code> and <code>forge_username</code> (see
+  <a href="../account-setup/#the-local-forge-forge_token_path-and-forge_username">Account Setup</a>)
+  is given it, today <code>vergil-user</code> only. The audit identity gets none.
+  Setting one key without the other is a load error.</li>
+<li><strong>Stored on the Mac</strong> in the file <code>forge_token_path</code> names: mode
+  <code>0600</code> (<code>vrg-vm</code> refuses any other mode), outside the projects
+  directory and every other mount the VMs share.</li>
+<li><strong>Delivered to Lima VMs only</strong>, never a cloud box: at create, start,
+  rebuild, update and every session launch, so a rotated token reaches
+  a running VM at its next session. It is written to
+  <code>~/.config/vergil/forge-token</code> in the VM (mode <code>0600</code>, replaced
+  atomically). It is never put on a command line: git reads it through a
+  credential helper scoped to the forge's origin, and <code>fj</code> takes it on
+  standard input, for that origin only.</li>
+<li><strong>Removed with the setting.</strong> Taking the two keys out of the stanza
+  makes the identity's next start or session delete the token file, the
+  credential helper, the <code>fj</code> credential and the hosts block from its
+  VMs. The token stays valid on the forge until it is revoked there,
+  with the services host's <code>revoke-agent-token</code> command.</li>
+<li><strong>Rotated at the forge</strong>, with the services host's
+  <code>rotate-agent-token</code> command. Once <code>forge_token_path</code> holds the new
+  token, each VM picks it up at its next start or session.</li>
+</ul>
 <h2 id="security-model">Security model<a class="headerlink" href="#security-model" title="Permanent link">&para;</a></h2>
 <p>Credential security does not rest on token scope. Defense in depth,
 in priority order:</p>

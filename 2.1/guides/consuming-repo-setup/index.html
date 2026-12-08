@@ -1550,6 +1550,8 @@
       
         
       
+        
+      
     
     
     
@@ -1602,6 +1604,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.376/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.376
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20736,10 +20766,11 @@ whose vergil-tooling update fails gets neither the new settings nor the
 refresh, so it still declares the old <code>ref</code>; run <code>vrg-vm update</code> on it again
 once the cause is fixed. <code>vrg-vm update --all</code> skips and reports a VM
 that is not running; a single-VM <code>vrg-vm update</code> on one fails with exit 1.
-A skipped Lima VM's next <code>vrg-vm start</code> refreshes its plugins, but on start
-a failed refresh or verification is only a warning: check the start output
-for an <code>update-plugins</code> warning, or run <code>vrg-vm update</code> on that VM once it is
-up. An off-platform (cloud) box does not support <code>vrg-vm start</code>. Bring a
+A skipped Lima VM's next <code>vrg-vm start</code> refreshes its plugins. A failed
+plugin refresh or verification fails <code>vrg-vm start</code> and <code>vrg-vm rebuild</code>
+with exit 1, and the <code>update-plugins</code> stage shows as failed. Run
+<code>vrg-vm update</code> on that VM once the cause is fixed. An off-platform (cloud)
+box does not support <code>vrg-vm start</code>. Bring a
 stopped one back with <code>vrg-vm rebuild &lt;org&gt;/&lt;repo&gt; --identity &lt;identity&gt;</code>,
 which replaces the disposable VM and reattaches its persistent volume, then
 run <code>vrg-vm update</code> on it.</p>

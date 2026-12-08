@@ -1550,6 +1550,8 @@
       
         
       
+        
+      
     
     
     
@@ -1602,6 +1604,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.376/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.376
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19986,6 +20016,19 @@ this page is the key-by-key reference.</p>
 <p>Scalars are <strong>last-wins</strong>; list keys (<code>packages</code>, <code>apt_repos</code>,
 <code>vagrant_plugins</code>, <code>port_forwards</code>) <strong>accumulate</strong> across tiers. Declaring
 any <code>[vm]</code> key marks the spec customized, which gives the repo a dedicated VM.</p>
+<p>The four list keys reach a file the guest sources as root, so each value must
+match a strict allowlist, checked when the spec is composed and again where
+the provisioning parameters are built; anything else is rejected, never
+escaped:</p>
+<ul>
+<li><code>packages</code> and <code>vagrant_plugins</code> entries: letters, digits and <code>. + _ : ~ -</code>,
+  starting with a letter or digit.</li>
+<li><code>apt_repos</code>: <code>name</code> is a letter or digit followed by letters, digits and
+  <code>. _ -</code>; <code>key_url</code> and <code>uri</code> are <code>http(s)</code> URLs without quotes, <code>$</code>,
+  backticks, backslashes, <code>;</code>, <code>|</code> or whitespace; <code>suite</code> is a single token
+  (<code>/</code> allowed); <code>components</code> is one or more space-separated tokens.</li>
+<li><code>port_forwards</code> entries: exactly <code>&lt;port&gt;|&lt;host&gt;:&lt;port&gt;</code>.</li>
+</ul>
 <h2 id="keys">Keys<a class="headerlink" href="#keys" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
