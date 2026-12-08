@@ -28458,7 +28458,7 @@ pinned release, so this is a release action, not a local override.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td>One mode: <code>--site-dir DIR</code>, <code>--audit</code>, <code>--coverage ORG</code>, or <code>--merge JSON [JSON ...]</code>. Also <code>--report-only</code> (with <code>--site-dir</code>), <code>--json</code> (with <code>--audit</code> or <code>--coverage</code>), and <code>--org OWNER</code>, <code>--repo NAME</code> (with <code>--site-dir</code> and <code>--audit</code>; both default to the checkout's GitHub origin)</td>
+<td>One mode: <code>--site-dir DIR</code>, <code>--audit</code>, <code>--coverage ORG</code>, or <code>--merge JSON [JSON ...]</code>. Also <code>--report-only</code> (with <code>--site-dir</code>), <code>--json</code> (with <code>--audit</code>, <code>--coverage</code> or <code>--merge</code>), and <code>--org OWNER</code>, <code>--repo NAME</code> (with <code>--site-dir</code> and <code>--audit</code>; both default to the checkout's GitHub origin)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -28504,15 +28504,21 @@ they print every finding, labelled by its source, and exit 1 when there is any.<
   runs this check daily, from vergil-actions' <code>ops-docs-coverage.yml</code>. It fails
   on any finding or internal error, and reports to the org's operations queue.</li>
 <li><code>--merge JSON [JSON ...]</code> combines the reports that <code>--audit --json</code> and
-  <code>--coverage ORG --json</code> wrote into one report. Its text output names each
-  finding's source and rule, but not the repo it came from, and <code>--merge</code> takes
-  no <code>--json</code>: the parser rejects <code>--json</code> unless <code>--audit</code> or <code>--coverage</code> is
-  given. So a merged report across repos is read per input file.</li>
+  <code>--coverage ORG --json</code> wrote into one report. Each finding's line starts
+  with the repo it came from, as <code>docs-nav: &lt;repo label&gt;: &lt;source&gt;: &lt;rule&gt;:
+  &lt;path&gt;: &lt;message&gt;</code>. The label is <code>ORG/REPO</code> for an audit report, <code>ORG</code> alone
+  for a coverage report (which has no repo), and the input file's path when
+  the report has no <code>org</code> key or a null one, whatever its repo. A report
+  whose <code>org</code> or <code>repo</code> is neither a string nor null, or is an empty string, is
+  an internal error (exit 2). A merged report with no findings prints <code>docs-nav: no findings</code>.
+  <code>--merge --json</code> prints the merged report as a JSON object with <code>mode</code>
+  (<code>merge</code>) and a <code>findings</code> list, each entry carrying <code>repo</code> (the label), <code>source</code>,
+  <code>rule</code>, <code>path</code> and <code>message</code>. The exit code is 1 on any finding, else 0.</li>
 </ul>
-<p>Text output prints one line per finding, as
-<code>docs-nav: &lt;source&gt;: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>. <code>--json</code> prints the report as
-a JSON object with <code>mode</code>, <code>org</code>, <code>repo</code> and a <code>findings</code> list of <code>source</code>,
-<code>rule</code>, <code>path</code> and <code>message</code>.</p>
+<p>Text output of the other modes prints one line per finding, as
+<code>docs-nav: &lt;source&gt;: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>. <code>--json</code> with <code>--audit</code> or
+<code>--coverage</code> prints the report as a JSON object with <code>mode</code>, <code>org</code>, <code>repo</code> and
+a <code>findings</code> list of <code>source</code>, <code>rule</code>, <code>path</code> and <code>message</code>.</p>
 <h3 id="vrg-docs-patch-nav">vrg-docs-patch-nav<a class="headerlink" href="#vrg-docs-patch-nav" title="Permanent link">&para;</a></h3>
 <p>Add the release version pages to the <code>mkdocs.yml</code> nav. Used by the
 docs-stage action. On a member site of an org with a hub, it also merges the
