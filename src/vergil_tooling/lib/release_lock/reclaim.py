@@ -309,9 +309,14 @@ def _unknown(
             _comment(issue, body)
         except ReclaimError as exc:
             failures.append(str(exc))
-    msg = f"the outcome of the break of the release lock on {repo} is unknown: {cause}"
+    msg = (
+        f"the outcome of the break of the release lock on {repo} is unknown: {cause}."
+        " Check `vrg-release-lock status`"
+    )
     if failures:
         msg += "; the comment on the tracking issue also failed: " + "; ".join(failures)
+    else:
+        msg += "."
     raise ReclaimError(msg) from cause
 
 

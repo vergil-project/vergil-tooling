@@ -664,6 +664,8 @@ def test_break_unknown_outcome_records_no_break_failed(
     message = str(caught.value)
     assert "HTTP 502" in message
     assert "HTTP 503" in message
+    assert "vrg-release-lock status" in message
+    assert "also failed" not in message
     assert "did not land" not in message
     assert isinstance(caught.value.__cause__, RefWriteUnknownError)
     assert h.origin.sha(refs.LOCK_REF) == sha
@@ -689,6 +691,8 @@ def test_break_unknown_outcome_without_issue_posts_no_comment(
         reclaim.break_lock(REPO, actor="human on mac.local", reason="stuck")
     assert "HTTP 502" in str(caught.value)
     assert "HTTP 503" in str(caught.value)
+    assert "vrg-release-lock status" in str(caught.value)
+    assert "also failed" not in str(caught.value)
     assert h.comments == []
     assert [e.action for e in h.entries()] == ["break"]
     assert h.rearm_runs == []
@@ -708,6 +712,7 @@ def test_break_unknown_outcome_comment_failure_is_named(
     message = str(caught.value)
     assert "HTTP 502" in message
     assert "HTTP 503" in message
+    assert "vrg-release-lock status" in message
     assert "also failed" in message
     assert "no token" in message
     assert "did not land" not in message
@@ -744,6 +749,7 @@ def test_break_unknown_outcome_through_the_real_transport(
     message = str(caught.value)
     assert "push broke" in message
     assert "ls-remote broke" in message
+    assert "vrg-release-lock status" in message
     assert isinstance(caught.value.__cause__, RefWriteUnknownError)
     assert h.origin.sha(refs.LOCK_REF) == sha
     assert [e.action for e in h.entries()] == ["break"]
