@@ -5003,6 +5003,10 @@ class TestRunLifecycle:
         assert "⚠  warnings (non-fatal):" in out
         assert "update-tooling — RuntimeError: update failed" in out
 
+    @patch(
+        "vergil_tooling.bin.vrg_vm.update_plugins",
+        side_effect=RuntimeError("plugin refresh failed"),
+    )
     @patch("vergil_tooling.bin.vrg_vm.copy_claude_config")
     @patch("vergil_tooling.bin.vrg_vm.update_tooling")
     @patch("vergil_tooling.bin.vrg_vm.inject_credentials")
@@ -5017,12 +5021,11 @@ class TestRunLifecycle:
         _inject: MagicMock,
         _update: MagicMock,
         _copy: MagicMock,
-        _mock_update_plugins: MagicMock,
+        _plugins: MagicMock,
         config_file: Path,
     ) -> None:
         # #5562: update-plugins is fail_fast, so a failed plugin refresh exits 1
         # rather than finishing the start with the plugins missing.
-        _mock_update_plugins.side_effect = RuntimeError("plugin refresh failed")
         result = main(["start", "--config", str(config_file), "--output-format", "plain"])
         assert result == 1
 
