@@ -88,7 +88,9 @@ _SH_EXEC_ARG_RE = re.compile(
 _GIT_DENY_REASON = (
     "Raw git is blocked in Vergil-managed repos. "
     "Use vrg-git instead. All git operations must go "
-    "through the vrg-git wrapper."
+    "through the vrg-git wrapper. Raw git is refused for a Vergil-managed "
+    "target and allowed for a target outside every Vergil-managed tree "
+    "(`git -C <path> ...`, or a single leading `cd <path> &&`)."
 )
 
 _GH_DENY_REASON = (
@@ -111,6 +113,9 @@ _CONTENT_READ_REMEDY = (
 _CONTENT_FIELDS = frozenset(
     {"body", "comments", "reviews", "latestReviews", "closingIssuesReferences"},
 )
+
+# Commands that change the shell's directory.
+_DIR_CHANGES = frozenset({"cd", "pushd", "popd"})
 
 # Characters that end a simple command: the canonical anchor's ``;&|(``,
 # plus ``)`` and a newline.
@@ -185,7 +190,7 @@ def main() -> int:
 
     stripped = _QUOTED_STR_RE.sub('""', command)
 
-    if _RAW_GIT_RE.search(stripped):
+    if _RAW_GIT_RE.search(stripped) and _git_targets_vergil(command, stripped, _scope_dir(data)):
         _deny(_GIT_DENY_REASON)
         return 0
 
@@ -238,7 +243,15 @@ def _content_read(command: str) -> str | None:
 
 
 def _simple_commands(text: str) -> list[list[str]]:
-    """Split *text* into simple commands, each a list of unquoted shell words.
+    """Split *text* into simple commands, each a list of unquoted shell words."""
+    return [words for _, words in _lexed_commands(text)]
+
+
+def _lexed_commands(text: str) -> list[tuple[str, list[str]]]:
+    """Split *text* into ``(lead, words)`` simple commands.
+
+    *lead* is the run of separator characters just before the command (empty
+    for the first), so ``&&`` is told from ``;``, ``||`` and ``|``.
 
     A small shell lexer. Single quotes, double quotes (backslash-escaped),
     backslash escapes and line continuations are honoured, and ``;``, ``&``,
@@ -247,9 +260,10 @@ def _simple_commands(text: str) -> list[list[str]]:
     leaves it unstripped. Backticks are not separators (an accepted gap, as
     for raw ``git``).
     """
-    commands: list[list[str]] = []
+    commands: list[tuple[str, list[str]]] = []
     words: list[str] = []
     word: list[str] = []
+    lead = ""
     in_word = False
     i = 0
     while i < len(text):
@@ -272,16 +286,20 @@ def _simple_commands(text: str) -> list[list[str]]:
                 word.clear()
                 in_word = False
             if ch in _SEPARATORS:
-                commands.append(words)
-                words = []
+                if words:
+                    commands.append((lead, words))
+                    words = []
+                    lead = ""
+                lead += ch
         else:
             word.append(ch)
             in_word = True
         i += 1
     if in_word:
         words.append("".join(word))
-    commands.append(words)
-    return [c for c in commands if c]
+    if words:
+        commands.append((lead, words))
+    return commands
 
 
 def _quoted_span(text: str, i: int) -> tuple[str, int] | None:
@@ -491,8 +509,82 @@ def _fail_closed(problem: str) -> int:
     return _BLOCKING_EXIT
 
 
+def _resolved(path: Path, base: Path | None = None) -> Path:
+    """*path* with ``~`` expanded, made absolute against *base*, symlinks resolved.
+
+    The one path resolution the guard's scope walk and its git targets share.
+    """
+    expanded = path.expanduser()
+    if base is not None and not expanded.is_absolute():
+        expanded = base / expanded
+    return expanded.resolve()
+
+
+def _git_targets_vergil(command: str, stripped: str, cwd: Path) -> bool:
+    """True when any raw ``git`` invocation in *command* acts on a Vergil repo.
+
+    An invocation is decided from its target only in two plain forms:
+    ``git -C <path> ...`` and a ``git`` chained with ``&&`` after a single
+    leading ``cd <path> &&``. Any other form, a path that is not a directory,
+    or an invocation the lexer cannot account for is decided from the
+    session's directory, which the caller has already found Vergil-managed,
+    so it counts as a Vergil target. This is accident protection, not a
+    security boundary: forms the matcher cannot see stay accepted gaps.
+    """
+    lexed = _lexed_commands(command)
+    gits = [(lead, words) for lead, words in lexed if words[0] == "git"]
+    if len(gits) != len(_RAW_GIT_RE.findall(stripped)):
+        return True
+    cd_target = _leading_cd_target(lexed, cwd)
+    for lead, words in gits:
+        target = _git_target_dir(lead, words, cwd, cd_target)
+        if target is None or _find_vergil_toml(target) is not None:
+            return True
+    return False
+
+
+def _leading_cd_target(lexed: list[tuple[str, list[str]]], cwd: Path) -> Path | None:
+    """The directory a single leading ``cd <path> &&`` moves to, or ``None``.
+
+    ``None`` too when a later ``cd``, ``pushd`` or ``popd`` could move on again.
+    """
+    first = lexed[0][1] if lexed else []
+    if len(first) != 2 or first[0] != "cd":  # noqa: PLR2004
+        return None
+    if any(words[0] in _DIR_CHANGES for _, words in lexed[1:]):
+        return None
+    return _existing_dir(first[1], cwd)
+
+
+def _git_target_dir(lead: str, words: list[str], cwd: Path, cd_target: Path | None) -> Path | None:
+    """The directory the ``git`` invocation *words* acts on, or ``None``.
+
+    ``None`` means the form is not plain and the session's directory decides.
+    *lead* is the separator run before the invocation: only the first command
+    or one after ``&&`` is plain, so a pipe, ``;``, ``||`` or a subshell is not.
+    """
+    if lead not in ("", "&&"):
+        return None
+    if len(words) > 2 and words[1] == "-C":  # noqa: PLR2004
+        return _existing_dir(words[2], cd_target or cwd)
+    if cd_target is not None and lead == "&&":
+        return cd_target
+    return None
+
+
+def _existing_dir(raw: str, base: Path) -> Path | None:
+    """*raw* resolved against *base*, or ``None`` when it is not a directory."""
+    try:
+        target = _resolved(Path(raw), base)
+    except RuntimeError, OSError:
+        # An unknown ``~user`` or a path that cannot be resolved is not a
+        # directory the guard can name: the session's directory decides.
+        return None
+    return target if target.is_dir() else None
+
+
 def _find_vergil_toml(start: Path) -> Path | None:
-    current = start.resolve()
+    current = _resolved(start)
     for parent in (current, *current.parents):
         candidate = parent / "vergil.toml"
         if candidate.exists():
