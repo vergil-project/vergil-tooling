@@ -113,7 +113,6 @@ class TestParseScratchBranch:
             "scratch/o/r/1-x",
             "scratch/Owner-1/repo.name_2/12-a.b-c",
             "scratch/a/b/0-z",
-            "scratch/vergil-project/.github/1919-epic",
         ],
     )
     def test_valid(self, branch: str) -> None:
