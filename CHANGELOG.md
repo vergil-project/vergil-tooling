@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.378] - 2026-12-08
+
+### Bug fixes
+
+- report a missing vergil.toml in validate_common main as a clear error (#5715)
+- raise on a missing vergil.toml in integration_branch and record why the other helpers keep their default (#5716)
+- record a lock change made outside the tooling on the tracking issue (#5806)
+
+### Features
+
+- add a scratch branch form for cross-repo validation commits (#5803)
+- add [container].prefix to vergil.toml, a shared resolver and vrg-container-prefix (#5811)
+
 ## [2.1.377] - 2026-12-08
 
 ### Bug fixes
