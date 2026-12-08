@@ -61,6 +61,7 @@ from vergil_tooling.lib.repo_init import (
     render_claude_settings,
     render_epic_rollup_workflow,
     render_gitignore,
+    render_mermaid_override,
     render_mkdocs_yml,
     render_readme,
     render_vergil_toml,
@@ -1346,6 +1347,46 @@ class TestRenderMkdocsYml:
         own = Path(__file__).resolve().parents[2] / "docs" / "site" / "mkdocs.yml"
         assert _SNIPPETS_CONFIG in own.read_text()
 
+    def test_superfences_has_mermaid_fence(self) -> None:
+        content = render_mkdocs_yml(RepoInitContext(org="vergil-project", name="vergil-vm"))
+        assert _MERMAID_FENCE_CONFIG in content
+        assert "  - pymdownx.superfences\n" not in content
+
+    def test_own_docs_site_has_the_same_mermaid_fence(self) -> None:
+        assert _MERMAID_FENCE_CONFIG in _OWN_DOCS_SITE.joinpath("mkdocs.yml").read_text()
+
+    def test_theme_loads_the_override_directory(self) -> None:
+        content = render_mkdocs_yml(RepoInitContext(org="vergil-project", name="vergil-vm"))
+        assert "theme:\n  name: material\n" in content
+        assert "  custom_dir: overrides\n" in content
+        assert "  custom_dir: overrides\n" in _OWN_DOCS_SITE.joinpath("mkdocs.yml").read_text()
+
+    def test_mermaid_runtime_is_pinned_with_integrity(self) -> None:
+        for override in (
+            render_mermaid_override(),
+            _OWN_DOCS_SITE.joinpath("overrides", "main.html").read_text(),
+        ):
+            assert override.count("<script") == 1
+            assert f'src="{_MERMAID_URL}"' in override
+            assert f'integrity="{_MERMAID_INTEGRITY}"' in override
+            assert 'crossorigin="anonymous"' in override
+            assert override.index(_MERMAID_URL) < override.index("{{ super() }}")
+
+    def test_own_docs_site_override_matches_template(self) -> None:
+        own = _OWN_DOCS_SITE.joinpath("overrides", "main.html").read_text()
+        assert own == render_mermaid_override()
+
+
+_OWN_DOCS_SITE = Path(__file__).resolve().parents[2] / "docs" / "site"
+_MERMAID_URL = "https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js"
+_MERMAID_INTEGRITY = "sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2"
+_MERMAID_FENCE_CONFIG = (
+    "  - pymdownx.superfences:\n"
+    "      custom_fences:\n"
+    "        - name: mermaid\n"
+    "          class: mermaid\n"
+    "          format: !!python/name:pymdownx.superfences.fence_code_format\n"
+)
 
 _SNIPPETS_CONFIG = (
     "  - pymdownx.snippets:\n"
@@ -2464,6 +2505,18 @@ class TestStepDocsSite:
         assert (tmp_path / "docs" / "site" / "mkdocs.yml").exists()
         assert (tmp_path / "docs" / "site" / "docs" / "index.md").exists()
 
+    def test_repo_init_writes_theme_override(self, tmp_path: Path) -> None:
+        ctx = RepoInitContext(org="vergil-project", name="vergil-vm")
+        ctx.work_dir = tmp_path
+        ctx.publish_docs = True
+
+        with patch("vergil_tooling.lib.repo_init.git.run"):
+            step_docs_site(ctx)
+
+        site = tmp_path / "docs" / "site"
+        assert (site / "overrides" / "main.html").read_text() == render_mermaid_override()
+        assert "  custom_dir: overrides\n" in (site / "mkdocs.yml").read_text()
+
     def test_skips_when_docs_disabled(self, tmp_path: Path) -> None:
         ctx = RepoInitContext(org="vergil-project", name="test")
         ctx.work_dir = tmp_path
@@ -2477,8 +2530,10 @@ class TestStepDocsSite:
 
 def _top_level_pages(config: Path) -> list[str]:
     """The page each top-level ``nav`` entry names; a section names its first page."""
-    # safe_load cannot read mkdocs' ``!relative`` tag, so it is dropped to its plain value.
+    # safe_load cannot read mkdocs' ``!relative`` and ``!!python/name:`` tags, so each
+    # is dropped to its plain value.
     text = config.read_text(encoding="utf-8").replace("!relative ", "")
+    text = text.replace("!!python/name:", "")
     nav = yaml.safe_load(text)["nav"]
     pages: list[str] = []
     for entry in nav:

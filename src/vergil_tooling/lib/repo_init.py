@@ -870,6 +870,49 @@ def render_ops_workflow(ctx: RepoInitContext) -> str:
     )
 
 
+#: The superfences block that turns a ``mermaid`` fence into a diagram, shared by
+#: every Vergil docs site (the epic-visuals plan's Global Constraints).
+MERMAID_FENCE_CONFIG = (
+    "  - pymdownx.superfences:\n"
+    "      custom_fences:\n"
+    "        - name: mermaid\n"
+    "          class: mermaid\n"
+    "          format: !!python/name:pymdownx.superfences.fence_code_format\n"
+)
+
+#: The Mermaid runtime every Vergil docs site loads: the UMD build at exactly
+#: this version, from a URL that names the full version, with the Subresource
+#: Integrity hash computed from the file served at that URL.
+MERMAID_RUNTIME_URL = "https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js"
+MERMAID_RUNTIME_INTEGRITY = (
+    "sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2"
+)
+
+#: Where the theme override lives, relative to ``docs/site`` (``theme.custom_dir``).
+MERMAID_OVERRIDE_PATH = Path("overrides") / "main.html"
+
+
+def render_mermaid_override() -> str:
+    """Render docs/site/overrides/main.html, the theme override that pins Mermaid.
+
+    MkDocs ``extra_javascript`` entries cannot carry an integrity hash or
+    ``crossorigin``, so the pinned script tag goes in the theme's ``scripts``
+    block instead. It comes before ``{{ super() }}`` so the global ``mermaid``
+    is defined before Material looks for it; Material fetches its own
+    unpinned default whenever it is not.
+    """
+    return (
+        '{% extends "base.html" %}\n'
+        "\n"
+        "{% block scripts %}\n"
+        f'  <script src="{MERMAID_RUNTIME_URL}"\n'
+        f'          integrity="{MERMAID_RUNTIME_INTEGRITY}"\n'
+        '          crossorigin="anonymous"></script>\n'
+        "  {{ super() }}\n"
+        "{% endblock %}\n"
+    )
+
+
 def render_mkdocs_yml(ctx: RepoInitContext) -> str:
     """Render docs/site/mkdocs.yml."""
     return (
@@ -894,6 +937,7 @@ def render_mkdocs_yml(ctx: RepoInitContext) -> str:
         "      toggle:\n"
         "        icon: material/brightness-4\n"
         "        name: Switch to light mode\n"
+        "  custom_dir: overrides\n"
         "  features:\n"
         "    - navigation.tabs\n"
         "    - navigation.sections\n"
@@ -910,7 +954,7 @@ def render_mkdocs_yml(ctx: RepoInitContext) -> str:
         "  - admonition\n"
         "  - pymdownx.details\n"
         "  - pymdownx.highlight\n"
-        "  - pymdownx.superfences\n"
+        f"{MERMAID_FENCE_CONFIG}"
         "  - pymdownx.tabbed:\n"
         "      alternate_style: true\n"
         "  # Snippets resolve only from inside docs_dir, and a missing one fails the build.\n"
@@ -1682,6 +1726,10 @@ def step_docs_site(ctx: RepoInitContext) -> None:
 
     mkdocs = render_mkdocs_yml(ctx)
     (wd / "docs" / "site" / "mkdocs.yml").write_text(mkdocs)
+
+    override = wd / "docs" / "site" / MERMAID_OVERRIDE_PATH
+    override.parent.mkdir(parents=True, exist_ok=True)
+    override.write_text(render_mermaid_override())
 
     index = render_docs_index(ctx)
     (docs_dir / "index.md").write_text(index)
