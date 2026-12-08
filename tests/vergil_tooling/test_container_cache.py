@@ -765,9 +765,7 @@ def test_provision_follows_the_repo_prefix(tmp_path: Path) -> None:
     resolution = window_default_resolution(tmp_path, "python")
     with (
         patch.dict("os.environ", {}, clear=True),
-        patch(
-            "vergil_tooling.lib.container_cache.repo_resolution", return_value=resolution
-        ),
+        patch("vergil_tooling.lib.container_cache.repo_resolution", return_value=resolution),
         patch(
             "vergil_tooling.lib.container_cache.default_image", return_value="base:1"
         ) as default_img,
@@ -784,9 +782,7 @@ def test_provision_explicit_prefix_overrides_the_repo_prefix(tmp_path: Path) -> 
     resolution = window_default_resolution(tmp_path, "python")
     with (
         patch.dict("os.environ", {}, clear=True),
-        patch(
-            "vergil_tooling.lib.container_cache.repo_resolution", return_value=resolution
-        ),
+        patch("vergil_tooling.lib.container_cache.repo_resolution", return_value=resolution),
         patch(
             "vergil_tooling.lib.container_cache.default_image", return_value="base:1"
         ) as default_img,

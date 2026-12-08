@@ -329,7 +329,9 @@ def test_default_image_fallback_dev_prefix() -> None:
 def _write_prefix(root: Path, prefix: str) -> None:
     _write_config(root, "python")
     text = (root / "vergil.toml").read_text()
-    (root / "vergil.toml").write_text(text + f'[container]\nenv-prefixes = []\nprefix = "{prefix}"\n')
+    (root / "vergil.toml").write_text(
+        text + f'[container]\nenv-prefixes = []\nprefix = "{prefix}"\n'
+    )
 
 
 def test_resolve_prefix_no_config_no_flag_is_prod(tmp_path: Path) -> None:

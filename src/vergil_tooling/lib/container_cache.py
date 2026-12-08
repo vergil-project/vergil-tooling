@@ -1338,9 +1338,7 @@ def provision_dev_image(
     # The version resolver picks the container version from the published
     # window, so provisioning warms the same image vrg-container-run selects.
     resolution = repo_resolution(repo_root, lang)
-    base = default_image(
-        resolution, fallback=True, prefix=resolve_prefix(repo_root, prefix)
-    )
+    base = default_image(resolution, fallback=True, prefix=resolve_prefix(repo_root, prefix))
     image = ensure_cached_image(
         repo_root,
         lang,

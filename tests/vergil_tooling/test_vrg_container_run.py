@@ -619,7 +619,9 @@ def _run_resolving(
 def _write_prefix_config(root: Path, prefix: str) -> None:
     _write_python_config(root, '["3.12"]')
     text = (root / "vergil.toml").read_text()
-    (root / "vergil.toml").write_text(text + f'[container]\nenv-prefixes = []\nprefix = "{prefix}"\n')
+    (root / "vergil.toml").write_text(
+        text + f'[container]\nenv-prefixes = []\nprefix = "{prefix}"\n'
+    )
 
 
 def test_resolved_version_selects_container(
