@@ -507,20 +507,6 @@ def desired_automation_environment() -> DesiredEnvironment:
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
 GHAS_INTEGRATION_ID = 57789
 
-# The primary languages CodeQL analyzes. It now decides only the rendered
-# ``ci.yml`` line (``run-codeql: false`` for every other language): the CI-gates
-# ruleset no longer requires ``security / codeql`` or the GHAS ``CodeQL`` check
-# (epic vergil-project/.github#2029, vergil-project/vergil-tooling#4381).
-#
-# It is keyed by *primary-language* name, a subset of ``primary-language`` in
-# ``config._ENUMS``, because it is tested against ``project.primary_language``.
-# Two of those names are not CodeQL analysis identifiers: ``typescript`` maps to
-# ``javascript-typescript`` and ``cpp`` to ``c-cpp``. That mapping belongs to
-# the reusable CI Action (vergil-actions ``actions/ci/security/codeql``, epic
-# vergil-project/.github#284 T7), not here: the emitted ``ci.yml``
-# ``language:`` stays the primary-language name for container resolution.
-CODEQL_LANGUAGES = frozenset({"python", "go", "rust", "cpp", "typescript"})
-
 
 def _make_check(context: str) -> dict[str, object]:
     return {
@@ -816,7 +802,7 @@ def _reusable_pr_contexts(reusable_file: str, caller_job: str) -> tuple[set[str]
         # GitHub Advanced Security app, not the workflow) but do report on a PR,
         # since the security job always uploads SARIF.
         return (
-            {f"{j} / trivy", f"{j} / semgrep", f"{j} / codeql", "Trivy", "Semgrep OSS", "CodeQL"},
+            {f"{j} / trivy", f"{j} / semgrep", "Trivy", "Semgrep OSS"},
             set(),
         )
     if reusable_file == "ci-version-bump.yml":
@@ -960,12 +946,10 @@ _PRODUCIBLE_GATE_CATALOG: frozenset[str] = frozenset(
         "images / evidence",
         "security / trivy",
         "security / semgrep",
-        "security / codeql",
         "docs / docs",
         "version / version-bump",
         "Trivy",
         "Semgrep OSS",
-        "CodeQL",
     }
 )
 
@@ -1006,7 +990,6 @@ class EvidenceGate:
 _EVIDENCE_GATE_LITERALS: dict[str, str] = {
     "Trivy": "security",
     "Semgrep OSS": "security",
-    "CodeQL": "security",
 }
 
 # Ordered prefix table: a required check whose name starts with the prefix maps
@@ -1316,7 +1299,7 @@ _VERSION_SUFFIX_RE = re.compile(r" / \d+(?:\.\d+)+$")
 
 # The matrixed evidence kinds whose per-version legs the ruleset now aggregates.
 # ``security`` is an evidence gate too, but its checks are never version-suffixed
-# (``security / codeql``, ``Trivy``), so it never contributes a stale leg.
+# (``security / trivy``, ``Trivy``), so it never contributes a stale leg.
 _MATRIXED_EVIDENCE_GATES = frozenset({"audit", "quality", "test"})
 
 

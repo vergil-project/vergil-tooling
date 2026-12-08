@@ -690,7 +690,6 @@ class TestRenderCiWorkflow:
         assert "ci-test.yml@v2.1" in content
         assert "container-suffix: python" in content
         assert "ci-version-bump.yml@v2.1" in content
-        assert "run-codeql: false" not in content
 
     def test_cpp_workflow(self) -> None:
         ctx = RepoInitContext(org="vergil-project", name="test")
@@ -704,8 +703,6 @@ class TestRenderCiWorkflow:
         # the thin caller (epic vergil-project/.github#338, Task 10).
         assert "container-suffix: cpp-clang" in content
         assert "container-tag:" not in content
-        # cpp is CodeQL-supported, so run-codeql must NOT be disabled.
-        assert "run-codeql: false" not in content
 
     def test_typescript_workflow(self) -> None:
         ctx = RepoInitContext(org="vergil-project", name="test")
@@ -722,34 +719,16 @@ class TestRenderCiWorkflow:
         # by the reusable workflow from vergil.toml, not passed by the caller.
         assert "container-suffix: ts-node" in content
         assert "container-tag:" not in content
-        # typescript is CodeQL-supported, so run-codeql must NOT be disabled.
-        assert "run-codeql: false" not in content
-
-    def test_rust_workflow_runs_codeql(self) -> None:
-        # The CI-gates ruleset requires CodeQL for rust, so ci.yml must not skip
-        # it: a skipped job leaves every PR blocked on green checks (issue #4381).
-        ctx = RepoInitContext(org="vergil-project", name="test")
-        ctx.primary_language = "rust"
-        ctx.resolution = _resolved("rust")
-        ctx.release_model = "tagged-release"
-        content = render_ci_workflow(ctx)
-        assert "language: rust" in content
-        assert "run-codeql: false" not in content
 
     @pytest.mark.parametrize("language", [*sorted(_ENUMS["primary-language"]), ""])
-    def test_codeql_run_matches_ruleset_requirement(self, language: str) -> None:
-        # Render-only (epic vergil-project/.github#2029, step 1): ci.yml runs CodeQL
-        # exactly for the CODEQL_LANGUAGES primary languages, and skips it for every
-        # other language and for no language. A later task replaces this test.
-        from vergil_tooling.lib.github_config import CODEQL_LANGUAGES
-
+    def test_ci_workflow_has_no_run_codeql(self, language: str) -> None:
+        # epic vergil-project/.github#2029, step 3: CodeQL is gone, so no
+        # primary language (and no language) renders a run-codeql line.
         ctx = RepoInitContext(org="vergil-project", name="test")
         ctx.primary_language = language
         ctx.ci_versions = ["latest"]
         ctx.release_model = "tagged-release"
-        runs_codeql = "run-codeql: false" not in render_ci_workflow(ctx)
-
-        assert runs_codeql == (language in CODEQL_LANGUAGES)
+        assert "run-codeql" not in render_ci_workflow(ctx)
 
     def test_no_language_workflow(self) -> None:
         ctx = RepoInitContext(org="vergil-project", name="test")
@@ -757,7 +736,7 @@ class TestRenderCiWorkflow:
         ctx.release_model = "tagged-release"
         content = render_ci_workflow(ctx)
         assert "container-suffix: base" in content
-        assert "run-codeql: false" in content
+        assert "run-codeql" not in content
         assert "ci-audit.yml" not in content
         assert "ci-test.yml" not in content
         assert "ci-quality.yml@v2.1" in content
@@ -797,7 +776,7 @@ class TestRenderCiWorkflow:
         ctx.ci_versions = ["latest"]
         ctx.release_model = "none"
         content = render_ci_workflow(ctx)
-        assert "run-codeql: false" in content
+        assert "run-codeql" not in content
         assert "ci-audit.yml" not in content
         assert "ci-test.yml" not in content
         assert "ci-quality.yml@v2.1" in content

@@ -285,8 +285,8 @@ def test_uploaded_check_jobs_match_the_security_gates() -> None:
     """Every GHAS check finalize maps to a producer is one the CI-gates ruleset
     requires, with its producing ``security / <job>`` gate (drift guard)."""
     literals = {k for k, v in github_config._EVIDENCE_GATE_LITERALS.items() if v == "security"}
-    # CodeQL stays a security literal (and in the catalog) until its job is removed,
-    # but it is no longer a mapped uploaded check, so the mapping is a subset.
+    # CodeQL is neither a security literal nor in the catalog (epic
+    # vergil-project/.github#2029, step 3), and never a mapped uploaded check.
     assert "CodeQL" not in github.UPLOADED_CHECK_JOBS
     assert set(github.UPLOADED_CHECK_JOBS) <= literals
     catalog = github_config._PRODUCIBLE_GATE_CATALOG

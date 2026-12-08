@@ -4286,20 +4286,6 @@ original. See
 | Exit codes | 0 success, 1 error |
 | Status | Active |
 
-### vrg-sarif-evaluate
-
-Evaluate a SARIF file, or a directory of `.sarif` files, and report every
-finding at the chosen severities as an error annotation.
-
-| Attribute | Value |
-|---|---|
-| Source | `vergil_tooling.bin.vrg_sarif_evaluate` |
-| Args | `path` (positional), `--severity LEVEL...` (default `warning error`) |
-| Preconditions | None |
-| Failure mode | Exit 2 when the path does not exist |
-| Exit codes | 0 no findings, 1 findings, 2 path not found |
-| Status | Active |
-
 ### vrg-semgrep-scan
 
 Run a semgrep scan with rulesets resolved for the language (plus Dockerfile
