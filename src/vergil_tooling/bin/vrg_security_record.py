@@ -526,17 +526,13 @@ def _tracking_only(
 
 def _show(args: argparse.Namespace) -> int:
     target: str = args.target
-    if _GHSA_RE.match(target):
-        org = _detected_org()
-        ghsa_id = target
-    else:
-        ref = _full_ref(target, "show")
-        org = ref.owner
-        ghsa_id = ""
+    # A tracking issue names the advisories; None marks a direct GHSA id.
+    ref = None if _GHSA_RE.match(target) else _full_ref(target, "show")
+    org = _detected_org() if ref is None else ref.owner
     with github.target_org(org):
         home = security_records.advisory_home(org)
-        if ghsa_id:
-            wanted: tuple[str, ...] = (ghsa_id,)
+        if ref is None:
+            wanted: tuple[str, ...] = (target,)
         else:
             raw: Any = github.read_json(
                 "issue",
@@ -557,7 +553,7 @@ def _show(args: argparse.Namespace) -> int:
         if missing:
             noun, verb = ("advisory", "does") if len(missing) == 1 else ("advisories", "do")
             raise _RefusedError(f"{noun} {', '.join(missing)} {verb} not exist in {home}")
-        if not ghsa_id:
+        if ref is not None:
             wanted = _tracking_only(ref, wanted, by_id)
         pairs = [(by_id[g], *security_records.read_text(home, g)) for g in wanted]
     for index, (advisory, summary, description) in enumerate(pairs):
