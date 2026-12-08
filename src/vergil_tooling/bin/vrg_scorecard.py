@@ -11,18 +11,19 @@ import sys
 
 from vergil_tooling.lib import git, github
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.config import ConfigError
 from vergil_tooling.lib.container import (
+    VALID_PREFIXES,
     PackageJsonError,
     assert_runtime_available,
     build_container_args,
     detect_runtime,
     report_package_json_error,
+    resolve_prefix,
 )
 from vergil_tooling.lib.process import exec_replace
 
 _GHCR = "ghcr.io/vergil-project"
-
-_VALID_PREFIXES = {"dev", "prod"}
 
 _USAGE = """\
 usage: vrg-scorecard [--prefix <dev|prod>] [scorecard-args...]
@@ -35,7 +36,8 @@ injected into the container as GH_TOKEN.
 
 options:
   -h, --help              show this help message and exit
-  --prefix <dev|prod>     image prefix (default: prod)
+  --prefix <dev|prod>     image prefix (default: the repo's [container].prefix
+                          in vergil.toml, else prod)
 
 examples:
   vrg-scorecard --repo=github.com/vergil-project/vergil-tooling
@@ -52,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         print(_USAGE, end="")
         return 0
 
-    prefix = "prod"
+    flag_prefix: str | None = None
     if "--prefix" in args:
         pi = args.index("--prefix")
         if pi + 1 >= len(args):
@@ -61,17 +63,22 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-        prefix = args[pi + 1]
-        if prefix not in _VALID_PREFIXES:
-            allowed = ", ".join(sorted(_VALID_PREFIXES))
+        flag_prefix = args[pi + 1]
+        if flag_prefix not in VALID_PREFIXES:
+            allowed = ", ".join(sorted(VALID_PREFIXES))
             print(
-                f"error: invalid prefix '{prefix}' (allowed: {allowed})",
+                f"error: invalid prefix '{flag_prefix}' (allowed: {allowed})",
                 file=sys.stderr,
             )
             return 1
         del args[pi : pi + 2]
 
     repo_root = git.repo_root()
+    try:
+        prefix = resolve_prefix(repo_root, flag_prefix)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     image = f"{_GHCR}/{prefix}-base:latest"
 
     token = github.get_installation_token()

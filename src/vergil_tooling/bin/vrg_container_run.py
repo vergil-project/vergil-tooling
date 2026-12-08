@@ -3,8 +3,8 @@
 Auto-detects the project language to select a default container image.
 When the repo has no language (none declared in ``vergil.toml`` and none
 detected) and DOCKER_DEV_IMAGE is not set, the image is
-``<prefix>-base:latest``: ``prod-base:latest`` by default, or
-``dev-base:latest`` with ``--prefix dev``.  The command to run is taken
+``<prefix>-base:latest``: ``prod-base:latest`` by default, or the repo's
+``[container].prefix`` when set; ``--prefix`` overrides both.  The command to run is taken
 from CLI arguments after ``--``.
 """
 
@@ -23,10 +23,12 @@ from vergil_tooling.lib.config import (
     DEFAULT_VALIDATION_COMMAND,
     TEST_CONTEXT_ENV,
     TEST_WORKERS_ENV,
+    ConfigError,
     container_env_prefixes,
     validation_container_command,
 )
 from vergil_tooling.lib.container import (
+    VALID_PREFIXES,
     PackageJsonError,
     assert_runtime_available,
     build_container_args,
@@ -35,6 +37,7 @@ from vergil_tooling.lib.container import (
     repo_resolution,
     report_package_json_error,
     resolve_language,
+    resolve_prefix,
     version_window_override,
 )
 from vergil_tooling.lib.container_cache import ensure_cached_image
@@ -45,8 +48,6 @@ from vergil_tooling.lib.versions.extensions import container_env
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.versions.resolve import Resolution
-
-_VALID_PREFIXES = {"dev", "prod"}
 
 # When the in-container command is the validation entry point, rewrite it using
 # the target repo's [validation].container-command override (issue #1433). This
@@ -66,7 +67,8 @@ default, or dev-base:latest with --prefix dev.
 
 options:
   -h, --help              show this help message and exit
-  --prefix <dev|prod>     image prefix (default: prod)
+  --prefix <dev|prod>     image prefix (default: the repo's [container].prefix
+                          in vergil.toml, else prod)
 
 environment variables:
   DOCKER_DEV_IMAGE        override the auto-detected container image
@@ -121,16 +123,16 @@ def main(argv: list[str] | None = None) -> int:
         print(_USAGE, end="")
         return 0
 
-    prefix = "prod"
+    flag_prefix: str | None = None
     if "--prefix" in pre_separator:
         pi = pre_separator.index("--prefix")
         if pi + 1 >= len(pre_separator):
             print("error: --prefix requires a value (dev or prod)", file=sys.stderr)
             return 1
-        prefix = pre_separator[pi + 1]
-        if prefix not in _VALID_PREFIXES:
-            allowed = ", ".join(sorted(_VALID_PREFIXES))
-            print(f"error: invalid prefix '{prefix}' (allowed: {allowed})", file=sys.stderr)
+        flag_prefix = pre_separator[pi + 1]
+        if flag_prefix not in VALID_PREFIXES:
+            allowed = ", ".join(sorted(VALID_PREFIXES))
+            print(f"error: invalid prefix '{flag_prefix}' (allowed: {allowed})", file=sys.stderr)
             return 1
 
     if not command:
@@ -146,6 +148,11 @@ def main(argv: list[str] | None = None) -> int:
     runtime = detect_runtime()
     repo_root = git.repo_root()
     _warn_if_not_repo_root(Path.cwd(), repo_root)
+    try:
+        prefix = resolve_prefix(repo_root, flag_prefix)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     try:
         lang = resolve_language(repo_root)
     except PackageJsonError as exc:
