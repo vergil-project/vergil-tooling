@@ -1554,6 +1554,8 @@
       
         
       
+        
+      
     
     
     
@@ -1606,6 +1608,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.378/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.378
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19403,6 +19433,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Branching model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scratch-branches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scratch branches
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -19935,6 +19982,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Branching model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scratch-branches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scratch branches
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -20264,6 +20328,27 @@ issue or its author cannot be read, or no trusted-authors configuration
 is present, so check <code>vrg-gh issue view &lt;N&gt;</code> works and retry.</p>
 <p>The <code>release/*</code> and <code>promotion/*</code> prefixes are created by automated
 workflows and are exempt from the issue-number rule.</p>
+<h3 id="scratch-branches">Scratch branches<a class="headerlink" href="#scratch-branches" title="Permanent link">&para;</a></h3>
+<p>A validation procedure that commits a change per step in a scratch worktree
+of a repo other than the task's own uses a scratch branch:
+<code>scratch/&lt;owner&gt;/&lt;repo&gt;/&lt;N&gt;-&lt;slug&gt;</code>. It names the task's full ref, with the
+owner and repo of the repo the task lives in and <code>&lt;N&gt;</code> its issue number. The
+owner and repo follow GitHub's rules, <code>&lt;N&gt;</code> is digits, and <code>&lt;slug&gt;</code> follows
+the issue-branch slug rule.</p>
+<p>A repo name that starts with <code>.</code> (such as <code>vergil-project/.github</code>) cannot
+appear as is, because git forbids a ref component that starts with <code>.</code>. Its
+leading dot is written as <code>%2E</code> instead, so the branch for task 1919 in
+<code>vergil-project/.github</code> is <code>scratch/vergil-project/%2Egithub/1919-&lt;slug&gt;</code>.
+The encoded form is accepted only as an upper-case <code>%2E</code> followed by the
+normal repo characters; a raw leading dot is malformed. Ordinary repo names
+keep the plain form. A repo or slug that git would refuse in a ref, one
+containing <code>..</code> or ending in <code>.lock</code> or <code>.</code>, is malformed too, and the check
+applies to the decoded repo name as well as the encoded branch text.</p>
+<p>Scratch branches are for local, never-pushed scratch commits only. <code>vrg-commit</code>
+accepts a well-formed scratch branch under any branching model, and refuses a
+malformed one with the expected format. No issue is looked up for a scratch
+branch, and it is not subject to the issue-branch checks. <code>vrg-git</code> refuses a
+malformed <code>scratch/</code> name when a branch is created.</p>
 <p><code>deps/update-&lt;version&gt;</code> is the branch <code>vrg-update-deps</code> (and the
 <code>vrg-release</code> <code>update-deps</code> stage) creates for a dependency update. It
 is not one of the branching-model prefixes, so <code>vrg-commit</code> refuses to
