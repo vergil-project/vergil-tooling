@@ -587,6 +587,25 @@ def test_main_repo_profile_fails(tmp_path: Path) -> None:
         assert main() == 1
 
 
+def test_main_missing_vergil_toml_reports_clear_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        patch(
+            "vergil_tooling.bin.validate_common.git.repo_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "vergil_tooling.bin.validate_common.repo_profile.main",
+            return_value=0,
+        ),
+    ):
+        assert main() == 1
+    err = capsys.readouterr().err
+    assert "ERROR: vergil.toml not found at" in err
+    assert "Traceback" not in err
+
+
 def test_main_markdownlint_uses_bundled_config(tmp_path: Path) -> None:
     (tmp_path / "vergil.toml").write_text(_MINIMAL_TOML)
     site = tmp_path / "docs" / "site"

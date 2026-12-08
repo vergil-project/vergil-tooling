@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: ARG001
                 repo_root, ignore=cfg.markdownlint.ignore, paths=cfg.markdownlint.paths
             ),
         )
-    except ConfigError as exc:
+    except (FileNotFoundError, ConfigError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     # The "(N files ...)" counts below name their fixed discovery scope on
