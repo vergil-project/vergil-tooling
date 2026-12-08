@@ -1105,9 +1105,7 @@ def _scratch_branch_refusal(branch: str) -> str | None:
     """
     if branch_names.parse_scratch_branch(branch) is not None:
         return None
-    return (
-        f"scratch branch name is not well formed ({branch}). {branch_names.SCRATCH_FORMAT_HINT}"
-    )
+    return f"scratch branch name is not well formed ({branch}). {branch_names.SCRATCH_FORMAT_HINT}"
 
 
 def _check_worktree_add(args: list[str]) -> str | None:
