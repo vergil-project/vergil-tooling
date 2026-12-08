@@ -37,6 +37,11 @@ if TYPE_CHECKING:
 _DIR_RE = re.compile(r"epics/([1-9][0-9]*)-([a-z0-9]+(?:-[a-z0-9]+)*)/")
 
 
+#: The ``git diff --name-status`` letters :func:`_changes` classifies: add, modify,
+#: delete, rename and type change. Any other letter raises instead of passing.
+_KNOWN_STATUSES = frozenset("AMDRT")
+
+
 class DesignGuardError(RuntimeError):
     """The design-source check could not be completed, so no change may pass on it."""
 
@@ -211,6 +216,10 @@ def _changes(repo_root: Path, base: str, head: str) -> list[Change]:
     added: list[str] = []
     for status, path, new_path in git.diff_name_status(base, head, repo=repo_root):
         kind = status[:1]
+        if kind not in _KNOWN_STATUSES:
+            # Fail closed: a status this guard does not classify is never a pass.
+            msg = f"unclassified git diff status {status!r} for {path}"
+            raise ValueError(msg)
         if kind == "A":
             added.append(path)
         elif kind == "R" and new_path is not None and _is_source(path):
@@ -224,11 +233,15 @@ def _changes(repo_root: Path, base: str, head: str) -> list[Change]:
                 found.append(_deleted(repo_root, merge_base, path))
         elif kind == "D" and _is_source(path):
             found.append(_deleted(repo_root, merge_base, path))
-        elif kind == "M" and _is_source(path):
+        elif kind in ("M", "T") and _is_source(path):
+            # A type change (T: a file becomes a symlink, or the reverse) at a
+            # design-source path is a modify, and never Evolution-only.
             base_blob = _blob(repo_root, merge_base, path)
             head_blob = _blob(repo_root, head, path)
-            evolution = _is_plan(path) and _evolution_only(
-                repo_root, merge_base, head, path, base_blob, head_blob
+            evolution = (
+                kind == "M"
+                and _is_plan(path)
+                and _evolution_only(repo_root, merge_base, head, path, base_blob, head_blob)
             )
             found.append(Change("modify", path, None, base_blob, head_blob, evolution))
     found.extend(_new_directories(repo_root, merge_base, head, added))
@@ -238,8 +251,8 @@ def _changes(repo_root: Path, base: str, head: str) -> list[Change]:
 def changes(repo_root: Path, base: str, head: str) -> list[Change]:
     """The design-source changes from the merge base of *base* and *head* to *head*.
 
-    Each modify, rename or delete of a spec or plan that exists at the merge
-    base, and each file added to a new directory of an epic that already has one
+    Each modify (a type change included), rename or delete of a spec or plan that
+    exists at the merge base, and each file added to a new directory of an epic that already has one
     at the merge base. Renames are detected: a rename between design-source
     paths is a rename, and a rename to any other path is a delete of the old
     path. Raises :class:`DesignGuardError` when git cannot give the diff.

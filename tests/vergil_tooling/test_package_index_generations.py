@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import urllib.error
 from datetime import UTC, datetime
@@ -298,7 +299,10 @@ class _Resp:
 
 
 def _http_error(code: int) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError("u", code, "x", Message(), None)
+    err = urllib.error.HTTPError("u", code, "x", Message(), io.BytesIO(b""))
+    # HTTPError wraps fp in a tempfile wrapper that warns if it is collected unclosed.
+    err.close()
+    return err
 
 
 def _urlopen(outcomes: list[Any], calls: list[str]) -> Any:

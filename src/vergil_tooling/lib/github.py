@@ -1762,7 +1762,7 @@ def _reconcile_stale_checks(pr: str, checks: list[dict[str, str]]) -> list[dict[
 
 # A check ``link`` for an Actions job looks like
 # ``https://github.com/<owner>/<repo>/actions/runs/<run_id>/job/<job_id>``.
-# App-posted statuses (CodeQL/Semgrep/Trivy) use a different, non-Actions link
+# App-posted statuses (Semgrep OSS/Trivy) use a different, non-Actions link
 # with no run id to probe, so they never match.
 _ACTIONS_RUN_LINK_RE = re.compile(r"/actions/runs/(\d+)/job/")
 # The ``owner/repo`` that owns an Actions job link's run.

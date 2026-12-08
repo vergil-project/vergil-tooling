@@ -572,46 +572,96 @@ def test_status_with_an_exact_override_needs_no_index(
 # -- clean-all subcommand -----------------------------------------------------
 
 
-def test_clean_all(capsys: pytest.CaptureFixture[str]) -> None:
-    mock_result = MagicMock(
-        returncode=0,
-        stdout="ghcr.io/r/dev-go:1.26--feat-42--abc\nghcr.io/r/dev-python:3.14\n",
-    )
+# The runtime's image listing, as clean-all reads it: a cached image in each
+# format, and foreign images whose tag holds "--" (#5583).
+_CA_CURRENT = "ghcr.io/vergil-project/prod-python:3.14--feature-1--repo-a.0123abcd"
+_CA_LEGACY = "ghcr.io/vergil-project/prod-python:3.14--feature-2--0123abcd"
+_CA_FOREIGN = ("postgres:16--alpine", "ghcr.io/other/app:1.0--x--y")
+_CA_LISTING = MagicMock(
+    returncode=0,
+    stdout="".join(
+        f"{ref}\tid-{i}\n" for i, ref in enumerate([_CA_CURRENT, *_CA_FOREIGN, _CA_LEGACY])
+    ),
+)
+
+
+@contextlib.contextmanager
+def _clean_all_env(
+    listing: MagicMock = _CA_LISTING, *, removed: list[tuple[str, str]] | None = None
+) -> Generator[MagicMock]:
     with (
-        patch("vergil_tooling.bin.vrg_container_cache.detect_runtime", return_value="docker"),
-        patch("vergil_tooling.bin.vrg_container_cache.subprocess.run", return_value=mock_result),
-        patch(_CLI + ".remove_images", return_value=[]) as m_remove,
+        patch(_CLI + ".detect_runtime", return_value="docker"),
+        patch("vergil_tooling.lib.cache_prune.subprocess.run", return_value=listing),
+        patch(_CLI + ".remove_images", return_value=removed or []) as m_remove,
     ):
+        yield m_remove
+
+
+def test_clean_all_is_a_dry_run_by_default(capsys: pytest.CaptureFixture[str]) -> None:
+    with _clean_all_env() as m_remove:
         assert main(["clean-all"]) == 0
-    m_remove.assert_called_once_with(["ghcr.io/r/dev-go:1.26--feat-42--abc"], "docker")
-    assert "Removed 1 of 1 cached image(s)." in capsys.readouterr().out
+    m_remove.assert_not_called()
+    out = capsys.readouterr().out
+    assert f"  {_CA_CURRENT}\n" in out
+    assert f"  {_CA_LEGACY}\n" in out
+    for foreign in _CA_FOREIGN:
+        assert foreign not in out
+    assert (
+        "Dry run: 2 cached image(s) would be removed; nothing was removed. "
+        "Re-run with --apply to remove them."
+    ) in out
+
+
+def test_clean_all_apply_removes_only_cached_images_in_both_formats(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with _clean_all_env() as m_remove:
+        assert main(["clean-all", "--apply"]) == 0
+    m_remove.assert_called_once_with([_CA_CURRENT, _CA_LEGACY], "docker")
+    assert "Removed 2 of 2 cached image(s)." in capsys.readouterr().out
+
+
+def test_clean_all_never_removes_a_foreign_image_with_a_double_dash_tag() -> None:
+    listing = MagicMock(
+        returncode=0,
+        stdout="postgres:16--alpine\tid-a\nghcr.io/other/app:1.0--x--y\tid-b\n",
+    )
+    with _clean_all_env(listing) as m_remove:
+        assert main(["clean-all", "--apply"]) == 0
+    m_remove.assert_not_called()
+
+
+def test_clean_all_with_no_cached_images_removes_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    listing = MagicMock(returncode=0, stdout="postgres:16--alpine\tid-a\n")
+    with _clean_all_env(listing) as m_remove:
+        assert main(["clean-all", "--apply"]) == 0
+    m_remove.assert_not_called()
+    assert "No cached images." in capsys.readouterr().out
 
 
 def test_clean_all_fails_loudly_on_rmi_error(capsys: pytest.CaptureFixture[str]) -> None:
     """Every image is attempted; each failure is named and the run exits 1 (#3566)."""
-    mock_result = MagicMock(
-        returncode=0,
-        stdout="ghcr.io/r/dev-go:1.26--feat-1--abc\nghcr.io/r/dev-go:1.26--feat-2--def\n",
-    )
-    failure = ("ghcr.io/r/dev-go:1.26--feat-2--def", "conflict: image is in use")
-    with (
-        patch("vergil_tooling.bin.vrg_container_cache.detect_runtime", return_value="docker"),
-        patch("vergil_tooling.bin.vrg_container_cache.subprocess.run", return_value=mock_result),
-        patch(_CLI + ".remove_images", return_value=[failure]),
-    ):
-        assert main(["clean-all"]) == 1
+    failure = (_CA_LEGACY, "conflict: image is in use")
+    with _clean_all_env(removed=[failure]):
+        assert main(["clean-all", "--apply"]) == 1
     out = capsys.readouterr()
     assert "Removed 1 of 2 cached image(s)." in out.out
     assert f"error: could not remove {failure[0]}: {failure[1]}" in out.err
 
 
-def test_clean_all_docker_error(capsys: pytest.CaptureFixture[str]) -> None:
-    mock_result = MagicMock(returncode=1, stdout="")
-    with (
-        patch("vergil_tooling.bin.vrg_container_cache.detect_runtime", return_value="docker"),
-        patch("vergil_tooling.bin.vrg_container_cache.subprocess.run", return_value=mock_result),
-    ):
-        assert main(["clean-all"]) == 1
+def test_clean_all_stops_before_removing_when_the_listing_fails(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    listing = MagicMock(returncode=1, stdout="", stderr="cannot connect to daemon\n")
+    with _clean_all_env(listing) as m_remove:
+        assert main(["clean-all", "--apply"]) == 1
+    m_remove.assert_not_called()
+    captured = capsys.readouterr()
+    assert "Removed" not in captured.out
+    assert "error:" in captured.err
+    assert "failed: cannot connect to daemon" in captured.err
 
 
 # -- prune subcommand (#3481) -------------------------------------------------

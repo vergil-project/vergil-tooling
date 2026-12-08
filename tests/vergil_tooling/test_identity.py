@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import textwrap
 from pathlib import Path
 
@@ -959,3 +960,66 @@ def test_org_level_scalar_is_not_a_repo_override(tmp_path: Path) -> None:
     """)
     )
     assert load_config(p).identities["vergil-user"].overrides == {}
+
+
+def _forge_config(tmp_path: Path, settings: str) -> Path:
+    return _identities(
+        tmp_path,
+        f"""\
+        [identities.vergil-user]
+        vm_instance = "vergil-user"
+        {settings}
+        """,
+    )
+
+
+def test_forge_settings_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", "/home/example")
+    cfg = load_config(
+        _forge_config(
+            tmp_path,
+            'forge_token_path = "~/.config/vergil/agent-user.token"\nforge_username = "agent-user"',
+        )
+    )
+    identity = cfg.identities["vergil-user"]
+    assert identity.forge_token_path == "/home/example/.config/vergil/agent-user.token"
+    assert identity.forge_username == "agent-user"
+
+
+def test_forge_settings_default_to_none(tmp_path: Path) -> None:
+    identity = load_config(_forge_config(tmp_path, "")).identities["vergil-user"]
+    assert identity.forge_token_path == ""
+    assert identity.forge_username == ""
+
+
+@pytest.mark.parametrize(
+    ("settings", "set_key", "missing"),
+    [
+        ('forge_token_path = "/t"', "forge_token_path", "forge_username"),
+        ('forge_username = "agent-user"', "forge_username", "forge_token_path"),
+    ],
+)
+def test_forge_settings_must_pair(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    settings: str,
+    set_key: str,
+    missing: str,
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        load_config(_forge_config(tmp_path, settings))
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert f"{set_key} is set without {missing}" in err
+    assert "'vergil-user'" in err
+
+
+@pytest.mark.parametrize("username", ["agent user", "a;b", "$(x)", "-lead", 'a"b'])
+def test_forge_username_refuses_unsafe_characters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], username: str
+) -> None:
+    settings = f'forge_token_path = "/t"\nforge_username = {json.dumps(username)}'
+    with pytest.raises(SystemExit) as exc:
+        load_config(_forge_config(tmp_path, settings))
+    assert exc.value.code == 1
+    assert "forge_username must be" in capsys.readouterr().err

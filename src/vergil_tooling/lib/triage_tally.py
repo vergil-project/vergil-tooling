@@ -28,8 +28,9 @@ The trusted comments are read once per call: :func:`tally_report` reads the stre
 once, takes the review records from that read, and hands its comment IDs on, so a
 post made with :func:`post_tally` reads nothing again.
 
-A comment whose first line is the ``Awaiting a ruling`` heading and which carries
-no ``non-review-items`` record was posted before the record existed: a **legacy**
+A comment whose first line is the ``Awaiting a ruling`` heading, with or without a
+leading markdown heading marker (``## Awaiting a ruling``), and which carries no
+``non-review-items`` record was posted before the record existed: a **legacy**
 comment. Its prose is never read. :func:`status` refuses it; :func:`tally` counts
 it as legacy and goes on. Nothing in prose settles anything.
 """
@@ -43,7 +44,7 @@ from typing import TYPE_CHECKING, Literal
 
 from vergil_tooling.lib import trust
 from vergil_tooling.lib.merge_review.record import records_in_stream
-from vergil_tooling.lib.non_review_items import HEADING, SETTLED_HEADING, posted_items
+from vergil_tooling.lib.non_review_items import HEADING, SETTLED_HEADING, heading_of, posted_items
 from vergil_tooling.lib.rulings import RulingError, comments
 from vergil_tooling.lib.rulings.post import PostNotLanded, PostOutcomeUnknown, post_comment_after
 
@@ -220,7 +221,7 @@ def _scan(stream: comments.Stream) -> _Scan:
             continue
         posted = posted_items(comment.body)
         if posted is None:
-            heading = comment.body.split("\n", 1)[0]
+            heading = heading_of(comment.body)
             if heading == HEADING:
                 scan.legacy.append(comment.id)
                 continue

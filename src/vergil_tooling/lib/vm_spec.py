@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from vergil_tooling.lib.config import RoleOverlay, VmStanza
 
@@ -52,6 +52,60 @@ class SpecError(Exception):
     an unknown ``backend``, or ``backend = "off-platform"`` missing a required key.
     Callers (``vrg-vm``) catch it and print the message rather than crash.
     """
+
+
+# Allowlist grammars for the provisioning strings (#5709). These values reach the guest's
+# ``provision.env``, which root sources, and Lima substitutes them into double quotes
+# unescaped, so a value is accepted only when it is made of characters that mean nothing
+# to a shell, to the yq ``--set`` expression, or to the guest's ``;``/``|``/space
+# list splitting. Anything else is rejected, never escaped.
+_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_:~-]*")
+_REPO_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_URL_RE = re.compile(r"https?://[A-Za-z0-9][A-Za-z0-9._~:/?&=%+@-]*")
+_SUITE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+_COMPONENTS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*( [A-Za-z0-9][A-Za-z0-9._-]*)*")
+_PORT_FORWARD_RE = re.compile(r"\d{1,5}\|[A-Za-z0-9][A-Za-z0-9._-]*:\d{1,5}")
+_APT_REPO_FIELDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("name", _REPO_NAME_RE),
+    ("key_url", _URL_RE),
+    ("uri", _URL_RE),
+    ("suite", _SUITE_RE),
+    ("components", _COMPONENTS_RE),
+)
+
+
+def _check_provision_value(kind: str, value: object, pattern: re.Pattern[str]) -> None:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        msg = (
+            f"invalid {kind} {value!r}: provisioning values are restricted to a "
+            "strict allowlist of characters (no quotes, '$', backticks, backslashes, "
+            "';', '|' or whitespace beyond what the field's format uses)"
+        )
+        raise SpecError(msg)
+
+
+def validate_provision_values(
+    *,
+    packages: Iterable[str] = (),
+    apt_repos: Iterable[Mapping[str, str]] = (),
+    vagrant_plugins: Iterable[str] = (),
+    port_forwards: Iterable[str] = (),
+) -> None:
+    """Reject any provisioning string outside its allowlist grammar (#5709).
+
+    Raises ``SpecError`` naming the offending key and value. The check runs when a spec is
+    composed and again where the provisioning parameters are assembled, so no backend can
+    hand an unchecked string to the guest.
+    """
+    for pkg in packages:
+        _check_provision_value("packages entry", pkg, _TOKEN_RE)
+    for plugin in vagrant_plugins:
+        _check_provision_value("vagrant_plugins entry", plugin, _TOKEN_RE)
+    for forward in port_forwards:
+        _check_provision_value("port_forwards entry", forward, _PORT_FORWARD_RE)
+    for repo in apt_repos:
+        for field, pattern in _APT_REPO_FIELDS:
+            _check_provision_value(f"apt_repos {field}", repo.get(field), pattern)
 
 
 def _gib(value: str) -> int:
@@ -285,6 +339,12 @@ def compose_vm_spec(
                 setattr(acc, key, str(override[key]))
 
     _validate_backend(identity, acc)
+    validate_provision_values(
+        packages=acc.packages,
+        apt_repos=acc.apt_repos,
+        vagrant_plugins=acc.vagrant_plugins,
+        port_forwards=acc.port_forwards,
+    )
 
     return ComposedSpec(
         cpus=acc.cpus,

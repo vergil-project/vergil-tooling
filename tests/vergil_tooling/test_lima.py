@@ -694,6 +694,106 @@ class TestCreateVmProfileParams:
         assert not any("param.SPEC_FINGERPRINT" in a for a in args)
 
 
+_IGNORE_ALL = {
+    "guestIP": "0.0.0.0",  # noqa: S104 - the rule's value, not a bind
+    "guestIPMustBeZero": False,
+    "proto": "any",
+    "guestPortRange": [1, 65535],
+    "ignore": True,
+}
+
+
+class TestForgeNetworkAndPortForwards:
+    """Epic vergil-project/.github#1996, task 7: the shared network and the forward guard."""
+
+    @pytest.fixture()
+    def home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        (tmp_path / ".config" / "vergil").mkdir(parents=True)
+        return tmp_path
+
+    @staticmethod
+    def _create(
+        tmp_path: Path, *, forge_network: bool = False, port_forwards: list[str] | None = None
+    ) -> tuple[str, ...]:
+        template = tmp_path / "agent.yaml"
+        template.write_text("dummy", encoding="utf-8")
+        with patch("vergil_tooling.lib.lima._limactl") as mock:
+            create_vm(
+                "vergil-user",
+                template,
+                "/projects",
+                forge_network=forge_network,
+                port_forwards=port_forwards,
+            )
+        return tuple(mock.call_args[0])
+
+    @staticmethod
+    def _rules(args: tuple[str, ...]) -> list[dict[str, object]]:
+        (arg,) = [a for a in args if a.startswith("--set=.portForwards = ")]
+        return json.loads(arg.removeprefix("--set=.portForwards = "))  # type: ignore[no-any-return]
+
+    def test_network_only_for_forge_identity(self, home: Path) -> None:
+        forge = self._create(home, forge_network=True)
+        assert '--set=.networks = [{"lima": "user-v2"}]' in forge
+        assert not any("bridged" in a for a in forge)
+
+        plain = self._create(home)
+        assert not any(".networks" in a for a in plain)
+        assert not any("bridged" in a for a in plain)
+
+    @pytest.mark.parametrize("forge_network", [True, False])
+    @pytest.mark.parametrize("forwards", [None, ["3000|10.50.0.2:3000", "9443|10.50.0.2:9443"]])
+    def test_forge_port_never_forwarded(
+        self, home: Path, forge_network: bool, forwards: list[str] | None
+    ) -> None:
+        rules = self._rules(self._create(home, forge_network=forge_network, port_forwards=forwards))
+
+        assert rules[-1] == _IGNORE_ALL
+        assert all(not r.get("ignore") for r in rules[:-1])
+        assert all(r["guestPort"] != 3300 and r["hostPort"] != 3300 for r in rules[:-1])
+
+    def test_forge_port_follows_the_recorded_origin(self, home: Path) -> None:
+        (home / ".config" / "vergil" / "services-forge-origin").write_text(
+            "http://forge.home.arpa:3443/\n"
+        )
+        # 3300 is no longer the forge's port, so it is an ordinary repository forward.
+        rules = self._rules(self._create(home, port_forwards=["3300|10.50.0.2:3300"]))
+        assert rules[0] == {"guestPort": 3300, "hostPort": 3300}
+
+        with pytest.raises(SystemExit) as exc:
+            self._create(home, port_forwards=["3443|10.50.0.2:3443"])
+        assert exc.value.code == 1
+
+    def test_repo_port_forwards_precede_ignore_all(self, home: Path) -> None:
+        rules = self._rules(
+            self._create(home, port_forwards=["9443|10.50.0.2:9443", "3000|10.50.0.2:3000"])
+        )
+
+        assert rules == [
+            {"guestPort": 9443, "hostPort": 9443},
+            {"guestPort": 3000, "hostPort": 3000},
+            _IGNORE_ALL,
+        ]
+
+    def test_repo_port_forward_on_forge_port_refused(
+        self, home: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        template = home / "agent.yaml"
+        template.write_text("dummy", encoding="utf-8")
+        with patch("vergil_tooling.lib.lima._limactl") as mock, pytest.raises(SystemExit) as exc:
+            create_vm(
+                "vergil-user",
+                template,
+                "/projects",
+                port_forwards=["3000|10.50.0.2:3000", "3300|10.50.0.2:3300"],
+            )
+
+        assert exc.value.code == 1
+        assert "3300" in capsys.readouterr().err
+        mock.assert_not_called()
+
+
 class TestLimactlStream:
     @patch("vergil_tooling.lib.lima.progress")
     def test_delegates_to_progress_run(self, m_progress: MagicMock) -> None:

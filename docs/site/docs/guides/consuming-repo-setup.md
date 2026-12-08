@@ -471,10 +471,11 @@ whose vergil-tooling update fails gets neither the new settings nor the
 refresh, so it still declares the old `ref`; run `vrg-vm update` on it again
 once the cause is fixed. `vrg-vm update --all` skips and reports a VM
 that is not running; a single-VM `vrg-vm update` on one fails with exit 1.
-A skipped Lima VM's next `vrg-vm start` refreshes its plugins, but on start
-a failed refresh or verification is only a warning: check the start output
-for an `update-plugins` warning, or run `vrg-vm update` on that VM once it is
-up. An off-platform (cloud) box does not support `vrg-vm start`. Bring a
+A skipped Lima VM's next `vrg-vm start` refreshes its plugins. A failed
+plugin refresh or verification fails `vrg-vm start` and `vrg-vm rebuild`
+with exit 1, and the `update-plugins` stage shows as failed. Run
+`vrg-vm update` on that VM once the cause is fixed. An off-platform (cloud)
+box does not support `vrg-vm start`. Bring a
 stopped one back with `vrg-vm rebuild <org>/<repo> --identity <identity>`,
 which replaces the disposable VM and reattaches its persistent volume, then
 run `vrg-vm update` on it.

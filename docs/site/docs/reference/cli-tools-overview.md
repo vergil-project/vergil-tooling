@@ -3769,8 +3769,9 @@ Manage the per-branch cached container image (base image plus
 vergil-tooling, `system-packages`, and the `build-command` artifact) that
 `vrg-container-run` builds over. Subcommands: `build` (build/refresh the
 cached image for the current branch), `clean` (remove it), `status` (show
-cache state and the expected tag), `clean-all` (remove every image it
-manages), and `prune` (remove the cached images of finished branches).
+cache state and the expected tag), `clean-all` (remove every cached image
+Vergil built, in either format; a dry run unless `--apply`), and `prune`
+(remove the cached images of finished branches).
 
 A cached image is named
 `<base image>:<base tag>--<branch>--<repository>.<hash>`, for example
@@ -3828,7 +3829,9 @@ Images from earlier vergil-tooling releases are named
 `<base image>:<base tag>--<branch>--<hash>`, with no repository. No command
 uses them any more: each repository builds a new image the first time it
 runs, and the old ones are left for `prune` to remove (see below).
-`clean-all` removes both kinds.
+`clean-all` removes both kinds, and no other image: a foreign image is never
+a candidate, whatever its tag. It is a **dry run by default**: it lists the
+cached images and removes nothing; `clean-all --apply` removes them.
 
 `prune` covers every cached per-branch image in the local image store,
 whichever repo built it. It is a **dry run by default**: it prints the repo
@@ -3883,10 +3886,10 @@ sweep or removal is a finalize warning, never a failure (issue #3566).
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_container_cache` |
-| Args | `build` \| `clean` \| `status` \| `clean-all` \| `prune [--apply] [--root DIR]...` |
+| Args | `build` \| `clean` \| `status` \| `clean-all [--apply]` \| `prune [--apply] [--root DIR]...` |
 | Preconditions | A container runtime (`nerdctl` or `docker`) on PATH for every subcommand; a git repo for `build`/`clean`/`status`; for `prune`, a repo set (`--root DIR` on the physical host) |
 | Failure mode | Runtime-unavailable error; propagates the runtime's build failures; every failed image removal is reported with the runtime's error while the rest still run. `prune` refuses, before removing anything, a missing or empty repo set, or images, containers or branches it cannot read |
-| Exit codes | 0 success (including a `prune` dry run); 1 no subcommand, no runtime, a failed removal, or a `prune` refusal; non-zero on build failure |
+| Exit codes | 0 success (including a `prune` or `clean-all` dry run); 1 no subcommand, no runtime, a failed removal, a `clean-all` listing that fails, or a `prune` refusal; non-zero on build failure |
 | Status | Active |
 
 ### vrg-scorecard
@@ -4281,20 +4284,6 @@ original. See
 | Preconditions | `INPUT` is a readable SARIF file |
 | Failure mode | Error on stderr when the input cannot be read or the output cannot be written |
 | Exit codes | 0 success, 1 error |
-| Status | Active |
-
-### vrg-sarif-evaluate
-
-Evaluate a SARIF file, or a directory of `.sarif` files, and report every
-finding at the chosen severities as an error annotation.
-
-| Attribute | Value |
-|---|---|
-| Source | `vergil_tooling.bin.vrg_sarif_evaluate` |
-| Args | `path` (positional), `--severity LEVEL...` (default `warning error`) |
-| Preconditions | None |
-| Failure mode | Exit 2 when the path does not exist |
-| Exit codes | 0 no findings, 1 findings, 2 path not found |
 | Status | Active |
 
 ### vrg-semgrep-scan

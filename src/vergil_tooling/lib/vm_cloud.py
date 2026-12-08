@@ -29,7 +29,7 @@ from vergil_tooling.lib.vm_provider import (
     GcpStrategy,
     strategy_for,
 )
-from vergil_tooling.lib.vm_spec import spec_fingerprint, state_slug
+from vergil_tooling.lib.vm_spec import spec_fingerprint, state_slug, validate_provision_values
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.identity import Identity
@@ -164,6 +164,14 @@ def provision_params(
     are ``;``-joined; ``NESTED_VIRT``/``SPEC_FINGERPRINT`` are passthrough strings.
     Keys for unset pieces are omitted entirely (mirroring create_vm's ``if`` guards).
     """
+    # The one choke point both backends pass through: nothing outside the allowlist
+    # grammars reaches the guest's root-sourced provision.env (#5709).
+    validate_provision_values(
+        packages=packages or (),
+        apt_repos=apt_repos or (),
+        vagrant_plugins=vagrant_plugins or (),
+        port_forwards=port_forwards or (),
+    )
     params: dict[str, str] = {}
     if packages:
         params["EXTRA_PACKAGES"] = " ".join(packages)

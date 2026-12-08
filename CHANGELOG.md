@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.376] - 2026-12-08
+
+### Bug fixes
+
+- fail start and rebuild when update-plugins fails (#5778)
+- limit clean-all to Vergil's cached images, dry run by default (#5779)
+- validate provisioning values against an allowlist (#5709) (#5780)
+- classify a type change of a design source (#5781)
+- detect markdown-headed legacy Awaiting a ruling comments (#5722) (#5782)
+
+### Features
+
+- drop the CodeQL remnants and the vrg-sarif-evaluate command (#5783)
+- give a forge identity's Lima VMs the shared network, forge hosts lines and token (#5694) (#5785)
+
+### Testing
+
+- give the HTTPError helper a real body and close it (#5669) (#5784)
+
 ## [2.1.375] - 2026-12-08
 
 ### Bug fixes
