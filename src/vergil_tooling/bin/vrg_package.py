@@ -59,6 +59,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import cast
 
 from vergil_tooling.lib import config
 from vergil_tooling.lib.cli import cli_main
@@ -330,7 +331,7 @@ def _manifest_runtimes(path: Path, raw: object) -> dict[str, str | None]:
     ):
         msg = f"{path}: 'runtimes' must map package names to a runtime or null, got {raw!r}"
         raise PackageError(msg)
-    return raw
+    return cast("dict[str, str | None]", raw)
 
 
 def _artifact_metadata(artifacts: Path) -> list[tuple[Path, collect.Metadata]]:

@@ -1112,7 +1112,8 @@ def _positional_owners(top: str, sub: str, positionals: list[str]) -> list[str |
             if match:
                 kind, value = match.groups()
                 owners.append(_parse_repo_owner(value) if kind == "repo" else value)
-        return owners
+        checked: list[str | None] = owners
+        return checked
     return []
 
 

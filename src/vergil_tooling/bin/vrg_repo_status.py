@@ -277,7 +277,8 @@ def _lookup_gone(
     try:
         return worktrees.gone_branches(sorted(branches)), None
     except subprocess.CalledProcessError as exc:
-        return set(), (exc.stderr or failure_message(exc)).strip()
+        checked: tuple[set[str], str | None] = set(), (exc.stderr or failure_message(exc)).strip()
+        return checked
 
 
 def _label(path: Path, root: Path) -> str:

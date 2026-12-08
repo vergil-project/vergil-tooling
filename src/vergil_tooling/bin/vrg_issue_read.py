@@ -251,7 +251,8 @@ def _target_arg(value: str) -> tuple[str, int]:
     if match is None or match["repo"].split("/")[1] in {".", ".."}:
         msg = f"expected OWNER/REPO#N, got {value!r}"
         raise argparse.ArgumentTypeError(msg)
-    return match["repo"], int(match["number"])
+    checked: tuple[str, int] = match["repo"], int(match["number"])
+    return checked
 
 
 def _repo_arg(value: str) -> str:
