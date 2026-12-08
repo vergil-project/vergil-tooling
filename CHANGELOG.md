@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.377] - 2026-12-08
+
+### Bug fixes
+
+- isolate the remaining read errors per epic (#5728) (#5793)
+- harden the hook guard fallback and command matching (#5794)
+- report an unknown break outcome when the delete and its re-read fail (#5795)
+
+### Features
+
+- name the repo of each finding in --merge and take --json (#5792)
+- accept Backout and Time limit sections for operational tasks (#5791)
+
 ## [2.1.376] - 2026-12-08
 
 ### Bug fixes
