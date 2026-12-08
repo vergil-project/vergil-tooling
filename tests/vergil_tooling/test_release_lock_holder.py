@@ -517,6 +517,7 @@ def test_loss_after_a_break_that_did_not_land_is_not_the_break(
         owner.update(stage="cut")
     assert caught.value.cause is None
     assert caught.value.outside_change
+    assert caught.value.current_sha is None  # the lock is absent
 
 
 def test_loss_after_a_failed_then_landed_break_names_the_break(
@@ -540,13 +541,16 @@ def test_loss_without_history_entry_reported_as_outside_change(
 ) -> None:
     owner = _take(owners)
     owner.stop_heartbeat()
+    expected = owner.sha
     _append("reclaim", _record(token="some-other-release"))  # not this owner's lock
-    _foreign(origin, stage="elsewhere")
+    foreign = _foreign(origin, stage="elsewhere")
     with pytest.raises(LockLost) as caught:
         owner.update(stage="cut")
     lost = caught.value
     assert lost.cause is None
     assert lost.outside_change
+    assert lost.prior_sha == expected
+    assert lost.current_sha == foreign
     assert "outside the tooling" in str(lost)
 
 
