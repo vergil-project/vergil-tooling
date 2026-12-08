@@ -1277,7 +1277,7 @@ def download_evidence_artifacts(
 
     Only the **exact** evidence artifact of each required gate is consumed, each
     into its own ``dest/<gate>/`` directory. The security gate also uploads
-    SARIF *partials* (``ci-evidence-security-part-codeql`` and friends) that
+    SARIF *partials* (``ci-evidence-security-part-<tool>``) that
     carry no ``evidence.json``; matching exact required-gate names ignores those
     partials — and any other non-matching artifact — rather than mis-parsing them
     as gates (issue #2340). A required gate whose artifact is genuinely absent

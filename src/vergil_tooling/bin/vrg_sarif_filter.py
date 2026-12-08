@@ -2,9 +2,9 @@
 
 GitHub code scanning raises an alert for every SARIF result, even one carrying
 an accepted in-source suppression (``# nosemgrep: <rule-id>``). The SARIF gate
-(``vrg-sarif-evaluate``) honors those suppressions, so the CI security
-composites upload this filtered copy to code scanning while the unfiltered
-original stays in the CI-evidence bundle.
+(``evaluate_findings`` in ``vergil_tooling.lib.sarif``) honors those
+suppressions, so the CI security composites upload this filtered copy to code
+scanning while the unfiltered original stays in the CI-evidence bundle.
 """
 
 from __future__ import annotations

@@ -101,7 +101,6 @@ Run inside dev containers launched by `vrg-container-run`.
 | [vrg-npm-audit-gate](cli-tools-overview.md#vrg-npm-audit-gate) | Gate an `npm audit` report, honoring the repo's `.npm-audit-exceptions` |
 | [vrg-npm-license-gate](cli-tools-overview.md#vrg-npm-license-gate) | Gate the licenses in `package-lock.json`, honoring the repo's `.npm-license-exceptions` |
 | [vrg-sarif-filter](cli-tools-overview.md#vrg-sarif-filter) | Drop accepted-suppressed results from a SARIF file before upload |
-| [vrg-sarif-evaluate](cli-tools-overview.md#vrg-sarif-evaluate) | Report a SARIF file's findings at the chosen severities |
 | [vrg-semgrep-scan](cli-tools-overview.md#vrg-semgrep-scan) | Run a semgrep scan with language-resolved rulesets and write SARIF |
 | [vrg-ecosystem-resolve](cli-tools-overview.md#vrg-ecosystem-resolve) | Resolve a language's package build and publish commands |
 | [vrg-release-validate-inputs](cli-tools-overview.md#vrg-release-validate-inputs) | Validate release workflow inputs |

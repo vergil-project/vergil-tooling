@@ -768,12 +768,26 @@ def test_ci_gates_require_no_codeql_check(language: str | None) -> None:
     assert {"security / trivy", "security / semgrep", "Trivy"} <= set(names)
 
 
-def test_codeql_languages_are_primary_languages() -> None:
-    # CODEQL_LANGUAGES is keyed by primary-language name: an entry outside the
-    # enum can never match a repo, so it would only hide a drift (issue #4381).
-    from vergil_tooling.lib.github_config import CODEQL_LANGUAGES
+def test_reusable_security_pr_contexts_name_no_codeql() -> None:
+    # epic vergil-project/.github#2029, step 3: ci-security.yml no longer runs
+    # CodeQL, so no PR context it reports on names it.
+    from vergil_tooling.lib.github_config import _reusable_pr_contexts
 
-    assert CODEQL_LANGUAGES.issubset(_ENUMS["primary-language"])
+    contexts, _ = _reusable_pr_contexts("ci-security.yml", "security")
+    assert contexts == {
+        "security / trivy",
+        "security / semgrep",
+        "Trivy",
+        "Semgrep OSS",
+    }
+
+
+def test_unproducible_codeql_contexts_are_reported() -> None:
+    # A ruleset still requiring CodeQL is refused: neither name is in the catalog.
+    from vergil_tooling.lib.github_config import _PRODUCIBLE_GATE_CATALOG
+
+    required = {"security / codeql", "CodeQL"}
+    assert unproducible_required_contexts(required, set(_PRODUCIBLE_GATE_CATALOG)) == required
 
 
 def test_ci_gates_require_evidence_not_per_version() -> None:
@@ -1185,7 +1199,6 @@ jobs:
       actions: read
     with:
       language: shell
-      run-codeql: false
       container-prefix: dev
       container-suffix: base
 
@@ -1204,14 +1217,12 @@ def test_local_reusable_workflow_calls_produce_same_contexts_as_remote() -> None
     contexts = [
         "Semgrep OSS",
         "Trivy",
-        "CodeQL",
         "docs / docs",
         "quality / common",
         "quality / evidence",
         "quality / lint / 3.14",
         "security / semgrep",
         "security / trivy",
-        "security / codeql",
         "audit / evidence",
         "audit / dependencies / 3.14",
         "test / evidence",
@@ -1378,7 +1389,7 @@ def test_ci_gates_matrixed_gates_are_independent_of_version_count() -> None:
 # ---------------------------------------------------------------------------
 #
 # Every existing library language emits lint/typecheck/unit/dependencies checks
-# and is CodeQL-supported, so its required gates collapse to the same
+# and is a primary language, so its required gates collapse to the same
 # version-agnostic list. This snapshot pins the exact ordered check list; any
 # drift in the order, naming, or count of the existing languages' gates fails
 # here.
@@ -3424,8 +3435,8 @@ def test_is_stale_ci_context_true_for_version_suffixed_matrixed_legs(context: st
     [
         "audit / evidence",  # the stable gate the ruleset now owns
         "quality / evidence",
-        "security / codeql",  # not version-suffixed
-        "CodeQL",  # GHAS literal
+        "security / semgrep",  # not version-suffixed
+        "Semgrep OSS",  # GHAS literal
         "version / version-bump",  # non-evidence
         "deploy / prod / 3.12",  # version-suffixed but not a CI evidence kind
     ],
@@ -4307,10 +4318,9 @@ class TestClassifyEvidenceGate:
         assert classify_evidence_gate("audit / dependencies / 3.14") == "audit"
 
     def test_security_prefixed(self) -> None:
-        assert classify_evidence_gate("security / codeql") == "security"
+        assert classify_evidence_gate("security / trivy") == "security"
 
     def test_security_ghas_literal(self) -> None:
-        assert classify_evidence_gate("CodeQL") == "security"
         assert classify_evidence_gate("Trivy") == "security"
         assert classify_evidence_gate("Semgrep OSS") == "security"
 

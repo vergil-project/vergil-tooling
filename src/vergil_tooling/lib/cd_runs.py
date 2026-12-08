@@ -696,7 +696,7 @@ def failed_job_labels(jobs: list[dict[str, Any]]) -> list[str]:
     """Ordered-unique families of completed non-release jobs that did not succeed.
 
     A job "did not succeed" when it completed with a conclusion that is neither
-    ``success`` nor ``skipped`` (a skipped job — e.g. codeql — is not a
+    ``success`` nor ``skipped`` (a skipped job is not a
     failure). A job that has not completed is not judged here (#3352).
     Reusable leaves are ``<family> / <job>``; collapse to the family so a
     matrix of failed ``docker-publish`` leaves reports once as
