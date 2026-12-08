@@ -195,19 +195,29 @@ def search_reports(
 
 
 def _search(
-    repo: str, job: str, state: Literal["open", "closed"], authors: TrustedAuthors | None
+    repo: str,
+    job: str,
+    state: Literal["open", "closed"],
+    authors: TrustedAuthors | None,
+    *,
+    exclude_not_planned: bool = False,
 ) -> tuple[list[int], list[int]]:
     """``(reports, edited)``: *state* ops issues of *job* in *repo*, each ascending.
 
     *reports* are the App-opened issues with *job*'s exact title and the label
     that the trust layer accepts. *edited* are the numbers of the search's
     results the layer skipped because someone other than the App edited or
-    renamed an issue the App opened; only their numbers are kept.
+    renamed an issue the App opened; only their numbers are kept. With
+    *exclude_not_planned*, the GitHub search itself also drops issues closed as
+    not planned.
     """
     _, name = _split(repo)
     title = report_title(name, job)
+    query = f'repo:{repo} is:{state} label:{LABEL} in:title "{title}"'
+    if exclude_not_planned:
+        query += " -reason:not-planned"
     hits, skipped = search_reports(
-        f'repo:{repo} is:{state} label:{LABEL} in:title "{title}"',
+        query,
         state=state,
         title=title,
         authors=authors,
@@ -219,10 +229,15 @@ def _search(
 
 
 def _reports(
-    repo: str, job: str, state: Literal["open", "closed"], authors: TrustedAuthors | None
+    repo: str,
+    job: str,
+    state: Literal["open", "closed"],
+    authors: TrustedAuthors | None,
+    *,
+    exclude_not_planned: bool = False,
 ) -> list[int]:
     """App-opened *state* issues in *repo* with *job*'s exact title and the label, ascending."""
-    return _search(repo, job, state, authors)[0]
+    return _search(repo, job, state, authors, exclude_not_planned=exclude_not_planned)[0]
 
 
 def find_open_reports(repo: str, job: str, *, authors: TrustedAuthors | None = None) -> list[int]:
@@ -252,8 +267,12 @@ def skipped_open_reports(
 def previous_occurrence(
     repo: str, job: str, *, authors: TrustedAuthors | None = None
 ) -> int | None:
-    """The most recent closed ops issue of *job* in *repo*, by the same rule, else ``None``."""
-    closed = _reports(repo, job, "closed", authors)
+    """The most recent closed ops issue of *job* in *repo*, by the same rule, else ``None``.
+
+    An ops issue closed as not planned is skipped: a concurrent run's duplicate
+    (see the module docstring) is closed that way, and it is not a real occurrence.
+    """
+    closed = _reports(repo, job, "closed", authors, exclude_not_planned=True)
     return closed[-1] if closed else None
 
 

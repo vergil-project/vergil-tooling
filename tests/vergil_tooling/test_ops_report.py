@@ -103,6 +103,7 @@ class FakeGitHub:
         comments: list[tuple[Any, str]] | None = None,
         editor: Any = None,
         renamer: Any = None,
+        reason: str | None = None,
     ) -> None:
         self.issues[number] = {
             "author": author,
@@ -110,6 +111,7 @@ class FakeGitHub:
             "renamer": renamer,
             "title": title,
             "state": state,
+            "reason": reason,
             "labels": labels,
             "body": body,
             "comments": list(comments or []),
@@ -135,6 +137,8 @@ class FakeGitHub:
         phrase = re.search(r'in:title "([^"]*)"', q)
         assert phrase is not None
         state = "OPEN" if "is:open" in q else "CLOSED"
+        # GitHub's ``-reason:not-planned`` qualifier drops an issue closed as not planned.
+        excludes_not_planned = "-reason:not-planned" in q
         nodes = []
         for number, issue in sorted(self.issues.items()):
             if self.hidden.get(number, 0) > 0:
@@ -142,6 +146,8 @@ class FakeGitHub:
                 continue
             # The search matches loosely: words of the phrase, either state's label.
             if issue["state"] != state or phrase.group(1) not in issue["title"]:
+                continue
+            if excludes_not_planned and issue["reason"] == "NOT_PLANNED":
                 continue
             nodes.append(self._hit(number, issue))
         return {"search": {"issueCount": len(nodes), **_page(nodes)}}
@@ -211,6 +217,8 @@ class FakeGitHub:
             reason = args[args.index("--reason") + 1]
             comment = args[args.index("--comment") + 1]
             self.issues[number]["state"] = "CLOSED"
+            not_planned = reason == "not planned"
+            self.issues[number]["reason"] = "NOT_PLANNED" if not_planned else "COMPLETED"
             self.closes.append((number, reason, comment))
             return
         raise AssertionError(f"unexpected gh call: {args}")
@@ -375,6 +383,35 @@ def test_previous_occurrence_none(gh: FakeGitHub) -> None:
     assert ops_report.previous_occurrence(REPO, JOB) is None
 
 
+def test_previous_occurrence_skips_closed_not_planned(gh: FakeGitHub) -> None:
+    # 60 is a concurrent run's duplicate, closed as not planned: the last real
+    # occurrence is 41, and the search itself leaves 60 out.
+    gh.add(41, state="CLOSED", reason="COMPLETED")
+    gh.add(60, state="CLOSED", reason="NOT_PLANNED")
+    assert ops_report.previous_occurrence(REPO, JOB) == 41
+    closed_searches = [q for q in gh.searches if "is:closed" in q]
+    assert closed_searches
+    assert all(" -reason:not-planned" in q for q in closed_searches)
+
+
+def test_previous_occurrence_none_when_only_not_planned(gh: FakeGitHub) -> None:
+    gh.add(60, state="CLOSED", reason="NOT_PLANNED")
+    gh.add(61, state="CLOSED", reason="NOT_PLANNED")
+    assert ops_report.previous_occurrence(REPO, JOB) is None
+
+
+def test_previous_occurrence_keeps_closed_without_reason(gh: FakeGitHub) -> None:
+    gh.add(41, state="CLOSED", reason=None)
+    gh.add(42, state="CLOSED", reason="NOT_PLANNED")
+    assert ops_report.previous_occurrence(REPO, JOB) == 41
+
+
+def test_find_open_reports_does_not_exclude_not_planned_queries(gh: FakeGitHub) -> None:
+    gh.add(6)
+    assert ops_report.find_open_reports(REPO, JOB) == [6]
+    assert all("-reason:" not in q for q in gh.searches)
+
+
 def test_skipped_open_reports_names_app_issue_edited_by_another(gh: FakeGitHub) -> None:
     gh.add(6, editor=HUMAN)
     gh.add(7, editor=OUTSIDER)
@@ -459,6 +496,15 @@ def test_report_cancelled_no_open_creates_with_cancel_marker(gh: FakeGitHub, lin
     body = gh.created[0]["body"]
     assert body.splitlines()[0] == ops_report.MARKER_CANCELLED
     assert "- step: not named" in body
+
+
+def test_report_failure_skips_not_planned_in_previous_occurrence(
+    gh: FakeGitHub, links: Links
+) -> None:
+    gh.add(41, state="CLOSED", reason="COMPLETED")
+    gh.add(60, state="CLOSED", reason="NOT_PLANNED")
+    assert _report("failure") == "created"
+    assert "- previous occurrence: #41" in gh.created[0]["body"]
 
 
 def test_report_failure_names_previous_occurrence(gh: FakeGitHub, links: Links) -> None:
