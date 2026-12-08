@@ -31,7 +31,7 @@ If any precondition is unmet: comment "blocked: preconditions not met —
 
 {procedure}
 
-{human_steps}## Acceptance criteria
+{human_steps}{time_limit}{backout}## Acceptance criteria
 
 {acceptance}
 

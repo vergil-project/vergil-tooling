@@ -1431,6 +1431,19 @@ empty section is refused, naming it, and a heading line inside a fenced code
 block is content, not a section. `--body` and `--body-file` together are
 refused, since `## Intro` is the intro.
 
+For `--kind validation` and `--kind deployment`, two more sections are optional:
+`## Time limit`, how long the task may run before it stops as for a failed
+check, and `## Backout`, how the whole task is undone, back to the working state
+from before its first change. Both render between the procedure and
+`## Acceptance criteria`, Time limit then Backout, after any Human-run steps; a
+file without them drops them. `--kind coordinated-release` refuses both as
+unknown sections. A deployment whose `## Intro` has a line that is exactly
+`Mode: live-change` (surrounding whitespace ignored; any other text on the line
+means the line does not count) is a live-change task and must carry
+`## Backout`: a file without one is refused, naming `## Backout`. A live-change
+validation does not need one. An empty `## Time limit` or `## Backout` is
+refused as empty, like any other section.
+
 Add a **validation** task when acceptance needs a check the pipeline's own tests
 cannot do (a cold rebuild, a live check, a deploy smoke test); provisioning and
 infrastructure work carry a cold-rebuild validation by default. Add a
