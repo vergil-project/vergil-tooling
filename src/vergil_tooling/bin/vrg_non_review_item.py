@@ -22,7 +22,10 @@ trusted comments, plus one (``N0.1`` when there is none). The subcommands:
   whether it is settled, and by what: a Tier A or B entry in a record (``tier-a``
   or ``driver``), a ``Human ruling:`` line on its ID (``human``), or a
   ``Recorded:`` line (``recorded``). Only records and those lines settle an item;
-  prose never does. ``--json`` prints the items as a JSON list.
+  prose never does. A corrected ruling is a ``Human ruling:`` line of the form
+  ``<ID> <word>: <direction>. Supersedes: <comment-id>. <time>`` that names an
+  earlier item-word ruling on the same ID; the newest ruling in such a chain
+  counts. ``--json`` prints the items as a JSON list.
 - ``tally --issue owner/name#N [--json] [--post]`` prints the task's tally line:
   the items by tier, the merge review's ``out-of-scope`` and ``defect`` findings,
   the human rulings by word and how many matched the recommendation. ``--json``
@@ -34,13 +37,16 @@ trusted comments, plus one (``N0.1`` when there is none). The subcommands:
 ``status`` refuses, with exit 1, a **legacy** comment (an ``Awaiting a ruling``
 comment with no ``non-review-items`` record, posted before that record existed),
 a malformed ``Human ruling:`` or ``Recorded:`` line, a non-review item ID in more
-than one record, more than one item-word ruling on an ID, and a malformed record;
+than one record, more than one item-word ruling on an ID with no supersedes link
+between them, a supersedes that names no earlier item-word ruling on its ID, and a
+malformed record;
 the reason names the comment's ID (and the item ID, for a refusal of an ID), and for
 a legacy comment the remedy: delete it and run the task again. ``tally`` counts a
 legacy comment as ``legacy`` and goes on; it reports a malformed ruling or
 ``Recorded:`` line on stderr, counts it nowhere, and exits 1. It refuses, with
-exit 1 and nothing posted, an item ID in more than one record or more than one
-item-word ruling on an ID.
+exit 1 and nothing posted, an item ID in more than one record, an unlinked
+duplicate item-word ruling on an ID, or a supersedes that names no earlier ruling
+on its ID.
 
 A ``post`` is refused, with nothing posted, when an item file is unreadable or
 empty, when an item starts with an ``N0.`` ID (the tool assigns the ID), when any
