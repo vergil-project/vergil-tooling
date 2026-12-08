@@ -5,8 +5,8 @@ Subcommands:
     build      Build (or refresh) the cached image for the current branch
     clean      Remove the cached image for the current branch
     status     Show cache state for the current branch
-    clean-all  Remove all cached images managed by vrg-container-cache
-    prune      Remove cached images whose branch is finished in every repo
+    clean-all  Remove the cached images vrg-container-run built (dry run unless --apply)
+    prune     Remove cached images whose branch is finished in every repo
 """
 
 from __future__ import annotations
@@ -69,7 +69,18 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("build", help="Build or refresh the cached image")
     sub.add_parser("clean", help="Remove cached image for current branch")
     sub.add_parser("status", help="Show cache state for current branch")
-    sub.add_parser("clean-all", help="Remove all cached images")
+    clean_all = sub.add_parser(
+        "clean-all",
+        help="Remove all cached images (dry run unless --apply)",
+        description=(
+            "Remove every cached image vrg-container-run built, in either the current or "
+            "the legacy format; no other image is ever a candidate. Dry run by default; "
+            "--apply removes."
+        ),
+    )
+    clean_all.add_argument(
+        "--apply", action="store_true", help="Remove the images (dry run unless --apply)"
+    )
     prune = sub.add_parser(
         "prune",
         help="Remove cached images whose branch is finished (dry run unless --apply)",
@@ -210,17 +221,32 @@ def _print_tooling(key: CacheKey, *, held: str | None = None) -> None:
         print(f"Cached with:  {held}")
 
 
-def _cmd_clean_all(_args: argparse.Namespace, *, runtime: str) -> int:
-    result = subprocess.run(  # noqa: S603
-        [runtime, "images", "--format", "{{.Repository}}:{{.Tag}}"],  # noqa: S607
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        print("Failed to list container images.", file=sys.stderr)
-        return 1
+def _cmd_clean_all(args: argparse.Namespace, *, runtime: str) -> int:
+    """Report, or with --apply remove, every cached image Vergil built.
 
-    doomed = [line for line in result.stdout.splitlines() if "--" in line.split(":")[-1]]
+    Only references :func:`list_cache_images` parses as a cached image are
+    candidates, in either format, so a foreign image whose tag holds ``--`` is
+    never removed. Dry run by default, as ``prune``. A failure to list the images
+    stops before a single removal.
+    """
+    try:
+        images = list_cache_images(runtime)
+    except RuntimeError as exc:
+        print(f"error: {' '.join(str(exc).split())}", file=sys.stderr)
+        return 1
+    if not images:
+        print("No cached images.")
+        return 0
+
+    doomed = [image.ref for image in images]
+    for ref in doomed:
+        print(f"  {ref}")
+    if not args.apply:
+        print(
+            f"Dry run: {len(doomed)} cached image(s) would be removed; nothing was removed. "
+            "Re-run with --apply to remove them."
+        )
+        return 0
     failures = remove_images(doomed, runtime)
     print(f"Removed {len(doomed) - len(failures)} of {len(doomed)} cached image(s).")
     _report_failures(failures)
