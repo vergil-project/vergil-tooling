@@ -49,6 +49,19 @@ Scalars are **last-wins**; list keys (`packages`, `apt_repos`,
 `vagrant_plugins`, `port_forwards`) **accumulate** across tiers. Declaring
 any `[vm]` key marks the spec customized, which gives the repo a dedicated VM.
 
+The four list keys reach a file the guest sources as root, so each value must
+match a strict allowlist, checked when the spec is composed and again where
+the provisioning parameters are built; anything else is rejected, never
+escaped:
+
+- `packages` and `vagrant_plugins` entries: letters, digits and `. + _ : ~ -`,
+  starting with a letter or digit.
+- `apt_repos`: `name` is a letter or digit followed by letters, digits and
+  `. _ -`; `key_url` and `uri` are `http(s)` URLs without quotes, `$`,
+  backticks, backslashes, `;`, `|` or whitespace; `suite` is a single token
+  (`/` allowed); `components` is one or more space-separated tokens.
+- `port_forwards` entries: exactly `<port>|<host>:<port>`.
+
 ## Keys
 
 | Key | Type | Default | Semantics |
