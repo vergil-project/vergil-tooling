@@ -16150,6 +16150,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-fallback-refuses-every-bash-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The fallback refuses every Bash command
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checks" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19797,6 +19808,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-fallback-refuses-every-bash-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The fallback refuses every Bash command
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checks" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19911,8 +19933,13 @@
 <p><strong>Path:</strong> <code>.claude/hooks/guard.sh</code></p>
 <p>The hook guard is a Claude Code <code>PreToolUse</code> hook that blocks raw
 <code>git</code> and <code>gh</code> commands in agent sessions. It delegates to
-<code>vrg-hook-guard</code> (when vergil-tooling is installed) or falls back
-to a <code>jq</code>-based hard deny. In an agent identity, <code>vrg-hook-guard</code> also
+<code>vrg-hook-guard</code> (when vergil-tooling is installed) or, when it is
+not, refuses every <code>Bash</code> command (see
+<a href="#the-fallback-refuses-every-bash-command">The fallback refuses every Bash command</a>).
+<code>vrg-hook-guard</code> finds a raw <code>git</code> or <code>gh</code> past a variable assignment, a
+wrapper such as <code>env</code>, <code>command</code> or <code>sudo</code>, a path such as <code>/usr/bin/git</code>,
+a <code>$(...)</code> or backtick substitution, and a nested <code>bash -c</code> or <code>eval</code>.
+In an agent identity, <code>vrg-hook-guard</code> also
 refuses raw reads of issue and PR content (see
 <a href="#raw-content-reads">Raw content reads</a>).</p>
 <h2 id="raw-content-reads">Raw content reads<a class="headerlink" href="#raw-content-reads" title="Permanent link">&para;</a></h2>
@@ -19960,9 +19987,18 @@ command string, which is allowed, and a payload for a tool other than
 still allows everything, malformed input included. When the input
 names no usable <code>cwd</code>, the managed-repo check uses the hook process's
 own working directory.</p>
-<p>The shim's <code>jq</code> fallback behaves the same way. It also refuses every
-call, with exit code 2, when neither <code>vrg-hook-guard</code> nor <code>jq</code> is
-installed.</p>
+<p>The shim's <code>jq</code> fallback fails closed on the same input, with the same
+exit code 2. It also refuses every call, with exit code 2, when neither
+<code>vrg-hook-guard</code> nor <code>jq</code> is installed.</p>
+<h2 id="the-fallback-refuses-every-bash-command">The fallback refuses every Bash command<a class="headerlink" href="#the-fallback-refuses-every-bash-command" title="Permanent link">&para;</a></h2>
+<p>Shell cannot be checked safely with a first-word match: a compound
+command, an assignment or wrapper prefix, a subshell and a nested shell
+all hide a raw <code>git</code> or <code>gh</code>. So when <code>vrg-hook-guard</code> is not on <code>PATH</code>,
+the shim does not try to parse the command. It denies every <code>Bash</code>
+command, with a JSON <code>permissionDecision: "deny"</code> on stdout and exit 0,
+and keeps no allowance, not even for an install command. A payload for a
+tool other than <code>Bash</code> passes through. Install vergil-tooling from a
+terminal outside the agent session to lift the refusal.</p>
 <p>The five branch/context checks below live in <code>vrg-commit</code> itself and
 run before <code>git commit</code> is invoked:</p>
 <h2 id="checks">Checks<a class="headerlink" href="#checks" title="Permanent link">&para;</a></h2>
