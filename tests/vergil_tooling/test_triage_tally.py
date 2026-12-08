@@ -109,6 +109,13 @@ def ruling(item_id: str, word: str) -> str:
     return f"Human ruling: {item_id} {word}: keep it. 2026-11-01T10:00:00Z"
 
 
+def ruling_superseding(item_id: str, word: str, comment_id: int) -> str:
+    """A corrected ruling line that names the comment it replaces."""
+    return (
+        f"Human ruling: {item_id} {word}: keep it. Supersedes: {comment_id}. 2026-11-01T10:00:00Z"
+    )
+
+
 def counts(defect: int = 0, out_of_scope: int = 0) -> str:
     """A merge-review counts record line, one count per kind."""
     return counts_line(
@@ -322,6 +329,10 @@ BAD_RULINGS = [
     "Human ruling: N0.1 record: keep it. 2026-11-01T10:00:00Z",
     "Human ruling: N0.S1 accept: keep it. 2026-11-01T10:00:00Z",
     "Human ruling: security: 1 findings: 0 fix. 2026-11-01T10:00:00Z",
+    "Human ruling: accept: keep it. Supersedes: 2. 2026-11-01T10:00:00Z",
+    "Human ruling: N0.1 accept: keep it. Supersedes: abc. 2026-11-01T10:00:00Z",
+    "Human ruling: N0.1 accept: keep it. Supersedes: 0. 2026-11-01T10:00:00Z",
+    "Human ruling: N0.1 accept: keep it. Supersedes: 2.",
 ]
 
 
@@ -380,6 +391,152 @@ def test_repeated_non_item_rulings_are_still_skipped(layer: trust_stubs.FakeItem
     assert t.human == {**ZERO_HUMAN, "fix": 1}
     assert (t.matched, t.matched_of) == (0, 1)
     assert stat() == [ItemState("N0.1", "C", True, "human")]
+
+
+def test_superseded_ruling_is_replaced_by_the_newer_one(layer: trust_stubs.FakeItems) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, ruling("N0.1", "fix")),
+        by_agent(3, ruling_superseding("N0.1", "accept", 2)),
+    )
+    assert stat() == [ItemState("N0.1", "C", True, "human")]
+    t = tal()
+    assert t.human == {**ZERO_HUMAN, "accept": 1}
+    assert (t.matched, t.matched_of) == (1, 1)
+
+
+def test_chain_of_superseding_rulings_counts_the_newest(layer: trust_stubs.FakeItems) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, ruling("N0.1", "fix")),
+        by_agent(3, ruling_superseding("N0.1", "accept", 2)),
+        by_agent(4, ruling_superseding("N0.1", "decline", 3)),
+    )
+    assert stat() == [ItemState("N0.1", "C", True, "human")]
+    t = tal()
+    assert t.human == {**ZERO_HUMAN, "decline": 1}
+    assert (t.matched, t.matched_of) == (0, 1)
+
+
+def test_two_rulings_on_one_id_in_one_comment_are_refused(
+    layer: trust_stubs.FakeItems, capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, ruling("N0.1", "fix") + "\n" + ruling("N0.1", "accept")),
+    )
+    msg = (
+        "non-review item N0.1 has more than one item-word ruling: comment 2 and comment 2;"
+        " the ID is refused, and no ruling on it is kept"
+    )
+    with pytest.raises(TriageError) as caught:
+        stat()
+    assert caught.value.problems == (msg,)
+    code, _out, err = run(capsys, "tally", "--issue", "o/r#7")
+    assert code == 1
+    assert f"{msg}\n" in err
+
+
+@pytest.mark.parametrize(
+    ("ruling_comments", "msg"),
+    [
+        (
+            [(2, ruling("N0.1", "fix")), (3, ruling_superseding("N0.1", "accept", 9))],
+            "non-review item N0.1: the ruling in comment 3 supersedes comment 9, which is not an"
+            " earlier item-word ruling on N0.1; the ID is refused, and no ruling on it is kept",
+        ),
+        (
+            [(2, ruling("N0.2", "fix")), (3, ruling_superseding("N0.1", "accept", 2))],
+            "non-review item N0.1: the ruling in comment 3 supersedes comment 2, which is not an"
+            " earlier item-word ruling on N0.1; the ID is refused, and no ruling on it is kept",
+        ),
+        (
+            [(2, ruling_superseding("N0.1", "accept", 1))],
+            "non-review item N0.1: the ruling in comment 2 supersedes comment 1, which is not an"
+            " earlier item-word ruling on N0.1; the ID is refused, and no ruling on it is kept",
+        ),
+    ],
+    ids=["nonexistent", "other-id", "not-a-ruling"],
+)
+def test_supersedes_naming_a_non_ruling_is_refused(
+    layer: trust_stubs.FakeItems,
+    capsys: pytest.CaptureFixture[str],
+    ruling_comments: list[tuple[int, str]],
+    msg: str,
+) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        *(by_agent(cid, body) for cid, body in ruling_comments),
+    )
+    with pytest.raises(TriageError) as status_caught:
+        stat()
+    assert status_caught.value.problems == (msg,)
+    with pytest.raises(TriageError) as tally_caught:
+        tal()
+    assert tally_caught.value.problems == (msg,)
+    code, out, err = run(capsys, "tally", "--issue", "o/r#7")
+    assert (code, out) == (1, "")
+    assert f"{msg}\n" in err
+
+
+def test_supersedes_a_later_ruling_is_refused(layer: trust_stubs.FakeItems) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, ruling_superseding("N0.1", "fix", 3)),
+        by_agent(3, ruling("N0.1", "accept")),
+    )
+    with pytest.raises(TriageError) as caught:
+        stat()
+    assert caught.value.problems == (
+        "non-review item N0.1: the ruling in comment 2 supersedes comment 3, which is not an"
+        " earlier item-word ruling on N0.1; the ID is refused, and no ruling on it is kept",
+    )
+
+
+def test_two_rulings_superseding_one_are_refused(layer: trust_stubs.FakeItems) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, ruling("N0.1", "fix")),
+        by_agent(3, ruling_superseding("N0.1", "accept", 2)),
+        by_agent(4, ruling_superseding("N0.1", "decline", 2)),
+    )
+    with pytest.raises(TriageError) as caught:
+        stat()
+    assert caught.value.problems == (
+        "non-review item N0.1 has more than one item-word ruling: comment 3 and comment 4;"
+        " the ID is refused, and no ruling on it is kept",
+    )
+
+
+def test_unlinked_duplicate_after_a_superseded_ruling_is_refused(
+    layer: trust_stubs.FakeItems,
+) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, ruling("N0.1", "fix")),
+        by_agent(3, ruling_superseding("N0.1", "accept", 2)),
+        by_agent(4, ruling("N0.1", "decline")),
+    )
+    with pytest.raises(TriageError) as caught:
+        stat()
+    assert caught.value.problems == (
+        "non-review item N0.1 has more than one item-word ruling: comment 3 and comment 4;"
+        " the ID is refused, and no ruling on it is kept",
+    )
+
+
+def test_plain_ruling_mentioning_supersedes_is_unaffected(layer: trust_stubs.FakeItems) -> None:
+    plain = "Human ruling: N0.1 fix: keep. Supersedes is not used here. 2026-11-01T10:00:00Z"
+    set_issue(layer, by_agent(1, render([C], 1)), by_agent(2, plain))
+    assert stat() == [ItemState("N0.1", "C", True, "human")]
+    assert tal().human == {**ZERO_HUMAN, "fix": 1}
 
 
 @pytest.mark.parametrize(

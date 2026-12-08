@@ -15,8 +15,13 @@ From those comments:
   stop words, the security rulings and the security counts line are recognised
   and counted nowhere. A line that starts with ``Human ruling:`` or ``Recorded:``
   and matches no form is malformed: it is reported, counted nowhere, and fails
-  the command. More than one item-word ruling on an ID is refused, naming the ID;
-  the first is not kept;
+  the command. A corrected item-word ruling is a line of the form
+  ``Human ruling: <ID> <word>: <direction>. Supersedes: <comment-id>. <time>``
+  that names an earlier item-word ruling on the same ID; the newest ruling in
+  such a chain counts. Two item-word rulings on an ID with no supersedes link
+  between them (or two in one comment, or two superseding the same ruling) are
+  refused, naming the ID, and no ruling on it is kept. A supersedes that names a
+  comment which holds no earlier item-word ruling on that ID is refused too;
 - the merge review's records (:func:`~vergil_tooling.lib.merge_review.record.records_in_stream`)
   give the review's ``out-of-scope`` and ``defect`` findings.
 
@@ -68,8 +73,10 @@ _HUMAN_ORDER = ("accept", "fix", "decline", "dismiss", "file")
 _ITEM_FORM = re.compile(
     r"Human ruling: (?P<id>N0\.[1-9][0-9]*)"
     r" (?P<word>fix|accept|decline|dismiss|file|extract|continue|handoff|unbatch)"
-    r": .+\. \S.*"
+    r": (?P<direction>.+?)(?:\. Supersedes: (?P<supersedes>[1-9][0-9]*))?\. \S.*"
 )
+#: The text that marks a supersedes link; a line that has it but no valid link is malformed.
+_SUPERSEDES_MARK = ". Supersedes:"
 _SECURITY_FORM = re.compile(r"Human ruling: N0\.S[1-9][0-9]* (record|reject): .+\. \S.*")
 _COUNTS_FORM = re.compile(
     r"Human ruling: security: [0-9]+ findings: [0-9]+ fix, [0-9]+ record, [0-9]+ reject\. \S.*"
@@ -137,24 +144,41 @@ class TallyReport:
 
 @dataclass(frozen=True)
 class _Ruling:
-    """A recognised ruling line; ``id`` and ``word`` are set only for an item word."""
+    """A recognised ruling line; ``id``, ``word`` and ``supersedes`` are set only for an item word.
+
+    ``supersedes`` is the comment ID the line replaces, or None when it names none.
+    """
 
     id: str | None
     word: str | None
+    supersedes: int | None = None
+
+
+@dataclass(frozen=True)
+class _Placed:
+    """An item-word ruling line as read, in comment order, before the chains are resolved."""
+
+    id: str
+    word: str
+    comment: int
+    supersedes: int | None
 
 
 @dataclass
 class _Scan:
     """What one read of the trusted comments holds, before any counting.
 
-    ``human`` and ``recorded`` hold the first item-word ruling on each ID and the
-    IDs with a ``Recorded:`` line; ``human_at`` and ``item_at`` hold the comment
-    each ruling and each item came from, so a refusal can name both comments.
-    ``refused`` holds the problems that refuse the command outright.
+    ``placed`` holds every item-word ruling line in read order. :func:`_resolve` turns
+    it into ``human``, the settled word of each ID (the newest ruling in its supersedes
+    chain), and ``human_at``, the comment that ruling came from, so a refusal can name
+    comments; ``recorded`` holds the IDs with a ``Recorded:`` line, and ``item_at`` the
+    comment each item came from. ``refused`` holds the problems that refuse the command
+    outright.
     """
 
     items: list[PostedItem]
     item_at: dict[str, int]
+    placed: list[_Placed]
     human: dict[str, str]
     human_at: dict[str, int]
     recorded: set[str]
@@ -168,9 +192,16 @@ def _classify(line: str) -> _Ruling | None:
     """The ruling a ``Human ruling:`` *line* is, or None when it matches no form."""
     match = _ITEM_FORM.fullmatch(line)
     if match is not None:
+        if _SUPERSEDES_MARK in line and match["supersedes"] is None:
+            return None
         word = match["word"]
         if word in ITEM_WORDS:
-            return _Ruling(id=match["id"], word=word)
+            supersedes = match["supersedes"]
+            return _Ruling(
+                id=match["id"],
+                word=word,
+                supersedes=None if supersedes is None else int(supersedes),
+            )
         return _Ruling(id=None, word=None)
     if _SECURITY_FORM.fullmatch(line) is not None or _COUNTS_FORM.fullmatch(line) is not None:
         return _Ruling(id=None, word=None)
@@ -192,15 +223,64 @@ def _read_lines(comment: comments.IssueComment, scan: _Scan) -> None:
             if ruling is None:
                 scan.malformed.append((comment.id, line))
             elif ruling.id is not None and ruling.word is not None:
-                if ruling.id in scan.human_at:
-                    scan.refused.append(
-                        f"non-review item {ruling.id} has more than one item-word ruling:"
-                        f" comment {scan.human_at[ruling.id]} and comment {comment.id}; the ID"
-                        " is refused, and no ruling on it is kept"
+                scan.placed.append(
+                    _Placed(
+                        id=ruling.id,
+                        word=ruling.word,
+                        comment=comment.id,
+                        supersedes=ruling.supersedes,
                     )
-                else:
-                    scan.human[ruling.id] = ruling.word
-                    scan.human_at[ruling.id] = comment.id
+                )
+
+
+def _repeated(item_id: str, first: int, second: int) -> str:
+    """The refusal for two item-word rulings on one ID that do not form a supersedes chain."""
+    return (
+        f"non-review item {item_id} has more than one item-word ruling:"
+        f" comment {first} and comment {second}; the ID is refused, and no ruling on it is kept"
+    )
+
+
+def _resolve(scan: _Scan) -> None:
+    """Settle each ID's ruling from its placed lines, refusing what does not chain.
+
+    Walking an ID's lines in order: a second line in the same comment is refused; a
+    line that supersedes a comment with no earlier ruling on that ID is refused; a
+    superseded comment is recorded as replaced. Once the walk is done, the rulings no
+    later one replaces are the heads of the chains: more than one head is refused, and a
+    single head settles the ID.
+    """
+    seen: dict[str, list[_Placed]] = {}
+    replaced: dict[str, set[int]] = {}
+    refused_ids: set[str] = set()
+    for placed in scan.placed:
+        earlier = seen.setdefault(placed.id, [])
+        if any(entry.comment == placed.comment for entry in earlier):
+            scan.refused.append(_repeated(placed.id, placed.comment, placed.comment))
+            refused_ids.add(placed.id)
+        elif placed.supersedes is not None:
+            if any(entry.comment == placed.supersedes for entry in earlier):
+                replaced.setdefault(placed.id, set()).add(placed.supersedes)
+            else:
+                scan.refused.append(
+                    f"non-review item {placed.id}: the ruling in comment {placed.comment}"
+                    f" supersedes comment {placed.supersedes}, which is not an earlier"
+                    f" item-word ruling on {placed.id}; the ID is refused, and no ruling on it"
+                    " is kept"
+                )
+                refused_ids.add(placed.id)
+        earlier.append(placed)
+    for item_id, entries in seen.items():
+        if item_id in refused_ids:
+            continue
+        superseded = replaced.get(item_id, set())
+        heads = [entry for entry in entries if entry.comment not in superseded]
+        for other in heads[1:]:
+            scan.refused.append(_repeated(item_id, heads[0].comment, other.comment))
+            refused_ids.add(item_id)
+        if item_id not in refused_ids:
+            scan.human[item_id] = heads[0].word
+            scan.human_at[item_id] = heads[0].comment
 
 
 def _scan(stream: comments.Stream) -> _Scan:
@@ -208,6 +288,7 @@ def _scan(stream: comments.Stream) -> _Scan:
     scan = _Scan(
         items=[],
         item_at={},
+        placed=[],
         human={},
         human_at={},
         recorded=set(),
@@ -243,6 +324,7 @@ def _scan(stream: comments.Stream) -> _Scan:
                     scan.item_at[item.id] = comment.id
                     scan.items.append(item)
         _read_lines(comment, scan)
+    _resolve(scan)
     return scan
 
 
@@ -285,7 +367,9 @@ def status(repo: str, issue: int, *, authors: TrustedAuthors) -> list[ItemState]
 
     Raises :class:`TriageError` when the issue holds a legacy comment, a
     malformed ruling or ``Recorded:`` line, or a refusal (an item ID in more than
-    one record, or more than one item-word ruling on an ID), naming each. A
+    one record, more than one item-word ruling on an ID with no supersedes link
+    between them, or a supersedes that names no earlier ruling on its ID), naming
+    each. A
     malformed record raises :class:`~vergil_tooling.lib.machine_record.MachineRecordError`;
     a failed read raises :class:`~vergil_tooling.lib.trust.TrustReadError`.
     """
@@ -336,8 +420,9 @@ def tally_report(repo: str, issue: int, *, authors: TrustedAuthors) -> TallyRepo
 
     Unlike :func:`status`, a legacy comment or a malformed ruling or ``Recorded:``
     line does not raise: each is reported in the result and the count goes on. A
-    refusal (an item ID in more than one record, or more than one item-word ruling
-    on an ID), a malformed record or a failed read still raises. The trusted
+    refusal (an item ID in more than one record, an unlinked duplicate item-word
+    ruling on an ID, or a supersedes that names no earlier ruling on its ID), a
+    malformed record or a failed read still raises. The trusted
     comments are read once, here, and the review records come from that read.
     """
     stream = comments.read_stream(repo, issue, authors)
