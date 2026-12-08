@@ -323,6 +323,72 @@ def test_prefix_missing_value() -> None:
     assert main(["--prefix"]) == 1
 
 
+_DOCS_VERGIL_TOML = """\
+[project]
+repository-type = "library"
+versioning-scheme = "semver"
+branching-model = "library-release"
+release-model = "tagged-release"
+primary-language = "python"
+
+[dependencies]
+vergil = "v2.0"
+
+[ci]
+versions = ["3.14"]
+
+[container]
+env-prefixes = []
+prefix = "{prefix}"
+"""
+
+
+def _docs_image_for(tmp_path: Path, argv: list[str]) -> tuple[int, MagicMock]:
+    with (
+        patch(f"{_MOD}.git.repo_root", return_value=tmp_path),
+        patch(f"{_MOD}.detect_runtime", return_value="docker"),
+        patch(f"{_MOD}.build_container_args") as mock_build,
+        patch(f"{_MOD}.os.execvp"),
+        patch.dict("os.environ", {}, clear=True),
+    ):
+        mock_build.side_effect = lambda _root, image, cmd, **_kw: [
+            "docker",
+            "run",
+            "--rm",
+            image,
+            *cmd,
+        ]
+        rc = main(argv)
+    return rc, mock_build
+
+
+def test_config_prefix_used_without_flag(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_DOCS_VERGIL_TOML.format(prefix="dev"))
+    _rc, mock_build = _docs_image_for(tmp_path, ["serve"])
+    assert mock_build.call_args[0][1] == "ghcr.io/vergil-project/dev-base:latest"
+
+
+def test_flag_overrides_config_prefix(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_DOCS_VERGIL_TOML.format(prefix="dev"))
+    _rc, mock_build = _docs_image_for(tmp_path, ["--prefix", "prod", "serve"])
+    assert mock_build.call_args[0][1] == "ghcr.io/vergil-project/prod-base:latest"
+
+
+def test_no_config_prefix_defaults_to_prod(tmp_path: Path) -> None:
+    _rc, mock_build = _docs_image_for(tmp_path, ["serve"])
+    assert mock_build.call_args[0][1] == "ghcr.io/vergil-project/prod-base:latest"
+
+
+def test_invalid_configured_prefix_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "vergil.toml").write_text(_DOCS_VERGIL_TOML.format(prefix="staging"))
+    rc, mock_build = _docs_image_for(tmp_path, ["serve"])
+    assert rc == 1
+    mock_build.assert_not_called()
+    assert "'staging'" in capsys.readouterr().err
+
+
 def test_build_delegates_to_build_container_args(tmp_path: Path) -> None:
     image = "ghcr.io/vergil-project/prod-base:latest"
     with (

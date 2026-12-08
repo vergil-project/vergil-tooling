@@ -26,6 +26,7 @@ from vergil_tooling.lib.cache_prune import (
 )
 from vergil_tooling.lib.cache_space import CacheSpaceError
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.config import ConfigError
 from vergil_tooling.lib.container import (
     PackageJsonError,
     assert_runtime_available,
@@ -34,6 +35,7 @@ from vergil_tooling.lib.container import (
     repo_resolution,
     report_package_json_error,
     resolve_language,
+    resolve_prefix,
 )
 from vergil_tooling.lib.container_cache import (
     CacheKey,
@@ -124,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         return dispatch[args.command](args, runtime=runtime)
     except PackageJsonError as exc:
         report_package_json_error(exc)
-    except (VersionsError, CacheSpaceError, ToolingResolveError) as exc:
+    except (VersionsError, CacheSpaceError, ToolingResolveError, ConfigError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -133,7 +135,7 @@ def _cmd_build(_args: argparse.Namespace, *, runtime: str) -> int:
     repo_root = git.repo_root()
     lang = resolve_language(repo_root)
     resolution = repo_resolution(repo_root, lang)
-    base = default_image(resolution, fallback=True)
+    base = default_image(resolution, fallback=True, prefix=resolve_prefix(repo_root))
     assert_runtime_available(runtime)
     image = ensure_cached_image(
         repo_root, lang, base, runtime=runtime, build_env=container_env(resolution)
@@ -146,7 +148,9 @@ def _cmd_build(_args: argparse.Namespace, *, runtime: str) -> int:
 def _cmd_clean(_args: argparse.Namespace, *, runtime: str) -> int:
     repo_root = git.repo_root()
     lang = resolve_language(repo_root)
-    base = default_image(repo_resolution(repo_root, lang), fallback=True)
+    base = default_image(
+        repo_resolution(repo_root, lang), fallback=True, prefix=resolve_prefix(repo_root)
+    )
     branch = git.current_branch()
     existing = find_cached_image(base, branch, repo=cache_repo_name(repo_root), runtime=runtime)
     if existing is None:
@@ -164,7 +168,7 @@ def _cmd_status(_args: argparse.Namespace, *, runtime: str) -> int:
     repo_root = git.repo_root()
     lang = resolve_language(repo_root)
     resolution = repo_resolution(repo_root, lang)
-    base = default_image(resolution, fallback=True)
+    base = default_image(resolution, fallback=True, prefix=resolve_prefix(repo_root))
     branch = git.current_branch()
     repo = cache_repo_name(repo_root)
     existing = find_cached_image(base, branch, repo=repo, runtime=runtime)

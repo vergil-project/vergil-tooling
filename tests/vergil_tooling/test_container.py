@@ -8,11 +8,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from vergil_tooling.lib.config import ConfigError
 from vergil_tooling.lib.container import (
     _NPM_GLOBAL_ROOT,
     NEVER_FORWARDED,
     NEVER_FORWARDED_PREFIXES,
     PYCACHE_PREFIX,
+    VALID_PREFIXES,
     VERSION_WINDOW_MOUNT,
     PackageJsonError,
     assert_docker_available,
@@ -27,6 +29,7 @@ from vergil_tooling.lib.container import (
     repo_resolution,
     report_package_json_error,
     resolve_language,
+    resolve_prefix,
     version_window_override,
     withheld_reason,
     workspace_mount_args,
@@ -321,6 +324,66 @@ def test_default_image_fallback_dev_prefix() -> None:
     assert default_image(None, fallback=True, prefix="dev") == (
         "ghcr.io/vergil-project/dev-base:latest"
     )
+
+
+def _write_prefix(root: Path, prefix: str) -> None:
+    _write_config(root, "python")
+    text = (root / "vergil.toml").read_text()
+    (root / "vergil.toml").write_text(
+        text + f'[container]\nenv-prefixes = []\nprefix = "{prefix}"\n'
+    )
+
+
+def test_resolve_prefix_no_config_no_flag_is_prod(tmp_path: Path) -> None:
+    assert resolve_prefix(tmp_path) == "prod"
+
+
+def test_resolve_prefix_config_without_prefix_key_is_prod(tmp_path: Path) -> None:
+    _write_config(tmp_path, "python")
+    assert resolve_prefix(tmp_path) == "prod"
+
+
+def test_resolve_prefix_config_dev(tmp_path: Path) -> None:
+    _write_prefix(tmp_path, "dev")
+    assert resolve_prefix(tmp_path) == "dev"
+
+
+def test_resolve_prefix_config_prod(tmp_path: Path) -> None:
+    _write_prefix(tmp_path, "prod")
+    assert resolve_prefix(tmp_path) == "prod"
+
+
+def test_resolve_prefix_flag_overrides_config(tmp_path: Path) -> None:
+    _write_prefix(tmp_path, "dev")
+    assert resolve_prefix(tmp_path, "prod") == "prod"
+
+
+def test_resolve_prefix_flag_overrides_default_without_config(tmp_path: Path) -> None:
+    assert resolve_prefix(tmp_path, "dev") == "dev"
+
+
+def test_resolve_prefix_flag_prod_over_config_prod(tmp_path: Path) -> None:
+    _write_prefix(tmp_path, "prod")
+    assert resolve_prefix(tmp_path, "prod") == "prod"
+
+
+def test_resolve_prefix_invalid_flag_raises_naming_value(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="invalid prefix 'staging'"):
+        resolve_prefix(tmp_path, "staging")
+
+
+def test_resolve_prefix_invalid_configured_value_raises(tmp_path: Path) -> None:
+    _write_config(tmp_path, "python")
+    text = (tmp_path / "vergil.toml").read_text()
+    (tmp_path / "vergil.toml").write_text(
+        text + '[container]\nenv-prefixes = []\nprefix = "staging"\n'
+    )
+    with pytest.raises(ConfigError, match="staging"):
+        resolve_prefix(tmp_path)
+
+
+def test_valid_prefixes_are_dev_and_prod() -> None:
+    assert VALID_PREFIXES == ("dev", "prod")
 
 
 def test_default_image_unpinned_app_is_newest_window_version(tmp_path: Path) -> None:

@@ -64,6 +64,7 @@ the dev-tree override venv.
 | [vrg-container-docs](cli-tools-overview.md#vrg-container-docs) | Preview/build MkDocs in a dev container |
 | [vrg-container-build-command](cli-tools-overview.md#vrg-container-build-command) | Print the declared `[container].build-command` (CI consumption) |
 | [vrg-container-system-packages](cli-tools-overview.md#vrg-container-system-packages) | Print the declared `[container].system-packages` (CI consumption) |
+| [vrg-container-prefix](cli-tools-overview.md#vrg-container-prefix) | Print the `dev` or `prod` image prefix this repo resolves to (CI consumption) |
 | [vrg-container-cache](cli-tools-overview.md#vrg-container-cache) | Manage the per-branch cached dev image |
 | [vrg-scorecard](cli-tools-overview.md#vrg-scorecard) | Run OpenSSF Scorecard in a dev container with a GitHub App token |
 | [vrg-generate-commands](cli-tools-overview.md#vrg-generate-commands) | Generate MQSC command methods |

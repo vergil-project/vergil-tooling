@@ -27,12 +27,14 @@ from pathlib import Path
 from vergil_tooling.bin import vrg_docs_patch_nav, vrg_docs_stage
 from vergil_tooling.lib import git
 from vergil_tooling.lib.cli import cli_main
-from vergil_tooling.lib.config import container_env_prefixes
+from vergil_tooling.lib.config import ConfigError, container_env_prefixes
 from vergil_tooling.lib.container import (
+    VALID_PREFIXES,
     PackageJsonError,
     build_container_args,
     detect_runtime,
     report_package_json_error,
+    resolve_prefix,
 )
 from vergil_tooling.lib.docs import (
     HUB_OVERRIDES_DIR,
@@ -45,8 +47,6 @@ from vergil_tooling.lib.docs import (
 from vergil_tooling.lib.output import emit_error
 from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.versions.extensions.python import source_env
-
-_VALID_PREFIXES = {"dev", "prod"}
 
 # The nav-patched copy of the mkdocs config, written next to the original so
 # every path the config holds (docs_dir, mkdocstrings paths, INHERIT) still
@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         _usage(port)
         return 0
 
-    prefix = "prod"
+    flag_prefix: str | None = None
     if "--prefix" in args:
         pi = args.index("--prefix")
         if pi + 1 >= len(args):
@@ -81,11 +81,11 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-        prefix = args[pi + 1]
-        if prefix not in _VALID_PREFIXES:
-            allowed = ", ".join(sorted(_VALID_PREFIXES))
+        flag_prefix = args[pi + 1]
+        if flag_prefix not in VALID_PREFIXES:
+            allowed = ", ".join(sorted(VALID_PREFIXES))
             print(
-                f"error: invalid prefix '{prefix}' (allowed: {allowed})",
+                f"error: invalid prefix '{flag_prefix}' (allowed: {allowed})",
                 file=sys.stderr,
             )
             return 1
@@ -104,6 +104,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     repo_root = git.repo_root()
+    try:
+        prefix = resolve_prefix(repo_root, flag_prefix)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     staged_config = _stage_sources(repo_root, config)
     if staged_config is None:
         return 1
@@ -188,7 +193,8 @@ def _usage(port: str) -> None:
     print("  build   Build the static documentation site")
     print()
     print("Options:")
-    print("  --prefix <dev|prod>  image prefix (default: prod)")
+    print("  --prefix <dev|prod>  image prefix (default: the repo's [container].prefix,")
+    print("                       else prod)")
     print()
     print("Environment variables:")
     print("  DOCKER_DOCS_IMAGE  Container image (override; ignores --prefix)")
