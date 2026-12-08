@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from vergil_tooling.lib import claude_marketplace, vm_packages
+from vergil_tooling.lib import claude_marketplace, forge_access, vm_packages
 from vergil_tooling.lib.atomic_write import atomic_write_cmd
 from vergil_tooling.lib.shared_paths import VM_FILE_NAME as SHARED_PATHS_FILE_NAME
 from vergil_tooling.lib.trusted_authors import VM_FILE_NAME, render_vm_file
@@ -257,6 +257,275 @@ def _inject_conan_token(transport: Transport, token_path: str) -> None:
         f" || echo '{_BASHRC_CONAN_SOURCE_LINE}' >> ~/.bashrc"
     )
     transport.run("bash", "-c", source_cmd)
+
+
+_FORGE_TOKEN_FILE = "~/.config/vergil/forge-token"  # noqa: S105 - a path, not a secret
+_GUEST_HOSTS = "/etc/hosts"
+_HOSTS_BEGIN = "# vergil-services begin"
+_HOSTS_END = "# vergil-services end"
+_HOSTS_LINE = re.compile(r"^\S+ [a-z0-9.-]+\.home\.arpa$")
+# Where fj v0.7.0 keeps its credentials (decision record 0001, FORGE_CAPABILITIES).
+_FJ_KEYS_FILE = "~/.local/share/forgejo-cli/keys.json"
+_HELPER_KEY = re.compile(r"^credential\.(http://[a-z0-9.-]+\.home\.arpa(?::[0-9]+)?/)\.helper$")
+
+
+def _read_hosts_lines(hosts_file: Path) -> list[str] | None:
+    """Return the validated lines of *hosts_file*, or ``None`` when it does not exist.
+
+    Every non-blank line must be ``<address> <name>.home.arpa``; the first that
+    is not exits 1 naming the line, before anything is written to a guest.
+    """
+    if not hosts_file.exists():
+        return None
+    lines = [line.strip() for line in hosts_file.read_text().splitlines() if line.strip()]
+    for line in lines:
+        if not _HOSTS_LINE.fullmatch(line):
+            print(
+                f"ERROR: {hosts_file}: line {line!r} is not '<address> <name>.home.arpa'",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+    return lines
+
+
+def _read_forge_token(token_path: str) -> str:
+    """Return the forge token from its host file, which must exist and be mode 0600."""
+    path = Path(token_path).expanduser()
+    if not path.is_file():
+        print(f"ERROR: forge token file not found: {path}", file=sys.stderr)
+        raise SystemExit(1)
+    mode = path.stat().st_mode & 0o777
+    if mode != 0o600:
+        print(
+            f"ERROR: forge token file {path} is mode {mode:04o}; it must be 0600 "
+            f"(chmod 600 {path})",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    token = path.read_text().strip()
+    if not token:
+        print(f"ERROR: forge token file {path} is empty", file=sys.stderr)
+        raise SystemExit(1)
+    return token
+
+
+def _hosts_without_block(current: str) -> tuple[str, bool]:
+    """Return *current* (an ``/etc/hosts``) without the services block, and whether it had one."""
+    kept: list[str] = []
+    inside = found = False
+    for line in current.splitlines():
+        if line == _HOSTS_BEGIN:
+            inside = found = True
+        elif inside and line == _HOSTS_END:
+            inside = False
+        elif not inside:
+            kept.append(line)
+    if inside:
+        print(
+            f"ERROR: the guest's {_GUEST_HOSTS} has '{_HOSTS_BEGIN}' with no '{_HOSTS_END}'; "
+            "fix the file by hand",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    return "".join(f"{line}\n" for line in kept), found
+
+
+def _write_guest_hosts(transport: Transport, content: str) -> None:
+    command = f"sudo bash -c {shlex.quote(atomic_write_cmd(_GUEST_HOSTS, 0o644))}"
+    transport.pipe(command, content)
+
+
+def _set_hosts_block(transport: Transport, lines: list[str]) -> None:
+    """Replace the guest's services block in ``/etc/hosts`` with *lines*, keeping the rest."""
+    current = transport.run("cat", _GUEST_HOSTS).stdout
+    base, _found = _hosts_without_block(current)
+    block = "".join(f"{line}\n" for line in [_HOSTS_BEGIN, *lines, _HOSTS_END])
+    _write_guest_hosts(transport, base + block)
+
+
+def _git_global(transport: Transport, *args: str) -> str:
+    """Run ``git config --global`` *args* in the guest as one shell word list."""
+    command = shlex.join(["git", "config", "--global", *args])
+    return transport.run("bash", "-c", command).stdout
+
+
+def _fj_on_path(transport: Transport) -> bool:
+    try:
+        transport.run("bash", "-c", "command -v fj >/dev/null")
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def _credential_helper(username: str) -> str:
+    """The git credential helper line: prints the account and the token file's content."""
+    return (
+        f'!f() {{ test "$1" = get && echo username={username} '
+        f"&& printf 'password=%s\\n' \"$(cat {_FORGE_TOKEN_FILE})\"; }}; f"
+    )
+
+
+def _fj_host(origin: str) -> str:
+    """The forge's host and port as ``fj`` records it, from an origin with a trailing slash."""
+    return origin.removeprefix("http://").rstrip("/")
+
+
+def _set_git_helper(transport: Transport, origin: str, username: str) -> None:
+    print("  Configuring git credential helper for the forge...")
+    _git_global(transport, f"credential.{origin}.helper", _credential_helper(username))
+
+
+def _set_fj_credential(transport: Transport, origin: str, token: str) -> None:
+    """Give ``fj`` the token for the forge's origin only, on stdin (never an argument)."""
+    if not _fj_on_path(transport):
+        print(
+            "WARNING: fj is not installed in this VM (it was built before the fj template); "
+            "fj gets no credential. Rebuild it with 'vrg-vm rebuild'.",
+            file=sys.stderr,
+        )
+        return
+    print("  Giving fj the forge token...")
+    command = f"fj auth add-token -H {shlex.quote(origin.rstrip('/'))}"
+    try:
+        transport.pipe(command, token + "\n")
+    except subprocess.CalledProcessError as exc:
+        print(
+            f"ERROR: fj auth add-token failed for {origin} (exit status {exc.returncode})",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from exc
+
+
+def _leftover_helper_keys(transport: Transport) -> list[tuple[str, str]]:
+    """Return the guest's git credential helper keys that name a ``*.home.arpa`` origin.
+
+    Each is ``(key, origin)``. ``git config --get-regexp`` exits 1 for no match,
+    which is fine here; any other exit raises.
+    """
+    out = transport.run(
+        "bash", "-c", "git config --global --get-regexp '^credential[.]'; [ $? -le 1 ]"
+    ).stdout
+    found: list[tuple[str, str]] = []
+    for line in out.splitlines():
+        key = line.split(" ", 1)[0]
+        match = _HELPER_KEY.fullmatch(key)
+        if match is not None:
+            found.append((key, match.group(1)))
+    return found
+
+
+def _leftover_origin(origin_file: Path) -> str | None:
+    """The origin *origin_file* holds, or ``None`` when it is absent or not an origin."""
+    try:
+        text = origin_file.read_text().strip()
+    except OSError:
+        return None
+    return text if forge_access.ORIGIN_PATTERN.fullmatch(text) else None
+
+
+def _remove_forge_access(transport: Transport, origin_file: Path) -> list[str]:
+    """Remove any forge access an earlier run left in the guest; return what was removed."""
+    removed: list[str] = []
+    origins: list[str] = []
+
+    for key, origin in _leftover_helper_keys(transport):
+        origins.append(origin)
+        _git_global(transport, "--unset", key)
+        removed.append(f"git credential helper {key}")
+
+    known = _leftover_origin(origin_file)
+    if known is not None and known not in origins:
+        origins.append(known)
+    for origin in origins:
+        host = _fj_host(origin)
+        # rc 1 is "not there" (no key file, or no entry); any other failure raises.
+        probe = f"test -f {_FJ_KEYS_FILE} && grep -qF -- {shlex.quote(host)} {_FJ_KEYS_FILE}"
+        try:
+            transport.run("bash", "-c", probe)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != 1:
+                raise
+            continue
+        if not _fj_on_path(transport):
+            print(
+                f"WARNING: fj still holds a credential for {host} but is not on this VM's "
+                "PATH; remove it with 'fj auth logout' or rebuild the VM",
+                file=sys.stderr,
+            )
+            continue
+        transport.run("fj", "auth", "logout", host)
+        removed.append(f"fj credential for {host}")
+
+    token_gone = transport.run(
+        "bash",
+        "-c",
+        f'f={_FORGE_TOKEN_FILE}; if [ -e "$f" ]; then rm -f -- "$f" && echo removed; fi',
+    ).stdout
+    if token_gone.strip() == "removed":
+        removed.append(f"token file {_FORGE_TOKEN_FILE}")
+
+    base, found = _hosts_without_block(transport.run("cat", _GUEST_HOSTS).stdout)
+    if found:
+        _write_guest_hosts(transport, base)
+        removed.append(f"{_GUEST_HOSTS} block '{_HOSTS_BEGIN}'")
+    return removed
+
+
+def inject_forge_access(
+    transport: Transport,
+    identity: Identity,
+    hosts_file: Path,
+    origin_file: Path,
+    *,
+    identity_name: str = "",
+) -> None:
+    """Give a forge identity's Lima VM the forge's hosts lines, token and ``fj`` credential.
+
+    For an identity whose stanza sets ``forge_token_path`` (a forge identity):
+    replaces the services block of the guest's ``/etc/hosts`` with the lines of
+    *hosts_file* (when it exists; each must be ``<address> <name>.home.arpa``),
+    writes the token to ``~/.config/vergil/forge-token`` (mode 0600), sets a git
+    credential helper scoped to the forge's origin, read from *origin_file*, and
+    gives ``fj`` the same token for that origin. Everything is validated on the
+    host before anything is written to the guest; a token file that is not mode
+    0600, or an origin file that does not hold exactly the forge's origin, exits
+    1 naming the file.
+
+    For any other identity it configures nothing, prints one line saying the
+    identity has no forge account, and removes any forge access an earlier run
+    left, naming what it removed, so an identity whose forge settings are taken
+    away holds none after its next start or session.
+
+    Call it for a Lima VM only: a cloud box can never reach the forge and gets
+    no forge access.
+    """
+    if not identity.forge_token_path:
+        label = identity_name or identity.vm_instance
+        print(f"  identity {label} has no forge account: no forge network, hosts lines or token")
+        removed = _remove_forge_access(transport, origin_file)
+        if removed:
+            print(f"  Removed leftover forge access: {', '.join(removed)}")
+        return
+
+    hosts_lines = _read_hosts_lines(hosts_file)
+    origin = forge_access.read_forge_origin(origin_file)
+    token = _read_forge_token(identity.forge_token_path)
+
+    if hosts_lines is None:
+        print(
+            f"WARNING: {hosts_file} not found; the VM's /etc/hosts gets no forge lines. "
+            "Run the services host's 'up' first.",
+            file=sys.stderr,
+        )
+    else:
+        print("  Writing the forge hosts lines...")
+        _set_hosts_block(transport, hosts_lines)
+
+    print("  Injecting the forge token...")
+    transport.run("bash", "-c", "mkdir -p ~/.config/vergil")
+    transport.pipe(atomic_write_cmd(_FORGE_TOKEN_FILE, 0o600), token + "\n")
+    _set_git_helper(transport, origin, identity.forge_username)
+    _set_fj_credential(transport, origin, token)
 
 
 def get_tooling_version(transport: Transport) -> str | None:

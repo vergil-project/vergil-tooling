@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from vergil_tooling.lib import progress
+from vergil_tooling.lib import forge_access, progress
 from vergil_tooling.lib.vm_cloud import provision_params
 
 _TEMPLATE_URL = (
@@ -234,6 +234,49 @@ def nested_virt_unsupported_reason() -> str | None:
     return _nested_virt_unsupported_reason(system, platform.mac_ver()[0], cpu_brand)
 
 
+# The shared VM network a forge identity's VMs join (decision record 0001 in
+# vergil-project/vergil-services, ``NETWORK_MODE``): Lima's ``user-v2``, which
+# needs no root-installed helper.
+FORGE_NETWORK = "user-v2"
+
+# Lima matches ``portForwards`` rules first-match-wins, so this rule, placed
+# after every repository forward, turns off every automatic forward (the
+# record's ``RESOLUTION``): an agent VM forwards only what its repository
+# lists, and never the forge's port.
+_IGNORE_ALL_FORWARDS: dict[str, object] = {
+    "guestIP": "0.0.0.0",  # noqa: S104 - a Lima rule matching every guest address
+    "guestIPMustBeZero": False,
+    "proto": "any",
+    "guestPortRange": [1, 65535],
+    "ignore": True,
+}
+
+
+def port_forward_rules(port_forwards: list[str] | None, forge_port: int) -> list[dict[str, object]]:
+    """Return a VM's Lima ``portForwards``: its repository's forwards, then ignore-all.
+
+    Each repository ``port_forwards`` entry (``<port>|<host>:<port>``) becomes a
+    rule forwarding that guest port to the same port on the Mac, ahead of the
+    ignore-all rule, so it keeps working. An entry on *forge_port* exits 1,
+    naming the port: only the services VM may hold the Mac's forge port, and a
+    repository forward there would be forwarded to it whenever the services VM
+    is stopped.
+    """
+    rules: list[dict[str, object]] = []
+    for entry in port_forwards or []:
+        port = int(entry.split("|", 1)[0])
+        if port == forge_port:
+            print(
+                f"ERROR: port_forwards entry {entry!r} uses port {port}, the forge's port: "
+                "only the services VM may hold the Mac's forge port. Use another port.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        rules.append({"guestPort": port, "hostPort": port})
+    rules.append(dict(_IGNORE_ALL_FORWARDS))
+    return rules
+
+
 def create_vm(
     instance: str,
     template: Path,
@@ -248,7 +291,18 @@ def create_vm(
     port_forwards: list[str] | None = None,
     fingerprint: str | None = None,
     nested: bool = False,
+    forge_network: bool = False,
 ) -> None:
+    """Create a Lima VM from *template*.
+
+    *forge_network* attaches the shared forge network (:data:`FORGE_NETWORK`), for
+    a forge identity's VM only; the static template carries no shared network.
+    Every VM gets the ignore-all ``portForwards`` rule after its repository's
+    own forwards (:func:`port_forward_rules`).
+    """
+    # Refuse a repository forward on the forge's port before anything is created.
+    forge_port = forge_access.forge_port(forge_access.services_forge_origin_path())
+    forwards = port_forward_rules(port_forwards, forge_port)
     claude_projects_path = Path.home() / ".claude" / "projects"
     claude_skills_path = Path.home() / ".claude" / "skills"
     claude_projects_path.mkdir(parents=True, exist_ok=True)
@@ -268,7 +322,10 @@ def create_vm(
         f'--set=.mounts[2].location = "{claude_skills}"',
         f'--set=.mounts[2].mountPoint = "{claude_skills}"',
         "--set=.mounts[2].writable = false",
+        f"--set=.portForwards = {json.dumps(forwards)}",
     ]
+    if forge_network:
+        args.append(f"--set=.networks = {json.dumps([{'lima': FORGE_NETWORK}])}")
     if cpus is not None:
         args.append(f"--set=.cpus = {cpus}")
     if memory is not None:

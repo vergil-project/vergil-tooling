@@ -101,6 +101,7 @@ def _stub_guest_transport() -> Iterator[None]:
         patch(mod + "link_claude_dirs"),
         patch(mod + "copy_claude_config"),
         patch(mod + "inject_credentials"),
+        patch(mod + "inject_forge_access"),
         patch(mod + "inject_trusted_authors"),
         patch(mod + "inject_shared_paths"),
         patch(mod + "install_tooling"),
@@ -258,7 +259,7 @@ def _stub_target(
         port_forwards=[],
         nested=False,
     )
-    identity = types.SimpleNamespace(cpus=4, memory="8GiB", disk="100GiB")
+    identity = types.SimpleNamespace(cpus=4, memory="8GiB", disk="100GiB", forge_token_path="")
     return cast(
         "Target",
         types.SimpleNamespace(
@@ -538,6 +539,7 @@ class TestCreate:
             cpus=12,
             memory="32GiB",
             disk="100GiB",
+            forge_network=False,
         )
 
 
@@ -761,6 +763,7 @@ class TestGrowDisk:
             "edit_disk",
             "start_vm",
             "inject_credentials",
+            "inject_forge_access",
             "inject_trusted_authors",
             "inject_shared_paths",
             "root_fs_bytes",
@@ -799,6 +802,14 @@ class TestGrowDisk:
         # The base VM carries no fingerprint: nothing is read or stamped.
         lima["read_fingerprint"].assert_not_called()
         lima["stamp_fingerprint"].assert_not_called()
+
+    def test_grow_delivers_forge_access_again(
+        self, lima: dict[str, MagicMock], forge_config_file: Path
+    ) -> None:
+        lima["vm_disk_bytes"].side_effect = [50 * _GIB, 100 * _GIB]
+        assert main(["grow-disk", "--config", str(forge_config_file)]) == 0
+        lima["inject_forge_access"].assert_called_once()
+        _assert_transport(lima["inject_forge_access"], "vergil-agent")
 
     def test_refuses_a_shrink(
         self, lima: dict[str, MagicMock], config_file: Path, capsys: pytest.CaptureFixture[str]
@@ -1361,6 +1372,291 @@ class TestTrustedAuthorsDelivery:
         ]
 
 
+@pytest.fixture()
+def forge_config_file(tmp_path: Path) -> Path:
+    """An identities.toml whose only identity is a forge identity (epic .github#1996)."""
+    p = tmp_path / "identities-forge.toml"
+    p.write_text(
+        textwrap.dedent("""\
+        default_identity = "vergil"
+        vergil = "v2.0"
+        projects_dir = "/home/user/projects"
+
+        [identities.vergil]
+        vm_instance = "vergil-agent"
+        auth_type = "app"
+        app_id = 12345
+        private_key_path = "~/.config/vergil/keys/vergil-agent.pem"
+        forge_token_path = "/home/user/.config/vergil/agent-user.token"
+        forge_username = "agent-user"
+    """)
+    )
+    return p
+
+
+class TestForgeAccessDelivery:
+    """Every Lima path that delivers the shared paths delivers the forge access too."""
+
+    @pytest.fixture()
+    def forge(self) -> Iterator[MagicMock]:
+        with patch("vergil_tooling.bin.vrg_vm.inject_forge_access") as m:
+            yield m
+
+    @staticmethod
+    def _assert_delivered(mock: MagicMock, instance: str, *, forge_identity: bool) -> None:
+        mock.assert_called_once()
+        _assert_transport(mock, instance)
+        identity, hosts, origin = mock.call_args.args[1:]
+        assert bool(identity.forge_token_path) is forge_identity
+        assert hosts == Path.home() / ".config" / "vergil" / "services-hosts"
+        assert origin == Path.home() / ".config" / "vergil" / "services-forge-origin"
+        assert mock.call_args.kwargs == {"identity_name": "vergil"}
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Stopped")
+    def test_start_delivers_forge_access(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        _start: MagicMock,
+        forge: MagicMock,
+        forge_config_file: Path,
+    ) -> None:
+        assert main(["start", "--config", str(forge_config_file)]) == 0
+        self._assert_delivered(forge, "vergil-agent", forge_identity=True)
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Stopped")
+    def test_start_runs_it_for_an_identity_with_no_forge_account_too(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        _start: MagicMock,
+        forge: MagicMock,
+        config_file: Path,
+    ) -> None:
+        # It prints the one line and removes any leftover access, inside the call.
+        assert main(["start", "--config", str(config_file)]) == 0
+        self._assert_delivered(forge, "vergil-agent", forge_identity=False)
+
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.create_vm")
+    @patch("vergil_tooling.bin.vrg_vm.fetch_template")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="")
+    def test_create_attaches_the_network_and_delivers_forge_access(
+        self,
+        _status: MagicMock,
+        mock_fetch: MagicMock,
+        mock_create: MagicMock,
+        _start: MagicMock,
+        _stop: MagicMock,
+        forge: MagicMock,
+        forge_config_file: Path,
+        tmp_path: Path,
+    ) -> None:
+        template = tmp_path / "template.yaml"
+        template.write_text("cpus: 4")
+        mock_fetch.return_value = template
+        assert main(["create", "--config", str(forge_config_file)]) == 0
+        assert mock_create.call_args.kwargs["forge_network"] is True
+        self._assert_delivered(forge, "vergil-agent", forge_identity=True)
+
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.create_vm")
+    @patch("vergil_tooling.bin.vrg_vm.fetch_template")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="")
+    def test_create_for_an_identity_with_no_forge_account_attaches_no_network(
+        self,
+        _status: MagicMock,
+        mock_fetch: MagicMock,
+        mock_create: MagicMock,
+        _start: MagicMock,
+        _stop: MagicMock,
+        forge: MagicMock,
+        config_file: Path,
+        tmp_path: Path,
+    ) -> None:
+        template = tmp_path / "template.yaml"
+        template.write_text("cpus: 4")
+        mock_fetch.return_value = template
+        assert main(["create", "--config", str(config_file)]) == 0
+        assert mock_create.call_args.kwargs["forge_network"] is False
+        self._assert_delivered(forge, "vergil-agent", forge_identity=False)
+
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.create_vm")
+    @patch("vergil_tooling.bin.vrg_vm.fetch_template")
+    @patch("vergil_tooling.bin.vrg_vm.delete_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_rebuild_delivers_forge_access_again(
+        self,
+        _status: MagicMock,
+        _delete: MagicMock,
+        mock_fetch: MagicMock,
+        mock_create: MagicMock,
+        _start: MagicMock,
+        _stop: MagicMock,
+        forge: MagicMock,
+        forge_config_file: Path,
+        tmp_path: Path,
+    ) -> None:
+        template = tmp_path / "template.yaml"
+        template.write_text("cpus: 4")
+        mock_fetch.return_value = template
+        assert main(["rebuild", "--config", str(forge_config_file)]) == 0
+        assert mock_create.call_args.kwargs["forge_network"] is True
+        self._assert_delivered(forge, "vergil-agent", forge_identity=True)
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    def test_restart_delivers_forge_access(
+        self,
+        _stop: MagicMock,
+        _start: MagicMock,
+        forge: MagicMock,
+        forge_config_file: Path,
+    ) -> None:
+        assert main(["restart", "--config", str(forge_config_file)]) == 0
+        self._assert_delivered(forge, "vergil-agent", forge_identity=True)
+
+    @patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_update_delivers_forge_access(
+        self,
+        _status: MagicMock,
+        _ver: MagicMock,
+        forge: MagicMock,
+        forge_config_file: Path,
+    ) -> None:
+        assert main(["update", "--config", str(forge_config_file)]) == 0
+        self._assert_delivered(forge, "vergil-agent", forge_identity=True)
+
+    @patch("vergil_tooling.bin.vrg_vm._off_platform_vms", return_value=[])
+    @patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None)
+    @patch("vergil_tooling.bin.vrg_vm.list_vms")
+    def test_update_all_delivers_forge_access_to_each_lima_vm(
+        self,
+        mock_list: MagicMock,
+        _ver: MagicMock,
+        _off: MagicMock,
+        forge: MagicMock,
+        forge_config_file: Path,
+    ) -> None:
+        mock_list.return_value = [{"name": "vergil-agent", "status": "Running"}]
+        assert main(["update", "--all", "--config", str(forge_config_file)]) == 0
+        self._assert_delivered(forge, "vergil-agent", forge_identity=True)
+
+    @patch("vergil_tooling.bin.vrg_vm.os.execvp")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    def test_session_launch_injects_forge_access(
+        self,
+        _age: MagicMock,
+        mock_exec: MagicMock,
+        forge: MagicMock,
+        forge_config_file: Path,
+    ) -> None:
+        manager = MagicMock()
+        manager.attach_mock(forge, "forge")
+        manager.attach_mock(mock_exec, "exec")
+
+        main(["session", "--config", str(forge_config_file), "."])
+
+        self._assert_delivered(forge, "vergil-agent", forge_identity=True)
+        order = [name for name, _, _ in manager.mock_calls]
+        assert order.index("forge") < order.index("exec")
+
+    def test_cloud_helper_gives_a_non_lima_transport_nothing(self, forge: MagicMock) -> None:
+        from vergil_tooling.bin import vrg_vm  # noqa: PLC0415
+
+        vrg_vm._inject_forge_access(MagicMock(), Identity(vm_instance="x"), "vergil")
+        forge.assert_not_called()
+
+
+@pytest.fixture()
+def _cloud_forge_repo(tmp_path: Path) -> Path:
+    """The cloud repo's identities.toml, with a forge identity."""
+    projects = tmp_path / "projects"
+    _make_repo(projects, "lmf", "cloud", _OFF_PLATFORM_VM)
+    cfg = _identities(tmp_path, projects)
+    cfg.write_text(
+        cfg.read_text()
+        + 'forge_token_path = "/home/user/.config/vergil/agent-user.token"\n'
+        + 'forge_username = "agent-user"\n'
+    )
+    return cfg
+
+
+class TestCloudTargetGetsNoForgeAccess:
+    """A cloud box can never reach the forge, so it never holds the token (GHSA-jq67-2hcm-mqwq)."""
+
+    def test_cloud_target_gets_no_forge_access(
+        self, _cloud_forge_repo: Path, tmp_path: Path
+    ) -> None:
+        transport = MagicMock()
+        with (
+            _CloudPatches(tmp_path / "state") as m,
+            patch("vergil_tooling.bin.vrg_vm.inject_forge_access") as forge,
+        ):
+            m["transport"].return_value = transport
+            assert (
+                main(
+                    [
+                        "create",
+                        "lmf/cloud",
+                        "--config",
+                        str(_cloud_forge_repo),
+                        "--output-format",
+                        "plain",
+                    ]
+                )
+                == 0
+            )
+        forge.assert_not_called()
+        transport.pipe.assert_not_called()
+
+    def test_cloud_session_gets_no_forge_access(
+        self, _cloud_forge_repo: Path, tmp_path: Path
+    ) -> None:
+        transport = MagicMock()
+        with (
+            _CloudPatches(tmp_path / "state") as m,
+            patch("vergil_tooling.bin.vrg_vm.inject_forge_access") as forge,
+        ):
+            m["transport"].return_value = transport
+            main(["session", "lmf/cloud", "--config", str(_cloud_forge_repo)])
+        forge.assert_not_called()
+
+    def test_cloud_update_gets_no_forge_access(
+        self, _cloud_forge_repo: Path, tmp_path: Path
+    ) -> None:
+        transport = MagicMock()
+        with (
+            _CloudPatches(tmp_path / "state", status="Running") as m,
+            patch("vergil_tooling.bin.vrg_vm.inject_forge_access") as forge,
+            patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None),
+        ):
+            m["transport"].return_value = transport
+            assert main(["update", "lmf/cloud", "--config", str(_cloud_forge_repo)]) == 0
+        forge.assert_not_called()
+
+    def test_even_a_cloud_transport_handed_to_the_helper_gets_nothing(
+        self, _cloud_forge_repo: Path
+    ) -> None:
+        from vergil_tooling.bin import vrg_vm  # noqa: PLC0415
+        from vergil_tooling.lib.identity import load_config  # noqa: PLC0415
+
+        identity = load_config(_cloud_forge_repo).identities["vergil-user"]
+        assert identity.forge_token_path
+        transport = MagicMock()
+        vrg_vm._inject_forge_access(transport, identity, "vergil-user")
+        assert transport.method_calls == []
+
+
 class TestDestroy:
     @patch("vergil_tooling.bin.vrg_vm.delete_vm")
     @patch(
@@ -1554,6 +1850,7 @@ class TestRebuild:
             cpus=8,
             memory="24GiB",
             disk="100GiB",  # the identity sets no disk: the base footprint's (#4810)
+            forge_network=False,
         )
 
     @pytest.mark.parametrize(("command", "status"), [("create", ""), ("rebuild", "Running")])
@@ -1583,6 +1880,7 @@ class TestRebuild:
             cpus=4,
             memory="4GiB",
             disk="100GiB",
+            forge_network=False,
         )
         ident = Identity(vm_instance="vergil-agent")
         base = next(r for r in _list_rows("vergil", ident, [], {}, {}) if r["scope"] == "base")
@@ -2459,6 +2757,7 @@ class TestUpdate:
                 None,
                 "v2.0",
                 config=IdentityConfig(identities={}),
+                identity=Identity(vm_instance="vergil-agent"),
                 prune=True,
             )
         prune.assert_not_called()
