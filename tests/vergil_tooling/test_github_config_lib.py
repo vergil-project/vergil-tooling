@@ -15,6 +15,7 @@ import pytest
 
 from vergil_tooling.lib import github_config
 from vergil_tooling.lib.config import (
+    _ENUMS,
     DEFAULT_VALIDATION_COMMAND,
     CiConfig,
     ContainerConfig,
@@ -754,59 +755,25 @@ def test_ci_gates_ghas_checks_use_ghas_integration_id() -> None:
     checks = _checks(r)
     ghas_names = ("Trivy", "CodeQL")
     ghas_checks = {c["context"]: c["integration_id"] for c in checks if c["context"] in ghas_names}
-    assert ghas_checks == {"Trivy": 57789, "CodeQL": 57789}
+    assert ghas_checks == {"Trivy": 57789}
 
 
-def test_ci_gates_codeql_for_supported_language() -> None:
-    r = _ci_gates_develop(_project(language="python"), _ci())
-    names = _check_names(r)
-    assert "security / codeql" in names
-    assert "CodeQL" in names
-
-
-def test_ci_gates_codeql_for_cpp() -> None:
-    # cpp is CodeQL-supported (epic vergil-project/.github#207 T7).
-    r = _ci_gates_develop(_project(language="cpp"), _ci(versions=["clang-20"]))
-    names = _check_names(r)
-    assert "security / codeql" in names
-    assert "CodeQL" in names
-
-
-def test_ci_gates_codeql_for_typescript() -> None:
-    # typescript is CodeQL-supported (epic vergil-project/.github#284 T6). It is
-    # keyed by the *primary-language* name (`typescript`), NOT the CodeQL
-    # analysis identifier `javascript-typescript`: this set is tested against
-    # `project.primary_language`, and the `typescript → javascript-typescript`
-    # mapping belongs to the reusable CI Action (T7), not here.
-    r = _ci_gates_develop(_project(language="typescript"), _ci(versions=["node-24", "node-22"]))
-    names = _check_names(r)
-    assert "security / codeql" in names
-    assert "CodeQL" in names
-
-
-def test_ci_gates_codeql_for_rust() -> None:
-    # CodeQL analyzes Rust, so a GHAS Rust repo requires both CodeQL checks;
-    # repo-init's ci.yml runs CodeQL for it from the same set (issue #4381).
-    r = _ci_gates_develop(_project(language="rust"), _ci())
-    names = _check_names(r)
-    assert "security / codeql" in names
-    assert "CodeQL" in names
+@pytest.mark.parametrize("language", [*sorted(_ENUMS["primary-language"]), None])
+def test_ci_gates_require_no_codeql_check(language: str | None) -> None:
+    # The CodeQL job is dropped from CI (epic vergil-project/.github#2029, step 1),
+    # so no CI-gates ruleset requires its checks, whatever the primary language.
+    names = _check_names(_ci_gates_develop(_project(language=language), _ci()))
+    assert "security / codeql" not in names
+    assert "CodeQL" not in names
+    assert {"security / trivy", "security / semgrep", "Trivy"} <= set(names)
 
 
 def test_codeql_languages_are_primary_languages() -> None:
     # CODEQL_LANGUAGES is keyed by primary-language name: an entry outside the
     # enum can never match a repo, so it would only hide a drift (issue #4381).
-    from vergil_tooling.lib.config import _ENUMS
     from vergil_tooling.lib.github_config import CODEQL_LANGUAGES
 
     assert CODEQL_LANGUAGES.issubset(_ENUMS["primary-language"])
-
-
-def test_ci_gates_no_codeql_without_language() -> None:
-    r = _ci_gates_develop(_project(language=None), _ci())
-    names = _check_names(r)
-    assert "security / codeql" not in names
-    assert "CodeQL" not in names
 
 
 def test_ci_gates_require_evidence_not_per_version() -> None:
@@ -955,12 +922,13 @@ def test_docs_context_flagged_when_ci_lacks_docs_job() -> None:
 
 
 def test_ghas_literal_contexts_are_producible() -> None:
-    """The GHAS-app checks (`Trivy`, `CodeQL`) the ruleset requires report on a
-    PR, since every repo is public and uploads SARIF."""
+    """The GHAS-app check (`Trivy`) the ruleset requires reports on a PR, since
+    every repo is public and uploads SARIF."""
     ci_yaml = _ci_yaml(jobs=_FULL_CI_JOBS)
     ruleset = _ci_gates_develop(_project(), _ci(), docs=True)
     required = required_status_contexts(ruleset)
-    assert {"Trivy", "CodeQL"} <= set(required)
+    assert "Trivy" in required
+    assert "CodeQL" not in required
     assert "Semgrep OSS" not in required
     assert unproducible_ci_yaml_contexts(ci_yaml, required) == []
 
@@ -1421,8 +1389,6 @@ _EXPECTED_GATES_TWO_VERSIONS = [
     "security / semgrep",
     "docs / docs",
     "Trivy",
-    "security / codeql",
-    "CodeQL",
     "audit / evidence",
     "test / evidence",
     "version / version-bump",
@@ -1722,7 +1688,8 @@ def test_compute_desired_state_keeps_full_ghas_posture() -> None:
     names = _check_names(gates)
     assert "Trivy" in names
     assert "Semgrep OSS" not in names
-    assert "security / codeql" in names
+    assert "security / codeql" not in names
+    assert "CodeQL" not in names
 
 
 def test_compute_desired_state_includes_repo_settings() -> None:
@@ -4373,10 +4340,10 @@ class TestRequiredEvidenceGates:
         assert gates["quality"].checks == ("quality / evidence",)
         assert "security / trivy" in gates["security"].checks
 
-    def test_security_gate_carries_codeql(self) -> None:
+    def test_security_gate_carries_no_codeql(self) -> None:
         gates = {g.name: g for g in required_evidence_gates(_project(), _ci())}
-        assert "CodeQL" in gates["security"].checks
-        assert "security / codeql" in gates["security"].checks
+        assert "CodeQL" not in gates["security"].checks
+        assert "security / codeql" not in gates["security"].checks
 
     def test_package_gate_required_with_package_section(self) -> None:
         gates = {g.name: g for g in required_evidence_gates(_project(), _ci(), package=True)}

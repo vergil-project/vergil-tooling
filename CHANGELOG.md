@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.375] - 2026-12-08
+
+### Bug fixes
+
+- narrow provenance timestamps to aware datetimes for ty 1.3 (#5758)
+
+### Documentation
+
+- bring the reference pages up to the enforcing nav check (#5237) (#5766)
+
+### Features
+
+- decide raw git's scope from the command's target (#5765)
+- add the Mermaid fence and pinned runtime to the docs template and site (#5761) (#5767)
+- stop requiring the CodeQL checks in the CI-gates rulesets (#5768)
+
 ## [2.1.374] - 2026-12-07
 
 ### Chores

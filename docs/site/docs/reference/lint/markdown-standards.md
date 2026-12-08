@@ -148,9 +148,10 @@ Links to `https://vergil-project.github.io/` are judged and enforced
 from every org. A repository in another listed org (`logical-minds-foundry`,
 `mnemosys-project` or `mq-rest-admin-project`) also has its links to its
 own org's host judged, against that org's sites. Those hits follow the
-org's mode, `enforcing`: until an org is enforcing, each such hit is
-printed as a `warning:` line and the check still passes. No org is
-enforcing yet. A repository in an org the inventory does not list gets
+org's mode, `enforcing`. `vergil-project`, `logical-minds-foundry` and
+`mnemosys-project` are enforcing, so in those orgs each such hit fails the
+check. `mq-rest-admin-project` is report-only, so in it each such hit prints a
+`warning:` line and the check still passes. A repository in an org the inventory does not list gets
 only the vergil-project check, and links to any other org's Pages host
 are not judged.
 
