@@ -691,13 +691,15 @@ def test_read_attempt_gate_conclusions_reads_the_attempt_not_the_latest(
     ]
     seen = _serve_pages(monkeypatch, {"repos/o/r/commits/": check_runs})
     required = (
-        EvidenceGate(name="security", checks=("security / codeql", "CodeQL", "Trivy")),
+        EvidenceGate(name="security", checks=("security / codeql", "Trivy")),
         EvidenceGate(name="version", checks=("version / version-bump",)),
     )
     result = ci_evidence.read_attempt_gate_conclusions("o/r", _HEAD, scope, required)
     assert seen == [f"repos/o/r/commits/{_HEAD}/check-runs?filter=all"]
     assert result["version / version-bump"] == "success"
-    assert result["CodeQL"] == "neutral"
+    # CodeQL is no longer an uploaded check the harvest counts (epic
+    # vergil-project/.github#2029), so its scanner runs never reach the result.
+    assert "CodeQL" not in result
     assert result["Trivy"] == "success"
     assert "Semgrep OSS" not in result
 
@@ -1863,6 +1865,7 @@ def test_check_runs_matched_by_app_and_workflow(monkeypatch: pytest.MonkeyPatch)
             _check("quality / evidence", "success", suite=777),
             _check("quality / evidence", "failure"),
             # GitHub Advanced Security's scanner checks count, any other name of its does not.
+            # CodeQL is not an uploaded check any more, so its run is never counted.
             _check("CodeQL", "success", app_id=GHAS_INTEGRATION_ID, suite=900),
             _check("Semgrep OSS", "success", app_id=GHAS_INTEGRATION_ID, suite=901),
             _check("Trivy", "success", app_id=GHAS_INTEGRATION_ID, suite=902),
@@ -1875,7 +1878,6 @@ def test_check_runs_matched_by_app_and_workflow(monkeypatch: pytest.MonkeyPatch)
     assert result == {
         "test / unit / 3.14": "failure",
         "quality / evidence": "failure",
-        "CodeQL": "success",
         "Semgrep OSS": "success",
         "Trivy": "success",
     }
