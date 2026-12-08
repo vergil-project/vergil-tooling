@@ -5,7 +5,7 @@ import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, call, patch
 
 import pytest
@@ -2181,7 +2181,9 @@ _REPO = "owner/repo"
 _real_develop_cd_gate = preflight_module._develop_cd_gate
 
 
-def _cd_run(run_id: int, *, sha: str = _CD_HEAD, created: str = "2026-11-17T10:00:00Z") -> dict:
+def _cd_run(
+    run_id: int, *, sha: str = _CD_HEAD, created: str = "2026-11-17T10:00:00Z"
+) -> dict[str, Any]:
     return {
         "databaseId": run_id,
         "headSha": sha,
@@ -2192,7 +2194,7 @@ def _cd_run(run_id: int, *, sha: str = _CD_HEAD, created: str = "2026-11-17T10:0
     }
 
 
-def _jobs(*failed: str) -> dict:
+def _jobs(*failed: str) -> dict[str, Any]:
     jobs = [{"name": "lint / lint", "status": "completed", "conclusion": "success"}]
     jobs += [{"name": name, "status": "completed", "conclusion": "failure"} for name in failed]
     return {"jobs": jobs}
@@ -2201,10 +2203,10 @@ def _jobs(*failed: str) -> dict:
 @contextlib.contextmanager
 def _gate(
     *,
-    run: dict | None,
+    run: dict[str, Any] | None,
     states: list[str] | None = None,
-    runs: list[dict] | None = None,
-    jobs: dict | None = None,
+    runs: list[dict[str, Any]] | None = None,
+    jobs: dict[str, Any] | None = None,
 ) -> Generator[MagicMock]:
     """Fake the CD lookups the gate makes; yields the ``watch_run`` mock."""
     with (
@@ -2501,7 +2503,7 @@ _NIGHTLY_SKIP = f"No nightly publish-gate result for {_REPO}; skipping.\n"
 
 def _nightly_run(
     run_id: int = 21, *, status: str = "completed", created: str = _NIGHTLY_CREATED
-) -> dict:
+) -> dict[str, Any]:
     return {
         "databaseId": run_id,
         "headSha": _CD_HEAD,
@@ -2512,7 +2514,7 @@ def _nightly_run(
     }
 
 
-def _nightly_jobs(*jobs: tuple[str, str | None]) -> dict:
+def _nightly_jobs(*jobs: tuple[str, str | None]) -> dict[str, Any]:
     return {"jobs": [{"name": n, "status": "completed", "conclusion": c} for n, c in jobs]}
 
 
@@ -2525,7 +2527,7 @@ _NIGHTLY_OK = _nightly_jobs(
 
 @contextlib.contextmanager
 def _nightly(
-    *, runs: list[dict], jobs: dict | None = None
+    *, runs: list[dict[str, Any]], jobs: dict[str, Any] | None = None
 ) -> Generator[tuple[MagicMock, MagicMock, MagicMock]]:
     """Fake the nightly lookups; yields the run-list, jobs-read and mark-warn mocks."""
     with (

@@ -46,7 +46,9 @@ def _run(paths: SharedPaths) -> ts.SweepReport:
 
 
 def _answer(stdout: str, returncode: int = 0) -> Callable[..., subprocess.CompletedProcess[str]]:
-    def run_tolerating(cmd: tuple[str, ...], *, is_answer: object) -> subprocess.CompletedProcess:
+    def run_tolerating(
+        cmd: tuple[str, ...], *, is_answer: object
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, returncode, stdout, "")
 
     return run_tolerating

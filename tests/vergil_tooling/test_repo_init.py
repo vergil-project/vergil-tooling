@@ -85,6 +85,7 @@ from vergil_tooling.lib.versions import ResolutionError
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from vergil_tooling.lib.github_config import DiffItem
     from vergil_tooling.lib.versions.resolve import Resolution
 
 
@@ -671,7 +672,7 @@ class TestRenderOpsWorkflow:
         wf = tmp_path / ".github" / "workflows"
         wf.mkdir(parents=True, exist_ok=True)
         (wf / "ops.yml").write_text(repo_init.render_ops_workflow(ctx), encoding="utf-8")
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_gitignore(tmp_path, items)
         repo_config._check_required_workflows(tmp_path, items)
         assert items == []
@@ -4270,7 +4271,7 @@ def test_repo_init_output_audits_clean(tmp_path: Path) -> None:
     )
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.json").write_text(render_claude_settings())
-    items: list = []
+    items: list[DiffItem] = []
     repo_config._check_claude_md(tmp_path, items)
     repo_config._check_claude_md_length(tmp_path, items)
     repo_config._check_agents_md(tmp_path, items)

@@ -126,10 +126,10 @@ def _existing(
     remote: bool = True,
     local_tip: str = _HEAD,
     remote_tip: str = _HEAD,
-) -> dict[str, list]:
+) -> dict[str, list[object]]:
     """Patch preflight for a deps branch present locally and/or on origin."""
     _sync_ok(monkeypatch)
-    calls: dict[str, list] = {"gh": [], "git": [], "created": []}
+    calls: dict[str, list[object]] = {"gh": [], "git": [], "created": []}
     monkeypatch.setattr(_MOD + ".git.ref_exists", lambda ref: local)
     monkeypatch.setattr(
         _MOD + ".git.remote_branches",

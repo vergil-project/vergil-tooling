@@ -85,7 +85,7 @@ def test_other_task_holder_is_judged_on_its_own_task(
 
 @pytest.mark.parametrize("reply", [{}, {"state": "WEIRD"}])
 def test_unexpected_issue_reply_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict[str, object]
 ) -> None:
     monkeypatch.setattr(github, "read_json", lambda *args: reply)
     monkeypatch.setattr(github, "target_org", lambda org: contextlib.nullcontext())

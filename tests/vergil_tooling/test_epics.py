@@ -1433,7 +1433,7 @@ def test_reparent_child_issues_replace_parent_mutation() -> None:
 # -- resolve_epic_ref / ensure_adhoc_epic ------------------------------------
 
 
-def _adhoc_row(number: int, repo_bare: str = "tooling") -> dict:
+def _adhoc_row(number: int, repo_bare: str = "tooling") -> dict[str, Any]:
     """A .github issue-list row for an ad-hoc epic titled for *repo_bare*."""
     return {"number": number, "title": f"Epic (ad hoc): {repo_bare}", "state": "OPEN"}
 
@@ -1712,13 +1712,13 @@ def test_find_epic_by_title_uses_supplied_labels() -> None:
     assert "archive" in args and "ad-hoc" in args and "epic" not in args
 
 
-def _fake_issue_list(rows: list[dict]) -> Callable[..., list[dict]]:
+def _fake_issue_list(rows: list[dict[str, Any]]) -> Callable[..., list[dict[str, Any]]]:
     """A ``gh issue list`` stand-in that pages like gh: newest first, ``--limit`` rows.
 
     gh returns at most 30 rows when no ``--limit`` is passed (#3822).
     """
 
-    def fake(*args: str) -> list[dict]:
+    def fake(*args: str) -> list[dict[str, Any]]:
         limit = int(args[args.index("--limit") + 1]) if "--limit" in args else 30
         newest_first = sorted(rows, key=lambda r: int(r["number"]), reverse=True)
         return newest_first[:limit]
@@ -1795,7 +1795,7 @@ def test_refuse_truncated_raises_at_the_limit() -> None:
         epics.refuse_truncated([{}] * 5, 5, "the listing")
 
 
-def _archive_rows(count: int) -> list[dict]:
+def _archive_rows(count: int) -> list[dict[str, Any]]:
     return [
         {"number": i, "title": f"Archive (ad hoc): repo-{i} — 2026-Q3"} for i in range(1, count + 1)
     ]
@@ -1817,7 +1817,7 @@ def test_open_standing_archive_rows_refuses_a_list_that_may_be_truncated() -> No
         epics._open_standing_archive_rows(epics.ADHOC, "org/.github")
 
 
-def _reflink_hits(count: int) -> list[dict]:
+def _reflink_hits(count: int) -> list[dict[str, Any]]:
     return [
         {
             "number": i,
@@ -1845,7 +1845,7 @@ def test_reflink_child_states_refuses_a_search_that_may_be_truncated() -> None:
         epics._reflink_child_states(EPIC)
 
 
-def _legacy_archives(count: int) -> list[dict]:
+def _legacy_archives(count: int) -> list[dict[str, Any]]:
     return [
         {"number": i, "title": f"Epic (ad hoc): repo-{i} — 2026-Q1"} for i in range(1, count + 1)
     ]

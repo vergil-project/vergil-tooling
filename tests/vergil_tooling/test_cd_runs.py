@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 from subprocess import CompletedProcess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -59,7 +59,7 @@ class _FakeGh:
         self.views = list(views or [])
         self.calls: list[list[str]] = []
 
-    def __call__(self, command: list[str], **_: object) -> CompletedProcess:
+    def __call__(self, command: list[str], **_: object) -> CompletedProcess[str]:
         self.calls.append(command)
         queue = {"list": self.lists, "view": self.views}[command[2]]
         item = queue.pop(0)
@@ -76,7 +76,9 @@ def _run(sha: str = _SHA, run_id: int = 12345) -> dict[str, object]:
     return {"databaseId": run_id, "headSha": sha, "status": "queued", "url": _URL}
 
 
-def _job(name: str, conclusion: str | None = "success", status: str = "completed") -> dict:
+def _job(
+    name: str, conclusion: str | None = "success", status: str = "completed"
+) -> dict[str, Any]:
     return {"name": name, "status": status, "conclusion": conclusion}
 
 
@@ -142,7 +144,7 @@ def test_watch_retries_a_transient_read_error_with_back_off() -> None:
     fake = _FakeGh(views=[_view("in_progress"), _view("completed", "success")])
     calls = iter([_view_error("HTTP 404: Not Found")])
 
-    def flaky(command: list[str], **kwargs: object) -> CompletedProcess:
+    def flaky(command: list[str], **kwargs: object) -> CompletedProcess[str]:
         error = next(calls, None)
         if error is not None:
             raise error
@@ -249,7 +251,7 @@ def test_find_run_none_when_no_run_registers() -> None:
         CompletedProcess(args=(), returncode=0, stdout='{"runs": []}'),
     ],
 )
-def test_find_run_raises_when_runs_cannot_be_listed(response: CompletedProcess) -> None:
+def test_find_run_raises_when_runs_cannot_be_listed(response: CompletedProcess[str]) -> None:
     fake = _FakeGh(lists=[response])
     with (
         patch(_GH_RUN, side_effect=fake),
@@ -272,7 +274,7 @@ class _EnvRecorder(_FakeGh):
         super().__init__(**kwargs)
         self.envs: list[object] = []
 
-    def __call__(self, command: list[str], **kwargs: object) -> CompletedProcess:
+    def __call__(self, command: list[str], **kwargs: object) -> CompletedProcess[str]:
         self.envs.append(kwargs.get("env"))
         return super().__call__(command, **kwargs)
 
@@ -392,7 +394,7 @@ def test_nightly_list_of_a_repo_without_the_ops_workflow_is_empty() -> None:
         CompletedProcess(args=(), returncode=0, stdout='{"runs": []}'),
     ],
 )
-def test_nightly_list_failure_raises(response: CompletedProcess) -> None:
+def test_nightly_list_failure_raises(response: CompletedProcess[str]) -> None:
     with (
         patch(_GH_RUN, side_effect=_FakeGh(lists=[response])),
         pytest.raises(CDRunLookupError, match="gh run list --repo o/r --workflow ops.yml"),

@@ -414,7 +414,9 @@ def test_head_workflow_runs_reads_every_run_on_the_commit(
     """The runs of the #1324 head: the cancelled run and the newer run that replaced it (#4692)."""
     calls: list[tuple[str, str | None, str | None]] = []
 
-    def fake_paginated(endpoint: str, key: str | None = None, *, jq: str | None = None) -> list:
+    def fake_paginated(
+        endpoint: str, key: str | None = None, *, jq: str | None = None
+    ) -> list[object]:
         calls.append((endpoint, key, jq))
         return [
             {
