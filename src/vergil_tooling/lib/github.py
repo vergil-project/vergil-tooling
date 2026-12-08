@@ -435,14 +435,23 @@ def is_archived_repo_refusal(exc: GitHubAPIError) -> bool:
     return "repository was archived so is read-only" in detail
 
 
+# A gh API failure's HTTP status prefix, e.g. "HTTP 404: Not Found", matched
+# whole so "HTTP 4040" or a bare "not found" in other text never reads as a 404.
+_HTTP_404_PATTERN = re.compile(r"\bhttp 404\b")
+
+
 def is_repo_not_found(exc: GitHubAPIError) -> bool:
     """True when *exc* is GitHub's genuine "repository does not exist" answer.
 
-    Matches ``gh repo view``'s GraphQL "Could not resolve to a Repository" and a
-    REST "Not Found"; every other failure (auth, network, rate limit) is False.
+    Matches ``gh repo view``'s GraphQL "Could not resolve to a Repository" and
+    an anchored REST "HTTP 404" status, so a bare "not found" in some other
+    error is not taken for it. Every other failure (auth, network, rate limit)
+    is False.
     """
     detail = ((exc.stderr or "") + (exc.stdout or "")).lower()
-    return "could not resolve to a repository" in detail or "not found" in detail
+    if "could not resolve to a repository" in detail:
+        return True
+    return _HTTP_404_PATTERN.search(detail) is not None
 
 
 def _jwt_api_request(endpoint: str, jwt_token: str, *, method: str = "GET") -> Any:

@@ -4054,6 +4054,17 @@ def test_repo_exists_does_not_read_visibility() -> None:
         github.repo_exists("org", "repo")
 
 
+def test_repo_exists_raises_on_not_found_text_that_is_not_a_404() -> None:
+    # #5646: a failure whose text contains "not found" is not a definite "absent".
+    github._repo_probe.cache_clear()
+    other = github.GitHubAPIError(1, ["gh", "repo", "view"], stderr="gh: keyring entry not found")
+    with (
+        patch("vergil_tooling.lib.github.read_json", side_effect=other),
+        pytest.raises(github.GitHubAPIError, match="keyring entry not found"),
+    ):
+        github.repo_exists("org", "repo")
+
+
 def test_repo_exists_memoizes_one_probe_per_repo() -> None:
     github._repo_probe.cache_clear()
     with patch(
@@ -4140,6 +4151,10 @@ def test_repo_exists_fails_loud_on_empty(data: object) -> None:
         ("GraphQL: Could not resolve to a Repository with the name 'o/r'.", True),
         ("HTTP 404: Not Found", True),
         ("HTTP 401: Bad credentials", False),
+        # "not found" alone is not a 404: an unrelated error must not read as absent.
+        ("gh: token not found in keyring", False),
+        ("error: config file not found", False),
+        ("HTTP 4040: Not Found", False),
     ],
 )
 def test_is_repo_not_found(detail: str, *, expected: bool) -> None:
