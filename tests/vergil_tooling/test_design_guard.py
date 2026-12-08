@@ -482,6 +482,52 @@ def test_unparseable_home_raises_never_passes(world: World) -> None:
         design_guard.check("no-slash", world.root, "develop", "feature", authors=AUTHORS)
 
 
+def _symlink_over(world: World, path: str, target: str) -> None:
+    (world.root / path).unlink()
+    (world.root / path).symlink_to(target)
+    world.commit("symlink")
+
+
+@pytest.mark.parametrize("path", [PLAN, SPEC])
+def test_type_change_to_a_symlink_is_a_modify_violation(world: World, path: str) -> None:
+    _symlink_over(world, path, "retrospective.md")
+    assert world.git("diff", "--name-status", "develop...feature").startswith("T")
+    blobs = (world.blob("develop", path), world.blob("feature", path))
+    assert _changes(world) == [Change("modify", path, None, *blobs, False)]
+    assert [v.path for v in _check(world).violations] == [path]
+
+
+def test_type_change_of_a_plan_is_covered_by_its_approval(world: World) -> None:
+    _symlink_over(world, PLAN, "spec.md")
+    world.approve(_changes(world))
+    assert _check(world).violations == []
+
+
+def test_type_change_back_to_a_regular_file_is_a_violation(world: World) -> None:
+    _symlink_over(world, PLAN, "spec.md")
+    world.git("checkout", "-q", "develop")
+    world.git("merge", "-q", "--ff-only", "feature")
+    world.git("checkout", "-q", "-b", "entry")
+    (world.root / PLAN).unlink()
+    world.write(PLAN, BASE_PLAN)
+    world.commit("regular again")
+    assert [v.op for v in _check(world, "develop", "entry").violations] == ["modify"]
+
+
+def test_type_change_of_a_non_source_is_not_a_change(world: World) -> None:
+    world.publish("epics/12-a/notes.md", "notes\n")
+    _symlink_over(world, "epics/12-a/notes.md", "spec.md")
+    assert _changes(world, "develop", "entry") == []
+
+
+def test_unclassified_status_raises_never_passes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(design_guard.git, "diff_name_status", lambda *_a, **_k: [("X", PLAN, None)])
+    with pytest.raises(DesignGuardError, match="unclassified"):
+        _check(world)
+
+
 def test_clean_branch_passes(world: World) -> None:
     assert _check(world) == design_guard.GuardResult(violations=[], command=None)
 
