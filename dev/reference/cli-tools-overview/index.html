@@ -16582,6 +16582,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-container-prefix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-container-prefix
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-container-cache" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -21647,6 +21658,17 @@
     <span class="md-ellipsis">
       
         vrg-container-system-packages
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-container-prefix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-container-prefix
       
     </span>
   </a>
@@ -27144,7 +27166,7 @@ Every launch bind-mounts the per-user <code>~/.cache/vergil/trivy</code> directo
 </tr>
 <tr>
 <td>Args</td>
-<td><code>[--prefix &lt;dev\|prod&gt;] [--] &lt;command&gt; [args...]</code> (manual parsing, <code>--</code> separator)</td>
+<td><code>[--prefix &lt;dev\|prod&gt;] [--] &lt;command&gt; [args...]</code> (manual parsing, <code>--</code> separator; <code>--prefix</code> defaults to the repo's <code>[container].prefix</code>, else <code>prod</code>)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -27166,7 +27188,10 @@ Every launch bind-mounts the per-user <code>~/.cache/vergil/trivy</code> directo
 </table>
 <h3 id="vrg-container-docs">vrg-container-docs<a class="headerlink" href="#vrg-container-docs" title="Permanent link">&para;</a></h3>
 <p>Preview or build MkDocs documentation inside a dev container.
-Supports <code>serve</code> (live-reload) and <code>build</code> subcommands. For Python
+Supports <code>serve</code> (live-reload) and <code>build</code> subcommands. The image is the
+<code>dev</code> or <code>prod</code> base image: <code>--prefix</code> picks it, else the repo's
+<code>[container].prefix</code> applies, else <code>prod</code> (see
+<a href="../container-config/#prefix">Container Config</a>). For Python
 repos, wraps with <code>uv sync --group docs</code> and sets
 <code>UV_PYTHON_PREFERENCE=only-system</code>, so uv uses the docs image's own Python
 (as CI does) whatever the repo's <code>python-preference</code>, and fails loudly if
@@ -27239,7 +27264,7 @@ after a restart.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>&lt;serve\|build&gt; [mkdocs args...]</code> (manual parsing)</td>
+<td><code>[--prefix &lt;dev\|prod&gt;] &lt;serve\|build&gt; [mkdocs args...]</code> (manual parsing; <code>--prefix</code> defaults to the repo's <code>[container].prefix</code>, else <code>prod</code>)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -27333,6 +27358,46 @@ See <a href="../container-config/#system-packages">Container Config Reference â†
 <tr>
 <td>Exit codes</td>
 <td>0 always</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-container-prefix">vrg-container-prefix<a class="headerlink" href="#vrg-container-prefix" title="Permanent link">&para;</a></h3>
+<p>Print the container image prefix (<code>dev</code> or <code>prod</code>) this repo resolves to,
+on one line, for CI consumption. The order is <code>--prefix</code> when given; else the
+repo's <code>[container].prefix</code> in <code>vergil.toml</code>; else <code>prod</code>. See
+<a href="../container-config/#prefix">Container Config â†’ <code>prefix</code></a>. It runs from any
+directory in the repo.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_container_prefix</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>--prefix {dev,prod}</code> (override, optional), <code>-h</code>/<code>--help</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>Inside a git repo (any directory in it)</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>argparse error on an invalid <code>--prefix</code> value; an invalid <code>[container].prefix</code> in <code>vergil.toml</code> prints <code>error:</code> naming the value on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 with the prefix printed; 1 for an invalid configured value; 2 for an invalid <code>--prefix</code> value</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -27501,7 +27566,7 @@ to <code>scorecard</code>.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>--prefix {dev,prod}</code> (default <code>prod</code>), then <code>scorecard</code> arguments</td>
+<td><code>--prefix {dev,prod}</code> (default: the repo's <code>[container].prefix</code>, else <code>prod</code>), then <code>scorecard</code> arguments</td>
 </tr>
 <tr>
 <td>Preconditions</td>
