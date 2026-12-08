@@ -87,6 +87,21 @@ is present, so check `vrg-gh issue view <N>` works and retry.
 The `release/*` and `promotion/*` prefixes are created by automated
 workflows and are exempt from the issue-number rule.
 
+### Scratch branches
+
+A validation procedure that commits a change per step in a scratch worktree
+of a repo other than the task's own uses a scratch branch:
+`scratch/<owner>/<repo>/<N>-<slug>`. It names the task's full ref, with the
+owner and repo of the repo the task lives in and `<N>` its issue number. The
+owner and repo follow GitHub's rules, `<N>` is digits, and `<slug>` follows
+the issue-branch slug rule.
+
+Scratch branches are for local, never-pushed scratch commits only. `vrg-commit`
+accepts a well-formed scratch branch under any branching model, and refuses a
+malformed one with the expected format. No issue is looked up for a scratch
+branch, and it is not subject to the issue-branch checks. `vrg-git` refuses a
+malformed `scratch/` name when a branch is created.
+
 `deps/update-<version>` is the branch `vrg-update-deps` (and the
 `vrg-release` `update-deps` stage) creates for a dependency update. It
 is not one of the branching-model prefixes, so `vrg-commit` refuses to
