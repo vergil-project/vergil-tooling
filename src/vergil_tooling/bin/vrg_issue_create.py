@@ -461,13 +461,16 @@ def _parse_operational_sections(text: str, *, kind: str) -> dict[str, str]:
     # A live-change deployment (its Intro's own line) must say how it is undone.
     # Intro is required above, so found["Intro"] exists. An empty Backout is
     # refused as empty below, so this only checks presence.
-    if kind == "deployment" and "Backout" not in found:
-        if any(line.strip() == _LIVE_CHANGE_LINE for line in found["Intro"]):
-            msg = (
-                "missing required section(s): ## Backout "
-                f"(required for a '{_LIVE_CHANGE_LINE}' deployment)"
-            )
-            raise ValueError(msg)
+    if (
+        kind == "deployment"
+        and "Backout" not in found
+        and any(line.strip() == _LIVE_CHANGE_LINE for line in found["Intro"])
+    ):
+        msg = (
+            "missing required section(s): ## Backout "
+            f"(required for a '{_LIVE_CHANGE_LINE}' deployment)"
+        )
+        raise ValueError(msg)
     sections: dict[str, str] = {}
     for name, lines in found.items():
         content = "\n".join(lines).strip("\n").rstrip()

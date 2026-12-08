@@ -1522,7 +1522,7 @@ def test_time_limit_and_backout_accepted_and_ordered(
     sections = _parse_operational_sections(_body_text(*_CORE, *extra), kind=kind)
     body = _render_scaffold_body(kind=kind, intro="", deps=[], sections=sections)
     present = dict(extra)
-    for name, text in extra:
+    for _name, text in extra:
         assert f"{text}\n\n" in body
     for name in ("Time limit", "Backout"):
         if name in present:
@@ -1532,11 +1532,7 @@ def test_time_limit_and_backout_accepted_and_ordered(
     # Acceptance: the optional sections sit between the procedure and acceptance.
     order = [
         "- run the deploy command",
-        *(
-            f"## {name}"
-            for name in ("Human-run steps", "Time limit", "Backout")
-            if name in present
-        ),
+        *(f"## {name}" for name in ("Human-run steps", "Time limit", "Backout") if name in present),
         "## Acceptance criteria",
     ]
     positions = [body.index(marker) for marker in order]
@@ -1621,7 +1617,10 @@ def test_live_change_backout_still_refused_when_empty() -> None:
 
 @pytest.mark.parametrize(
     ("dup", "message"),
-    [("Backout", "duplicate section '## Backout'"), ("Time limit", "duplicate section '## Time limit'")],
+    [
+        ("Backout", "duplicate section '## Backout'"),
+        ("Time limit", "duplicate section '## Time limit'"),
+    ],
 )
 def test_time_limit_and_backout_duplicate_refused(dup: str, message: str) -> None:
     text = _body_text(*_CORE, (dup, "- once"), (dup, "- twice"))
