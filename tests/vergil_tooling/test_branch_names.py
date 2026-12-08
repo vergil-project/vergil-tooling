@@ -107,12 +107,28 @@ class TestParseScratchBranch:
             slug="design-guard-scratch",
         )
 
+    def test_parses_encoded_leading_dot_repo(self) -> None:
+        parsed = branch_names.parse_scratch_branch("scratch/vergil-project/%2Egithub/1919-design-guard")
+        assert parsed == branch_names.ScratchBranch(
+            owner="vergil-project",
+            repo=".github",
+            number="1919",
+            slug="design-guard",
+        )
+
+    def test_encoded_repo_keeps_inner_dots(self) -> None:
+        parsed = branch_names.parse_scratch_branch("scratch/o/%2Ea.b_c-d/7-x")
+        assert parsed is not None
+        assert parsed.repo == ".a.b_c-d"
+
     @pytest.mark.parametrize(
         "branch",
         [
             "scratch/o/r/1-x",
             "scratch/Owner-1/repo.name_2/12-a.b-c",
             "scratch/a/b/0-z",
+            "scratch/vergil-project/%2Egithub/1919-design-guard",
+            "scratch/o/%2Ea/1-x",
         ],
     )
     def test_valid(self, branch: str) -> None:
@@ -136,6 +152,17 @@ class TestParseScratchBranch:
             "scratch/o/r/1-x/",
             "scratch//r/1-x",
             "scratch/o/r.git/1-",
+            "scratch/vergil-project/.github/1919-epic",
+            "scratch/o/.r/1-x",
+            "scratch/o/%2E/1-x",
+            "scratch/o/%2e/1-x",
+            "scratch/o/%2Egithub/",
+            "scratch/o/%2Egithub/1919-Upper",
+            "scratch/o/%2E%2Eg/1-x",
+            "scratch/o/x%2Eg/1-x",
+            "scratch/o/%2D/1-x",
+            "scratch/o/%2Egit%2E/1-x",
+            "scratch/-o/%2Egithub/1-x",
             "validate/5582-design-guard-scratch",
             "feature/42-add-caching",
             "develop",
@@ -148,6 +175,7 @@ class TestParseScratchBranch:
         assert branch_names.SCRATCH_FORMAT_HINT.startswith(
             "Expected format: scratch/{owner}/{repo}/{issue}-{description}"
         )
+        assert "%2E" in branch_names.SCRATCH_FORMAT_HINT
 
     def test_issue_helpers_ignore_scratch(self) -> None:
         # Scratch is not an issue branch: no issue-number rule, no directory.

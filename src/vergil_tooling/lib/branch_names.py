@@ -52,15 +52,27 @@ FORMAT_HINT = "Expected format: {type}/{issue}-{description}  (example: feature/
 # The scratch-branch prefix and its full form, which names the task's own repo.
 # The owner and repo follow GitHub's owner/repo rules; the issue number and slug
 # follow the issue-branch rules above.
+#
+# A repo name may start with "." (a dot-prefixed repo such as ``.github``), but
+# git forbids a ref component that starts with ".", so that leading dot is
+# written as ``%2E`` in the branch. The encoded form is accepted only as a
+# leading upper-case ``%2E`` followed by the normal repo characters; a raw
+# leading dot stays malformed. parse_scratch_branch decodes it back.
 SCRATCH_PREFIX = "scratch/"
+_SCRATCH_ENCODED_DOT = "%2E"
+_SCRATCH_REPO_PATTERN = (
+    rf"(?:{_SCRATCH_ENCODED_DOT}[A-Za-z0-9._-]+|[A-Za-z0-9][A-Za-z0-9._-]*)"
+)
 _SCRATCH_FORMAT_RE = re.compile(
-    r"^scratch/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)/"
+    rf"^scratch/([A-Za-z0-9][A-Za-z0-9-]*)/({_SCRATCH_REPO_PATTERN})/"
     r"([0-9]+)-([a-z0-9][a-z0-9.-]*)$"
 )
 
 SCRATCH_FORMAT_HINT = (
     "Expected format: scratch/{owner}/{repo}/{issue}-{description}  "
-    "(example: scratch/vergil-project/vergil-tooling/5582-design-guard-scratch)"
+    "(example: scratch/vergil-project/vergil-tooling/5582-design-guard-scratch; "
+    "a repo name starting with '.' writes its leading dot as %2E, "
+    "example: scratch/vergil-project/%2Egithub/1919-design-guard)"
 )
 
 
@@ -75,7 +87,11 @@ class ParsedBranch:
 
 @dataclass(frozen=True)
 class ScratchBranch:
-    """The four components of a well-formed scratch branch."""
+    """The four components of a well-formed scratch branch.
+
+    ``repo`` is the decoded repo name: a branch's ``%2E`` leading dot reads
+    back as ``.``, so ``.github`` round-trips.
+    """
 
     owner: str
     repo: str
@@ -130,9 +146,13 @@ def parse_scratch_branch(branch: str) -> ScratchBranch | None:
     match = _SCRATCH_FORMAT_RE.match(branch)
     if match is None:
         return None
+    repo = match.group(2)
+    if repo.startswith(_SCRATCH_ENCODED_DOT):
+        # The encoded leading dot decodes back to the repo's real name.
+        repo = "." + repo[len(_SCRATCH_ENCODED_DOT) :]
     return ScratchBranch(
         owner=match.group(1),
-        repo=match.group(2),
+        repo=repo,
         number=match.group(3),
         slug=match.group(4),
     )

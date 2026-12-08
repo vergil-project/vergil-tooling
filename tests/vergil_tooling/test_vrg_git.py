@@ -3286,7 +3286,17 @@ class TestCheckNewBranchName:
             assert _check_new_branch_name("switch", ["-c", scratch]) is None
         mock_read.assert_not_called()
 
-    @pytest.mark.parametrize("name", ["scratch/no-number", "scratch/o/r/x-1", "scratch/o/r/"])
+    def test_encoded_dot_scratch_allowed_without_lookup(self) -> None:
+        scratch = "scratch/vergil-project/%2Egithub/1919-design-guard"
+        with patch("vergil_tooling.bin.vrg_git.github.read_json") as mock_read:
+            assert _check_new_branch_name("checkout", ["-b", scratch]) is None
+            assert _check_new_branch_name("switch", ["-c", scratch]) is None
+        mock_read.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "name",
+        ["scratch/no-number", "scratch/o/r/x-1", "scratch/o/r/", "scratch/o/.github/1919-x"],
+    )
     def test_malformed_scratch_refused(self, name: str) -> None:
         msg = _check_new_branch_name("checkout", ["-b", name])
         assert msg is not None
