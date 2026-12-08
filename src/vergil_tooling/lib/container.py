@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
 _GHCR = "ghcr.io/vergil-project"
 
+VALID_PREFIXES: tuple[str, ...] = ("dev", "prod")
+
 _DEFAULT_PREFIX = "prod"
 
 # npm's global prefix on the vergil base images is ``/usr``, so ``npm root -g``
@@ -58,6 +60,27 @@ def detect_runtime() -> str:
 
 def _fallback_image(prefix: str) -> str:
     return f"{_GHCR}/{prefix}-base:latest"
+
+
+def resolve_prefix(repo_root: Path, override: str | None = None) -> str:
+    """Return the container image prefix (``dev`` or ``prod``) for *repo_root*.
+
+    Every caller that picks a prefix goes through here, in this order: the
+    *override* (the ``--prefix`` flag) when given; else ``[container].prefix``
+    from the repo's ``vergil.toml``; else ``prod``. A repo with no ``vergil.toml``
+    has no setting. An invalid *override* or configured value raises
+    :class:`~vergil_tooling.lib.config.ConfigError` naming the value; a malformed
+    ``vergil.toml`` raises from the config reader.
+    """
+    from vergil_tooling.lib.config import ConfigError, container_prefix
+
+    if override is not None:
+        if override not in VALID_PREFIXES:
+            allowed = ", ".join(VALID_PREFIXES)
+            msg = f"invalid prefix '{override}' (allowed: {allowed})"
+            raise ConfigError(msg)
+        return override
+    return container_prefix(repo_root) or _DEFAULT_PREFIX
 
 
 _MACHINE_TO_PLATFORM: dict[str, str] = {

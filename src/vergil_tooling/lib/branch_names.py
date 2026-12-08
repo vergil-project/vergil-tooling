@@ -12,6 +12,12 @@ number: ``feature/``, ``bugfix/``, ``hotfix/``, ``chore/``. Integration and
 release branches (``develop``, ``main``, ``release/*``, ``promotion/*``) are
 deliberately *not* issue branches — they carry no issue number and are left
 untouched by every helper here.
+
+A scratch branch, ``scratch/<owner>/<repo>/<N>-<slug>``, is a separate form for
+local, never-pushed scratch commits of a validation procedure run in a repo
+other than the task's own. It names the task's full ref (owner, repo and issue
+number) but is *not* an issue branch: no issue is looked up for it, and the
+issue-branch helpers above ignore it.
 """
 
 from __future__ import annotations
@@ -43,12 +49,61 @@ WORKTREE_DIR_PREFIX = "issue-"
 # identical, actionable message.
 FORMAT_HINT = "Expected format: {type}/{issue}-{description}  (example: feature/42-add-caching)"
 
+# The scratch-branch prefix and its full form, which names the task's own repo.
+# The owner and repo follow GitHub's owner/repo rules; the issue number and slug
+# follow the issue-branch rules above.
+#
+# A repo name may start with "." (a dot-prefixed repo such as ``.github``), but
+# git forbids a ref component that starts with ".", so that leading dot is
+# written as ``%2E`` in the branch. The encoded form is accepted only as a
+# leading upper-case ``%2E`` followed by the normal repo characters; a raw
+# leading dot stays malformed. parse_scratch_branch decodes it back.
+SCRATCH_PREFIX = "scratch/"
+_SCRATCH_ENCODED_DOT = "%2E"
+_SCRATCH_REPO_PATTERN = rf"(?:{_SCRATCH_ENCODED_DOT}[A-Za-z0-9._-]+|[A-Za-z0-9][A-Za-z0-9._-]*)"
+_SCRATCH_FORMAT_RE = re.compile(
+    rf"^scratch/([A-Za-z0-9][A-Za-z0-9-]*)/({_SCRATCH_REPO_PATTERN})/"
+    r"([0-9]+)-([a-z0-9][a-z0-9.-]*)$"
+)
+
+
+def _is_ref_safe_component(component: str) -> bool:
+    """True when *component* cannot make a git ref invalid on its own.
+
+    Git refuses a ref component containing ``..``, ending in ``.lock`` or
+    ending in ``.``. The scratch regex admits these in the repo and slug, so
+    each component is checked explicitly after the match.
+    """
+    return ".." not in component and not component.endswith((".lock", "."))
+
+
+SCRATCH_FORMAT_HINT = (
+    "Expected format: scratch/{owner}/{repo}/{issue}-{description}  "
+    "(example: scratch/vergil-project/vergil-tooling/5582-design-guard-scratch; "
+    "a repo name starting with '.' writes its leading dot as %2E, "
+    "example: scratch/vergil-project/%2Egithub/1919-design-guard)"
+)
+
 
 @dataclass(frozen=True)
 class ParsedBranch:
     """The three components of a canonical issue branch."""
 
     type: str
+    number: str
+    slug: str
+
+
+@dataclass(frozen=True)
+class ScratchBranch:
+    """The four components of a well-formed scratch branch.
+
+    ``repo`` is the decoded repo name: a branch's ``%2E`` leading dot reads
+    back as ``.``, so ``.github`` round-trips.
+    """
+
+    owner: str
+    repo: str
     number: str
     slug: str
 
@@ -79,6 +134,36 @@ def parse_issue_branch(branch: str) -> ParsedBranch | None:
     if match is None:
         return None
     return ParsedBranch(type=match.group(1), number=match.group(2), slug=match.group(3))
+
+
+def is_scratch_branch(branch: str) -> bool:
+    """True when *branch* is committed to the scratch form (``scratch/`` prefix).
+
+    Tests the prefix only: a malformed ``scratch/`` branch is still a scratch
+    branch, and the commit and creation guards refuse it.
+    """
+    return branch.startswith(SCRATCH_PREFIX)
+
+
+def parse_scratch_branch(branch: str) -> ScratchBranch | None:
+    """Split *branch* into ``ScratchBranch(owner, repo, number, slug)``, or None.
+
+    Returns None for a non-scratch branch and for a ``scratch/`` branch that does
+    not match ``scratch/<owner>/<repo>/<N>-<slug>``. No issue lookup is made: the
+    number is parsed, never checked against the repo.
+    """
+    match = _SCRATCH_FORMAT_RE.match(branch)
+    if match is None:
+        return None
+    owner, encoded_repo, number, slug = match.group(1, 2, 3, 4)
+    repo = encoded_repo
+    if repo.startswith(_SCRATCH_ENCODED_DOT):
+        # The encoded leading dot decodes back to the repo's real name.
+        repo = "." + repo[len(_SCRATCH_ENCODED_DOT) :]
+    # Both the branch's repo text and its decoded name must be ref-safe.
+    if not all(_is_ref_safe_component(c) for c in (owner, encoded_repo, repo, slug)):
+        return None
+    return ScratchBranch(owner=owner, repo=repo, number=number, slug=slug)
 
 
 def expected_worktree_dirname(branch: str) -> str | None:

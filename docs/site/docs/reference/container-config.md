@@ -9,6 +9,7 @@ which host environment variables `vrg-container-run` forwards **into** the
 container, `system-packages` declares Ubuntu packages installed **inside** it, and
 `build-command` runs a repo-declared provisioning step when the cached dev image
 is built (with `build-cache-files` naming the inputs that invalidate the cache).
+`prefix` picks the `dev` or `prod` image family the container is built from.
 
 ## Structure
 
@@ -18,6 +19,7 @@ env-prefixes = ["MQ_"]                          # forward matching host env vars
 system-packages = ["lilypond"]                  # install Ubuntu packages
 build-command = "npm install -g @coderline/alphatab"  # provision non-apt deps
 build-cache-files = ["package-lock.json"]       # inputs that invalidate the cache
+prefix = "prod"                                 # image family: "dev" or "prod"
 ```
 
 ## Keys
@@ -28,6 +30,7 @@ build-cache-files = ["package-lock.json"]       # inputs that invalidate the cac
 | `system-packages` | list of strings | `[]` | Ubuntu `apt` package **names** baked into the local cached dev image and installed on CI test jobs (see below) |
 | `build-command` | string | *(unset)* | A shell command run while the cached dev image is built, to provision a non-apt dependency **outside `/workspace`** (see below) |
 | `build-cache-files` | list of strings | `[]` | Repo-relative files the `build-command` reads; folded into the image cache hash so a bump forces a rebuild |
+| `prefix` | `"dev"` or `"prod"` | `"prod"` | Image family the dev container runs from; the `--prefix` flag overrides it (see below) |
 
 ## `env-prefixes`
 
@@ -171,6 +174,39 @@ fetches the published window.
 ```bash
 VRG_VERSION_WINDOW=/abs/path/window.json vrg-container-run -- vrg-ci-resolve
 ```
+
+## `prefix`
+
+`prefix` selects which published image family the dev container runs from:
+`"dev"` or `"prod"`. It is optional. A repo that does not set it uses `prod`,
+as before.
+
+```toml
+[container]
+env-prefixes = []
+prefix = "dev"
+```
+
+Every command that picks the image resolves the prefix in the same order:
+
+1. the `--prefix` flag, when the command takes one and it is given;
+2. `[container].prefix` in the repo's `vergil.toml`, when set;
+3. `prod`.
+
+This covers `vrg-container-run`, `vrg-container-docs`, `vrg-scorecard` and
+`vrg-container-cache`, and so every tool that calls them (`vrg-validate`,
+`vrg-finalize-pr` and the rest) follows the repo's setting with no flag of its
+own. `vrg-container-prefix` prints the resolved value for the current repo, on one
+line, so CI and local runs read the same answer.
+
+The setting is committed in the repo's `vergil.toml`, so every run and CI job
+for that repo agrees. No environment variable selects the prefix. The
+`DOCKER_DEV_IMAGE` and `DOCKER_DOCS_IMAGE` overrides still replace the image
+outright, ignoring the prefix.
+
+A value other than `"dev"` or `"prod"` is a configuration error that names the
+value. `vrg-container-run` and the other image commands print it on stderr and
+exit 1; `vrg-container-prefix` exits non-zero the same way.
 
 ## `system-packages`
 

@@ -91,6 +91,24 @@ def test_build_calls_ensure(tmp_path: Path) -> None:
         assert main(["build"]) == 0
 
 
+def test_build_follows_the_repo_prefix(tmp_path: Path) -> None:
+    # No flag here: the cache builds over the base image the repo's [container].prefix names.
+    (tmp_path / "vergil.toml").write_text(
+        _VALID_TOML + '[container]\nenv-prefixes = []\nprefix = "dev"\n'
+    )
+    with (
+        patch("vergil_tooling.bin.vrg_container_cache.git.repo_root", return_value=tmp_path),
+        patch("vergil_tooling.bin.vrg_container_cache.assert_runtime_available"),
+        patch("vergil_tooling.bin.vrg_container_cache.detect_runtime", return_value="docker"),
+        patch(
+            "vergil_tooling.bin.vrg_container_cache.ensure_cached_image",
+            return_value="img:cached",
+        ) as ensure,
+    ):
+        assert main(["build"]) == 0
+    assert ensure.call_args[0][2].startswith("ghcr.io/vergil-project/dev-")
+
+
 def test_build_cache_space_error_fails_cleanly(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

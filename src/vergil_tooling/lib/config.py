@@ -15,6 +15,7 @@ import yaml
 if TYPE_CHECKING:
     from pathlib import Path
 
+from vergil_tooling.lib.container import VALID_PREFIXES
 from vergil_tooling.lib.vm_spec import validate_instance_name
 
 CONFIG_FILE = "vergil.toml"
@@ -159,7 +160,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "ci": frozenset({"versions", "integration-tests", "primary-version", "images"}),
     "publish": frozenset({"release", "docs", "install", _DEPRECATED_INSTALL_KEY, "reload-plugins"}),
     "container": frozenset(
-        {"env-prefixes", "system-packages", "build-command", "build-cache-files"}
+        {"env-prefixes", "system-packages", "build-command", "build-cache-files", "prefix"}
     ),
     "validation": frozenset({"container-command"}),
     "actions": frozenset({"extra-allowed-patterns"}),
@@ -295,6 +296,10 @@ class ContainerConfig:
     # Repo-relative files the build-command reads (e.g. a lockfile), folded into
     # the image cache hash so a dependency bump rebuilds. Default [].
     build_cache_files: list[str] = field(default_factory=list)
+    # The container image prefix a repo declares in [container].prefix: "dev" or
+    # "prod". Default None means no repo setting, so the resolver falls back to
+    # prod (``vergil_tooling.lib.container.resolve_prefix``). ``--prefix`` wins.
+    prefix: str | None = None
 
 
 @dataclass
@@ -1465,11 +1470,16 @@ def _parse_raw_config(raw: dict[str, Any], source: str = CONFIG_FILE) -> VergilC
         ):
             msg = f"{source}: [container].build-cache-files must be a list of strings"
             raise ConfigError(msg)
+        prefix = container_raw.get("prefix")
+        if prefix is not None and (not isinstance(prefix, str) or prefix not in VALID_PREFIXES):
+            msg = f'{source}: [container].prefix must be "dev" or "prod", got {prefix!r}'
+            raise ConfigError(msg)
         container = ContainerConfig(
             env_prefixes=env_prefixes,
             system_packages=system_packages,
             build_command=build_command,
             build_cache_files=build_cache_files,
+            prefix=prefix,
         )
     else:
         container = ContainerConfig(env_prefixes=[], system_packages=[])
@@ -1567,18 +1577,15 @@ def vrg_install_tag(repo_root: Path) -> str:
     return cfg.dependencies["vergil"]
 
 
-def integration_branch(repo_root: Path) -> str | None:
+def integration_branch(repo_root: Path) -> str:
     """Return the branch feature work integrates into, per the branching model.
 
-    Returns ``None`` when the repo has no ``vergil.toml``; the caller decides
-    the default and says so. A ``ConfigError`` from a malformed config
-    propagates. The parser already rejects an unknown ``branching-model``, so
-    the lookup always succeeds.
+    A missing ``vergil.toml`` raises ``FileNotFoundError``, and so does a
+    malformed one (``ConfigError``): no default is substituted, so the caller
+    never integrates into a guessed branch. The parser already rejects an
+    unknown ``branching-model``, so the lookup always succeeds.
     """
-    try:
-        cfg = read_config(repo_root)
-    except FileNotFoundError:
-        return None
+    cfg = read_config(repo_root)
     return INTEGRATION_BRANCH_BY_MODEL[cfg.project.branching_model]
 
 
@@ -1596,6 +1603,13 @@ def declared_primary_language(repo_root: Path) -> str | None:
     repo has no ``vergil.toml`` or declares no ``primary-language``. A
     ``ConfigError`` from a malformed config propagates; a silent default is
     exactly how the run and validate paths drifted apart in the first place.
+
+    Kept: the missing-file default is deliberate. ``vrg-container-run`` image
+    selection, the gitignore and language-file audits, and the dependabot
+    ecosystem list all run on repos that may have no ``vergil.toml`` (a repo
+    being bootstrapped, or a non-managed repo), and each is documented to fall
+    back to filesystem detection or a base-only result there. A ``vergil.toml``
+    that exists but is malformed still raises.
     """
     try:
         cfg = read_config(repo_root)
@@ -1605,7 +1619,11 @@ def declared_primary_language(repo_root: Path) -> str | None:
 
 
 def container_env_prefixes(repo_root: Path) -> list[str]:
-    """Return ``[container].env-prefixes`` from vergil.toml, or ``[]``."""
+    """Return ``[container].env-prefixes`` from vergil.toml, or ``[]``.
+
+    Kept: ``vrg-container-run`` (and ``vrg-container-docs``) run in repos with no
+    ``vergil.toml`` and pass no env prefixes there. A malformed config still raises.
+    """
     try:
         cfg = read_config(repo_root)
     except FileNotFoundError:
@@ -1613,11 +1631,30 @@ def container_env_prefixes(repo_root: Path) -> list[str]:
     return cfg.container.env_prefixes
 
 
+def container_prefix(repo_root: Path) -> str | None:
+    """Return ``[container].prefix`` from vergil.toml, or ``None`` when unset.
+
+    The parser has already limited the value to ``"dev"`` or ``"prod"``. A repo
+    with no ``vergil.toml`` has no setting (``None``). The shared resolver,
+    ``vergil_tooling.lib.container.resolve_prefix``, applies the flag and the
+    default around it. A malformed config still raises.
+    """
+    try:
+        cfg = read_config(repo_root)
+    except FileNotFoundError:
+        return None
+    return cfg.container.prefix
+
+
 def container_system_packages(repo_root: Path) -> list[str]:
     """Return ``[container].system-packages`` from vergil.toml, or ``[]``.
 
     The single reader of the key; the local cache build and the CI setup step
     both resolve packages through this. Debian ``apt`` package names.
+
+    Kept: the cached-image build reached from ``vrg-container-run`` resolves this
+    on repos with no ``vergil.toml``, where no system packages are declared. A
+    malformed config still raises.
     """
     try:
         cfg = read_config(repo_root)
@@ -1632,6 +1669,9 @@ def container_build_command(repo_root: Path) -> str | None:
     The single reader of the key; the local cache build and the CI setup step
     both resolve the command through this. Must install outside ``/workspace``
     (the runtime bind-mount masks workspace paths). Epic vergil-project/.github#291.
+
+    Kept: ``vrg-container-run`` consults this on repos with no ``vergil.toml``,
+    where no build-command is declared. A malformed config still raises.
     """
     try:
         cfg = read_config(repo_root)
@@ -1645,6 +1685,10 @@ def container_build_cache_files(repo_root: Path) -> list[str]:
 
     Repo-relative files the build-command reads; folded into the image cache
     hash so a dependency bump rebuilds. Epic vergil-project/.github#291.
+
+    Kept: the image-cache hash reached from ``vrg-container-run`` runs on repos
+    with no ``vergil.toml``, where no extra cache files are declared. A malformed
+    config still raises.
     """
     try:
         cfg = read_config(repo_root)
@@ -1668,6 +1712,10 @@ def validation_container_command(repo_root: Path) -> str:
     Falls back to :data:`DEFAULT_VALIDATION_COMMAND` (``"vrg-validate"``) when
     the repo declares no override or has no ``vergil.toml``. ``ConfigError``
     from a malformed config propagates, matching :func:`container_env_prefixes`.
+
+    Kept: ``vrg-container-run`` must run its command on a repo with no
+    ``vergil.toml`` (see its ``test_validate_default_no_override_passthrough``),
+    and the default is exactly the unrewritten ``vrg-validate`` entry point.
     """
     try:
         cfg = read_config(repo_root)

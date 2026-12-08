@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -130,6 +130,73 @@ def test_invalid_prefix(capsys: pytest.CaptureFixture[str]) -> None:
 def test_prefix_missing_value(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--prefix"]) == 1
     assert "--prefix requires a value" in capsys.readouterr().err
+
+
+_SCORECARD_TOML = """\
+[project]
+repository-type = "library"
+versioning-scheme = "semver"
+branching-model = "library-release"
+release-model = "tagged-release"
+primary-language = "python"
+
+[dependencies]
+vergil = "v2.0"
+
+[ci]
+versions = ["3.14"]
+
+[container]
+env-prefixes = []
+prefix = "{prefix}"
+"""
+
+
+def _scorecard_image_for(tmp_path: Path, argv: list[str]) -> tuple[int, MagicMock]:
+    with (
+        patch("vergil_tooling.bin.vrg_scorecard.git.repo_root", return_value=tmp_path),
+        patch("vergil_tooling.bin.vrg_scorecard.github.get_installation_token", return_value="t"),
+        patch("vergil_tooling.bin.vrg_scorecard.detect_runtime", return_value="docker"),
+        patch("vergil_tooling.bin.vrg_scorecard.assert_runtime_available"),
+        patch("vergil_tooling.bin.vrg_scorecard.build_container_args") as mock_build,
+        patch("vergil_tooling.lib.process.os.execvp"),
+    ):
+        mock_build.side_effect = lambda _root, image, cmd, **_kw: [
+            "docker",
+            "run",
+            "--rm",
+            image,
+            *cmd,
+        ]
+        rc = main(argv)
+    return rc, mock_build
+
+
+def test_config_prefix_used_without_flag(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_SCORECARD_TOML.format(prefix="dev"))
+    _rc, mock_build = _scorecard_image_for(tmp_path, ["--repo=github.com/org/repo"])
+    assert mock_build.call_args[0][1] == "ghcr.io/vergil-project/dev-base:latest"
+
+
+def test_flag_overrides_config_prefix(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_SCORECARD_TOML.format(prefix="dev"))
+    _rc, mock_build = _scorecard_image_for(tmp_path, ["--prefix", "prod", "--repo=x"])
+    assert mock_build.call_args[0][1] == "ghcr.io/vergil-project/prod-base:latest"
+
+
+def test_no_config_prefix_defaults_to_prod(tmp_path: Path) -> None:
+    _rc, mock_build = _scorecard_image_for(tmp_path, ["--repo=x"])
+    assert mock_build.call_args[0][1] == "ghcr.io/vergil-project/prod-base:latest"
+
+
+def test_invalid_configured_prefix_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "vergil.toml").write_text(_SCORECARD_TOML.format(prefix="staging"))
+    rc, mock_build = _scorecard_image_for(tmp_path, ["--repo=x"])
+    assert rc == 1
+    mock_build.assert_not_called()
+    assert "'staging'" in capsys.readouterr().err
 
 
 # -- error handling -----------------------------------------------------------

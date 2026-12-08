@@ -1139,3 +1139,27 @@ def test_resume_lock_record_without_a_tracking_issue_number_refuses() -> None:
     ctx.issue_number = None
     with pytest.raises(ReleaseError, match="no tracking issue number"):
         preflight_module._record_resume_lock(ctx, cast("Any", FakeLockOwner()), "adopted it")
+
+
+def test_resume_adopt_of_a_lock_changed_outside_is_recorded(resume_lock: _ResumeLock) -> None:
+    lost = LockLost("it moved", phase="preflight", cause=None, outside_change=True)
+    ctx = _resume_ctx()
+    with (
+        patch(_PREFLIGHT + ".LockOwner.adopt", side_effect=lost),
+        patch(_PREFLIGHT + ".comment_lock_outside_change") as m_outside,
+        pytest.raises(ReleaseError, match="changed while this resume adopted it") as info,
+    ):
+        resume_lock.run("confirm-main", ctx)
+    m_outside.assert_called_once_with(ctx, info.value)
+
+
+def test_resume_adopt_update_lost_outside_is_recorded(resume_lock: _ResumeLock) -> None:
+    lost = LockLost("moved meanwhile", phase="preflight", cause=None, outside_change=True)
+    resume_lock.owner.update_error = lost
+    ctx = _resume_ctx()
+    with (
+        patch(_PREFLIGHT + ".comment_lock_outside_change") as m_outside,
+        pytest.raises(LockLost, match="moved meanwhile"),
+    ):
+        resume_lock.run("confirm-main", ctx)
+    m_outside.assert_called_once_with(ctx, lost)

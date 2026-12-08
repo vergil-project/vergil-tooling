@@ -288,6 +288,72 @@ def test_validate_rejects_protected_branches(tmp_path: Path, branch: str) -> Non
         assert main(_DEFAULT_ARGS) == 1
 
 
+# Scratch branches: scratch/<owner>/<repo>/<N>-<slug> is accepted by its own
+# form check, under any branching model, and skips checks 3 to 5.
+
+
+@pytest.mark.parametrize("branching_model", ["library-release", "docs-single-branch", ""])
+def test_validate_admits_well_formed_scratch_branch(tmp_path: Path, branching_model: str) -> None:
+    branch = "scratch/vergil-project/vergil-tooling/5582-design-guard-scratch"
+    mock = "vergil_tooling.bin.vrg_commit.git.current_branch"
+    with patch(mock, return_value=branch):
+        assert _validate_commit_context(tmp_path, branching_model) == 0
+
+
+def test_validate_admits_scratch_branch_with_encoded_dot_repo(tmp_path: Path) -> None:
+    branch = "scratch/vergil-project/%2Egithub/1919-design-guard"
+    mock = "vergil_tooling.bin.vrg_commit.git.current_branch"
+    with patch(mock, return_value=branch):
+        assert _validate_commit_context(tmp_path, "library-release") == 0
+
+
+def test_validate_admits_scratch_branch_with_unrecognized_model(tmp_path: Path) -> None:
+    mock = "vergil_tooling.bin.vrg_commit.git.current_branch"
+    with patch(mock, return_value="scratch/o/r/1-x"):
+        assert _validate_commit_context(tmp_path, "bogus-model") == 0
+
+
+def test_validate_admits_scratch_branch_in_main_worktree(tmp_path: Path) -> None:
+    (tmp_path / ".worktrees").mkdir()
+    with _commit_environment(
+        tmp_path,
+        branch="scratch/o/r/1-x",
+        branching_model="library-release",
+        is_main_worktree=True,
+    ):
+        assert main(_DEFAULT_ARGS) == 0
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "scratch/no-number",
+        "scratch/o/r/42",
+        "scratch/o/r/no-number-slug",
+        "scratch/-o/r/1-x",
+        "scratch/o/.github/1919-epic",
+        "scratch/o/%2egithub/1919-epic",
+    ],
+)
+def test_validate_rejects_malformed_scratch_branch(
+    tmp_path: Path, branch: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mock = "vergil_tooling.bin.vrg_commit.git.current_branch"
+    with patch(mock, return_value=branch):
+        assert _validate_commit_context(tmp_path, "library-release") == 1
+    err = capsys.readouterr().err
+    assert "scratch branch name is not well formed" in err
+    assert "Expected format: scratch/{owner}/{repo}/{issue}-{description}" in err
+
+
+def test_validate_refuses_malformed_scratch_before_model_check(tmp_path: Path) -> None:
+    # A malformed scratch branch is refused by its own check, not by the
+    # branching-model lookup, so a bad model name does not change the verdict.
+    mock = "vergil_tooling.bin.vrg_commit.git.current_branch"
+    with patch(mock, return_value="scratch/no-number"):
+        assert _validate_commit_context(tmp_path, "bogus-model") == 1
+
+
 # Check 3: branch prefix against branching_model
 
 

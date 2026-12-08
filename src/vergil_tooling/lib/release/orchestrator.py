@@ -35,6 +35,7 @@ from vergil_tooling.lib.release.records import post_records
 from vergil_tooling.lib.release.resume import ALWAYS_RUN
 from vergil_tooling.lib.release.stray import stray_merges
 from vergil_tooling.lib.release.tracking import (
+    comment_lock_outside_change,
     comment_phase_complete,
     comment_phase_failed,
     describe_lock_held,
@@ -210,6 +211,7 @@ def _tracked(name: str, fn: Callable[[ReleaseContext], None]) -> Callable[[Relea
             # vergil-project/.github#1664).
             raise
         except ReleaseError as exc:
+            comment_lock_outside_change(ctx, exc)
             comment_phase_failed(ctx, name, exc)
             _record_failure(ctx, name, exc)
             raise

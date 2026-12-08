@@ -280,6 +280,37 @@ def test_prefix_missing_value(capsys: pytest.CaptureFixture[str]) -> None:
     assert "--prefix requires a value" in capsys.readouterr().err
 
 
+def test_config_prefix_used_without_flag(tmp_path: Path) -> None:
+    # [container].prefix in the repo's vergil.toml picks the image with no flag.
+    _write_prefix_config(tmp_path, "dev")
+    _rc, mock_cache = _run_resolving(tmp_path)
+    assert mock_cache.call_args[0][2] == "ghcr.io/vergil-project/dev-python:3.12"
+
+
+def test_flag_overrides_config_prefix(tmp_path: Path) -> None:
+    _write_prefix_config(tmp_path, "dev")
+    _rc, mock_cache = _run_resolving(tmp_path, argv=["--prefix", "prod", "--", "cmd"])
+    assert mock_cache.call_args[0][2] == "ghcr.io/vergil-project/prod-python:3.12"
+
+
+def test_no_config_prefix_defaults_to_prod(tmp_path: Path) -> None:
+    _write_python_config(tmp_path, '["3.12"]')
+    _rc, mock_cache = _run_resolving(tmp_path)
+    assert mock_cache.call_args[0][2] == "ghcr.io/vergil-project/prod-python:3.12"
+
+
+def test_invalid_configured_prefix_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_prefix_config(tmp_path, "staging")
+    rc, mock_cache = _run_resolving(tmp_path)
+    assert rc == 1
+    mock_cache.assert_not_called()
+    err = capsys.readouterr().err
+    assert "error:" in err
+    assert "'staging'" in err
+
+
 def test_env_image_override(tmp_path: Path) -> None:
     env = {"GH_TOKEN": "tok", "DOCKER_DEV_IMAGE": "custom:img"}
     with (
@@ -565,7 +596,9 @@ def _write_python_config(root: Path, versions: str) -> None:
 
 
 def _run_resolving(
-    root: Path, resolver: Callable[[Path, str], Resolution | None] = container.repo_resolution
+    root: Path,
+    resolver: Callable[[Path, str], Resolution | None] = container.repo_resolution,
+    argv: list[str] | None = None,
 ) -> tuple[int, MagicMock]:
     env = {"GH_TOKEN": "tok", WINDOW_ENV: str(FIXTURE_WINDOW)}
     with (
@@ -579,8 +612,16 @@ def _run_resolving(
         patch("vergil_tooling.bin.vrg_container_run.os.execvp"),
         patch.dict("os.environ", env, clear=True),
     ):
-        rc = main(["--", "cmd"])
+        rc = main(argv if argv is not None else ["--", "cmd"])
     return rc, mock_cache
+
+
+def _write_prefix_config(root: Path, prefix: str) -> None:
+    _write_python_config(root, '["3.12"]')
+    text = (root / "vergil.toml").read_text()
+    (root / "vergil.toml").write_text(
+        text + f'[container]\nenv-prefixes = []\nprefix = "{prefix}"\n'
+    )
 
 
 def test_resolved_version_selects_container(

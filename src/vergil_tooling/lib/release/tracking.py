@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, cast
 from vergil_tooling.lib import github, retry, text_table, trust, trusted_authors
 from vergil_tooling.lib.release import checklist, guard, state
 from vergil_tooling.lib.release.context import ReleaseError
+from vergil_tooling.lib.release_lock.holder import LockLost
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -244,6 +245,58 @@ def comment_phase_failed(ctx: ReleaseContext, phase: str, exc: ReleaseError) -> 
     if exc.detail:
         lines.append(f"**Detail:** {exc.detail}")
     _comment(ctx, "\n".join(lines))
+
+
+def outside_change_of(exc: BaseException | None) -> LockLost | None:
+    """The :class:`LockLost` in *exc*'s cause chain that records an outside change, or ``None``."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, LockLost) and exc.outside_change:
+            return exc
+        exc = exc.__cause__
+    return None
+
+
+def comment_lock_outside_change(ctx: ReleaseContext, exc: BaseException) -> None:
+    """Record on the tracking issue a loss of the lock to a change made outside the tooling.
+
+    Does nothing unless *exc*, or an exception it was raised from, is a
+    :class:`LockLost` with ``outside_change`` set, and the run has a tracking
+    issue. The comment names the lock sha the run expected, the sha it found
+    (or that the lock was absent) and that the lock history records no
+    break, reclaim or takeover of it. A failure to post is raised naming
+    both it and *exc*, never hiding either.
+    """
+    lost = outside_change_of(exc)
+    if lost is None or ctx.issue_number is None:
+        return
+    found = f"`{lost.current_sha}`" if lost.current_sha else "absent"
+    expected = f"`{lost.prior_sha}`" if lost.prior_sha else "unknown"
+    lines = [
+        "<!-- vrg-release:lock-outside-change -->",
+        "",
+        "**Release lock changed outside the tooling.** This release stopped, and the change"
+        " needs analysing.",
+        "",
+        f"- **Stage:** {lost.phase}",
+        f"- **Lock commit this release expected:** {expected}",
+        f"- **Lock commit found:** {found}",
+        "- **Lock history:** records no break, reclaim or takeover of this release's lock.",
+        "",
+        f"**Error:** {lost}",
+    ]
+    try:
+        _comment(ctx, "\n".join(lines))
+    except Exception as post_exc:
+        raise ReleaseError(
+            phase=lost.phase,
+            command=f"gh issue comment {ctx.issue_number} --repo {ctx.repo}",
+            message=(
+                f"{exc} Recording the outside change on the tracking issue then failed too:"
+                f" {post_exc}"
+            ),
+        ) from post_exc
 
 
 def close_tracking_issue(ctx: ReleaseContext, summary: str) -> None:

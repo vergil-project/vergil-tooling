@@ -87,6 +87,31 @@ is present, so check `vrg-gh issue view <N>` works and retry.
 The `release/*` and `promotion/*` prefixes are created by automated
 workflows and are exempt from the issue-number rule.
 
+### Scratch branches
+
+A validation procedure that commits a change per step in a scratch worktree
+of a repo other than the task's own uses a scratch branch:
+`scratch/<owner>/<repo>/<N>-<slug>`. It names the task's full ref, with the
+owner and repo of the repo the task lives in and `<N>` its issue number. The
+owner and repo follow GitHub's rules, `<N>` is digits, and `<slug>` follows
+the issue-branch slug rule.
+
+A repo name that starts with `.` (such as `vergil-project/.github`) cannot
+appear as is, because git forbids a ref component that starts with `.`. Its
+leading dot is written as `%2E` instead, so the branch for task 1919 in
+`vergil-project/.github` is `scratch/vergil-project/%2Egithub/1919-<slug>`.
+The encoded form is accepted only as an upper-case `%2E` followed by the
+normal repo characters; a raw leading dot is malformed. Ordinary repo names
+keep the plain form. A repo or slug that git would refuse in a ref, one
+containing `..` or ending in `.lock` or `.`, is malformed too, and the check
+applies to the decoded repo name as well as the encoded branch text.
+
+Scratch branches are for local, never-pushed scratch commits only. `vrg-commit`
+accepts a well-formed scratch branch under any branching model, and refuses a
+malformed one with the expected format. No issue is looked up for a scratch
+branch, and it is not subject to the issue-branch checks. `vrg-git` refuses a
+malformed `scratch/` name when a branch is created.
+
 `deps/update-<version>` is the branch `vrg-update-deps` (and the
 `vrg-release` `update-deps` stage) creates for a dependency update. It
 is not one of the branching-model prefixes, so `vrg-commit` refuses to

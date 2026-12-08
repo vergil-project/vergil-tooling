@@ -34,6 +34,7 @@ from vergil_tooling.lib.config import (
     container_build_cache_files,
     container_build_command,
     container_env_prefixes,
+    container_prefix,
     container_system_packages,
     declared_primary_language,
     dependency_update_hook,
@@ -990,6 +991,65 @@ def test_container_env_prefixes_no_file(tmp_path: Path) -> None:
 def test_container_env_prefixes_no_section(tmp_path: Path) -> None:
     (tmp_path / "vergil.toml").write_text(_VALID_TOML)
     assert container_env_prefixes(tmp_path) == []
+
+
+# -- [container].prefix (dev or prod; the resolver in lib/container applies the default) --
+
+
+def test_read_config_container_prefix_unset_is_none(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_CONTAINER_TOML)
+    assert read_config(tmp_path).container.prefix is None
+
+
+@pytest.mark.parametrize("value", ["dev", "prod"])
+def test_read_config_container_prefix_accepts_dev_and_prod(tmp_path: Path, value: str) -> None:
+    toml = _VALID_TOML + f'[container]\nenv-prefixes = []\nprefix = "{value}"\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    assert read_config(tmp_path).container.prefix == value
+
+
+@pytest.mark.parametrize("value", ['"staging"', '"PROD"', '""'])
+def test_read_config_container_prefix_rejects_other_strings(tmp_path: Path, value: str) -> None:
+    toml = _VALID_TOML + f"[container]\nenv-prefixes = []\nprefix = {value}\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r'\[container\]\.prefix must be "dev" or "prod"'):
+        read_config(tmp_path)
+
+
+def test_read_config_container_prefix_names_the_bad_value(tmp_path: Path) -> None:
+    toml = _VALID_TOML + '[container]\nenv-prefixes = []\nprefix = "staging"\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match="got 'staging'"):
+        read_config(tmp_path)
+
+
+def test_read_config_container_prefix_not_string(tmp_path: Path) -> None:
+    toml = _VALID_TOML + "[container]\nenv-prefixes = []\nprefix = 1\n"
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match=r"\[container\]\.prefix must be"):
+        read_config(tmp_path)
+
+
+def test_container_prefix_with_config(tmp_path: Path) -> None:
+    toml = _VALID_TOML + '[container]\nenv-prefixes = []\nprefix = "dev"\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    assert container_prefix(tmp_path) == "dev"
+
+
+def test_container_prefix_unset_is_none(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(_VALID_TOML)
+    assert container_prefix(tmp_path) is None
+
+
+def test_container_prefix_no_file_is_none(tmp_path: Path) -> None:
+    assert container_prefix(tmp_path) is None
+
+
+def test_container_prefix_malformed_config_raises(tmp_path: Path) -> None:
+    toml = _VALID_TOML + '[container]\nenv-prefixes = []\nprefix = "staging"\n'
+    (tmp_path / "vergil.toml").write_text(toml)
+    with pytest.raises(ConfigError, match="staging"):
+        container_prefix(tmp_path)
 
 
 # -- [container].system-packages (epic vergil-project/.github#272) -------------
@@ -2662,8 +2722,10 @@ def test_integration_branch_every_model_is_mapped() -> None:
     assert set(INTEGRATION_BRANCH_BY_MODEL) == _ENUMS["branching-model"]
 
 
-def test_integration_branch_none_when_no_config(tmp_path: Path) -> None:
-    assert integration_branch(tmp_path) is None
+def test_integration_branch_missing_config_raises(tmp_path: Path) -> None:
+    # No vergil.toml is a loud error, never a guessed integration branch (#5715).
+    with pytest.raises(FileNotFoundError, match="vergil.toml not found at"):
+        integration_branch(tmp_path)
 
 
 def test_integration_branch_propagates_config_error(tmp_path: Path) -> None:
