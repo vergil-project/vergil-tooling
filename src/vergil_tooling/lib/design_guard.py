@@ -238,8 +238,10 @@ def _changes(repo_root: Path, base: str, head: str) -> list[Change]:
             # design-source path is a modify, and never Evolution-only.
             base_blob = _blob(repo_root, merge_base, path)
             head_blob = _blob(repo_root, head, path)
-            evolution = kind == "M" and _is_plan(path) and _evolution_only(
-                repo_root, merge_base, head, path, base_blob, head_blob
+            evolution = (
+                kind == "M"
+                and _is_plan(path)
+                and _evolution_only(repo_root, merge_base, head, path, base_blob, head_blob)
             )
             found.append(Change("modify", path, None, base_blob, head_blob, evolution))
     found.extend(_new_directories(repo_root, merge_base, head, added))
@@ -249,8 +251,8 @@ def _changes(repo_root: Path, base: str, head: str) -> list[Change]:
 def changes(repo_root: Path, base: str, head: str) -> list[Change]:
     """The design-source changes from the merge base of *base* and *head* to *head*.
 
-    Each modify (a type change included), rename or delete of a spec or plan that exists at the merge
-    base, and each file added to a new directory of an epic that already has one
+    Each modify (a type change included), rename or delete of a spec or plan that
+    exists at the merge base, and each file added to a new directory of an epic that already has one
     at the merge base. Renames are detected: a rename between design-source
     paths is a rename, and a rename to any other path is a delete of the old
     path. Raises :class:`DesignGuardError` when git cannot give the diff.
