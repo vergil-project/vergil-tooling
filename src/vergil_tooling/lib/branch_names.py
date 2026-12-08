@@ -60,9 +60,7 @@ FORMAT_HINT = "Expected format: {type}/{issue}-{description}  (example: feature/
 # leading dot stays malformed. parse_scratch_branch decodes it back.
 SCRATCH_PREFIX = "scratch/"
 _SCRATCH_ENCODED_DOT = "%2E"
-_SCRATCH_REPO_PATTERN = (
-    rf"(?:{_SCRATCH_ENCODED_DOT}[A-Za-z0-9._-]+|[A-Za-z0-9][A-Za-z0-9._-]*)"
-)
+_SCRATCH_REPO_PATTERN = rf"(?:{_SCRATCH_ENCODED_DOT}[A-Za-z0-9._-]+|[A-Za-z0-9][A-Za-z0-9._-]*)"
 _SCRATCH_FORMAT_RE = re.compile(
     rf"^scratch/([A-Za-z0-9][A-Za-z0-9-]*)/({_SCRATCH_REPO_PATTERN})/"
     r"([0-9]+)-([a-z0-9][a-z0-9.-]*)$"

@@ -108,7 +108,9 @@ class TestParseScratchBranch:
         )
 
     def test_parses_encoded_leading_dot_repo(self) -> None:
-        parsed = branch_names.parse_scratch_branch("scratch/vergil-project/%2Egithub/1919-design-guard")
+        parsed = branch_names.parse_scratch_branch(
+            "scratch/vergil-project/%2Egithub/1919-design-guard"
+        )
         assert parsed == branch_names.ScratchBranch(
             owner="vergil-project",
             repo=".github",
