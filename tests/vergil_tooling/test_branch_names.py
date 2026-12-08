@@ -75,6 +75,89 @@ class TestParseIssueBranch:
         assert branch_names.parse_issue_branch("feature/no-number") is None
 
 
+class TestIsScratchBranch:
+    @pytest.mark.parametrize(
+        "branch",
+        [
+            "scratch/vergil-project/vergil-tooling/5582-design-guard-scratch",
+            "scratch/no-number",
+            "scratch/",
+        ],
+    )
+    def test_scratch_prefix_is_scratch(self, branch: str) -> None:
+        assert branch_names.is_scratch_branch(branch) is True
+
+    @pytest.mark.parametrize(
+        "branch",
+        ["feature/42-x", "release/2.1.180", "develop", "Scratch/o/r/1-x", "myscratch/o/r/1-x"],
+    )
+    def test_other_branches_are_not_scratch(self, branch: str) -> None:
+        assert branch_names.is_scratch_branch(branch) is False
+
+
+class TestParseScratchBranch:
+    def test_parses_components(self) -> None:
+        parsed = branch_names.parse_scratch_branch(
+            "scratch/vergil-project/vergil-tooling/5582-design-guard-scratch"
+        )
+        assert parsed == branch_names.ScratchBranch(
+            owner="vergil-project",
+            repo="vergil-tooling",
+            number="5582",
+            slug="design-guard-scratch",
+        )
+
+    @pytest.mark.parametrize(
+        "branch",
+        [
+            "scratch/o/r/1-x",
+            "scratch/Owner-1/repo.name_2/12-a.b-c",
+            "scratch/a/b/0-z",
+            "scratch/vergil-project/.github/1919-epic",
+        ],
+    )
+    def test_valid(self, branch: str) -> None:
+        assert branch_names.parse_scratch_branch(branch) is not None
+
+    @pytest.mark.parametrize(
+        "branch",
+        [
+            "scratch/no-number",
+            "scratch/o/r/",
+            "scratch/o/r/42",
+            "scratch/o/r/42-",
+            "scratch/o/r/42-Upper",
+            "scratch/o/r/no-number-slug",
+            "scratch/o/r/-1-x",
+            "scratch/-owner/r/1-x",
+            "scratch/o/-repo/1-x",
+            "scratch/o/r/1-has space",
+            "scratch/o/r/extra/1-x",
+            "scratch/o//1-x",
+            "scratch/o/r/1-x/",
+            "scratch//r/1-x",
+            "scratch/o/r.git/1-",
+            "validate/5582-design-guard-scratch",
+            "feature/42-add-caching",
+            "develop",
+        ],
+    )
+    def test_malformed_or_other_returns_none(self, branch: str) -> None:
+        assert branch_names.parse_scratch_branch(branch) is None
+
+    def test_scratch_hint_names_the_form(self) -> None:
+        assert branch_names.SCRATCH_FORMAT_HINT.startswith(
+            "Expected format: scratch/{owner}/{repo}/{issue}-{description}"
+        )
+
+    def test_issue_helpers_ignore_scratch(self) -> None:
+        # Scratch is not an issue branch: no issue-number rule, no directory.
+        branch = "scratch/o/r/1-x"
+        assert branch_names.requires_issue_number(branch) is False
+        assert branch_names.is_valid_issue_branch(branch) is False
+        assert branch_names.expected_worktree_dirname(branch) is None
+
+
 class TestExpectedWorktreeDirname:
     def test_derives_issue_dir(self) -> None:
         assert (

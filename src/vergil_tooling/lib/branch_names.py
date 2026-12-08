@@ -12,6 +12,12 @@ number: ``feature/``, ``bugfix/``, ``hotfix/``, ``chore/``. Integration and
 release branches (``develop``, ``main``, ``release/*``, ``promotion/*``) are
 deliberately *not* issue branches — they carry no issue number and are left
 untouched by every helper here.
+
+A scratch branch, ``scratch/<owner>/<repo>/<N>-<slug>``, is a separate form for
+local, never-pushed scratch commits of a validation procedure run in a repo
+other than the task's own. It names the task's full ref (owner, repo and issue
+number) but is *not* an issue branch: no issue is looked up for it, and the
+issue-branch helpers above ignore it.
 """
 
 from __future__ import annotations
@@ -43,12 +49,36 @@ WORKTREE_DIR_PREFIX = "issue-"
 # identical, actionable message.
 FORMAT_HINT = "Expected format: {type}/{issue}-{description}  (example: feature/42-add-caching)"
 
+# The scratch-branch prefix and its full form, which names the task's own repo.
+# The owner and repo follow GitHub's owner/repo rules; the issue number and slug
+# follow the issue-branch rules above.
+SCRATCH_PREFIX = "scratch/"
+_SCRATCH_FORMAT_RE = re.compile(
+    r"^scratch/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)/"
+    r"([0-9]+)-([a-z0-9][a-z0-9.-]*)$"
+)
+
+SCRATCH_FORMAT_HINT = (
+    "Expected format: scratch/{owner}/{repo}/{issue}-{description}  "
+    "(example: scratch/vergil-project/vergil-tooling/5582-design-guard-scratch)"
+)
+
 
 @dataclass(frozen=True)
 class ParsedBranch:
     """The three components of a canonical issue branch."""
 
     type: str
+    number: str
+    slug: str
+
+
+@dataclass(frozen=True)
+class ScratchBranch:
+    """The four components of a well-formed scratch branch."""
+
+    owner: str
+    repo: str
     number: str
     slug: str
 
@@ -79,6 +109,33 @@ def parse_issue_branch(branch: str) -> ParsedBranch | None:
     if match is None:
         return None
     return ParsedBranch(type=match.group(1), number=match.group(2), slug=match.group(3))
+
+
+def is_scratch_branch(branch: str) -> bool:
+    """True when *branch* is committed to the scratch form (``scratch/`` prefix).
+
+    Tests the prefix only: a malformed ``scratch/`` branch is still a scratch
+    branch, and the commit and creation guards refuse it.
+    """
+    return branch.startswith(SCRATCH_PREFIX)
+
+
+def parse_scratch_branch(branch: str) -> ScratchBranch | None:
+    """Split *branch* into ``ScratchBranch(owner, repo, number, slug)``, or None.
+
+    Returns None for a non-scratch branch and for a ``scratch/`` branch that does
+    not match ``scratch/<owner>/<repo>/<N>-<slug>``. No issue lookup is made: the
+    number is parsed, never checked against the repo.
+    """
+    match = _SCRATCH_FORMAT_RE.match(branch)
+    if match is None:
+        return None
+    return ScratchBranch(
+        owner=match.group(1),
+        repo=match.group(2),
+        number=match.group(3),
+        slug=match.group(4),
+    )
 
 
 def expected_worktree_dirname(branch: str) -> str | None:
