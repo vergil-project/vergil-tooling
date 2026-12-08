@@ -67,6 +67,7 @@ from vergil_tooling.lib.release.supersede import (
     load_superseded,
 )
 from vergil_tooling.lib.release.tracking import (
+    comment_lock_outside_change,
     describe_lock_held,
     read_state,
     render_contents,
@@ -757,7 +758,11 @@ def _resume_lock(
         now=datetime.now(UTC),
     )
     if action == "adopt":
-        owner = _adopt(repo, found)
+        try:
+            owner = _adopt(repo, found)
+        except ReleaseError as exc:
+            comment_lock_outside_change(ctx, exc)
+            raise
         ctx.lock = owner
         fields = {"stage": "preflight", "health": "running", "broken_stage": ""}
         if ctx.worktree_path is not None:
@@ -909,6 +914,7 @@ def _holding(ctx: ReleaseContext, step: Callable[[], object]) -> None:
     except Exception as exc:
         held = ctx.lock
         if held is None or isinstance(exc, LockLost):
+            comment_lock_outside_change(ctx, exc)
             raise
         try:
             held.update(health="broken", broken_stage="preflight")

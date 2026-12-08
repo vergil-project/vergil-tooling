@@ -24,15 +24,18 @@ from vergil_tooling.lib.release.tracking import (
     _truncate_for_comment,
     _write_issue_body,
     close_tracking_issue,
+    comment_lock_outside_change,
     comment_phase_complete,
     comment_phase_failed,
     create_tracking_issue,
     ensure_checklist,
+    outside_change_of,
     read_issue_body,
     read_state,
     tick_stage,
     write_state,
 )
+from vergil_tooling.lib.release_lock.holder import LockLost
 from vergil_tooling.lib.trusted_authors import TrustedAuthors, TrustedAuthorsNotConfiguredError
 
 _MOD = "vergil_tooling.lib.release.tracking"
@@ -705,3 +708,79 @@ def test_comment_phase_failed_no_detail() -> None:
         patch(_MOD + ".github.run"),
     ):
         comment_phase_failed(ctx, "merge-release", exc)
+
+
+def _outside_change(*, prior: str | None = "a" * 40, current: str | None = "b" * 40) -> LockLost:
+    return LockLost(
+        "the release lock was removed or rewritten outside the tooling",
+        phase="install",
+        cause=None,
+        outside_change=True,
+        prior_sha=prior,
+        current_sha=current,
+    )
+
+
+def test_comment_lock_outside_change_names_both_shas() -> None:
+    ctx = _ctx_with_issue()
+    with patch(_MOD + "._comment") as m_comment:
+        comment_lock_outside_change(ctx, _outside_change())
+    body = m_comment.call_args.args[1]
+    assert "<!-- vrg-release:lock-outside-change -->" in body
+    assert "`" + "a" * 40 + "`" in body
+    assert "`" + "b" * 40 + "`" in body
+    assert "no break, reclaim or takeover" in body
+    assert "**Stage:** install" in body
+
+
+def test_comment_lock_outside_change_absent_and_unknown_locks() -> None:
+    ctx = _ctx_with_issue()
+    with patch(_MOD + "._comment") as m_comment:
+        comment_lock_outside_change(ctx, _outside_change(prior=None, current=None))
+    body = m_comment.call_args.args[1]
+    assert "**Lock commit found:** absent" in body
+    assert "**Lock commit this release expected:** unknown" in body
+
+
+def test_comment_lock_outside_change_follows_the_cause_chain() -> None:
+    ctx = _ctx_with_issue()
+    wrapper = ReleaseError(phase="unlock", command="unlock", message="releasing failed")
+    wrapper.__cause__ = _outside_change()
+    with patch(_MOD + "._comment") as m_comment:
+        comment_lock_outside_change(ctx, wrapper)
+    m_comment.assert_called_once()
+
+
+def test_comment_lock_outside_change_ignores_other_failures() -> None:
+    ctx = _ctx_with_issue()
+    recorded = LockLost("broken", phase="install", cause=None, outside_change=False)
+    with patch(_MOD + "._comment") as m_comment:
+        comment_lock_outside_change(ctx, recorded)
+        comment_lock_outside_change(ctx, ReleaseError(phase="p", command="c", message="m"))
+    m_comment.assert_not_called()
+
+
+def test_comment_lock_outside_change_needs_a_tracking_issue() -> None:
+    with patch(_MOD + "._comment") as m_comment:
+        comment_lock_outside_change(_ctx(), _outside_change())
+    m_comment.assert_not_called()
+
+
+def test_comment_lock_outside_change_post_failure_names_both() -> None:
+    ctx = _ctx_with_issue()
+    with (
+        patch(_MOD + "._comment", side_effect=RuntimeError("gh down")),
+        pytest.raises(ReleaseError) as info,
+    ):
+        comment_lock_outside_change(ctx, _outside_change())
+    assert "outside the tooling" in str(info.value)
+    assert "gh down" in str(info.value)
+
+
+def test_outside_change_of_survives_a_cause_cycle() -> None:
+    one = ReleaseError(phase="p", command="c", message="one")
+    two = ReleaseError(phase="p", command="c", message="two")
+    one.__cause__ = two
+    two.__cause__ = one
+    assert outside_change_of(one) is None
+    assert outside_change_of(None) is None

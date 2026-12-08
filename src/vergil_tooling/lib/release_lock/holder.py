@@ -68,7 +68,9 @@ class LockLost(ReleaseError):  # noqa: N818 - the name is the plan's interface
     *cause* is the history entry that names the loss, or ``None``.
     *outside_change* is true when the history was read and records no break,
     reclaim or takeover of this lock: the lock was removed or rewritten
-    outside the tooling.
+    outside the tooling. *prior_sha* is the lock's sha the owner expected (its
+    last write) and *current_sha* the sha found instead (``None``: the lock
+    was absent), for the tracking issue's record of the change.
     """
 
     def __init__(
@@ -78,10 +80,14 @@ class LockLost(ReleaseError):  # noqa: N818 - the name is the plan's interface
         phase: str,
         cause: history.HistoryEntry | None,
         outside_change: bool,
+        prior_sha: str | None = None,
+        current_sha: str | None = None,
     ) -> None:
         super().__init__(phase=phase, command=_COMMAND, message=message)
         self.cause = cause
         self.outside_change = outside_change
+        self.prior_sha = prior_sha
+        self.current_sha = current_sha
 
 
 def _find_cause(repo: str, tokens: frozenset[str]) -> tuple[history.HistoryEntry | None, str]:
@@ -114,8 +120,10 @@ def _find_cause(repo: str, tokens: frozenset[str]) -> tuple[history.HistoryEntry
     return None, ""
 
 
-def _loss(repo: str, *, now: str | None, tokens: frozenset[str], phase: str) -> LockLost:
-    """The :class:`LockLost` for a lock found at *now* (``None``: absent)."""
+def _loss(
+    repo: str, *, expected: str, now: str | None, tokens: frozenset[str], phase: str
+) -> LockLost:
+    """The :class:`LockLost` for a lock found at *now* (``None``: absent), not at *expected*."""
     where = "absent" if now is None else f"at {now}"
     cause, unreadable = _find_cause(repo, tokens)
     if cause is not None:
@@ -145,7 +153,14 @@ def _loss(repo: str, *, now: str | None, tokens: frozenset[str], phase: str) -> 
         " it. This release has stopped; record it on the tracking issue as a failure to"
         " analyse."
     )
-    return LockLost(message, phase=phase, cause=None, outside_change=True)
+    return LockLost(
+        message,
+        phase=phase,
+        cause=None,
+        outside_change=True,
+        prior_sha=expected,
+        current_sha=now,
+    )
 
 
 def _fresh(rec: LockRecord) -> LockRecord:
@@ -229,7 +244,7 @@ class LockOwner:
             sha = refs.build_lock(where, rec)
             if not refs.write_ref(where, refs.LOCK_REF, new=sha, expected=expected):
                 now = _reread(where)
-                raise _loss(repo, now=now, tokens=tokens, phase=rec.stage)
+                raise _loss(repo, expected=expected, now=now, tokens=tokens, phase=rec.stage)
         owner = cls(repo, rec, sha)
         owner.start_heartbeat()
         return owner
@@ -313,7 +328,11 @@ class LockOwner:
                 now = _reread(where)
             if now is None or now not in self._built:
                 self._lost = _loss(
-                    self._repo, now=now, tokens=frozenset({self.token}), phase=self._record.stage
+                    self._repo,
+                    expected=expected,
+                    now=now,
+                    tokens=frozenset({self.token}),
+                    phase=self._record.stage,
                 )
                 self._stop.set()
                 raise self._lost

@@ -2316,3 +2316,26 @@ def test_unlock_path_reports_prs_not_rearmed(capsys: pytest.CaptureFixture[str])
         in out
     )
     assert "Not re-armed (held): https://github.com/owner/repo/pull/8" in out
+
+
+def test_outside_change_is_recorded_on_the_tracking_issue() -> None:
+    owner = FakeLockOwner()
+    state = ReleaseState(version_override=None, repo_root=Path("/tmp/repo"))  # noqa: S108
+    state.ctx = _ctx()
+    state.ctx.lock = owner  # ty: ignore[invalid-assignment]
+    lost = LockLost(
+        "removed or rewritten outside the tooling",
+        phase="install",
+        cause=None,
+        outside_change=True,
+        prior_sha="a" * 40,
+        current_sha="b" * 40,
+    )
+    owner.update_error = lost
+    with (
+        patch(_MOD + ".comment_phase_failed"),
+        patch(_MOD + ".comment_lock_outside_change") as m_outside,
+        pytest.raises(LockLost),
+    ):
+        _tracked("install", MagicMock())(state)
+    m_outside.assert_called_once_with(state.ctx, lost)
