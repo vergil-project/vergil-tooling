@@ -2662,8 +2662,10 @@ def test_integration_branch_every_model_is_mapped() -> None:
     assert set(INTEGRATION_BRANCH_BY_MODEL) == _ENUMS["branching-model"]
 
 
-def test_integration_branch_none_when_no_config(tmp_path: Path) -> None:
-    assert integration_branch(tmp_path) is None
+def test_integration_branch_missing_config_raises(tmp_path: Path) -> None:
+    # No vergil.toml is a loud error, never a guessed integration branch (#5715).
+    with pytest.raises(FileNotFoundError, match="vergil.toml not found at"):
+        integration_branch(tmp_path)
 
 
 def test_integration_branch_propagates_config_error(tmp_path: Path) -> None:
