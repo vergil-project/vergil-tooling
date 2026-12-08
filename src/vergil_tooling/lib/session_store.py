@@ -81,6 +81,14 @@ class AmbiguousSessionError(Exception):
     """
 
 
+class UnreadableReservationError(Exception):
+    """A name reservation file exists but cannot be read or parsed.
+
+    Listing never silently drops a broken reservation: it would vanish from the
+    name union and a ``--label`` could then collide with it unseen.
+    """
+
+
 def resolve_over(rows: list[SessionInfo], name: str) -> SessionInfo | None:
     """Resolve ``name`` against ``rows`` to at most one session.
 
@@ -176,6 +184,10 @@ class ScrapeStore:
         A read-only view: it never deletes (that is the write-time sweep's job),
         it only *ignores* a reservation past :data:`_RESERVATION_TTL_SECONDS` so a
         stale one whose session never materialized cannot pin a name forever.
+
+        A file that cannot be read or parsed raises
+        :class:`UnreadableReservationError` naming it. A file that vanished between
+        the glob and the read was swept by a concurrent writer, so it is skipped.
         """
         out: dict[str, dict[str, object]] = {}
         reservations = self._reservations_dir
@@ -185,8 +197,12 @@ class ScrapeStore:
         for path in sorted(reservations.glob("*.json")):
             try:
                 data = json.loads(path.read_text())
-            except OSError, json.JSONDecodeError:
+            except FileNotFoundError:
                 continue
+            except (OSError, ValueError) as exc:
+                # ValueError covers both a JSON parse error and a non-UTF-8 body.
+                msg = f"name reservation {path} is unreadable: {exc}; remove or repair that file"
+                raise UnreadableReservationError(msg) from exc
             if not isinstance(data, dict):
                 continue
             sid = data.get("sessionId")

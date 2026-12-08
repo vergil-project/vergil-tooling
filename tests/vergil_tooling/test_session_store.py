@@ -14,6 +14,7 @@ from vergil_tooling.lib.session_store import (
     ScrapeStore,
     SessionInfo,
     SessionStore,
+    UnreadableReservationError,
     resolve_over,
     session_trees,
 )
@@ -303,27 +304,97 @@ def test_two_reservations_same_name_do_not_falsely_conflict_as_live(tmp_path: Pa
     assert resolved.session_id in {"s1", "s2"}
 
 
-def test_malformed_reservations_are_ignored_and_unreadable_ones_swept(tmp_path: Path) -> None:
-    # The reservation reader must be robust to junk in its own directory: unreadable
-    # JSON, a valid-but-non-dict payload, and a dict missing the required fields all
-    # contribute no rows. A later reserve sweeps the unreadable file (pure cruft);
-    # the odd-but-parseable ones are harmless and left to age out.
+def test_malformed_reservations_are_ignored(tmp_path: Path) -> None:
+    # A valid-but-non-dict payload and a dict missing the required fields contribute
+    # no rows and are left in place to age out. Unparseable files are a different
+    # case: see test_unreadable_reservation_raises_naming_the_file.
     claude = tmp_path / ".claude"
     (claude / "projects").mkdir(parents=True)
     (claude / "sessions").mkdir()
     reservations = claude / "vrg-session-reservations"
     reservations.mkdir()
-    (reservations / "bad.json").write_text("{ not json")
     (reservations / "list.json").write_text("[1, 2, 3]")
     (reservations / "nofields.json").write_text('{"sessionId": 5}')
 
     store = ScrapeStore(claude)
     assert store.list_sessions() == []  # nothing usable -> no rows
     assert store.resolve_name("epic-1:w") is None
+    assert (reservations / "list.json").exists()
+    assert (reservations / "nofields.json").exists()
 
-    store.reserve_name("s1", "epic-1:w", "/w")  # triggers the sweep
-    assert not (reservations / "bad.json").exists()  # unreadable -> swept
-    assert (reservations / "s1.json").exists()
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(b"{ not json", id="unparseable-json"),
+        pytest.param(b"\xff\xfe\x00", id="not-utf8"),
+    ],
+)
+def test_unreadable_reservation_raises_naming_the_file(tmp_path: Path, body: bytes) -> None:
+    # A broken reservation must be reported, not dropped: listing fails loudly and
+    # names the file, so a --label collision cannot hide behind a silent skip.
+    claude = tmp_path / ".claude"
+    (claude / "projects").mkdir(parents=True)
+    (claude / "sessions").mkdir()
+    reservations = claude / "vrg-session-reservations"
+    reservations.mkdir()
+    broken = reservations / "bad.json"
+    broken.write_bytes(body)
+
+    store = ScrapeStore(claude)
+    with pytest.raises(UnreadableReservationError, match="bad.json"):
+        store.list_sessions()
+    with pytest.raises(UnreadableReservationError):
+        store.resolve_name("epic-1:w")
+
+
+def test_reserve_name_sweeps_unparseable_reservation(tmp_path: Path) -> None:
+    # The write-time sweep in reserve_name deletes an unparseable reservation. This is
+    # store-level only: the --label flow refuses before reserve_name runs, so there the
+    # user must remove or repair the named file; listing does not recover by itself.
+    claude = tmp_path / ".claude"
+    (claude / "projects").mkdir(parents=True)
+    (claude / "sessions").mkdir()
+    reservations = claude / "vrg-session-reservations"
+    reservations.mkdir()
+    broken = reservations / "bad.json"
+    broken.write_text("{ not json")
+
+    store = ScrapeStore(claude)
+    with pytest.raises(UnreadableReservationError, match="bad.json"):
+        store.list_sessions()
+
+    store.reserve_name("s1", "epic-1:w", "/w")
+    assert not broken.exists()
+    assert [row.session_id for row in store.list_sessions()] == ["s1"]
+
+
+def test_unreadable_reservation_directory_raises(tmp_path: Path) -> None:
+    # A directory named like a reservation is an OSError on read, not a parse error.
+    claude = tmp_path / ".claude"
+    (claude / "projects").mkdir(parents=True)
+    (claude / "sessions").mkdir()
+    (claude / "vrg-session-reservations" / "dir.json").mkdir(parents=True)
+
+    with pytest.raises(UnreadableReservationError, match="dir.json"):
+        ScrapeStore(claude).list_sessions()
+
+
+def test_reservation_vanished_between_glob_and_read_is_skipped(tmp_path: Path) -> None:
+    # A dangling symlink is listed by the glob but fails the read with
+    # FileNotFoundError: the file was swept by a concurrent writer, so it is gone,
+    # not broken, and listing carries on with the remaining reservations.
+    import time
+
+    claude = tmp_path / ".claude"
+    (claude / "projects").mkdir(parents=True)
+    (claude / "sessions").mkdir()
+    reservations = claude / "vrg-session-reservations"
+    reservations.mkdir()
+    (reservations / "gone.json").symlink_to(tmp_path / "does-not-exist.json")
+    _write_reservation(claude, "s1", "epic-1:w", created=time.time())
+
+    assert [row.session_id for row in ScrapeStore(claude).list_sessions()] == ["s1"]
 
 
 # --- session_trees: the transcript files of each session ---

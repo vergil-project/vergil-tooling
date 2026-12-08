@@ -1179,6 +1179,74 @@ def test_list_json_includes_unnamed_row(
     assert out == [{"sessionId": "s1", "name": None, "cwd": "", "active": True, "lastActive": None}]
 
 
+# --- unreadable reservation: every entry point reports it, none sweeps or crashes (#5636) ---
+
+_UNREADABLE = "name reservation /x/bad.json is unreadable: boom; remove or repair that file"
+
+
+class _UnreadableStore:
+    """A SessionStore whose every read hits an unreadable reservation file."""
+
+    def resolve_name(self, name: str) -> object:  # noqa: ARG002
+        raise r.UnreadableReservationError(_UNREADABLE)
+
+    def list_sessions(self) -> list[Any]:
+        raise r.UnreadableReservationError(_UNREADABLE)
+
+
+@pytest.mark.usefixtures("open_epic_reads")
+def test_label_refuses_unreadable_reservation_without_reserving(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # --label reads the name union before reserving; a broken file is reported and
+    # the create is refused with no reservation written and no exec.
+    store = _StubStore(r.UnreadableReservationError(_UNREADABLE))
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("p", label="epic-implement-1") == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    err = capsys.readouterr().err
+    assert "ERROR: name reservation /x/bad.json" in err
+    assert "Traceback" not in err
+
+
+def test_resume_refuses_unreadable_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # --resume resolves through plan_resume, which aborts loudly with SystemExit.
+    monkeypatch.setattr(r, "ScrapeStore", lambda *_a, **_k: _UnreadableStore())
+    with pytest.raises(SystemExit) as exc:
+        _resolve("w", resume_name="epic-1:w")
+    assert exc.value.code == 1
+    assert capture_exec == []
+    assert "ERROR: name reservation /x/bad.json" in capsys.readouterr().err
+
+
+def test_no_verb_list_refuses_unreadable_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(r, "ScrapeStore", lambda *_a, **_k: _UnreadableStore())
+    assert _resolve("p") == 1
+    assert capture_exec == []
+    assert "ERROR: name reservation /x/bad.json" in capsys.readouterr().err
+
+
+def test_list_json_refuses_unreadable_reservation(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(r, "_store", lambda *_a, **_k: _UnreadableStore())
+    assert r.list_json() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "ERROR: name reservation /x/bad.json" in captured.err
+
+
 # --- main ---
 
 

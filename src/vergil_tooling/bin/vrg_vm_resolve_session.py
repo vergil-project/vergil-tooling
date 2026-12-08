@@ -40,6 +40,7 @@ from vergil_tooling.lib.session_store import (
     ScrapeStore,
     SessionInfo,
     SessionStore,
+    UnreadableReservationError,
 )
 
 
@@ -435,7 +436,7 @@ def _resolve_or_exit(store: SessionStore, name: str) -> SessionInfo | None:
     """Resolve ``name`` through the seam, aborting loudly on ambiguity."""
     try:
         return store.resolve_name(name)
-    except AmbiguousSessionError as exc:
+    except (AmbiguousSessionError, UnreadableReservationError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
 
@@ -539,7 +540,12 @@ def _list_and_guide(slug: str) -> int:
     to attach by exact name. Returns nonzero: no session was launched.
     """
     now = datetime.datetime.now(tz=datetime.UTC).timestamp()
-    rows = [row for row in ScrapeStore(_claude_dir(), slug).list_sessions() if row.name is not None]
+    try:
+        listed = ScrapeStore(_claude_dir(), slug).list_sessions()
+    except UnreadableReservationError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    rows = [row for row in listed if row.name is not None]
     groups = group_by_name(rows)
     if groups:
         print("Sessions for this workspace (one row per name, newest first):", file=sys.stderr)
@@ -660,7 +666,12 @@ def _resolve_label(path: str, label: str, extra: list[str], instance: str | None
         return 1
     name = make_label_name(label, path, instance)
     store = _store(_project_slug(str(Path.cwd())))
-    if _name_taken(store, name):
+    try:
+        taken = _name_taken(store, name)
+    except UnreadableReservationError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if taken:
         print(
             f"ERROR: a session named {name!r} already exists; --resume it or pick another label",
             file=sys.stderr,
@@ -721,16 +732,20 @@ def list_json() -> int:
     the archive *behavior* is gone (#2608), but the seam still lists and resolves
     such a name. The host groups the rows by name; this only enumerates.
     """
-    rows = [
-        {
-            "sessionId": row.session_id,
-            "name": row.name,
-            "cwd": row.cwd,
-            "active": row.active,
-            "lastActive": row.last_active,
-        }
-        for row in _store().list_sessions()
-    ]
+    try:
+        rows = [
+            {
+                "sessionId": row.session_id,
+                "name": row.name,
+                "cwd": row.cwd,
+                "active": row.active,
+                "lastActive": row.last_active,
+            }
+            for row in _store().list_sessions()
+        ]
+    except UnreadableReservationError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(rows))
     return 0
 
