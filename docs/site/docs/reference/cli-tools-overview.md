@@ -1138,7 +1138,14 @@ operational (`validation`, `deployment` or `coordinated-release`) or
 `## Intro`, `## Preconditions`, `## Procedure` and `## Acceptance` sections (all
 required) and, for deployment only, an optional `## Human-run steps`, or, for
 coordinated-release only, an optional `## Release order`; the scaffold keeps its
-frame, and an omitted optional section is dropped. `--kind retrospective`
+frame, and an omitted optional section is dropped. For validation and deployment,
+`## Time limit` (how long the task may run before it stops as for a failed check)
+and `## Backout` (how the whole task is undone, back to the working state from
+before its first change) are optional and render between the procedure and
+`## Acceptance criteria`, Time limit then Backout. A deployment whose `## Intro`
+has a line exactly `Mode: live-change` (surrounding whitespace ignored) is a
+live-change task and must have `## Backout`; a file without one is refused,
+naming it. Coordinated-release refuses both sections. `--kind retrospective`
 refuses `--body-file`. A `--kind coordinated-release` task submits a coordinated
 release group (epic vergil-project/.github#1818): its procedure runs the
 `issue-coordinated-release` skill, which reads the group with
