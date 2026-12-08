@@ -321,8 +321,8 @@ template.
 `.claude/hooks/guard.sh` must match the packaged shim,
 [`hook_guard_shim.sh`](https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/data/hook_guard_shim.sh),
 byte for byte. The packaged shim fails closed: when `vrg-hook-guard` is
-not installed, its `jq` fallback refuses input it cannot check. An older
-copy that lets such input through, a local edit, or a CRLF copy is drift.
+not installed, its `jq` fallback refuses every `Bash` command and any input
+it cannot check. An older copy that lets a raw `git` or `gh` through, a local edit, or a CRLF copy is drift.
 The check reports one `DiffItem(field="local.hook_guard_shim", ...)`:
 `missing` when the file is absent, `unreadable (…)` when it cannot be
 read, `differs from the packaged shim (stale or locally edited)`, or,

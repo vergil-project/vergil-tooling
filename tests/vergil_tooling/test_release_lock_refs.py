@@ -17,7 +17,12 @@ from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, Origin, mak
 from vergil_tooling.lib import git, retry, trust
 from vergil_tooling.lib.ref_store import transport
 from vergil_tooling.lib.release_lock import RefReadError, RefWriteError, history, refs
-from vergil_tooling.lib.release_lock.model import LockRecord, ReleaseLockError, to_json
+from vergil_tooling.lib.release_lock.model import (
+    LockRecord,
+    RefWriteUnknownError,
+    ReleaseLockError,
+    to_json,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -666,11 +671,12 @@ def test_release_lock_error_names_catch_moved_errors(
             (RefReadError, lambda: refs.fetch(where, refs.LOCK_REF)),
             (RefReadError, lambda: refs.read_file(where, bogus, refs.LOCK_FILE)),
             (RefWriteError, lambda: refs.build(where, "x", "f.json", "m", parent=bogus)),
+            # The push and its re-read both fail here, so the outcome is unknown.
             (
-                RefWriteError,
+                RefWriteUnknownError,
                 lambda: refs.write_ref(where, refs.LOCK_REF, new=None, expected=bogus),
             ),
-            (RefWriteError, lambda: refs.delete_lock(REPO, expected=bogus)),
+            (RefWriteUnknownError, lambda: refs.delete_lock(REPO, expected=bogus)),
         ]
         for error, call in failures:
             with pytest.raises(ReleaseLockError) as caught:

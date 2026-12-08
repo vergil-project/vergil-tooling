@@ -669,7 +669,13 @@ the delete, so a lost delete is retried against a fresh read, up to three
 attempts, while the lock is still the same holder's. A break that still
 loses, finds the lock gone or taken by another holder, or fails once its
 entry is written (the comment, the delete's push or the re-read), records
-a `break-failed` entry and a comment, exits 1 and re-arms nothing. It is
+a `break-failed` entry and a comment, exits 1 and re-arms nothing. The one
+exception is a delete whose push and the re-read that would confirm it both
+fail: the lock may or may not have been removed, so the outcome is unknown.
+Then no `break-failed` entry is written (the `break` entry stands), a comment
+says the outcome is unknown and names both failures, the command exits 1,
+prints that the outcome is unknown with both failures, tells the human to
+check `vrg-release-lock status`, and re-arms nothing. It is
 human only: refused under every agent identity and agent signal, as
 `vrg-release` is. An agent never breaks a lock; it may only reclaim a
 stale one. `--json` prints the result
@@ -682,7 +688,7 @@ as one object: `repo`, `action` (`break`), `old_sha`, `tracking_issue`,
 | Source | `vergil_tooling.bin.vrg_release_lock` (`lib/release_lock/status.py`, `lib/release_lock/stale.py`, `lib/release_lock/reclaim.py`) |
 | Args | `status` with `--json` (print one JSON object) and `--repo <owner>/<repo>` (default: the repository `origin` names); `break` with `--reason` (required, not blank), `--json` and `--repo` |
 | Preconditions | `gh` authenticated, and `git` able to read the repository's origin over HTTPS; `break` also needs the human identity and write access to the repository |
-| Failure mode | Any failed read (the lock ref, a tracking issue, the open-PR listing or a PR's admission check) or an `origin` that is not on github.com prints `ERROR:` on stderr with nothing on stdout; it is never shown as "no release lock held". A `break` with no lock held, a failed record (nothing is deleted), a delete that did not land, or a failed re-arm sweep after the delete prints `ERROR:` naming it |
+| Failure mode | Any failed read (the lock ref, a tracking issue, the open-PR listing or a PR's admission check) or an `origin` that is not on github.com prints `ERROR:` on stderr with nothing on stdout; it is never shown as "no release lock held". A `break` with no lock held, a failed record (nothing is deleted), a delete that did not land, a delete whose outcome is unknown (its push and its re-read both failed, so the lock may or may not be gone), or a failed re-arm sweep after the delete prints `ERROR:` naming it |
 | Exit codes | 0 the lock was read (held or not, stale or not) or broken and re-armed, 1 a failed read, a refusal or a failed break, 2 usage error |
 | Status | Active |
 
@@ -1138,7 +1144,14 @@ operational (`validation`, `deployment` or `coordinated-release`) or
 `## Intro`, `## Preconditions`, `## Procedure` and `## Acceptance` sections (all
 required) and, for deployment only, an optional `## Human-run steps`, or, for
 coordinated-release only, an optional `## Release order`; the scaffold keeps its
-frame, and an omitted optional section is dropped. `--kind retrospective`
+frame, and an omitted optional section is dropped. For validation and deployment,
+`## Time limit` (how long the task may run before it stops as for a failed check)
+and `## Backout` (how the whole task is undone, back to the working state from
+before its first change) are optional and render between the procedure and
+`## Acceptance criteria`, Time limit then Backout. A deployment whose `## Intro`
+has a line exactly `Mode: live-change` (surrounding whitespace ignored) is a
+live-change task and must have `## Backout`; a file without one is refused,
+naming it. Coordinated-release refuses both sections. `--kind retrospective`
 refuses `--body-file`. A `--kind coordinated-release` task submits a coordinated
 release group (epic vergil-project/.github#1818): its procedure runs the
 `issue-coordinated-release` skill, which reads the group with
@@ -4448,7 +4461,7 @@ pinned release, so this is a release action, not a local override.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_docs_nav_check` |
-| Args | One mode: `--site-dir DIR`, `--audit`, `--coverage ORG`, or `--merge JSON [JSON ...]`. Also `--report-only` (with `--site-dir`), `--json` (with `--audit` or `--coverage`), and `--org OWNER`, `--repo NAME` (with `--site-dir` and `--audit`; both default to the checkout's GitHub origin) |
+| Args | One mode: `--site-dir DIR`, `--audit`, `--coverage ORG`, or `--merge JSON [JSON ...]`. Also `--report-only` (with `--site-dir`), `--json` (with `--audit`, `--coverage` or `--merge`), and `--org OWNER`, `--repo NAME` (with `--site-dir` and `--audit`; both default to the checkout's GitHub origin) |
 | Preconditions | `DIR` is the built site directory; `--audit` runs inside one checkout through `vrg-container-run`; `--coverage` runs on the host, where `vrg-gh` has its credentials |
 | Failure mode | An internal error (a traceback, an unreadable or missing `DIR`, or a missing or unreadable `--merge` input) exits 2 in every mode, so the docs stage fails; it is never a pass |
 | Exit codes | `--site-dir`: 0 no findings, or findings in a report-only org; 1 findings in an enforcing org. `--audit`, `--coverage`, `--merge`: 1 on any finding, 0 otherwise. 2 internal error or unusable argument, in every mode |
@@ -4481,15 +4494,21 @@ they print every finding, labelled by its source, and exit 1 when there is any.
   runs this check daily, from vergil-actions' `ops-docs-coverage.yml`. It fails
   on any finding or internal error, and reports to the org's operations queue.
 - `--merge JSON [JSON ...]` combines the reports that `--audit --json` and
-  `--coverage ORG --json` wrote into one report. Its text output names each
-  finding's source and rule, but not the repo it came from, and `--merge` takes
-  no `--json`: the parser rejects `--json` unless `--audit` or `--coverage` is
-  given. So a merged report across repos is read per input file.
+  `--coverage ORG --json` wrote into one report. Each finding's line starts
+  with the repo it came from, as `docs-nav: <repo label>: <source>: <rule>:
+  <path>: <message>`. The label is `ORG/REPO` for an audit report, `ORG` alone
+  for a coverage report (which has no repo), and the input file's path when
+  the report has no `org` key or a null one, whatever its repo. A report
+  whose `org` or `repo` is neither a string nor null, or is an empty string, is
+  an internal error (exit 2). A merged report with no findings prints `docs-nav: no findings`.
+  `--merge --json` prints the merged report as a JSON object with `mode`
+  (`merge`) and a `findings` list, each entry carrying `repo` (the label), `source`,
+  `rule`, `path` and `message`. The exit code is 1 on any finding, else 0.
 
-Text output prints one line per finding, as
-`docs-nav: <source>: <rule>: <path>: <message>`. `--json` prints the report as
-a JSON object with `mode`, `org`, `repo` and a `findings` list of `source`,
-`rule`, `path` and `message`.
+Text output of the other modes prints one line per finding, as
+`docs-nav: <source>: <rule>: <path>: <message>`. `--json` with `--audit` or
+`--coverage` prints the report as a JSON object with `mode`, `org`, `repo` and
+a `findings` list of `source`, `rule`, `path` and `message`.
 
 ### vrg-docs-patch-nav
 

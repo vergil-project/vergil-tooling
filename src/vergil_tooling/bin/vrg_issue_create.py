@@ -279,8 +279,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Read the issue body from a file; for --kind "
         f"{_OPERATIONAL_KINDS_TEXT} the file holds the scaffold's '## Intro', "
         "'## Preconditions', '## Procedure' and '## Acceptance' sections (and, for "
-        "deployment, an optional '## Human-run steps'; for coordinated-release, an "
-        "optional '## Release order')",
+        "validation and deployment, optional '## Time limit' and '## Backout'; for "
+        "deployment, an optional '## Human-run steps' too; for coordinated-release, an "
+        "optional '## Release order'). A deployment whose '## Intro' has a line "
+        "'Mode: live-change' must also have '## Backout'",
     )
     parser.add_argument("--label", action="append", default=[], help="Label (repeatable)")
     parser.add_argument("--assignee", action="append", default=[], help="Assignee (repeatable)")
@@ -345,9 +347,16 @@ _SECTION_SLOTS = {
     "Procedure": "procedure",
     "Acceptance": "acceptance",
     "Human-run steps": "human_steps",
+    "Time limit": "time_limit",
+    "Backout": "backout",
     "Release order": "release_order",
 }
-_OPTIONAL_SECTIONS = frozenset({"Human-run steps", "Release order"})
+_OPTIONAL_SECTIONS = frozenset({"Human-run steps", "Time limit", "Backout", "Release order"})
+
+# The line an operational deployment's ``## Intro`` carries to mark a live-change
+# task (a person's hands on a live environment). Such a task must have a
+# ``## Backout``. Matched on the whole line, after surrounding whitespace.
+_LIVE_CHANGE_LINE = "Mode: live-change"
 
 # Each operational slot's placeholder, rendered when no body file fills it, so
 # a scaffold built without --body-file is unchanged. ``intro`` falls back to
@@ -356,6 +365,9 @@ _SLOT_PLACEHOLDERS = {
     "validation": {
         "preconditions": r"- \<precondition — probe or human-attested\>",
         "procedure": r"- \<concrete validation command(s)\>",
+        # Optional: empty when no body file gives it, so the section is dropped.
+        "time_limit": "",
+        "backout": "",
         "acceptance": r"- \<explicit pass/fail condition(s)\>",
     },
     "deployment": {
@@ -368,6 +380,9 @@ _SLOT_PLACEHOLDERS = {
             "\n"
             r"  human's command exits 0\>"
         ),
+        # Optional: empty when no body file gives it, so the section is dropped.
+        "time_limit": "",
+        "backout": "",
         "acceptance": r"- \<how you know the change is deployed and usable\>",
     },
     "coordinated-release": {
@@ -386,6 +401,8 @@ _SLOT_PLACEHOLDERS = {
 # with a ``{steps}`` field; a body file without the section drops it entirely.
 _OPTIONAL_SLOT_FRAMES = {
     "human_steps": "deployment_human_steps.md",
+    "time_limit": "operational_time_limit.md",
+    "backout": "operational_backout.md",
     "release_order": "coordinated-release_release_order.md",
 }
 
@@ -440,6 +457,19 @@ def _parse_operational_sections(text: str, *, kind: str) -> dict[str, str]:
     if missing:
         names = ", ".join(f"## {name}" for name in missing)
         msg = f"missing required section(s): {names}"
+        raise ValueError(msg)
+    # A live-change deployment (its Intro's own line) must say how it is undone.
+    # Intro is required above, so found["Intro"] exists. An empty Backout is
+    # refused as empty below, so this only checks presence.
+    if (
+        kind == "deployment"
+        and "Backout" not in found
+        and any(line.strip() == _LIVE_CHANGE_LINE for line in found["Intro"])
+    ):
+        msg = (
+            "missing required section(s): ## Backout "
+            f"(required for a '{_LIVE_CHANGE_LINE}' deployment)"
+        )
         raise ValueError(msg)
     sections: dict[str, str] = {}
     for name, lines in found.items():

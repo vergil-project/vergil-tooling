@@ -21,7 +21,12 @@
   the lock gone or held by another holder, or fails after the ``break``
   entry is written (its comment, the delete's push or the re-read), records
   a ``break-failed`` entry and a comment, and raises: it never runs the
-  re-arm sweep with the lock in place.
+  re-arm sweep with the lock in place. The one exception is a delete whose
+  push and the re-read that would confirm it both fail: the lock may or may
+  not have been removed, so the outcome is unknown. Then no ``break-failed``
+  entry is written (the ``break`` entry stands: right if the delete landed,
+  harmless if not), a comment says the outcome is unknown, the break raises
+  naming both failures, and it still never runs the re-arm sweep.
 
 Each entry's ``old`` is the old lock's file text as read, and a holder that
 loses its lock tells a break or reclaim of *its* lock by the token in that
@@ -39,7 +44,11 @@ from typing import TYPE_CHECKING, Final, Literal, NoReturn
 from vergil_tooling.lib import github
 from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.release_lock import history, refs, stale, sweeps
-from vergil_tooling.lib.release_lock.model import ReleaseLockError, utc_now
+from vergil_tooling.lib.release_lock.model import (
+    RefWriteUnknownError,
+    ReleaseLockError,
+    utc_now,
+)
 from vergil_tooling.lib.release_lock.sweeps import RearmResult, RearmSweepError, SweepError
 
 if TYPE_CHECKING:
@@ -275,6 +284,42 @@ def _not_landed(
     raise ReclaimError(msg) from cause
 
 
+def _unknown(
+    repo: str, recorded: LockState, *, actor: str, cause: RefWriteUnknownError
+) -> NoReturn:
+    """Report the break of *recorded* as unknown, then raise :class:`ReclaimError`.
+
+    The delete's push and its re-read both failed, so the lock may or may not
+    be gone. No ``break-failed`` entry is written: that entry says the lock was
+    never removed, which is not known. The ``break`` entry already recorded
+    stands. Nothing is re-armed; the comment, if the lock names an issue, says
+    so and names both failures (the message of *cause*).
+    """
+    at = utc_now()
+    failures: list[str] = []
+    issue = _issue(recorded)
+    if issue:
+        body = (
+            f"vergil: the outcome of the break of the release lock on `{repo}` by {actor}"
+            f" ({at}) is unknown: {cause}. The lock may or may not have been removed; the"
+            " break recorded above stands and nothing was re-armed. Check"
+            " `vrg-release-lock status`."
+        )
+        try:
+            _comment(issue, body)
+        except ReclaimError as exc:
+            failures.append(str(exc))
+    msg = (
+        f"the outcome of the break of the release lock on {repo} is unknown: {cause}."
+        " Check `vrg-release-lock status`"
+    )
+    if failures:
+        msg += "; the comment on the tracking issue also failed: " + "; ".join(failures)
+    else:
+        msg += "."
+    raise ReclaimError(msg) from cause
+
+
 def _delete(repo: str, recorded: LockState, sha: str) -> tuple[str | None, str]:
     """Delete the lock *recorded*, at *sha*, by compare-and-swap, retrying while it is the same.
 
@@ -308,8 +353,11 @@ def break_lock(repo: str, *, actor: str, reason: str) -> ReclaimResult:
     the module docstring), and when the re-arm sweep fails after the lock is
     gone. Once the ``break`` entry is written, a failed comment, push or
     read is a break that did not land: it is recorded as ``break-failed``
-    and raised as :class:`ReclaimError`. A failed first read of the lock
-    raises :class:`RefReadError`.
+    and raised as :class:`ReclaimError`. The exception is a delete whose push
+    and its re-read both fail (:class:`RefWriteUnknownError`): its outcome is
+    unknown, so no ``break-failed`` entry is written, a comment says so, and
+    :class:`ReclaimError` says the outcome is unknown and names both
+    failures. A failed first read of the lock raises :class:`RefReadError`.
     """
     reason = reason.strip()
     if not reason:
@@ -343,6 +391,9 @@ def break_lock(repo: str, *, actor: str, reason: str) -> ReclaimResult:
                 " The release has stopped: it does not re-take the lock.",
             )
         sha, why = _delete(repo, recorded, state.sha)
+    except RefWriteUnknownError as exc:
+        # Only the delete raises this: the comment above raises ReclaimError, never a write error.
+        _unknown(repo, recorded, actor=actor, cause=exc)
     except ReleaseLockError as exc:
         _not_landed(repo, recorded, actor=actor, reason=reason, why=str(exc), cause=exc)
     if sha is None:

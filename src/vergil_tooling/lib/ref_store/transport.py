@@ -171,6 +171,7 @@ def write_ref_outcome(
     expected: str | None,
     read_error: _Failure,
     write_error: _Failure,
+    unknown_error: _Failure | None = None,
 ) -> WriteOutcome:
     """Set *ref* on ``origin`` to *new* (``None`` deletes it) if it is at *expected*.
 
@@ -180,8 +181,10 @@ def write_ref_outcome(
     on a lease mismatch or a lost race (a lease rejection, ``(stale info)``,
     whose re-read still finds the ref at *expected*). A failed push is
     reconciled by re-reading the ref (see the module docstring); a push that
-    failed otherwise with the ref unchanged, or a re-read that fails, raises
-    *write_error*.
+    failed otherwise with the ref unchanged raises *write_error*. A re-read
+    that fails after a failed push raises *unknown_error*, the write's outcome
+    being unknown, naming both failures; when *unknown_error* is ``None`` it
+    raises *write_error* instead.
     """
     if expected is not None and not _SHA.fullmatch(expected):
         # git reads an all-zero lease as "must be absent", so it is never let through.
@@ -201,7 +204,7 @@ def write_ref_outcome(
         now = remote_sha(where, ref, read_error=read_error)
     except read_error as exc:
         msg = f"pushing {ref} failed ({failure}), and re-reading it to reconcile failed: {exc}"
-        raise write_error(msg) from exc
+        raise (unknown_error or write_error)(msg) from exc
     if now == new:
         if new is None and lease_refused and first_attempt:
             # git refused the delete's lease on its first attempt and the ref is absent: the
@@ -225,12 +228,15 @@ def write_ref(
     expected: str | None,
     read_error: _Failure,
     write_error: _Failure,
+    unknown_error: _Failure | None = None,
 ) -> bool:
     """Set *ref* on ``origin`` to *new* (``None`` deletes it) if it is at *expected*.
 
     The bool form of :func:`write_ref_outcome` for callers that do not need the
     absent signal: True unless the write did not land (``MISMATCH``). A delete
-    that found the ref absent under its lease is True, as it always was.
+    that found the ref absent under its lease is True, as it always was. A
+    write whose outcome is unknown raises *unknown_error*, or *write_error*
+    when *unknown_error* is ``None`` (see :func:`write_ref_outcome`).
     """
     outcome = write_ref_outcome(
         where,
@@ -239,6 +245,7 @@ def write_ref(
         expected=expected,
         read_error=read_error,
         write_error=write_error,
+        unknown_error=unknown_error,
     )
     return outcome is not WriteOutcome.MISMATCH
 

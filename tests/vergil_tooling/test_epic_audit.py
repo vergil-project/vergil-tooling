@@ -27,6 +27,7 @@ from vergil_tooling.lib import (
 )
 from vergil_tooling.lib.epic_audit import TaskDrift
 from vergil_tooling.lib.pr_workflow import reported
+from vergil_tooling.lib.release_groups import record as group_record
 from vergil_tooling.lib.repo_owner.model import OwnerReadError
 from vergil_tooling.lib.trusted_authors import OrgConfig, TrustedAuthors
 
@@ -1325,14 +1326,21 @@ def test_operational_pending_reads_dotgithub_epics() -> None:
 
 
 def test_operational_pending_failed_epic_does_not_abort_the_others() -> None:
-    # One epic raising each read error is a failure on that epic alone (#5617): the others are
-    # still audited, and the failure is recorded, never read as met or not owned.
+    # One epic raising each read error is a failure on that epic alone (#5617, #5728): the
+    # others are still audited, and the failure is recorded, never read as met or not owned.
     ready = epics.IssueRef("org", ".github", 115)
     val = epics.IssueRef("org", "repo", 7)
     errors: dict[int, Exception] = {
         116: coordinated_release.GroupError("group unreadable"),
         117: reported.ReportError("relay unreadable"),
         118: OwnerReadError("ownership unreadable"),
+        119: group_record.GroupRecordError("group record unreadable"),
+        120: trust.UntrustedContentError(
+            trust.Skipped("org/.github", 120, "edit", "drive-by", "t", "body", trust.UNTRUSTED),
+            "the issue body is untrusted",
+        ),
+        121: trust.TrustReadError("read_issue org/.github#121", "HTTP 502"),
+        122: epics.NativeBlockersReadError("org/repo#122 has a malformed blockedBy list"),
     }
     captured: list[int] = []
 
@@ -1348,18 +1356,22 @@ def test_operational_pending_failed_epic_does_not_abort_the_others() -> None:
     with (
         patch(
             "vergil_tooling.lib.epic_audit.roadmap.gather",
-            return_value=[MagicMock(number=n) for n in (115, 116, 117, 118, 119)],
+            return_value=[MagicMock(number=n) for n in range(115, 124)],
         ),
         patch("vergil_tooling.lib.epic_audit.operational_status", side_effect=fake_status),
     ):
         pending = epic_audit.operational_pending("org", stops=trust.BatchStops(), failures=failures)
     # Every epic was audited, the good one is pending, and each failure names its epic.
-    assert captured == [115, 116, 117, 118, 119]
+    assert captured == list(range(115, 124))
     assert [s.epic for s in pending] == [ready]
     assert failures == [
         "org/.github#116: group unreadable",
         "org/.github#117: relay unreadable",
         "org/.github#118: ownership unreadable",
+        "org/.github#119: group record unreadable",
+        f"org/.github#120: {errors[120]}",
+        "org/.github#121: cannot read who wrote the content (read_issue org/.github#121): HTTP 502",
+        "org/.github#122: org/repo#122 has a malformed blockedBy list",
     ]
 
 
