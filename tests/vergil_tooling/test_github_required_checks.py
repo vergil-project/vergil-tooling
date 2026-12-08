@@ -132,7 +132,7 @@ _SEMGREP = frozenset({"security / semgrep", "Semgrep OSS"})
 
 @pytest.mark.parametrize(
     ("required", "job"),
-    [("Semgrep OSS", "semgrep"), ("Trivy", "trivy"), ("CodeQL", "codeql")],
+    [("Semgrep OSS", "semgrep"), ("Trivy", "trivy")],
 )
 def test_wait_for_checks_returns_at_once_when_the_producing_job_failed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], required: str, job: str
@@ -285,7 +285,10 @@ def test_uploaded_check_jobs_match_the_security_gates() -> None:
     """Every GHAS check finalize maps to a producer is one the CI-gates ruleset
     requires, with its producing ``security / <job>`` gate (drift guard)."""
     literals = {k for k, v in github_config._EVIDENCE_GATE_LITERALS.items() if v == "security"}
-    assert set(github.UPLOADED_CHECK_JOBS) == literals
+    # CodeQL stays a security literal (and in the catalog) until its job is removed,
+    # but it is no longer a mapped uploaded check, so the mapping is a subset.
+    assert "CodeQL" not in github.UPLOADED_CHECK_JOBS
+    assert set(github.UPLOADED_CHECK_JOBS) <= literals
     catalog = github_config._PRODUCIBLE_GATE_CATALOG
     for check, job in github.UPLOADED_CHECK_JOBS.items():
         assert check in catalog

@@ -686,18 +686,22 @@ def test_read_attempt_gate_conclusions_reads_the_attempt_not_the_latest(
         # A scanner check run of attempt 2 is out of the window.
         _scanner("Trivy", "2026-11-24T23:10:30Z", "failure", run_id=138846500000),
         _scanner("Trivy", "2026-11-24T22:58:30Z", run_id=138840418634),
+        # An older in-window run listed after the newest one never replaces it.
+        _scanner("Trivy", "2026-11-24T22:58:00Z", "failure", run_id=138840418600),
         # A check run with a scanner's name from another App never counts.
         {**_check("Semgrep OSS", "success", app_id=999), "started_at": "2026-11-24T22:59:00Z"},
     ]
     seen = _serve_pages(monkeypatch, {"repos/o/r/commits/": check_runs})
     required = (
-        EvidenceGate(name="security", checks=("security / codeql", "CodeQL", "Trivy")),
+        EvidenceGate(name="security", checks=("security / codeql", "Trivy")),
         EvidenceGate(name="version", checks=("version / version-bump",)),
     )
     result = ci_evidence.read_attempt_gate_conclusions("o/r", _HEAD, scope, required)
     assert seen == [f"repos/o/r/commits/{_HEAD}/check-runs?filter=all"]
     assert result["version / version-bump"] == "success"
-    assert result["CodeQL"] == "neutral"
+    # CodeQL is no longer an uploaded check the harvest counts (epic
+    # vergil-project/.github#2029), so its scanner runs never reach the result.
+    assert "CodeQL" not in result
     assert result["Trivy"] == "success"
     assert "Semgrep OSS" not in result
 
@@ -1863,6 +1867,7 @@ def test_check_runs_matched_by_app_and_workflow(monkeypatch: pytest.MonkeyPatch)
             _check("quality / evidence", "success", suite=777),
             _check("quality / evidence", "failure"),
             # GitHub Advanced Security's scanner checks count, any other name of its does not.
+            # CodeQL is not an uploaded check any more, so its run is never counted.
             _check("CodeQL", "success", app_id=GHAS_INTEGRATION_ID, suite=900),
             _check("Semgrep OSS", "success", app_id=GHAS_INTEGRATION_ID, suite=901),
             _check("Trivy", "success", app_id=GHAS_INTEGRATION_ID, suite=902),
@@ -1875,7 +1880,6 @@ def test_check_runs_matched_by_app_and_workflow(monkeypatch: pytest.MonkeyPatch)
     assert result == {
         "test / unit / 3.14": "failure",
         "quality / evidence": "failure",
-        "CodeQL": "success",
         "Semgrep OSS": "success",
         "Trivy": "success",
     }
