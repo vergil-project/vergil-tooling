@@ -17,12 +17,12 @@ from __future__ import annotations
 import re
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from vergil_tooling.lib import epic_audit, epics, github, proxies, trust
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
@@ -252,7 +252,8 @@ def _read(epic: epics.IssueRef, authors: TrustedAuthors | None) -> _Read:
     edit_problems = [_edit_problem(s) for s in stream.skipped if s.kind == "edit"]
     problems: list[str] = []
     if entries:
-        reason = _not_group_epic(head, kind)
+        problem = group_epic_problem(head, kind)
+        reason = None if problem is None else _group_epic_reason(head, problem)
         if reason is not None:
             ids = ", ".join(f"comment {e.comment_id}" for e in entries)
             problems.append(f"it holds release-group records ({ids}) but {reason}")
@@ -363,21 +364,77 @@ def _edit_problem(skip: trust.Skipped) -> str:
     )
 
 
-def _not_group_epic(head: epics.IssueRef, kind: str) -> str | None:
-    """Why *head* is not a group's epic (a development epic or a proxy of one), else None."""
+@dataclass(frozen=True)
+class GroupEpicProblem:
+    """Why an epic may not hold release groups, as the structured problem its check found.
+
+    *reason* names the check that failed: the epic's kind (``"kind"``), broken proxy links
+    (``"proxy-links"``, with *links*), a broken Primary link (``"primary-link"``, with
+    *link_error*), or a Primary that is not a development epic (``"primary-kind"``, with
+    *primary* and its *kind*). *kind* is empty for the reasons that carry none.
+    """
+
+    reason: Literal["kind", "proxy-links", "primary-link", "primary-kind"]
+    kind: str = ""
+    links: tuple[str, ...] = ()
+    link_error: str = ""
+    primary: epics.IssueRef | None = None
+
+
+class GroupEpicReader(Protocol):
+    """Runs one read of the group-epic check: *read* of *ref*, under the caller's wrapping."""
+
+    def __call__[T](
+        self, what: str, ref: epics.IssueRef, read: Callable[[epics.IssueRef], T], /
+    ) -> T: ...
+
+
+def _in_target_org[T](_what: str, ref: epics.IssueRef, read: Callable[[epics.IssueRef], T], /) -> T:
+    """The default reader: *read* of *ref* with the App token scoped to *ref*'s org."""
+    with github.target_org(ref.owner):
+        return read(ref)
+
+
+def _primary_or_error(proxy: epics.IssueRef) -> epics.IssueRef | proxies.ProxyLinkError:
+    """The Primary of *proxy*, or the ProxyLinkError its link has, returned rather than raised."""
+    try:
+        return proxies.primary_of(proxy)
+    except proxies.ProxyLinkError as exc:
+        return exc
+
+
+def group_epic_problem(
+    head: epics.IssueRef, kind: str, *, read: GroupEpicReader = _in_target_org
+) -> GroupEpicProblem | None:
+    """The problem that stops *head* holding release groups, else None.
+
+    A development epic holds them, and so does a proxy whose Primary is one. Each GitHub read
+    runs through *read*, so a caller can scope or wrap it.
+    """
     if kind == epics.DEVELOPMENT_KIND:
         return None
     if kind != epics.PROXY_LABEL:
-        return f"{head.slug} is {kind}, not a development epic or a proxy of one"
-    problems = epic_audit.proxy_link_problems(head)
-    if problems:
-        return "its Primary link has problems: " + "; ".join(problems)
-    try:
-        primary = proxies.primary_of(head)
-    except proxies.ProxyLinkError as exc:
-        return f"its Primary link is broken: {exc}"
-    with github.target_org(primary.owner):
-        primary_kind = epics.epic_kind(primary).kind
+        return GroupEpicProblem("kind", kind=kind)
+    links = read(f"the proxy links of {head.slug}", head, epic_audit.proxy_link_problems)
+    if links:
+        return GroupEpicProblem("proxy-links", links=tuple(links))
+    primary = read(f"the Primary link of {head.slug}", head, _primary_or_error)
+    if isinstance(primary, proxies.ProxyLinkError):
+        return GroupEpicProblem("primary-link", link_error=str(primary))
+    primary_kind = read(f"the kind of {primary.slug}", primary, epics.epic_kind).kind
     if primary_kind != epics.DEVELOPMENT_KIND:
-        return f"its Primary {primary.slug} is a {primary_kind} epic, not a development epic"
+        return GroupEpicProblem("primary-kind", kind=primary_kind, primary=primary)
     return None
+
+
+def _group_epic_reason(head: epics.IssueRef, problem: GroupEpicProblem) -> str:
+    """Why *head* is not a group's epic, worded for the record's refusal."""
+    if problem.reason == "kind":
+        return f"{head.slug} is {problem.kind}, not a development epic or a proxy of one"
+    if problem.reason == "proxy-links":
+        return "its Primary link has problems: " + "; ".join(problem.links)
+    if problem.reason == "primary-link":
+        return f"its Primary link is broken: {problem.link_error}"
+    if problem.primary is None:
+        raise ValueError(f"the primary-kind problem of {head.slug} names no Primary")
+    return f"its Primary {problem.primary.slug} is a {problem.kind} epic, not a development epic"

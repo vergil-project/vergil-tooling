@@ -24,11 +24,12 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Literal
 
-from vergil_tooling.lib import epic_audit, epics, github, in_flight, proxies, trust
+from vergil_tooling.lib import epics, github, in_flight, trust
 from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.pr_workflow.batch_rules import MAX_BATCH
 from vergil_tooling.lib.pr_workflow.errors import WorkflowError
 from vergil_tooling.lib.process_errors import error_text
+from vergil_tooling.lib.release_groups import record
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -149,35 +150,26 @@ def _describe(kind: str) -> str:
     return _KIND_WORDS.get(kind, f"a {kind} epic")
 
 
-def _primary_of(proxy: epics.IssueRef) -> epics.IssueRef | str:
-    """The Primary of proxy *proxy*, or the problem its link has (a broken link is a refusal)."""
-    try:
-        return _in_org(proxy, proxies.primary_of)
-    except proxies.ProxyLinkError as exc:
-        return f"has a broken Primary link: {exc}"
+def _guarded_read[T](what: str, ref: epics.IssueRef, read: Callable[[epics.IssueRef], T]) -> T:
+    """*read* of *ref*, as a group-rule read: a failure refuses the rules, naming *what*."""
+    return _read(what, partial(_in_org, ref, read))
 
 
 def _not_group_epic(head: epics.IssueRef, kind: str) -> str | None:
     """Why *head* is not a group's epic (a development epic, or a proxy of one), else None."""
-    if kind == epics.DEVELOPMENT_KIND:
+    problem = record.group_epic_problem(head, kind, read=_guarded_read)
+    if problem is None:
         return None
-    if kind != epics.PROXY_LABEL:
-        return f"is {_describe(kind)}, not a development epic or a proxy of one"
-    problems = _read(
-        f"the proxy links of {head.slug}", partial(epic_audit.proxy_link_problems, head)
-    )
-    if problems:
-        return "has broken proxy links: " + "; ".join(problems)
-    primary = _read(f"the Primary link of {head.slug}", partial(_primary_of, head))
-    if isinstance(primary, str):
-        return primary
-    primary_kind = _read(
-        f"the kind of {primary.slug}", partial(_in_org, primary, epics.epic_kind)
-    ).kind
-    if primary_kind != epics.DEVELOPMENT_KIND:
-        described = _describe(primary_kind)
-        return f"has Primary {primary.slug}, which is {described}, not a development epic"
-    return None
+    if problem.reason == "kind":
+        return f"is {_describe(problem.kind)}, not a development epic or a proxy of one"
+    if problem.reason == "proxy-links":
+        return "has broken proxy links: " + "; ".join(problem.links)
+    if problem.reason == "primary-link":
+        return f"has a broken Primary link: {problem.link_error}"
+    if problem.primary is None:
+        raise ValueError(f"the primary-kind problem of {head.slug} names no Primary")
+    described = _describe(problem.kind)
+    return f"has Primary {problem.primary.slug}, which is {described}, not a development epic"
 
 
 def _size_breaks(group: str, members: Sequence[epics.IssueRef]) -> list[RuleBreak]:

@@ -20,10 +20,13 @@ from vergil_tooling.lib import epic_audit, epics, github, in_flight, proxies, tr
 from vergil_tooling.lib.epics import BlockerState, IssueRef, TaskEpic
 from vergil_tooling.lib.pr_workflow import batch_marker
 from vergil_tooling.lib.pr_workflow.batch_rules import MAX_BATCH
+from vergil_tooling.lib.release_groups import record
+from vergil_tooling.lib.release_groups.record import GroupEpicProblem
 from vergil_tooling.lib.release_groups.rules import (
     GroupRuleReadError,
     Holder,
     RuleBreak,
+    _not_group_epic,
     check_group_rules,
     dependency_paths,
     holders,
@@ -504,3 +507,12 @@ def test_missing_token_propagates(world: World) -> None:
     world.failures["issue_state"] = github.MissingGitHubTokenError(1, ["gh"])
     with pytest.raises(github.MissingGitHubTokenError):
         check_group_rules(EPIC, GROUP, [ref(1), ref(2)])
+
+
+def test_not_group_epic_primary_kind_without_primary_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    problem = GroupEpicProblem("primary-kind", kind="ad-hoc")
+    monkeypatch.setattr(record, "group_epic_problem", lambda *_args, **_kw: problem)
+    with pytest.raises(ValueError, match="names no Primary"):
+        _not_group_epic(EPIC, epics.PROXY_LABEL)

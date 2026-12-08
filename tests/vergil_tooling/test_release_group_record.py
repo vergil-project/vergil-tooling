@@ -15,9 +15,12 @@ import pytest
 from vergil_tooling.lib import epic_audit, epics, proxies, trust
 from vergil_tooling.lib.epics import IssueRef, TaskEpic
 from vergil_tooling.lib.release_groups.record import (
+    GroupEpicProblem,
     GroupLog,
     GroupRecordError,
     ParsedRecord,
+    _group_epic_reason,
+    group_epic_problem,
     groups_of,
     parse_record,
     read_log,
@@ -399,6 +402,54 @@ def test_proxy_without_records_skips_the_link_check(fake: FakeEpic) -> None:
     fake.kind = "proxy"
     fake.proxy_problems = ["would refuse if checked"]
     assert groups_of(ref(1)) == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "proxy_problems", "primary_error", "primary_kind", "expected"),
+    [
+        (epics.DEVELOPMENT_KIND, [], None, epics.DEVELOPMENT_KIND, None),
+        ("ad-hoc", [], None, epics.DEVELOPMENT_KIND, GroupEpicProblem("kind", kind="ad-hoc")),
+        (
+            epics.PROXY_LABEL,
+            ["the Primary line is missing"],
+            None,
+            epics.DEVELOPMENT_KIND,
+            GroupEpicProblem("proxy-links", links=("the Primary line is missing",)),
+        ),
+        (
+            epics.PROXY_LABEL,
+            [],
+            proxies.ProxyLinkError("no Primary line"),
+            epics.DEVELOPMENT_KIND,
+            GroupEpicProblem("primary-link", link_error="no Primary line"),
+        ),
+        (
+            epics.PROXY_LABEL,
+            [],
+            None,
+            "ad-hoc",
+            GroupEpicProblem("primary-kind", kind="ad-hoc", primary=PRIMARY),
+        ),
+        (epics.PROXY_LABEL, [], None, epics.DEVELOPMENT_KIND, None),
+    ],
+)
+def test_group_epic_problem_names_each_reason(
+    fake: FakeEpic,
+    kind: str,
+    proxy_problems: list[str],
+    primary_error: Exception | None,
+    primary_kind: str,
+    expected: GroupEpicProblem | None,
+) -> None:
+    fake.proxy_problems = proxy_problems
+    fake.primary_error = primary_error
+    fake.primary_kind = primary_kind
+    assert group_epic_problem(EPIC, kind) == expected
+
+
+def test_group_epic_reason_primary_kind_without_primary_raises() -> None:
+    with pytest.raises(ValueError, match="names no Primary"):
+        _group_epic_reason(EPIC, GroupEpicProblem("primary-kind", kind="ad-hoc"))
 
 
 # --- a refusal says whether it is an edit, an unreadable log, or both ----------
