@@ -596,6 +596,8 @@ _SECTION_TEXT = {
     "Procedure": "```bash\n## not a heading inside a fence\nvrg-gh release view v1.2.3\n```",
     "Acceptance": "- release v1.2.3 exists and contains org/repo#4's merge",
     "Human-run steps": "- `vrg-release` on the fixture — check: the command exits 0",
+    "Time limit": "- 90 minutes from the first change, then stop as for a failed check",
+    "Backout": "- `vrg-release rollback` to the previous version, then confirm it serves",
 }
 
 # The template placeholders a body file replaces, per kind.
@@ -1476,6 +1478,170 @@ def test_coordinated_release_scaffold_sections_and_release_order() -> None:
 def test_coordinated_release_body_file_unknown_section_refused() -> None:
     with pytest.raises(ValueError, match="unknown section '## Human-run steps'"):
         _parse_operational_sections("## Intro\n\nx\n\n## Human-run steps\n\ny\n", kind=_KIND)
+
+
+def test_coordinated_release_body_file_refuses_time_limit_and_backout() -> None:
+    for name in ("Time limit", "Backout"):
+        with pytest.raises(ValueError, match=f"unknown section '## {name}'"):
+            _parse_operational_sections(f"## Intro\n\nx\n\n## {name}\n\ny\n", kind=_KIND)
+
+
+def _body_text(*sections: tuple[str, str]) -> str:
+    return "\n\n".join(f"## {name}\n\n{text}\n" for name, text in sections)
+
+
+_CORE = (
+    ("Intro", "Roll the change out."),
+    ("Preconditions", "- the change is released"),
+    ("Procedure", "- run the deploy command"),
+    ("Acceptance", "- the new version serves"),
+)
+
+
+@pytest.mark.parametrize(
+    ("kind", "extra"),
+    [
+        ("validation", ()),
+        ("deployment", ()),
+        ("validation", (("Time limit", "- 30 minutes"),)),
+        ("deployment", (("Backout", "- roll back the release"),)),
+        ("validation", (("Time limit", "- 30 minutes"), ("Backout", "- undo the check"))),
+        (
+            "deployment",
+            (
+                ("Human-run steps", "- `vrg-release` — check: exits 0"),
+                ("Time limit", "- 30 minutes"),
+                ("Backout", "- roll back the release"),
+            ),
+        ),
+    ],
+)
+def test_time_limit_and_backout_accepted_and_ordered(
+    kind: str, extra: tuple[tuple[str, str], ...]
+) -> None:
+    sections = _parse_operational_sections(_body_text(*_CORE, *extra), kind=kind)
+    body = _render_scaffold_body(kind=kind, intro="", deps=[], sections=sections)
+    present = dict(extra)
+    for name, text in extra:
+        assert f"{text}\n\n" in body
+    for name in ("Time limit", "Backout"):
+        if name in present:
+            assert f"## {name}\n\n" in body
+        assert body.count(f"## {name}") == (1 if name in present else 0)
+    # Procedure, then any Human-run steps, then Time limit, then Backout, then
+    # Acceptance: the optional sections sit between the procedure and acceptance.
+    order = [
+        "- run the deploy command",
+        *(
+            f"## {name}"
+            for name in ("Human-run steps", "Time limit", "Backout")
+            if name in present
+        ),
+        "## Acceptance criteria",
+    ]
+    positions = [body.index(marker) for marker in order]
+    assert positions == sorted(positions)
+
+
+def test_live_change_deployment_with_backout_accepted() -> None:
+    text = _body_text(
+        ("Intro", "Roll the change out.\n\nMode: live-change"),
+        ("Preconditions", "- the change is released"),
+        ("Procedure", "- run the deploy command"),
+        ("Acceptance", "- the new version serves"),
+        ("Backout", "- roll back the release"),
+    )
+    sections = _parse_operational_sections(text, kind="deployment")
+    assert "Backout" in sections
+
+
+@pytest.mark.parametrize("line", ["Mode: live-change", "  Mode: live-change  "])
+def test_live_change_deployment_without_backout_refused(line: str) -> None:
+    text = _body_text(
+        ("Intro", f"Roll the change out.\n\n{line}"),
+        ("Preconditions", "- the change is released"),
+        ("Procedure", "- run the deploy command"),
+        ("Acceptance", "- the new version serves"),
+    )
+    with pytest.raises(ValueError, match=r"missing required section\(s\): ## Backout"):
+        _parse_operational_sections(text, kind="deployment")
+
+
+def test_live_change_deployment_refused_from_the_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body_file = tmp_path / "body.md"
+    body_file.write_text(
+        _body_text(
+            ("Intro", "Roll the change out.\n\nMode: live-change"),
+            ("Preconditions", "- the change is released"),
+            ("Procedure", "- run the deploy command"),
+            ("Acceptance", "- the new version serves"),
+        ),
+        encoding="utf-8",
+    )
+    rc, mock_create = _run_kind("deployment", ["--body-file", str(body_file)])
+    assert rc == 1
+    mock_create.assert_not_called()
+    assert "## Backout" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("intro_line", ["Mode: live-change now", "- Mode: live-change"])
+def test_live_change_line_with_extra_text_does_not_require_backout(intro_line: str) -> None:
+    text = _body_text(
+        ("Intro", f"Roll the change out.\n\n{intro_line}"),
+        ("Preconditions", "- the change is released"),
+        ("Procedure", "- run the deploy command"),
+        ("Acceptance", "- the new version serves"),
+    )
+    sections = _parse_operational_sections(text, kind="deployment")
+    assert "Backout" not in sections
+
+
+def test_live_change_line_does_not_require_backout_on_validation() -> None:
+    text = _body_text(
+        ("Intro", "Check the change.\n\nMode: live-change"),
+        ("Preconditions", "- the change is released"),
+        ("Procedure", "- run the check"),
+        ("Acceptance", "- the check passes"),
+    )
+    sections = _parse_operational_sections(text, kind="validation")
+    assert "Backout" not in sections
+
+
+def test_live_change_backout_still_refused_when_empty() -> None:
+    text = (
+        "## Intro\n\nRoll the change out.\n\nMode: live-change\n\n"
+        "## Preconditions\n\n- released\n\n## Procedure\n\n- run\n\n"
+        "## Acceptance\n\n- serves\n\n## Backout\n\n"
+    )
+    with pytest.raises(ValueError, match="section '## Backout' is empty"):
+        _parse_operational_sections(text, kind="deployment")
+
+
+@pytest.mark.parametrize(
+    ("dup", "message"),
+    [("Backout", "duplicate section '## Backout'"), ("Time limit", "duplicate section '## Time limit'")],
+)
+def test_time_limit_and_backout_duplicate_refused(dup: str, message: str) -> None:
+    text = _body_text(*_CORE, (dup, "- once"), (dup, "- twice"))
+    with pytest.raises(ValueError, match=message):
+        _parse_operational_sections(text, kind="deployment")
+
+
+@pytest.mark.parametrize("name", ["Backout", "Time limit"])
+def test_time_limit_and_backout_empty_refused(name: str) -> None:
+    text = _body_text(*_CORE) + f"\n## {name}\n\n"
+    with pytest.raises(ValueError, match=f"section '## {name}' is empty"):
+        _parse_operational_sections(text, kind="validation")
+
+
+@pytest.mark.parametrize("kind", ["validation", "deployment"])
+def test_scaffold_without_body_file_has_no_time_limit_or_backout(kind: str) -> None:
+    body = _render_scaffold_body(kind=kind, intro="", deps=[], sections=None)
+    assert "## Time limit" not in body
+    assert "## Backout" not in body
+    assert "## Acceptance criteria" in body
 
 
 def test_coordinated_task_blocked_by_lined_task_refused(
