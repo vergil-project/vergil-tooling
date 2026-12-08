@@ -731,7 +731,8 @@ class TestForgeNetworkAndPortForwards:
     @staticmethod
     def _rules(args: tuple[str, ...]) -> list[dict[str, object]]:
         (arg,) = [a for a in args if a.startswith("--set=.portForwards = ")]
-        return json.loads(arg.removeprefix("--set=.portForwards = "))  # type: ignore[no-any-return]
+        rules: list[dict[str, object]] = json.loads(arg.removeprefix("--set=.portForwards = "))
+        return rules
 
     def test_network_only_for_forge_identity(self, home: Path) -> None:
         forge = self._create(home, forge_network=True)

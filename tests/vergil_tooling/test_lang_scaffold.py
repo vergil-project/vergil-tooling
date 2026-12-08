@@ -207,7 +207,7 @@ def test_run_in_container_shells_to_vrg_container_run(
 ) -> None:
     captured: dict[str, object] = {}
 
-    def _fake_run(cmd: list[str], cwd: Path, check: bool) -> object:  # type: ignore[no-untyped-def]
+    def _fake_run(cmd: list[str], cwd: Path, check: bool) -> object:
         captured["cmd"] = cmd
         captured["cwd"] = cwd
         captured["check"] = check

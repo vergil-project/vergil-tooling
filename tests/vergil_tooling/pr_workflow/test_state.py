@@ -22,7 +22,7 @@ def _state(**overrides: Any) -> WorkflowState:
         "git": {"base_sha": "aaa", "head_sha": "bbb"},
     }
     base.update(overrides)
-    return WorkflowState(**base)  # type: ignore[arg-type]
+    return WorkflowState(**base)
 
 
 def test_round_trips_through_json() -> None:
