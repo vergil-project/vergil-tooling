@@ -66,6 +66,17 @@ _SCRATCH_FORMAT_RE = re.compile(
     r"([0-9]+)-([a-z0-9][a-z0-9.-]*)$"
 )
 
+
+def _is_ref_safe_component(component: str) -> bool:
+    """True when *component* cannot make a git ref invalid on its own.
+
+    Git refuses a ref component containing ``..``, ending in ``.lock`` or
+    ending in ``.``. The scratch regex admits these in the repo and slug, so
+    each component is checked explicitly after the match.
+    """
+    return ".." not in component and not component.endswith((".lock", "."))
+
+
 SCRATCH_FORMAT_HINT = (
     "Expected format: scratch/{owner}/{repo}/{issue}-{description}  "
     "(example: scratch/vergil-project/vergil-tooling/5582-design-guard-scratch; "
@@ -144,16 +155,15 @@ def parse_scratch_branch(branch: str) -> ScratchBranch | None:
     match = _SCRATCH_FORMAT_RE.match(branch)
     if match is None:
         return None
-    repo = match.group(2)
+    owner, encoded_repo, number, slug = match.group(1, 2, 3, 4)
+    repo = encoded_repo
     if repo.startswith(_SCRATCH_ENCODED_DOT):
         # The encoded leading dot decodes back to the repo's real name.
         repo = "." + repo[len(_SCRATCH_ENCODED_DOT) :]
-    return ScratchBranch(
-        owner=match.group(1),
-        repo=repo,
-        number=match.group(3),
-        slug=match.group(4),
-    )
+    # Both the branch's repo text and its decoded name must be ref-safe.
+    if not all(_is_ref_safe_component(c) for c in (owner, encoded_repo, repo, slug)):
+        return None
+    return ScratchBranch(owner=owner, repo=repo, number=number, slug=slug)
 
 
 def expected_worktree_dirname(branch: str) -> str | None:

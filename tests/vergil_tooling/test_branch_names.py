@@ -131,10 +131,34 @@ class TestParseScratchBranch:
             "scratch/a/b/0-z",
             "scratch/vergil-project/%2Egithub/1919-design-guard",
             "scratch/o/%2Ea/1-x",
+            "scratch/o/a.lock.b/1-x",
+            "scratch/o/r.x/1-a.b.c",
+            "scratch/o/%2Egit.lock.x/1-x",
+            "scratch/o/r.lock.x/1-a.lockx",
         ],
     )
     def test_valid(self, branch: str) -> None:
         assert branch_names.parse_scratch_branch(branch) is not None
+
+    @pytest.mark.parametrize(
+        "branch",
+        [
+            "scratch/o/a..b/1-x",
+            "scratch/o/a.lock/1-x",
+            "scratch/o/a./1-x",
+            "scratch/o/%2E.g/1-x",
+            "scratch/o/%2Eg./1-x",
+            "scratch/o/%2Eg.lock/1-x",
+            "scratch/o/%2E./1-x",
+            "scratch/o/r/1-a..b",
+            "scratch/o/r/1-a.lock",
+            "scratch/o/r/1-a.",
+        ],
+    )
+    def test_ref_unsafe_component_returns_none(self, branch: str) -> None:
+        # Git refuses ".." anywhere, or a trailing ".lock" or "." in a ref
+        # component, so the decoded repo and the slug are checked explicitly.
+        assert branch_names.parse_scratch_branch(branch) is None
 
     @pytest.mark.parametrize(
         "branch",
