@@ -32,6 +32,7 @@ from vergil_tooling.bin.vrg_vm_resolve_session import (
 )
 from vergil_tooling.lib import (
     claude_marketplace,
+    forge_access,
     identity_mode,
     progress,
     vm_cloud,
@@ -80,6 +81,7 @@ from vergil_tooling.lib.vm_guest import (
     copy_claude_config,
     get_tooling_version,
     inject_credentials,
+    inject_forge_access,
     inject_shared_paths,
     inject_trusted_authors,
     install_tooling,
@@ -1004,6 +1006,7 @@ def _st_credentials(state: _LifecycleState) -> None:
     inject_credentials(transport, state.target.identity)
     inject_trusted_authors(transport, state.target.config.trusted_authors)
     _inject_shared_paths(transport, state.target.config)
+    _inject_forge_access(transport, state.target.identity, state.target.identity_name)
 
 
 def _st_install_tooling(state: _LifecycleState) -> None:
@@ -1137,6 +1140,7 @@ def _create_from_target(target: Target, template: Path) -> None:
             port_forwards=list(target.spec.port_forwards),
             fingerprint=target.fingerprint,
             nested=target.spec.nested,
+            forge_network=bool(target.identity.forge_token_path),
         )
         # Persist (identity, org, repo) so recover_handle can reverse the name
         # even after it has been truncated+hashed to fit UNIX_PATH_MAX.
@@ -1157,6 +1161,7 @@ def _create_from_target(target: Target, template: Path) -> None:
             cpus=target.spec.cpus,
             memory=target.spec.memory,
             disk=target.spec.disk,
+            forge_network=bool(target.identity.forge_token_path),
         )
 
 
@@ -1610,6 +1615,7 @@ def _cmd_restart(args: argparse.Namespace) -> int:
     inject_credentials(transport, identity)
     inject_trusted_authors(transport, config.trusted_authors)
     _inject_shared_paths(transport, config)
+    _inject_forge_access(transport, identity, name)
 
     print(f"VM '{instance}' is running.")
     return 0
@@ -1682,6 +1688,7 @@ def _cmd_grow_disk(args: argparse.Namespace) -> int:
         inject_credentials(transport, target.identity)
         inject_trusted_authors(transport, target.config.trusted_authors)
         _inject_shared_paths(transport, target.config)
+        _inject_forge_access(transport, target.identity, target.identity_name)
     except subprocess.CalledProcessError as exc:
         print(
             f"ERROR: VM '{instance}' disk is set to {configured}, but starting it "
@@ -1791,6 +1798,26 @@ def _inject_shared_paths(transport: Transport, config: IdentityConfig) -> None:
     inject_shared_paths(transport, config.shared_root, config.projects_dir)
 
 
+def _inject_forge_access(transport: Transport, identity: Identity, name: str) -> None:
+    """Deliver the identity's forge access to a Lima VM; a cloud box gets none.
+
+    The one place that decides it: every lifecycle step and session launch calls
+    this next to _inject_shared_paths, and only a Lima transport is given
+    forge access. A cloud box can never reach the forge, so it never receives the
+    token, the credential helper or the hosts lines (epic
+    vergil-project/.github#1996).
+    """
+    if not isinstance(transport, LimaTransport):
+        return
+    inject_forge_access(
+        transport,
+        identity,
+        forge_access.services_hosts_path(),
+        forge_access.services_forge_origin_path(),
+        identity_name=name,
+    )
+
+
 def _update_over_transport(
     transport: Transport,
     label: str,
@@ -1798,6 +1825,7 @@ def _update_over_transport(
     fallback: str,
     *,
     config: IdentityConfig,
+    forge: tuple[str, Identity] | None = None,
     prune: bool = True,
     prune_roots: list[str] | None = None,
 ) -> None:
@@ -1816,10 +1844,14 @@ def _update_over_transport(
 
     The host's trusted authors (or removal of the VM file when the host has
     none) and shared paths, both from *config*, are re-delivered, so an update
-    alone keeps the VM's lists current.
+    alone keeps the VM's lists current. *forge*, the ``(identity name, identity)``
+    of a Lima VM, also re-delivers its forge access; the off-platform callers
+    leave it unset, so a cloud box never receives any.
     """
     inject_trusted_authors(transport, config.trusted_authors)
     _inject_shared_paths(transport, config)
+    if forge is not None:
+        _inject_forge_access(transport, forge[1], forge[0])
 
     print(f"Updating vergil-tooling in {label}...")
 
@@ -1855,6 +1887,7 @@ def _update_instance(
     fallback: str,
     *,
     config: IdentityConfig,
+    identity: Identity,
     prune: bool,
 ) -> None:
     """Update tooling and plugins in one running Lima VM over its limactl transport.
@@ -1870,6 +1903,7 @@ def _update_instance(
         tag,
         fallback,
         config=config,
+        forge=(name, identity),
         prune=prune,
         prune_roots=[config.projects_dir],
     )
@@ -1980,6 +2014,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
             tag,
             fallback,
             config=config,
+            identity=identity,
             prune=args.prune,
         )
     except subprocess.CalledProcessError as exc:
@@ -2085,6 +2120,7 @@ def _cmd_update_all(args: argparse.Namespace) -> int:
                 tag,
                 fallback,
                 config=config,
+                identity=identity,
                 prune=args.prune,
             )
             updated.append(instance)
@@ -3441,6 +3477,7 @@ def _cmd_session(args: argparse.Namespace) -> int:
     claude_dir = Path.home() / ".claude"
     copy_claude_config(transport, claude_dir)
     _inject_shared_paths(transport, config)
+    _inject_forge_access(transport, identity, target.identity_name)
     link_claude_dirs(transport, claude_dir)
     _report_dev_tooling(transport)
 

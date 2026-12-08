@@ -29,6 +29,13 @@ class Identity:
     private_key_path: str = ""
     claude_token_path: str = ""
     conan_audit_token_path: str = ""
+    # The identity's forge account (epic vergil-project/.github#1996, spec §3.3):
+    # ``forge_token_path`` is the host file holding the account's token (mode
+    # 0600) and ``forge_username`` the account name. Both are set or neither is;
+    # an identity that sets them is a *forge identity*, and only its Lima VMs
+    # get the shared network, the forge hosts lines and the token.
+    forge_token_path: str = ""
+    forge_username: str = ""
     vergil: str = ""
     vergil_vm: str = ""
     model: str = ""
@@ -95,6 +102,35 @@ def _refuse_per_identity_projects_dir(path: Path, raw: dict[str, Any]) -> None:
             f"ERROR: {path}: {noun} {listing} {verb} projects_dir; projects_dir is the "
             "top-level projects_dir setting in identities.toml, not a per-identity one. "
             "Set it once at the top level and delete it from each identity stanza.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+
+# The forge username goes into a git credential helper line in the guest, so it
+# is held to the characters a Forgejo account name allows.
+_FORGE_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _validate_forge_settings(name: str, identity: Identity) -> None:
+    """Refuse a stanza that sets one forge setting without the other, or a bad username."""
+    has_token = bool(identity.forge_token_path)
+    has_user = bool(identity.forge_username)
+    if has_token != has_user:
+        set_key, missing = (
+            ("forge_token_path", "forge_username")
+            if has_token
+            else ("forge_username", "forge_token_path")
+        )
+        print(
+            f"ERROR: identity '{name}': {set_key} is set without {missing}; set both or neither",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    if has_user and not _FORGE_USERNAME_PATTERN.fullmatch(identity.forge_username):
+        print(
+            f"ERROR: identity '{name}': forge_username must be letters, digits, "
+            f"'.', '_' or '-', got {identity.forge_username!r}",
             file=sys.stderr,
         )
         raise SystemExit(1)
@@ -184,6 +220,8 @@ def load_config(path: Path) -> IdentityConfig:
             private_key_path=data.get("private_key_path", ""),
             claude_token_path=data.get("claude_token_path", ""),
             conan_audit_token_path=data.get("conan_audit_token_path", ""),
+            forge_token_path=_expand(data.get("forge_token_path", "")),
+            forge_username=str(data.get("forge_username", "")),
             vergil=data.get("vergil", ""),
             vergil_vm=data.get("vergil-vm", ""),
             model=data.get("model", ""),
@@ -193,6 +231,7 @@ def load_config(path: Path) -> IdentityConfig:
             overrides=overrides,
         )
         _validate_auth_type(name, identities[name])
+        _validate_forge_settings(name, identities[name])
         _validate_identity_resources(name, identities[name])
     # Expand a leading ~ at load so every consumer gets an absolute path: Lima
     # rejects a mountPoint starting with ~, and on-disk vergil.toml lookups (Path

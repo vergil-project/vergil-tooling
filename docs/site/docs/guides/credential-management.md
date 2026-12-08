@@ -159,6 +159,38 @@ of public repos rely on this. A command that names the owner
 explicitly fails with `the GitHub App has no installation for owner`
 instead.
 
+## The forge token
+
+The GitHub App key is still the only credential on GitHub. An identity
+that works on the local forge (epic
+[vergil-project/.github#1996](https://github.com/vergil-project/.github/issues/1996))
+also holds one static forge token, the one exception to "no static
+tokens" above. Its handling:
+
+- **One identity, one token.** Only an identity whose stanza sets
+  `forge_token_path` and `forge_username` (see
+  [Account Setup](account-setup.md#the-local-forge-forge_token_path-and-forge_username))
+  is given it, today `vergil-user` only. The audit identity gets none.
+  Setting one key without the other is a load error.
+- **Stored on the Mac** in the file `forge_token_path` names: mode
+  `0600` (`vrg-vm` refuses any other mode), outside the projects
+  directory and every other mount the VMs share.
+- **Delivered to Lima VMs only**, never a cloud box: at create, start,
+  rebuild, update and every session launch, so a rotated token reaches
+  a running VM at its next session. It is written to
+  `~/.config/vergil/forge-token` in the VM (mode `0600`, replaced
+  atomically). It is never put on a command line: git reads it through a
+  credential helper scoped to the forge's origin, and `fj` takes it on
+  standard input, for that origin only.
+- **Removed with the setting.** Taking the two keys out of the stanza
+  makes the identity's next start or session delete the token file, the
+  credential helper, the `fj` credential and the hosts block from its
+  VMs. The token stays valid on the forge until it is revoked there,
+  with the services host's `revoke-agent-token` command.
+- **Rotated at the forge**, with the services host's
+  `rotate-agent-token` command. Once `forge_token_path` holds the new
+  token, each VM picks it up at its next start or session.
+
 ## Security model
 
 Credential security does not rest on token scope. Defense in depth,

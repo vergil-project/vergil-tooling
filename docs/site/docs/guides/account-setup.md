@@ -467,6 +467,68 @@ Skills read issue and PR content through
 repos for the morning review. With no configuration, every reader fails
 rather than guess.
 
+### The local forge: `forge_token_path` and `forge_username`
+
+An identity that works on the local forge (epic
+[vergil-project/.github#1996](https://github.com/vergil-project/.github/issues/1996))
+sets two more keys in its stanza:
+
+```toml
+[identities.vergil-user]
+# ... the keys above ...
+forge_token_path = "~/.config/vergil/forge/agent-user.token"
+forge_username = "agent-user"
+```
+
+- **`forge_token_path`** is the host file holding the identity's forge
+  token. It must exist and be mode `0600`; `vrg-vm` refuses a token
+  file with any other mode, naming it. Keep it outside the projects
+  directory and every other path the VMs mount.
+- **`forge_username`** is the forge account the token belongs to
+  (letters, digits, `.`, `_` and `-`).
+- **Set both or neither.** A stanza that sets one without the other
+  fails to load, naming the missing key. An identity that sets both is a
+  *forge identity*; today that is `vergil-user` only. The audit identity
+  sets neither.
+
+For a forge identity, `vrg-vm` gives its **Lima** VMs, at create,
+start, rebuild, update and every session launch:
+
+- the shared VM network (`user-v2`, which needs no root-installed helper
+  on the Mac), attached when the VM is created;
+- the services host's hosts lines, read from
+  `~/.config/vergil/services-hosts`, in a `# vergil-services` block of
+  the VM's `/etc/hosts`;
+- the token, at `~/.config/vergil/forge-token` in the VM (mode `0600`),
+  a git credential helper scoped to the forge's origin (read from
+  `~/.config/vergil/services-forge-origin`), and the same token for
+  `fj`, scoped to that origin. A VM built before the `fj` template gets
+  a warning naming `vrg-vm rebuild` and no `fj` credential.
+
+An identity with no forge settings gets none of this. `vrg-vm` prints
+one line saying the identity has no forge account, and removes any
+forge access an earlier run left (the token file, the credential helper,
+the `fj` credential and the hosts block), naming what it removed, so
+an identity whose settings are taken away holds no forge access after
+its next start or session. A cloud VM never receives any of it: a cloud
+box cannot reach the forge.
+
+**The forge port is never forwarded to the Mac.** Only the services VM
+may hold the Mac's `127.0.0.1:<FORGE_PORT>` (`FORGE_PORT` is the port in
+`services-forge-origin`, `3300` when that file does not exist). Every
+Lima VM of every identity, forge account or not, is created with Lima's
+ignore-all `portForwards` rule after its repository's own `port_forwards`
+entries, so it forwards only what its repository lists and no
+automatic forward ever reaches the Mac. `vrg-vm` refuses a repository
+`port_forwards` entry on `FORGE_PORT`.
+
+!!! warning "Rebuild every Lima VM once, and after any change of `FORGE_PORT`"
+    The forward rule and the network are set when a VM is created, and
+    nothing checks a VM's stored rule at run time. After the release
+    that adds them, rebuild every Lima VM on the Mac, of every identity
+    (`vrg-vm rebuild`), or leave it stopped until it is rebuilt. A later
+    change to `FORGE_PORT` needs the same rebuild of every Lima VM.
+
 ## Verification checklist
 
 After both Apps are registered, installed, and configured:
@@ -485,6 +547,9 @@ After both Apps are registered, installed, and configured:
       accepted the change
 - [ ] Both Apps are installed on every account that owns repos the
       agents will operate on
+- [ ] Only an identity that works on the local forge sets
+      `forge_token_path` and `forge_username` (together), and its token
+      file is mode `0600`
 - [ ] The reserved `<username>-vergil-admin` App was **not** created
 
 Full end-to-end verification requires the agent VMs to be provisioned

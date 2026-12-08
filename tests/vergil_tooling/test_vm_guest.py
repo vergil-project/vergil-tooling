@@ -28,6 +28,7 @@ from vergil_tooling.lib.vm_guest import (
     copy_claude_config,
     get_tooling_version,
     inject_credentials,
+    inject_forge_access,
     inject_trusted_authors,
     install_tooling,
     link_claude_dirs,
@@ -1894,3 +1895,460 @@ def test_every_bare_in_guest_call_is_listed() -> None:
     for rel in modules:
         found |= _bare_guest_calls(src_root, rel)
     assert found == set(vm_guest.BARE_GUEST_CALLS)
+
+
+# --- inject_forge_access (epic vergil-project/.github#1996, task 7) -----------
+
+_ORIGIN = "http://forge.home.arpa:3300/"
+_TOKEN = "forge-secret-token"  # noqa: S105 - a test value
+_FJ_RECORDER = """#!/bin/sh
+echo "ARGS: $*" >> "$HOME/fj.log"
+if [ "$1 $2" = "auth add-token" ]; then echo "STDIN: $(cat)" >> "$HOME/fj.log"; fi
+exit {code}
+"""
+
+
+class _ForgeGuest:
+    """A guest run by a real local bash: ``~`` is a temp home, ``sudo`` runs as is."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        fj: bool = True,
+        fj_exit: int = 0,
+        grep_exit: int | None = None,
+    ) -> None:
+        self.home = tmp_path / "guest"
+        self.home.mkdir()
+        self.hosts = tmp_path / "guest-etc-hosts"
+        self.hosts.write_text("127.0.0.1 localhost\n")
+        monkeypatch.setattr(vm_guest, "_GUEST_HOSTS", str(self.hosts))
+        bin_dir = tmp_path / "guest-bin"
+        bin_dir.mkdir()
+        self._script(bin_dir / "sudo", '#!/bin/sh\nexec "$@"\n')
+        if fj:
+            self._script(bin_dir / "fj", _FJ_RECORDER.format(code=fj_exit))
+        if grep_exit is not None:
+            self._script(bin_dir / "grep", f"#!/bin/sh\nexit {grep_exit}\n")
+        self.transport = shell_transport(self.home, bin_dir)
+        self.token_file = self.home / ".config" / "vergil" / "forge-token"
+        self.fj_log = self.home / "fj.log"
+        self.keys_file = self.home / ".local" / "share" / "forgejo-cli" / "keys.json"
+
+    @staticmethod
+    def _script(path: Path, text: str) -> None:
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def git(self, *args: str, stdin: str | None = None) -> str:
+        env = {
+            "HOME": str(self.home),
+            "PATH": "/usr/bin:/bin",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        return subprocess.run(  # noqa: S603
+            ["git", *args],  # noqa: S607
+            input=stdin,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        ).stdout
+
+    def leave_earlier_run(self, *, hosts_block: bool = True) -> None:
+        """Leave what an earlier forge run left: token, helper key, fj credential, hosts block."""
+        self.token_file.parent.mkdir(parents=True)
+        self.token_file.write_text("old\n")
+        self.git("config", "--global", f"credential.{_ORIGIN}.helper", "!f() { :; }; f")
+        self.git("config", "--global", "credential.https://github.com.helper", "store")
+        self.keys_file.parent.mkdir(parents=True)
+        self.keys_file.write_text('{"hosts": {"forge.home.arpa:3300": "x"}}')
+        if hosts_block:
+            self.hosts.write_text(
+                "127.0.0.1 localhost\n# vergil-services begin\n"
+                "192.168.104.1 forge.home.arpa\n# vergil-services end\n"
+            )
+
+
+@pytest.fixture()
+def forge_guest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _ForgeGuest:
+    return _ForgeGuest(tmp_path, monkeypatch)
+
+
+def _forge_inputs(
+    tmp_path: Path,
+    *,
+    mode: int = 0o600,
+    hosts: str | None = "192.168.104.1 forge.home.arpa\n",
+    origin: str | None = _ORIGIN + "\n",
+    token: str | None = _TOKEN + "\n",
+) -> tuple[Identity, Path, Path]:
+    """The host side: an identity with its token file, the hosts file and the origin file."""
+    host = tmp_path / "host"
+    host.mkdir(exist_ok=True)
+    token_file = host / "agent-user.token"
+    if token is not None:
+        token_file.write_text(token)
+        token_file.chmod(mode)
+    hosts_file = host / "services-hosts"
+    if hosts is not None:
+        hosts_file.write_text(hosts)
+    origin_file = host / "services-forge-origin"
+    if origin is not None:
+        origin_file.write_text(origin)
+    identity = Identity(
+        vm_instance="vergil-user", forge_token_path=str(token_file), forge_username="agent-user"
+    )
+    return identity, hosts_file, origin_file
+
+
+class TestInjectForgeAccess:
+    def test_hosts_block_replaced(self, forge_guest: _ForgeGuest, tmp_path: Path) -> None:
+        forge_guest.hosts.write_text(
+            "127.0.0.1 localhost\n# vergil-services begin\n10.0.0.9 old.home.arpa\n"
+            "# vergil-services end\n10.1.1.1 other.example\n"
+        )
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        assert forge_guest.hosts.read_text() == (
+            "127.0.0.1 localhost\n10.1.1.1 other.example\n"
+            "# vergil-services begin\n192.168.104.1 forge.home.arpa\n# vergil-services end\n"
+        )
+
+    def test_hosts_block_added_when_absent(self, forge_guest: _ForgeGuest, tmp_path: Path) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+        assert forge_guest.hosts.read_text() == (
+            "127.0.0.1 localhost\n"
+            "# vergil-services begin\n192.168.104.1 forge.home.arpa\n# vergil-services end\n"
+        )
+
+    def test_hosts_block_rewrite_is_idempotent(
+        self, forge_guest: _ForgeGuest, tmp_path: Path
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+        first = forge_guest.hosts.read_text()
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+        assert forge_guest.hosts.read_text() == first
+
+    def test_hosts_line_rejected(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path, hosts="1.2.3.4 forge.example.com\n")
+
+        with pytest.raises(SystemExit) as exc:
+            inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        assert exc.value.code == 1
+        assert "1.2.3.4 forge.example.com" in capsys.readouterr().err
+        # Validated on the host first: nothing reached the guest.
+        assert forge_guest.hosts.read_text() == "127.0.0.1 localhost\n"
+        assert not forge_guest.token_file.exists()
+
+    def test_missing_hosts_file_warns_and_still_delivers_the_token(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path, hosts=None)
+
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        assert str(hosts) in capsys.readouterr().err
+        assert forge_guest.hosts.read_text() == "127.0.0.1 localhost\n"
+        assert forge_guest.token_file.read_text() == _TOKEN + "\n"
+
+    def test_unterminated_hosts_block_is_refused(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        forge_guest.hosts.write_text("127.0.0.1 localhost\n# vergil-services begin\n1.1.1.1 a\n")
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        with pytest.raises(SystemExit) as exc:
+            inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        assert exc.value.code == 1
+        assert "# vergil-services end" in capsys.readouterr().err
+
+    def test_token_written_with_mode_0600(self, forge_guest: _ForgeGuest, tmp_path: Path) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        assert forge_guest.token_file.read_text() == _TOKEN + "\n"
+        assert forge_guest.token_file.stat().st_mode & 0o777 == 0o600
+
+    def test_token_injected_only_when_configured(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _, hosts, origin = _forge_inputs(tmp_path)
+        no_forge = Identity(vm_instance="vergil-audit")
+
+        inject_forge_access(
+            forge_guest.transport, no_forge, hosts, origin, identity_name="vergil-audit"
+        )
+
+        out = capsys.readouterr().out
+        assert out.count("\n") == 1
+        assert "identity vergil-audit has no forge account" in out
+        assert not forge_guest.token_file.exists()
+        assert not (forge_guest.home / ".gitconfig").exists()
+        assert forge_guest.hosts.read_text() == "127.0.0.1 localhost\n"
+        assert not forge_guest.fj_log.exists()
+
+    def test_no_forge_message_falls_back_to_the_instance_name(
+        self, forge_guest: _ForgeGuest, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _, hosts, origin = _forge_inputs(tmp_path)
+        inject_forge_access(forge_guest.transport, Identity(vm_instance="box"), hosts, origin)
+        assert "identity box has no forge account" in capsys.readouterr().out
+
+    def test_token_mode_enforced(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path, mode=0o644)
+
+        with pytest.raises(SystemExit) as exc:
+            inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        assert exc.value.code == 1
+        err = capsys.readouterr().err
+        assert identity.forge_token_path in err
+        assert "0600" in err
+        assert not forge_guest.token_file.exists()
+
+    def test_token_file_must_exist(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path, token=None)
+
+        with pytest.raises(SystemExit) as exc:
+            inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        assert exc.value.code == 1
+        assert identity.forge_token_path in capsys.readouterr().err
+
+    def test_empty_token_refused(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path, token="\n")
+
+        with pytest.raises(SystemExit) as exc:
+            inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        assert exc.value.code == 1
+        assert "is empty" in capsys.readouterr().err
+
+    def test_helper_scoped_to_forge(self, forge_guest: _ForgeGuest, tmp_path: Path) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        keys = forge_guest.git("config", "--global", "--name-only", "--list").splitlines()
+        assert keys == ["credential.http://forge.home.arpa:3300/.helper"]
+
+    def test_helper_answers_git_with_the_account_and_token(
+        self, forge_guest: _ForgeGuest, tmp_path: Path
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        answer = forge_guest.git(
+            "credential", "fill", stdin="protocol=http\nhost=forge.home.arpa:3300\n\n"
+        )
+
+        assert "username=agent-user\n" in answer
+        assert f"password={_TOKEN}\n" in answer
+
+    def test_helper_is_silent_for_other_hosts(
+        self, forge_guest: _ForgeGuest, tmp_path: Path
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        with pytest.raises(subprocess.CalledProcessError):
+            forge_guest.git("credential", "fill", stdin="protocol=https\nhost=github.com\n\n")
+
+    @pytest.mark.parametrize(
+        "origin",
+        [
+            None,
+            "http://forge.home.arpa/\n",
+            "http://other.home.arpa:3300/\n",
+            "https://forge.home.arpa:3300/\n",
+            "http://forge.home.arpa:3300/\nhttp://forge.home.arpa:3301/\n",
+            "",
+        ],
+    )
+    def test_origin_required(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        origin: str | None,
+    ) -> None:
+        identity, hosts, origin_file = _forge_inputs(tmp_path, origin=origin)
+
+        with pytest.raises(SystemExit) as exc:
+            inject_forge_access(forge_guest.transport, identity, hosts, origin_file)
+
+        assert exc.value.code == 1
+        assert str(origin_file) in capsys.readouterr().err
+        assert not forge_guest.token_file.exists()
+
+    def test_fj_given_token_for_forge(self, forge_guest: _ForgeGuest, tmp_path: Path) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        log = forge_guest.fj_log.read_text().splitlines()
+        assert log == ["ARGS: auth add-token -H http://forge.home.arpa:3300", f"STDIN: {_TOKEN}"]
+        # The token reaches fj on stdin only, never as an argument.
+        assert _TOKEN not in log[0]
+
+    def test_fj_absent_warns(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        guest = _ForgeGuest(tmp_path, monkeypatch, fj=False)
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(guest.transport, identity, hosts, origin)
+
+        assert "vrg-vm rebuild" in capsys.readouterr().err
+        assert not guest.fj_log.exists()
+        assert guest.git("config", "--global", "--name-only", "--list").strip() == (
+            "credential.http://forge.home.arpa:3300/.helper"
+        )
+
+    def test_failing_fj_auth_exits_1(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        guest = _ForgeGuest(tmp_path, monkeypatch, fj_exit=3)
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        with pytest.raises(SystemExit) as exc:
+            inject_forge_access(guest.transport, identity, hosts, origin)
+
+        assert exc.value.code == 1
+        assert "fj auth add-token failed" in capsys.readouterr().err
+
+    def test_no_fj_credential_without_token(self, forge_guest: _ForgeGuest, tmp_path: Path) -> None:
+        _, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, Identity(vm_instance="a"), hosts, origin)
+
+        assert not forge_guest.fj_log.exists()
+
+    def test_leftover_forge_access_removed(
+        self,
+        forge_guest: _ForgeGuest,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        forge_guest.leave_earlier_run()
+        _, hosts, origin = _forge_inputs(tmp_path, origin=None)
+
+        inject_forge_access(forge_guest.transport, Identity(vm_instance="a"), hosts, origin)
+
+        out = capsys.readouterr().out
+        assert "token file ~/.config/vergil/forge-token" in out
+        assert f"git credential helper credential.{_ORIGIN}.helper" in out
+        assert "fj credential for forge.home.arpa:3300" in out
+        assert "block '# vergil-services begin'" in out
+        assert not forge_guest.token_file.exists()
+        assert forge_guest.hosts.read_text() == "127.0.0.1 localhost\n"
+        assert forge_guest.fj_log.read_text() == "ARGS: auth logout forge.home.arpa:3300\n"
+        # Only the forge's helper goes; an unrelated credential helper stays.
+        assert forge_guest.git("config", "--global", "--name-only", "--list").splitlines() == [
+            "credential.https://github.com.helper"
+        ]
+
+    def test_leftover_fj_credential_found_through_the_origin_file(
+        self, forge_guest: _ForgeGuest, tmp_path: Path
+    ) -> None:
+        # No helper key is left, but the origin file still names the forge.
+        forge_guest.keys_file.parent.mkdir(parents=True)
+        forge_guest.keys_file.write_text("forge.home.arpa:3300")
+        _, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, Identity(vm_instance="a"), hosts, origin)
+
+        assert forge_guest.fj_log.read_text() == "ARGS: auth logout forge.home.arpa:3300\n"
+
+    def test_leftover_origin_file_that_is_not_an_origin_is_ignored(
+        self, forge_guest: _ForgeGuest, tmp_path: Path
+    ) -> None:
+        forge_guest.keys_file.parent.mkdir(parents=True)
+        forge_guest.keys_file.write_text("forge.home.arpa:3300")
+        _, hosts, origin = _forge_inputs(tmp_path, origin="garbage\n")
+
+        inject_forge_access(forge_guest.transport, Identity(vm_instance="a"), hosts, origin)
+
+        assert not forge_guest.fj_log.exists()
+
+    def test_nothing_left_prints_no_removal(
+        self, forge_guest: _ForgeGuest, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, Identity(vm_instance="a"), hosts, origin)
+
+        assert "Removed" not in capsys.readouterr().out
+        assert not forge_guest.fj_log.exists()
+
+    def test_leftover_fj_credential_without_fj_warns(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        guest = _ForgeGuest(tmp_path, monkeypatch, fj=False)
+        guest.leave_earlier_run()
+        _, hosts, origin = _forge_inputs(tmp_path, origin=None)
+
+        inject_forge_access(guest.transport, Identity(vm_instance="a"), hosts, origin)
+
+        captured = capsys.readouterr()
+        assert "fj still holds a credential for forge.home.arpa:3300" in captured.err
+        assert "fj credential" not in captured.out
+
+    def test_unexpected_probe_failure_is_not_swallowed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        guest = _ForgeGuest(tmp_path, monkeypatch, grep_exit=2)
+        guest.leave_earlier_run()
+        _, hosts, origin = _forge_inputs(tmp_path, origin=None)
+
+        with pytest.raises(subprocess.CalledProcessError):
+            inject_forge_access(guest.transport, Identity(vm_instance="a"), hosts, origin)
