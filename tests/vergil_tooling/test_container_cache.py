@@ -757,6 +757,45 @@ def test_provision_uses_the_resolved_image(tmp_path: Path) -> None:
     default_img.assert_called_once_with(resolution, fallback=True, prefix="prod")
 
 
+def test_provision_follows_the_repo_prefix(tmp_path: Path) -> None:
+    # No prefix argument: the repo's [container].prefix picks the base image.
+    (tmp_path / "vergil.toml").write_text(
+        _VALID_TOML + '[container]\nenv-prefixes = []\nprefix = "dev"\n'
+    )
+    resolution = window_default_resolution(tmp_path, "python")
+    with (
+        patch.dict("os.environ", {}, clear=True),
+        patch(
+            "vergil_tooling.lib.container_cache.repo_resolution", return_value=resolution
+        ),
+        patch(
+            "vergil_tooling.lib.container_cache.default_image", return_value="base:1"
+        ) as default_img,
+        patch("vergil_tooling.lib.container_cache.ensure_cached_image", return_value="base:1"),
+    ):
+        provision_dev_image(tmp_path, "python", runtime="docker")
+    default_img.assert_called_once_with(resolution, fallback=True, prefix="dev")
+
+
+def test_provision_explicit_prefix_overrides_the_repo_prefix(tmp_path: Path) -> None:
+    (tmp_path / "vergil.toml").write_text(
+        _VALID_TOML + '[container]\nenv-prefixes = []\nprefix = "dev"\n'
+    )
+    resolution = window_default_resolution(tmp_path, "python")
+    with (
+        patch.dict("os.environ", {}, clear=True),
+        patch(
+            "vergil_tooling.lib.container_cache.repo_resolution", return_value=resolution
+        ),
+        patch(
+            "vergil_tooling.lib.container_cache.default_image", return_value="base:1"
+        ) as default_img,
+        patch("vergil_tooling.lib.container_cache.ensure_cached_image", return_value="base:1"),
+    ):
+        provision_dev_image(tmp_path, "python", prefix="prod", runtime="docker")
+    default_img.assert_called_once_with(resolution, fallback=True, prefix="prod")
+
+
 def test_provision_returns_default_when_no_cache_files(tmp_path: Path) -> None:
     # ensure_cached_image returns the base unchanged when the repo declares no
     # cache-sensitive files, so the source is the plain base image.

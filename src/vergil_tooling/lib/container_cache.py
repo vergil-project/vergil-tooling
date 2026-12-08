@@ -22,6 +22,7 @@ from vergil_tooling.lib.container import (
     default_image,
     detect_runtime,
     repo_resolution,
+    resolve_prefix,
     workspace_mount_args,
 )
 from vergil_tooling.lib.languages import CheckKind, language_commands
@@ -1307,7 +1308,7 @@ def provision_dev_image(
     repo_root: Path,
     lang: str,
     *,
-    prefix: str = "prod",
+    prefix: str | None = None,
     runtime: str = "",
     quiet_warmup: bool = False,
 ) -> tuple[str, str]:
@@ -1337,7 +1338,9 @@ def provision_dev_image(
     # The version resolver picks the container version from the published
     # window, so provisioning warms the same image vrg-container-run selects.
     resolution = repo_resolution(repo_root, lang)
-    base = default_image(resolution, fallback=True, prefix=prefix)
+    base = default_image(
+        resolution, fallback=True, prefix=resolve_prefix(repo_root, prefix)
+    )
     image = ensure_cached_image(
         repo_root,
         lang,

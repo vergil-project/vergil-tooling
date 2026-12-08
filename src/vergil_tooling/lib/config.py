@@ -15,6 +15,7 @@ import yaml
 if TYPE_CHECKING:
     from pathlib import Path
 
+from vergil_tooling.lib.container import VALID_PREFIXES
 from vergil_tooling.lib.vm_spec import validate_instance_name
 
 CONFIG_FILE = "vergil.toml"
@@ -159,7 +160,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "ci": frozenset({"versions", "integration-tests", "primary-version", "images"}),
     "publish": frozenset({"release", "docs", "install", _DEPRECATED_INSTALL_KEY, "reload-plugins"}),
     "container": frozenset(
-        {"env-prefixes", "system-packages", "build-command", "build-cache-files"}
+        {"env-prefixes", "system-packages", "build-command", "build-cache-files", "prefix"}
     ),
     "validation": frozenset({"container-command"}),
     "actions": frozenset({"extra-allowed-patterns"}),
@@ -295,6 +296,10 @@ class ContainerConfig:
     # Repo-relative files the build-command reads (e.g. a lockfile), folded into
     # the image cache hash so a dependency bump rebuilds. Default [].
     build_cache_files: list[str] = field(default_factory=list)
+    # The container image prefix a repo declares in [container].prefix: "dev" or
+    # "prod". Default None means no repo setting, so the resolver falls back to
+    # prod (``vergil_tooling.lib.container.resolve_prefix``). ``--prefix`` wins.
+    prefix: str | None = None
 
 
 @dataclass
@@ -1465,11 +1470,16 @@ def _parse_raw_config(raw: dict[str, Any], source: str = CONFIG_FILE) -> VergilC
         ):
             msg = f"{source}: [container].build-cache-files must be a list of strings"
             raise ConfigError(msg)
+        prefix = container_raw.get("prefix")
+        if prefix is not None and (not isinstance(prefix, str) or prefix not in VALID_PREFIXES):
+            msg = f'{source}: [container].prefix must be "dev" or "prod", got {prefix!r}'
+            raise ConfigError(msg)
         container = ContainerConfig(
             env_prefixes=env_prefixes,
             system_packages=system_packages,
             build_command=build_command,
             build_cache_files=build_cache_files,
+            prefix=prefix,
         )
     else:
         container = ContainerConfig(env_prefixes=[], system_packages=[])
@@ -1619,6 +1629,21 @@ def container_env_prefixes(repo_root: Path) -> list[str]:
     except FileNotFoundError:
         return []
     return cfg.container.env_prefixes
+
+
+def container_prefix(repo_root: Path) -> str | None:
+    """Return ``[container].prefix`` from vergil.toml, or ``None`` when unset.
+
+    The parser has already limited the value to ``"dev"`` or ``"prod"``. A repo
+    with no ``vergil.toml`` has no setting (``None``). The shared resolver,
+    ``vergil_tooling.lib.container.resolve_prefix``, applies the flag and the
+    default around it. A malformed config still raises.
+    """
+    try:
+        cfg = read_config(repo_root)
+    except FileNotFoundError:
+        return None
+    return cfg.container.prefix
 
 
 def container_system_packages(repo_root: Path) -> list[str]:
