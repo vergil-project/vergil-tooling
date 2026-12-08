@@ -19218,6 +19218,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-hook-guard-is-accident-protection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The hook guard is accident protection
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#related" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19777,6 +19788,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-hook-guard-is-accident-protection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The hook guard is accident protection
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#related" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19965,6 +19987,23 @@ so that content is input to them. This is documented GitHub behaviour.</p>
 <li><strong>Tracking:</strong>
   <a href="https://github.com/vergil-project/.github/issues/1467">vergil-project/.github#1467</a>.</li>
 </ul>
+<h2 id="the-hook-guard-is-accident-protection">The hook guard is accident protection<a class="headerlink" href="#the-hook-guard-is-accident-protection" title="Permanent link">&para;</a></h2>
+<p>The Claude Code hook guard (<code>vrg-hook-guard</code>) matches the text of a shell
+command. No text matcher can be complete against an agent set on getting
+around it, so the guard is <strong>accident protection, not a security boundary</strong>.
+It catches an agent that types raw <code>git</code> or <code>gh</code> out of habit, for example
+after losing its steering in a compaction. The steering and the <code>vrg-git</code>
+and <code>vrg-gh</code> wrappers keep an agent's intent inside the rules, and the
+server-side gates (branch protection, required checks, the merge model and
+token scope) set what it can do.</p>
+<p>The guard decides raw <code>git</code> from the repository the command acts on, so a
+Vergil-started session can run raw <code>git</code> against a checkout outside every
+Vergil-managed tree (a forge checkout, say) while every Vergil-managed
+repository stays refused. It reads that repository from two plain forms:
+<code>git -C &lt;path&gt; ...</code> and a single leading <code>cd &lt;path&gt; &amp;&amp;</code>. Any other form is
+decided from the session's working directory, as before. Raw <code>gh</code> is
+refused whenever the session's working directory is Vergil-managed.
+See <a href="../git-workflow/#two-enforcement-layers">Git Workflow</a>.</p>
 <h2 id="related">Related<a class="headerlink" href="#related" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="../permission-model/">Permission Model</a>: the enforcement layers and

@@ -20213,6 +20213,20 @@ mechanisms. Both exist; they complement each other.</p>
 at the Claude Code tool level. The plugin catches additional
 patterns (heredocs, worktree convention enforcement) that the
 hook guard does not cover. Together they close the loop.</p>
+<p><strong>Raw <code>git</code> is decided from its target.</strong> The hook guard refuses raw <code>git</code>
+aimed at a Vergil-managed repository and allows it aimed at a directory
+with no <code>vergil.toml</code> above it, such as a forge checkout. It reads the
+target from two plain forms: <code>git -C &lt;path&gt; ...</code> (the first <code>-C</code>), and a
+single leading <code>cd &lt;path&gt; &amp;&amp;</code> before the <code>git</code> command. A leading <code>~</code> is
+expanded, a relative path is resolved against the session's working
+directory (or the <code>cd</code> target), and symlinks are resolved before the
+<code>vergil.toml</code> walk. Any other form, or a path that does not exist, is
+decided from the session's working directory, so it stays refused in a
+Vergil repository. Raw <code>gh</code> is refused wherever the session's working
+directory is Vergil-managed, whatever precedes it. The guard is accident
+protection, not a security boundary; branch protection, required checks, the
+merge model and token scope are the boundary. See
+<a href="../security-boundaries/#the-hook-guard-is-accident-protection">Security Boundaries</a>.</p>
 <p>For the hook guard detail, see the
 <a href="../../reference/hooks/pre-commit/">Claude Code Hook Guard reference</a>.
 For every check and where it runs, see the
