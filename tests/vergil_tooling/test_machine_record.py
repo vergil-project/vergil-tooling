@@ -252,19 +252,23 @@ def test_invalid_other_kind_raises() -> None:
 @pytest.mark.usefixtures("kinds")
 def test_payload_must_be_a_dict() -> None:
     with pytest.raises(MachineRecordError):
-        validate_payload(cast("dict[str, Any]", [1]))
+        validate_payload(cast("dict[str, Any]", cast("object", [1])))
     with pytest.raises(MachineRecordError):
         decode_payload("[1]")
     with pytest.raises(MachineRecordError):
         decode_payload("{not json")
     with pytest.raises(MachineRecordError):
-        render_record("test-kind", cast("dict[str, Any]", ["not", "a", "dict"]))
+        render_record("test-kind", cast("dict[str, Any]", cast("object", ["not", "a", "dict"])))
 
 
 @pytest.mark.usefixtures("kinds")
 def test_payload_keys_must_be_strings() -> None:
     with pytest.raises(MachineRecordError):
-        validate_payload(cast("dict[str, Any]", {1: "x", "kind": "test-kind", "v": 1, "name": "a"}))
+        validate_payload(
+            cast(
+                "dict[str, Any]", cast("object", {1: "x", "kind": "test-kind", "v": 1, "name": "a"})
+            )
+        )
 
 
 @pytest.mark.usefixtures("kinds")

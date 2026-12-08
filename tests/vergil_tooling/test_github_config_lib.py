@@ -2617,7 +2617,7 @@ def test_diff_extra_rule_type_is_value_drift_not_undeclared() -> None:
     actual = _state(_vergil_config())
     bp = next(r for r in actual.rulesets if r.name == "Branch protection")
     bp.rules.append({"type": "required_linear_history", "parameters": {"k": 1}})
-    bp.rules.append(cast("dict[str, object]", "not-a-dict"))
+    bp.rules.append(cast("dict[str, object]", cast("object", "not-a-dict")))
 
     diff = compute_diff(desired=desired, actual=actual)
 
