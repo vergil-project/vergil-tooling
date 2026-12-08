@@ -14,7 +14,9 @@ Four modes, one per flag:
 - ``--coverage ORG``, run on the host where vrg-gh has its credentials: the
   repositories and docs sites of ORG that the lists miss.
 - ``--merge JSON ...``: one report from audit and coverage reports written with
-  ``--json``.
+  ``--json``. Each finding is labelled with its repo (``org/repo``, the org
+  alone for a coverage report, else the input file's path); ``--json`` prints
+  the merged report as JSON.
 
 Every audit, coverage and merge exits 1 on any finding and 0 otherwise. An
 internal error exits 2 in every mode.
@@ -27,7 +29,7 @@ import json
 import sys
 import traceback
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 from vergil_tooling.bin.validate_common import docs_link_findings
 from vergil_tooling.bin.vrg_validate import ValidationError, build_site
@@ -82,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--json",
         action="store_true",
-        help="print the audit or coverage report as JSON",
+        help="print the audit, coverage or merged report as JSON",
     )
     parser.add_argument(
         "--org",
@@ -97,8 +99,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.report_only and args.site_dir is None:
         parser.error("--report-only applies to --site-dir")
-    if args.json and not (args.audit or args.coverage is not None):
-        parser.error("--json applies to --audit and --coverage")
+    if args.json and not (args.audit or args.coverage is not None or args.merge is not None):
+        parser.error("--json applies to --audit, --coverage and --merge")
     if (args.org is not None or args.repo is not None) and not (
         args.site_dir is not None or args.audit
     ):
@@ -106,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.merge is not None:
-            return _merge(args.merge)
+            return _merge(args.merge, as_json=args.json)
         if args.coverage is not None:
             return _coverage(args.coverage, as_json=args.json)
         if args.audit:
@@ -186,15 +188,31 @@ def _coverage(org: str, *, as_json: bool) -> int:
     return _report(findings, mode="coverage", org=org, repo=None, as_json=as_json)
 
 
-def _merge(paths: Sequence[Path]) -> int:
-    findings: list[Finding] = []
+def _merge(paths: Sequence[Path], *, as_json: bool) -> int:
+    """Print the merged findings, each labelled with its repo; exit 1 on any finding."""
+    labelled: list[tuple[str, Finding]] = []
     for path in paths:
-        findings += _read_report(path)
-    return _report(findings, mode="merge", org=None, repo=None, as_json=False)
+        labelled += _read_report(path)
+    if as_json:
+        document = {
+            "mode": "merge",
+            "findings": [{"repo": label, **_finding_json(finding)} for label, finding in labelled],
+        }
+        print(json.dumps(document, indent=2))
+    else:
+        for label, finding in labelled:
+            print(
+                f"docs-nav: {label}: {finding.source}: {finding.rule}: {finding.path}: "
+                f"{finding.message}"
+            )
+        if not labelled:
+            print("docs-nav: no findings")
+    return 1 if labelled else 0
 
 
-def _read_report(path: Path) -> list[Finding]:
-    """Read the findings of one audit or coverage report written with ``--json``.
+def _read_report(path: Path) -> list[tuple[str, Finding]]:
+    """Read the findings of one audit or coverage report written with ``--json``,
+    each with its repo label.
 
     A file that is not such a report, or holds a finding it cannot read, is an
     error: a merged report never drops a finding it was given.
@@ -203,7 +221,26 @@ def _read_report(path: Path) -> list[Finding]:
     if not isinstance(report, dict) or not isinstance(report.get("findings"), list):
         msg = f"{path} is not an audit or coverage report"
         raise ValueError(msg)
-    return [_finding_from_json(path, row) for row in report["findings"]]
+    label = _report_label(path, report)
+    return [(label, _finding_from_json(path, row)) for row in report["findings"]]
+
+
+def _report_label(path: Path, report: dict[str, Any]) -> str:
+    """The repo a report's findings belong to: ``org/repo``, the org alone for a
+    coverage report (no repo), else the input file's path. A report that lacks
+    ``org`` or ``repo`` (an older or hand-made one) takes the path too; a value
+    that is neither a string nor null is an error."""
+    for key in ("org", "repo"):
+        value = report.get(key)
+        if value is not None and not isinstance(value, str):
+            msg = f"{path} has a malformed {key}: {value!r}"
+            raise ValueError(msg)
+    org, repo = report.get("org"), report.get("repo")
+    if org is None:
+        return str(path)
+    if repo is None:
+        return org
+    return f"{org}/{repo}"
 
 
 def _finding_from_json(path: Path, row: object) -> Finding:
