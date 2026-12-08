@@ -239,7 +239,7 @@ def _report_label(path: Path, report: dict[str, Any]) -> str:
     if org is None:
         return str(path)
     if repo is None:
-        return org
+        return cast("str", org)
     return f"{org}/{repo}"
 
 
