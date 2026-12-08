@@ -12,7 +12,7 @@ import json
 import subprocess
 import sys
 from importlib import resources
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from vergil_tooling.lib import github
 from vergil_tooling.lib.process_errors import error_text
@@ -143,7 +143,13 @@ def _existing_labels(repo: str) -> set[str]:
     if not isinstance(data, list):
         msg = f"unexpected `gh label list` output for {repo}: {data!r}"
         raise TypeError(msg)
-    return {entry["name"] for entry in cast("list[dict[str, str]]", data)}
+    names: set[str] = set()
+    for entry in data:
+        if not isinstance(entry, dict):
+            msg = f"unexpected `gh label list` entry for {repo}: {entry!r}"
+            raise TypeError(msg)
+        names.add(entry["name"])
+    return names
 
 
 def sync_labels(repo: str) -> None:

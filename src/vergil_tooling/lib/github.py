@@ -1199,6 +1199,22 @@ def read_json_paginated(
     return items
 
 
+def read_json_objects_paginated(
+    endpoint: str, key: str | None = None, *, jq: str | None = None
+) -> list[dict[str, Any]]:
+    """:func:`read_json_paginated`, with every item checked to be a JSON object.
+
+    A non-object item raises ``ValueError`` rather than being passed on as one.
+    """
+    objects: list[dict[str, Any]] = []
+    for item in read_json_paginated(endpoint, key, jq=jq):
+        if not isinstance(item, dict):
+            msg = f"paginated response from {endpoint!r} has a non-object item: {item!r}"
+            raise ValueError(msg)
+        objects.append(item)
+    return objects
+
+
 RATE_LIMIT_MAX_WAIT_SECS = 900
 RATE_LIMIT_ENV = "VRG_RATE_LIMIT_MAX_WAIT_SECS"
 # Slack past GitHub's reported reset, so the retry does not land a little early
@@ -1700,10 +1716,12 @@ def _status_check_rollup(pr: str) -> list[dict[str, object]]:
     cmd = ("pr", "view", pr, "--json", "statusCheckRollup", "--jq", ".statusCheckRollup")
     gh_cmd = ("gh", *cmd)
     rollup = _optional_list(read_json(*cmd), gh_cmd, "statusCheckRollup")
+    nodes: list[dict[str, object]] = []
     for node in rollup:
         if not isinstance(node, dict):
             raise _shape_error(gh_cmd, f"a statusCheckRollup node is {node!r}")
-    return cast("list[dict[str, object]]", rollup)
+        nodes.append(node)
+    return nodes
 
 
 def _rollup_check_runs(pr: str) -> dict[str, tuple[str, str]]:
