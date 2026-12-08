@@ -1948,6 +1948,11 @@ class TestReadJsonPaginated:
         with patch("vergil_tooling.lib.retry.subprocess.run", return_value=_completed()):
             assert github.read_json_paginated("repos/o/r/releases") == []
 
+    def test_json_objects_passes_object_items_and_rejects_others(self) -> None:
+        assert github.json_objects([{"id": 1}, {"id": 2}]) == [{"id": 1}, {"id": 2}]
+        with pytest.raises(ValueError, match="non-object item: 'x'"):
+            github.json_objects([{"id": 1}, "x"])
+
     def test_page_missing_the_key_raises(self) -> None:
         stdout = json.dumps({"message": "weird"})
         with (

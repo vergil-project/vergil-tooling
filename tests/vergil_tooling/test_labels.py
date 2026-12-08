@@ -348,3 +348,12 @@ def test_sync_labels_rejects_non_list_label_listing() -> None:
         pytest.raises(TypeError, match="unexpected `gh label list` output for o/r"),
     ):
         sync_labels("o/r")
+
+
+def test_sync_labels_rejects_a_label_entry_that_is_not_an_object() -> None:
+    with (
+        patch("vergil_tooling.lib.labels.github.read_json", return_value=["bug"]),
+        patch("vergil_tooling.lib.labels.github.run"),
+        pytest.raises(TypeError, match="unexpected `gh label list` entry for o/r"),
+    ):
+        sync_labels("o/r")

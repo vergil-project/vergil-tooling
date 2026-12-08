@@ -1199,17 +1199,15 @@ def read_json_paginated(
     return items
 
 
-def read_json_objects_paginated(
-    endpoint: str, key: str | None = None, *, jq: str | None = None
-) -> list[dict[str, Any]]:
-    """:func:`read_json_paginated`, with every item checked to be a JSON object.
+def json_objects(items: list[object]) -> list[dict[str, Any]]:
+    """The items of a :func:`read_json_paginated` result, each checked to be a JSON object.
 
     A non-object item raises ``ValueError`` rather than being passed on as one.
     """
     objects: list[dict[str, Any]] = []
-    for item in read_json_paginated(endpoint, key, jq=jq):
+    for item in items:
         if not isinstance(item, dict):
-            msg = f"paginated response from {endpoint!r} has a non-object item: {item!r}"
+            msg = f"paginated response has a non-object item: {item!r}"
             raise ValueError(msg)
         objects.append(item)
     return objects

@@ -769,7 +769,7 @@ def _merged_prs_from_commit_api(repo: str, merge_sha: str) -> tuple[dict[int, st
     rest (open, or closed unmerged). Only a merged PR can have closed the
     release; the rest are never taken in its place (GHSA-r4j2-cwcp-xg56).
     """
-    prs = github.read_json_objects_paginated(f"repos/{repo}/commits/{merge_sha}/pulls")
+    prs = github.json_objects(github.read_json_paginated(f"repos/{repo}/commits/{merge_sha}/pulls"))
     merged: dict[int, str] = {}
     unmerged: list[int] = []
     for pr in prs:
@@ -979,8 +979,10 @@ def select_passed_attempt(repo: str, head_sha: str, *, workflow: str = "CI") -> 
     # and silently sinks the whole harvest (issue #2335). Keeping the filter in
     # the URL preserves the GET verb.
     # Paginated: a commit re-run many times can exceed one page (issue #3160).
-    raw = github.read_json_objects_paginated(
-        f"repos/{repo}/actions/runs?head_sha={head_sha}", "workflow_runs"
+    raw = github.json_objects(
+        github.read_json_paginated(
+            f"repos/{repo}/actions/runs?head_sha={head_sha}", "workflow_runs"
+        )
     )
     runs = [run for run in raw if _is_own_run(run, repo) and run.get("name") == workflow]
     if not runs:
@@ -1175,8 +1177,10 @@ def read_attempt_gate_conclusions(
     a required gate names cannot be tied to the attempt.
     """
     conclusions = dict(scope.job_conclusions)
-    raw = github.read_json_objects_paginated(
-        f"repos/{repo}/commits/{head_sha}/check-runs?filter=all", "check_runs"
+    raw = github.json_objects(
+        github.read_json_paginated(
+            f"repos/{repo}/commits/{head_sha}/check-runs?filter=all", "check_runs"
+        )
     )
     scanner: dict[str, tuple[datetime, int, str]] = {}
     for run in raw:
@@ -1302,8 +1306,8 @@ def download_evidence_artifacts(
     # Every page, not just the first 30: a release PR's CI run uploads more
     # artifacts than one default page holds, and a required gate's artifact on
     # page 2 otherwise reads as "no evidence artifact" (issue #3160).
-    artifacts = github.read_json_objects_paginated(
-        f"repos/{repo}/actions/runs/{run_id}/artifacts", "artifacts"
+    artifacts = github.json_objects(
+        github.read_json_paginated(f"repos/{repo}/actions/runs/{run_id}/artifacts", "artifacts")
     )
     by_name: dict[str, list[dict[str, Any]]] = {}
     for artifact in artifacts:
@@ -1458,8 +1462,8 @@ def read_gate_conclusions(repo: str, head_sha: str, *, check_suite_id: int) -> d
     """
     # Paginated: a release PR's matrix CI registers more than 30 check runs, and
     # a gate check past the first page would otherwise read as absent (#3160).
-    check_runs = github.read_json_objects_paginated(
-        f"repos/{repo}/commits/{head_sha}/check-runs", "check_runs"
+    check_runs = github.json_objects(
+        github.read_json_paginated(f"repos/{repo}/commits/{head_sha}/check-runs", "check_runs")
     )
     return {
         str(run["name"]): str(run.get("conclusion") or "")

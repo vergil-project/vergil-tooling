@@ -346,7 +346,9 @@ def _collect_actions(pr: str) -> _History:
     # Both lists are paginated (issue #3162): a single ``gh api`` call returns
     # only the first 30 items, so a forbidden action past page 1 was never
     # seen and the check failed open. A malformed page raises ValueError.
-    reviews = github.read_json_objects_paginated(f"repos/{repo}/pulls/{number}/reviews")
+    reviews = github.json_objects(
+        github.read_json_paginated(f"repos/{repo}/pulls/{number}/reviews")
+    )
     skipped: list[trust.Skipped] = []
     actors: list[trust.Identity] = [author]
     for review in reviews:
@@ -374,7 +376,9 @@ def _collect_actions(pr: str) -> _History:
         actions.append(Action(_shown(reviewer), role, "approved", reviewer))
     trust.report_skipped(skipped, stream=sys.stderr)
 
-    timeline = github.read_json_objects_paginated(f"repos/{repo}/issues/{number}/timeline")
+    timeline = github.json_objects(
+        github.read_json_paginated(f"repos/{repo}/issues/{number}/timeline")
+    )
     uninvolved = not_involvement(timeline, on_path=same_repo and branch_trusted)
     for position, event in enumerate(timeline):
         # An event's actor, and the user of an event that names one instead
