@@ -1548,6 +1548,8 @@
       
         
       
+        
+      
     
     
     
@@ -1600,6 +1602,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.375/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.375
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -28474,6 +28504,9 @@ pinned release, so this is a release action, not a local override.</p>
 </tr>
 </tbody>
 </table>
+<p>In vergil-tooling's own checkout, the command is not on the self-repo image's
+PATH, so <code>vrg-container-run -- vrg-docs-nav-check ...</code> fails there. Run it as
+<code>vrg-container-run -- uv run vrg-docs-nav-check ...</code> instead.</p>
 <p>The audit modes judge more than the docs stage's one site. They never enforce:
 they print every finding, labelled by its source, and exit 1 when there is any.</p>
 <ul>
@@ -28493,9 +28526,14 @@ they print every finding, labelled by its source, and exit 1 when there is any.<
 <li><code>--coverage ORG</code> reports the org's non-archived repositories that the
   <a href="#vrg-docs-nav-check">docs lists</a> do not name, and each repository whose
   <code>develop</code> branch has <code>docs/site/mkdocs.yml</code> that the lists do not mark
-  <code>docs_site</code>. Both are rule <code>coverage</code>.</li>
+  <code>docs_site</code>. Both are rule <code>coverage</code>. The org's <code>docs-coverage</code> ops job
+  runs this check daily, from vergil-actions' <code>ops-docs-coverage.yml</code>. It fails
+  on any finding or internal error, and reports to the org's operations queue.</li>
 <li><code>--merge JSON [JSON ...]</code> combines the reports that <code>--audit --json</code> and
-  <code>--coverage ORG --json</code> wrote into one report.</li>
+  <code>--coverage ORG --json</code> wrote into one report. Its text output names each
+  finding's source and rule, but not the repo it came from, and <code>--merge</code> takes
+  no <code>--json</code>: the parser rejects <code>--json</code> unless <code>--audit</code> or <code>--coverage</code> is
+  given. So a merged report across repos is read per input file.</li>
 </ul>
 <p>Text output prints one line per finding, as
 <code>docs-nav: &lt;source&gt;: &lt;rule&gt;: &lt;path&gt;: &lt;message&gt;</code>. <code>--json</code> prints the report as
@@ -28637,8 +28675,13 @@ convention was established use 1 for all errors.</p>
       <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.top", "content.code.copy", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
+  <script src="https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js"
+          integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2"
+          crossorigin="anonymous"></script>
+  
       <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
+
   </body>
 </html>

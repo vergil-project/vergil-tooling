@@ -1548,6 +1548,8 @@
       
         
       
+        
+      
     
     
     
@@ -1600,6 +1602,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../releases/v2.1.375/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.375
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -19946,9 +19976,10 @@ pull request.</p>
 from every org. A repository in another listed org (<code>logical-minds-foundry</code>,
 <code>mnemosys-project</code> or <code>mq-rest-admin-project</code>) also has its links to its
 own org's host judged, against that org's sites. Those hits follow the
-org's mode, <code>enforcing</code>: until an org is enforcing, each such hit is
-printed as a <code>warning:</code> line and the check still passes. No org is
-enforcing yet. A repository in an org the inventory does not list gets
+org's mode, <code>enforcing</code>. <code>vergil-project</code>, <code>logical-minds-foundry</code> and
+<code>mnemosys-project</code> are enforcing, so in those orgs each such hit fails the
+check. <code>mq-rest-admin-project</code> is report-only, so in it each such hit prints a
+<code>warning:</code> line and the check still passes. A repository in an org the inventory does not list gets
 only the vergil-project check, and links to any other org's Pages host
 are not judged.</p>
 <h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
@@ -20028,8 +20059,13 @@ are not judged.</p>
       <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.top", "content.code.copy", "search.highlight", "search.suggest"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
+  <script src="https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js"
+          integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2"
+          crossorigin="anonymous"></script>
+  
       <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
+
   </body>
 </html>
