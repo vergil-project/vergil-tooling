@@ -229,10 +229,11 @@ def _report_label(path: Path, report: dict[str, Any]) -> str:
     """The repo a report's findings belong to: ``org/repo``, the org alone for a
     coverage report (no repo), else the input file's path. A report that lacks
     ``org`` or ``repo`` (an older or hand-made one) takes the path too; a value
-    that is neither a string nor null is an error."""
+    that is neither a non-empty string nor null is an error, so a merged label
+    is never blank."""
     for key in ("org", "repo"):
         value = report.get(key)
-        if value is not None and not isinstance(value, str):
+        if value is not None and (not isinstance(value, str) or value == ""):
             msg = f"{path} has a malformed {key}: {value!r}"
             raise ValueError(msg)
     org, repo = report.get("org"), report.get("repo")

@@ -590,6 +590,8 @@ def test_merge_missing_input_exits_2(tmp_path: Path, capsys: pytest.CaptureFixtu
         '{"org": 1, "repo": "r", "findings": []}',
         '{"org": "o", "repo": ["r"], "findings": []}',
         '{"org": true, "findings": []}',
+        '{"org": "", "repo": "r", "findings": []}',
+        '{"org": "o", "repo": "", "findings": []}',
     ],
 )
 def test_merge_unreadable_input_exits_2(

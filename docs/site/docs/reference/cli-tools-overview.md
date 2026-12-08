@@ -4486,8 +4486,8 @@ they print every finding, labelled by its source, and exit 1 when there is any.
   <path>: <message>`. The label is `ORG/REPO` for an audit report, `ORG` alone
   for a coverage report (which has no repo), and the input file's path when
   the report has no `org` key or a null one, whatever its repo. A report
-  whose `org` or `repo` is neither a string nor null is an internal error
-  (exit 2). A merged report with no findings prints `docs-nav: no findings`.
+  whose `org` or `repo` is neither a string nor null, or is an empty string, is
+  an internal error (exit 2). A merged report with no findings prints `docs-nav: no findings`.
   `--merge --json` prints the merged report as a JSON object with `mode`
   (`merge`) and a `findings` list, each entry carrying `repo` (the label), `source`,
   `rule`, `path` and `message`. The exit code is 1 on any finding, else 0.
