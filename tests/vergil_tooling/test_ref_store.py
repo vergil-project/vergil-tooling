@@ -161,15 +161,17 @@ def test_write_ref_failed_push_and_reread_default_raise_write_error(
 ) -> None:
     del origin
     _fail_push_and_listing(monkeypatch)
-    with transport.scratch(REPO, _WriteError) as where:
-        with pytest.raises(_WriteError, match="push broke") as caught:
-            transport.write_ref(
-                where,
-                REF,
-                new=_NEW,
-                expected=None,
-                read_error=_ReadError,
-                write_error=_WriteError,
-            )
+    with (
+        transport.scratch(REPO, _WriteError) as where,
+        pytest.raises(_WriteError, match="push broke") as caught,
+    ):
+        transport.write_ref(
+            where,
+            REF,
+            new=_NEW,
+            expected=None,
+            read_error=_ReadError,
+            write_error=_WriteError,
+        )
     assert type(caught.value) is _WriteError
     assert "ls-remote broke" in str(caught.value)
