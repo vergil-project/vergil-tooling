@@ -82,18 +82,42 @@ class TestShimFallback:
         assert proc.returncode == 2
         assert "jq" in proc.stderr
 
-    @pytest.mark.parametrize("command", ["git status", "gh pr list", "/usr/bin/git log"])
-    def test_raw_git_gh_denied(self, shim: Path, tmp_path: Path, command: str) -> None:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git status",
+            "gh pr list",
+            "/usr/bin/git log",
+            "cd x && git push",
+            "true; gh pr merge",
+            "FOO=1 git push",
+            "(git push)",
+            "echo $(git log)",
+            "echo `git log`",
+            "env git push",
+            'bash -c "git push"',
+            "ls\ngit push",
+            # With no parsing, every Bash command is refused, not only raw git/gh.
+            "ls -la",
+            "vrg-git status",
+            "echo git",
+            "",
+            "uv tool install vergil-tooling",
+        ],
+    )
+    def test_every_bash_command_denied(self, shim: Path, tmp_path: Path, command: str) -> None:
         proc = _run_shim(shim, _payload({"command": command}), tmp_path)
         assert proc.returncode == 0
         assert proc.stderr == ""
-        decision = json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecision"]
-        assert decision == "deny"
+        output = json.loads(proc.stdout)["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny"
+        assert "vrg-hook-guard is not installed" in output["permissionDecisionReason"]
 
-    @pytest.mark.parametrize("command", ["ls -la", "vrg-git status", "", "echo git"])
-    def test_other_commands_allowed(self, shim: Path, tmp_path: Path, command: str) -> None:
-        proc = _run_shim(shim, _payload({"command": command}), tmp_path)
-        assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    def test_bash_payload_without_tool_name_denied(self, shim: Path, tmp_path: Path) -> None:
+        raw = json.dumps({"tool_input": {"command": "ls"}})
+        proc = _run_shim(shim, raw, tmp_path)
+        decision = json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecision"]
+        assert (proc.returncode, decision) == (0, "deny")
 
     def test_non_bash_tool_passes_through(self, shim: Path, tmp_path: Path) -> None:
         proc = _run_shim(shim, _payload({"file_path": "/x"}, tool_name="Read"), tmp_path)

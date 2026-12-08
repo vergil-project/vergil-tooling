@@ -5,12 +5,15 @@ Blocks raw ``git`` and ``gh`` commands, directing agents to use
 hook JSON from stdin and outputs a deny decision on stdout when
 a raw invocation is detected.
 
-Matching follows the canonical quote-strip + command-position rule
+Matching starts from the canonical quote-strip + command-position rule
 shared with the vergil-claude-plugin hook scripts (spec:
 vergil-claude-plugin
 ``docs/specs/2026-06-05-450-command-matcher-quoting-design.md``):
 quoted spans are replaced with ``""``, then tool names match only
-at command position in the stripped text.
+at command position in the stripped text. It also scans the command's
+shell words, so ``git``/``gh`` is found past a variable assignment, a
+wrapper (``env``, ``command``, ``sudo``...), a path (``/usr/bin/git``),
+a ``$(...)`` or backtick substitution, and a nested ``bash -c`` or ``eval``.
 
 For agent identities it also refuses the obvious raw ``vrg-gh`` reads of
 issue and PR content (epic vergil-project/.github#1467, spec §6.4), naming
@@ -34,8 +37,8 @@ is a metadata read and stays allowed, as do metadata reads such as
 ``issue view --json labels,parent,state`` and run and release listings.
 
 It is a blocklist against accidents, not a security boundary: forms it cannot
-see (an invocation not at command position, a GraphQL query, a command built
-at runtime) are outside it. It finds ``vrg-gh`` by the same command-position
+see (a GraphQL query, a command built at runtime, a script or interpreter
+that runs ``git`` itself) are outside it. It finds ``vrg-gh`` by the same command-position
 rule, on the command's shell words, so quoted text never counts as a command,
 and it reads the arguments unquoted, so a quoted ``--json`` value still counts.
 Human mode is unchanged: the check applies only when an agent identity signal
@@ -58,7 +61,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from vergil_tooling.lib import identity_mode
 from vergil_tooling.lib.cli import cli_main
@@ -75,15 +78,47 @@ _RAW_GH_RE = re.compile(r"(?:^|[;&|({]\s*)gh(?:\s|$)", re.MULTILINE)
 # one alternation so leftmost-match-wins mirrors shell scanning.
 _QUOTED_STR_RE = re.compile(r"\"(?:\\.|[^\"\\])*\"|'[^']*'")
 
-_SH_EXEC_RE = re.compile(r"(?:^|\s)(?:bash|sh)\s+-c\s")
+# Raw tools the guard refuses, found by the shell-word scan below as well as
+# by the canonical anchor, so a prefix (an assignment, ``env``, ``command``,
+# ``sudo``), a path (``/usr/bin/git``), a command or backtick substitution
+# and a nested shell (``bash -c``, ``eval``) no longer hide one.
+_RAW_TOOLS = frozenset({"git", "gh"})
 
-# The quoted span immediately following ``bash -c``/``sh -c`` in the
-# raw command text (spec section 4.3): the recheck runs against this
-# extracted content only, never the whole raw command.
-_SH_EXEC_ARG_RE = re.compile(
-    r"(?:^|\s)(?:bash|sh)\s+-c\s+"
-    r"(\"(?:\\.|[^\"\\])*\"|'[^']*')"
+_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
+
+# A shell variable assignment that prefixes a command (``FOO=1 git ...``).
+_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+
+# Words that precede a command without being it.
+_KEYWORDS = frozenset(
+    {"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time", "coproc"},
 )
+
+# Wrappers whose own flags are skipped, and whose next word is the command.
+_SIMPLE_WRAPPERS = frozenset({"command", "exec", "builtin", "nohup", "setsid"})
+
+# Wrappers whose options can take a value (``sudo -u root git``): any later
+# word may be the command, so each is checked as one.
+_SCANNING_WRAPPERS = frozenset(
+    {
+        "env",
+        "sudo",
+        "doas",
+        "timeout",
+        "nice",
+        "ionice",
+        "stdbuf",
+        "xargs",
+        "chroot",
+        "watch",
+        "unbuffer",
+        "caffeinate",
+    },
+)
+
+# Nesting deeper than this is refused as a raw invocation: no real command
+# needs it, and the scan stays bounded.
+_MAX_NESTING = 8
 
 _GIT_DENY_REASON = (
     "Raw git is blocked in Vergil-managed repos. "
@@ -119,7 +154,7 @@ _DIR_CHANGES = frozenset({"cd", "pushd", "popd"})
 
 # Characters that end a simple command: the canonical anchor's ``;&|(``,
 # plus ``)`` and a newline.
-_SEPARATORS = frozenset(";&|()\n")
+_SEPARATORS = frozenset(";&|()\n`")
 
 # ``gh search issues|prs`` flags that take no value; every other flag is
 # taken to consume the next word. A boolean flag missing here can only hide a
@@ -189,24 +224,16 @@ def main() -> int:
         return 0
 
     stripped = _QUOTED_STR_RE.sub('""', command)
+    hits = _raw_hits(command)
 
-    if _RAW_GIT_RE.search(stripped) and _git_targets_vergil(command, stripped, _scope_dir(data)):
+    git_found = _RAW_GIT_RE.search(stripped) or any(hit.tool == "git" for hit in hits)
+    if git_found and _git_targets_vergil(command, stripped, hits, _scope_dir(data)):
         _deny(_GIT_DENY_REASON)
         return 0
 
-    if _RAW_GH_RE.search(stripped):
+    if _RAW_GH_RE.search(stripped) or any(hit.tool == "gh" for hit in hits):
         _deny(_GH_DENY_REASON)
         return 0
-
-    if _SH_EXEC_RE.search(stripped):
-        for match in _SH_EXEC_ARG_RE.finditer(command):
-            arg = match.group(1)[1:-1]
-            if _RAW_GIT_RE.search(arg):
-                _deny(_GIT_DENY_REASON)
-                return 0
-            if _RAW_GH_RE.search(arg):
-                _deny(_GH_DENY_REASON)
-                return 0
 
     form = _content_read(command)
     if form is not None:
@@ -226,9 +253,7 @@ def main() -> int:
 def _content_read(command: str) -> str | None:
     """Describe the first raw ``vrg-gh`` content read in *command*, or ``None``."""
     for simple in _simple_commands(command):
-        words = simple
-        while words and words[0] in ("{", "}"):
-            words = words[1:]
+        words = simple[_command_start(simple) :]
         if not words:
             continue
         if words[0] in ("bash", "sh") and len(words) > 2 and words[1] == "-c":  # noqa: PLR2004
@@ -240,6 +265,139 @@ def _content_read(command: str) -> str | None:
         if form is not None:
             return form
     return None
+
+
+class _Hit(NamedTuple):
+    """One raw ``git`` or ``gh`` invocation found in a command."""
+
+    tool: str
+    #: The separator run before the command (see :func:`_lexed_commands`).
+    lead: str
+    #: The invocation's words, from the tool name on.
+    words: list[str]
+    #: True only for the plain form ``git ...`` at the start of its command,
+    #: with no prefix, path, wrapper or nesting.
+    plain: bool
+
+
+def _raw_hits(command: str, depth: int = 0) -> list[_Hit]:
+    """Every raw ``git``/``gh`` invocation in *command*, however it is spelled.
+
+    Found on the command's shell words, past assignments, keywords and
+    wrappers, by the tool's basename (so ``/usr/bin/git`` counts), and inside
+    a nested shell (``bash -c``, ``eval``) and a ``$(...)`` or backtick
+    substitution, at any depth up to :data:`_MAX_NESTING`. Deeper than that
+    the guard fails closed and reports an invocation.
+    """
+    if depth > _MAX_NESTING:
+        return [_Hit("git", "", ["git"], plain=False)]
+    hits: list[_Hit] = []
+    for lead, words in _lexed_commands(command):
+        hits.extend(_command_hits(lead, words, depth))
+    for inner in _substitutions(command):
+        hits.extend(_raw_hits(inner, depth + 1))
+    return hits
+
+
+def _nested_hits(command: str, depth: int) -> list[_Hit]:
+    """The hits inside a nested command string, none of them plain."""
+    return [hit._replace(plain=False) for hit in _raw_hits(command, depth + 1)]
+
+
+def _command_hits(lead: str, words: list[str], depth: int) -> list[_Hit]:
+    """The raw ``git``/``gh`` invocations of one simple command's *words*."""
+    start = _command_start(words)
+    if start >= len(words):
+        return []
+    name = words[start]
+    base = name.rsplit("/", 1)[-1]
+    rest = words[start + 1 :]
+    if base in _RAW_TOOLS:
+        return [_Hit(base, lead, words[start:], plain=start == 0 and name == base)]
+    if base in _SCANNING_WRAPPERS:
+        return [
+            hit._replace(plain=False)
+            for j in range(len(rest))
+            for hit in _command_hits(lead, rest[j:], depth)
+        ]
+    if base in _SHELLS:
+        arg = _shell_command_arg(rest)
+        return _nested_hits(arg, depth) if arg is not None else []
+    if base == "eval":
+        return _nested_hits(" ".join(rest), depth)
+    return []
+
+
+def _command_start(words: list[str]) -> int:
+    """The index of the command word of *words*, past what only prefixes it.
+
+    Skips keywords (``!``, ``{``, ``then``, ``time``...), variable assignments
+    and the flags of ``command``, ``exec``, ``builtin`` and ``nohup``. A
+    ``command -v``/``-V`` only looks a name up, so it names no command and
+    ``len(words)`` is returned.
+    """
+    i = 0
+    while i < len(words):
+        word = words[i]
+        wrapper = word.rsplit("/", 1)[-1]
+        if word in _KEYWORDS or _ASSIGNMENT_RE.match(word):
+            i += 1
+        elif wrapper in _SIMPLE_WRAPPERS:
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                if wrapper == "command" and ("v" in words[i] or "V" in words[i]):
+                    return len(words)
+                i += 1
+        else:
+            break
+    return i
+
+
+def _shell_command_arg(args: list[str]) -> str | None:
+    """The command string of ``<shell> [-flags] -c <string>``, or ``None``."""
+    for i, arg in enumerate(args):
+        if not arg.startswith("-") or arg.startswith("--"):
+            return None
+        if "c" in arg[1:]:
+            return args[i + 1] if i + 1 < len(args) else None
+    return None
+
+
+def _keep_double_quoted(match: re.Match[str]) -> str:
+    """Keep a double-quoted span (it expands substitutions); empty a single-quoted one."""
+    span = match.group(0)
+    return span if span[0] == '"' else "''"
+
+
+def _substitutions(command: str) -> list[str]:
+    """The text of each ``$(...)`` and backtick substitution in *command*.
+
+    Single-quoted spans are skipped, since the shell does not expand them.
+    Nested substitutions are found when the caller scans each result in turn.
+    An unterminated one runs to the end of the text.
+    """
+    text = _QUOTED_STR_RE.sub(_keep_double_quoted, command)
+    found: list[str] = []
+    i = 0
+    while i < len(text):
+        if text.startswith("$(", i):
+            depth = 1
+            j = i + 2
+            while j < len(text) and depth:
+                depth += (text[j] == "(") - (text[j] == ")")
+                j += 1
+            found.append(text[i + 2 : j - 1 if depth == 0 else j])
+            i = j
+        elif text[i] == "`":
+            end = text.find("`", i + 1)
+            if end == -1:
+                found.append(text[i + 1 :])
+                break
+            found.append(text[i + 1 : end])
+            i = end + 1
+        else:
+            i += 1
+    return found
 
 
 def _simple_commands(text: str) -> list[list[str]]:
@@ -257,8 +415,7 @@ def _lexed_commands(text: str) -> list[tuple[str, list[str]]]:
     backslash escapes and line continuations are honoured, and ``;``, ``&``,
     ``|``, ``(``, ``)`` and a newline outside quotes end a command. An
     unbalanced quote is an ordinary character, as the canonical quote-strip
-    leaves it unstripped. Backticks are not separators (an accepted gap, as
-    for raw ``git``).
+    leaves it unstripped. A backtick also ends a command.
     """
     commands: list[tuple[str, list[str]]] = []
     words: list[str] = []
@@ -520,7 +677,7 @@ def _resolved(path: Path, base: Path | None = None) -> Path:
     return expanded.resolve()
 
 
-def _git_targets_vergil(command: str, stripped: str, cwd: Path) -> bool:
+def _git_targets_vergil(command: str, stripped: str, hits: list[_Hit], cwd: Path) -> bool:
     """True when any raw ``git`` invocation in *command* acts on a Vergil repo.
 
     An invocation is decided from its target only in two plain forms:
@@ -533,7 +690,8 @@ def _git_targets_vergil(command: str, stripped: str, cwd: Path) -> bool:
     """
     lexed = _lexed_commands(command)
     gits = [(lead, words) for lead, words in lexed if words[0] == "git"]
-    if len(gits) != len(_RAW_GIT_RE.findall(stripped)):
+    found = max(len(_RAW_GIT_RE.findall(stripped)), sum(hit.tool == "git" for hit in hits))
+    if len(gits) != found or any(hit.tool == "git" and not hit.plain for hit in hits):
         return True
     cd_target = _leading_cd_target(lexed, cwd)
     for lead, words in gits:

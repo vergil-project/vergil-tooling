@@ -333,8 +333,8 @@ Code agent sessions, and agents' raw `vrg-gh` reads of issue and PR
 content (see
 [Raw content reads](../reference/hooks/pre-commit.md#raw-content-reads)).
 It delegates to `vrg-hook-guard` when
-vergil-tooling is installed and otherwise falls back to a `jq`-based
-hard deny. `vrg-github-repo-init` writes it, executable, from the
+vergil-tooling is installed and otherwise falls back to refusing every
+`Bash` command, since shell cannot be checked safely without it. `vrg-github-repo-init` writes it, executable, from the
 packaged template
 [`hook_guard_shim.sh`](https://github.com/vergil-project/vergil-tooling/blob/develop/src/vergil_tooling/data/hook_guard_shim.sh).
 No per-clone configuration is required. The file is fully managed: the
