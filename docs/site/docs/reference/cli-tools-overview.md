@@ -3659,7 +3659,7 @@ Every launch bind-mounts the per-user `~/.cache/vergil/trivy` directory
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_container_run` |
-| Args | `[--prefix <dev\|prod>] [--] <command> [args...]` (manual parsing, `--` separator) |
+| Args | `[--prefix <dev\|prod>] [--] <command> [args...]` (manual parsing, `--` separator; `--prefix` defaults to the repo's `[container].prefix`, else `prod`) |
 | Preconditions | Git repo, `GH_TOKEN` set, Docker daemon running |
 | Failure mode | Explicit error message for missing `GH_TOKEN`; `assert_docker_available()` exits with message for Docker; `git.repo_root()` raises on non-git directory; in a cpp repo, an unreadable or malformed ConanCenter audit token source exits 1 naming the file (see [Container Config](container-config.md#variables-vrg-container-run-always-sets)) |
 | Exit codes | 0 (help), 1 error; command exit code after `execvp` |
@@ -3668,7 +3668,10 @@ Every launch bind-mounts the per-user `~/.cache/vergil/trivy` directory
 ### vrg-container-docs
 
 Preview or build MkDocs documentation inside a dev container.
-Supports `serve` (live-reload) and `build` subcommands. For Python
+Supports `serve` (live-reload) and `build` subcommands. The image is the
+`dev` or `prod` base image: `--prefix` picks it, else the repo's
+`[container].prefix` applies, else `prod` (see
+[Container Config](container-config.md#prefix)). For Python
 repos, wraps with `uv sync --group docs` and sets
 `UV_PYTHON_PREFERENCE=only-system`, so uv uses the docs image's own Python
 (as CI does) whatever the repo's `python-preference`, and fails loudly if
@@ -3735,7 +3738,7 @@ after a restart.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_container_docs` |
-| Args | `<serve\|build> [mkdocs args...]` (manual parsing) |
+| Args | `[--prefix <dev\|prod>] <serve\|build> [mkdocs args...]` (manual parsing; `--prefix` defaults to the repo's `[container].prefix`, else `prod`) |
 | Preconditions | Git repo, Docker daemon, mkdocs config at `MKDOCS_CONFIG` (default `docs/site/mkdocs.yml`), generated docs paths gitignored, `gh` auth when the repo has release notes |
 | Failure mode | Usage message on missing/unknown subcommand; explicit error for a missing config, un-ignored generated paths, or a staging failure (including missing `gh` auth) |
 | Exit codes | 0 (help), 1 error; command exit code after `execvp` |
@@ -3774,6 +3777,23 @@ See [Container Config Reference → `system-packages`](container-config.md#syste
 | Preconditions | A readable `vergil.toml` at the repo root (absent/empty key prints nothing) |
 | Failure mode | argparse error on unknown flags; no failure for an unset key |
 | Exit codes | 0 always |
+| Status | Active |
+
+### vrg-container-prefix
+
+Print the container image prefix (`dev` or `prod`) this repo resolves to,
+on one line, for CI consumption. The order is `--prefix` when given; else the
+repo's `[container].prefix` in `vergil.toml`; else `prod`. See
+[Container Config → `prefix`](container-config.md#prefix). It runs from any
+directory in the repo.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_container_prefix` |
+| Args | `--prefix {dev,prod}` (override, optional), `-h`/`--help` |
+| Preconditions | Inside a git repo (any directory in it) |
+| Failure mode | argparse error on an invalid `--prefix` value; an invalid `[container].prefix` in `vergil.toml` prints `error:` naming the value on stderr |
+| Exit codes | 0 with the prefix printed; 1 for an invalid configured value; 2 for an invalid `--prefix` value |
 | Status | Active |
 
 ### vrg-container-cache
@@ -3914,7 +3934,7 @@ to `scorecard`.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_scorecard` |
-| Args | `--prefix {dev,prod}` (default `prod`), then `scorecard` arguments |
+| Args | `--prefix {dev,prod}` (default: the repo's `[container].prefix`, else `prod`), then `scorecard` arguments |
 | Preconditions | Git repo; a container runtime; GitHub App credentials |
 | Failure mode | Error on stderr for a bad `--prefix` or missing credentials |
 | Exit codes | 1 on those errors; otherwise `scorecard`'s exit code |
