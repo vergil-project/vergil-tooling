@@ -27,6 +27,7 @@ from vergil_tooling.lib.release_lock.model import (
     LockRecord,
     RefReadError,
     RefWriteError,
+    RefWriteUnknownError,
     from_json,
     to_json,
 )
@@ -78,8 +79,9 @@ def write_ref(where: Path, ref: str, *, new: str | None, expected: str | None) -
     *expected* ``None`` is a create-only write: the ref must be absent. True
     when the ref ends at *new*; False on a lease mismatch or a lost race (git
     refused the lease and the ref still holds *expected*). A push that failed
-    otherwise with the ref unchanged, or a re-read that fails, raises
-    :class:`RefWriteError`.
+    otherwise with the ref unchanged raises :class:`RefWriteError`; a push that
+    failed with its re-read failing too has an unknown outcome and raises
+    :class:`RefWriteUnknownError`, a :class:`RefWriteError`.
     """
     return transport.write_ref(
         where,
@@ -88,6 +90,7 @@ def write_ref(where: Path, ref: str, *, new: str | None, expected: str | None) -
         expected=expected,
         read_error=RefReadError,
         write_error=RefWriteError,
+        unknown_error=RefWriteUnknownError,
     )
 
 

@@ -669,7 +669,13 @@ the delete, so a lost delete is retried against a fresh read, up to three
 attempts, while the lock is still the same holder's. A break that still
 loses, finds the lock gone or taken by another holder, or fails once its
 entry is written (the comment, the delete's push or the re-read), records
-a `break-failed` entry and a comment, exits 1 and re-arms nothing. It is
+a `break-failed` entry and a comment, exits 1 and re-arms nothing. The one
+exception is a delete whose push and the re-read that would confirm it both
+fail: the lock may or may not have been removed, so the outcome is unknown.
+Then no `break-failed` entry is written (the `break` entry stands), a comment
+says the outcome is unknown and names both failures, the command exits 1,
+prints that the outcome is unknown with both failures, tells the human to
+check `vrg-release-lock status`, and re-arms nothing. It is
 human only: refused under every agent identity and agent signal, as
 `vrg-release` is. An agent never breaks a lock; it may only reclaim a
 stale one. `--json` prints the result
@@ -682,7 +688,7 @@ as one object: `repo`, `action` (`break`), `old_sha`, `tracking_issue`,
 | Source | `vergil_tooling.bin.vrg_release_lock` (`lib/release_lock/status.py`, `lib/release_lock/stale.py`, `lib/release_lock/reclaim.py`) |
 | Args | `status` with `--json` (print one JSON object) and `--repo <owner>/<repo>` (default: the repository `origin` names); `break` with `--reason` (required, not blank), `--json` and `--repo` |
 | Preconditions | `gh` authenticated, and `git` able to read the repository's origin over HTTPS; `break` also needs the human identity and write access to the repository |
-| Failure mode | Any failed read (the lock ref, a tracking issue, the open-PR listing or a PR's admission check) or an `origin` that is not on github.com prints `ERROR:` on stderr with nothing on stdout; it is never shown as "no release lock held". A `break` with no lock held, a failed record (nothing is deleted), a delete that did not land, or a failed re-arm sweep after the delete prints `ERROR:` naming it |
+| Failure mode | Any failed read (the lock ref, a tracking issue, the open-PR listing or a PR's admission check) or an `origin` that is not on github.com prints `ERROR:` on stderr with nothing on stdout; it is never shown as "no release lock held". A `break` with no lock held, a failed record (nothing is deleted), a delete that did not land, a delete whose outcome is unknown (its push and its re-read both failed, so the lock may or may not be gone), or a failed re-arm sweep after the delete prints `ERROR:` naming it |
 | Exit codes | 0 the lock was read (held or not, stale or not) or broken and re-armed, 1 a failed read, a refusal or a failed break, 2 usage error |
 | Status | Active |
 

@@ -11,19 +11,21 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from tests.vergil_tooling.release_lock_stubs import REPO, Origin, make_origin
-from vergil_tooling.lib import github
+from vergil_tooling.lib import git, github
 from vergil_tooling.lib.release_lock import history, reclaim, refs, stale, sweeps
 from vergil_tooling.lib.release_lock.model import (
     STALE_AFTER_SECS,
     LockRecord,
     RefReadError,
     RefWriteError,
+    RefWriteUnknownError,
     from_json,
     to_json,
 )
@@ -629,3 +631,120 @@ def test_reclaim_record_and_sweep_failures_are_all_named(
     assert caught.value.__cause__ is sweep
     assert "the history push was refused" in str(caught.value)
     assert "the re-arm sweep failed: listing the open PRs failed" in str(caught.value)
+
+
+# --- break with an unknown outcome -------------------------------------------------
+
+_UNKNOWN_CAUSE = (
+    "pushing refs/vergil/release-lock failed (HTTP 502), and re-reading it to reconcile"
+    " failed: reading refs/vergil/release-lock from origin failed: HTTP 503"
+)
+
+
+def _unknown_delete(
+    monkeypatch: pytest.MonkeyPatch, *, then: Callable[[], None] | None = None
+) -> None:
+    """Make the break's delete fail with an unknown outcome: its push and re-read both failed."""
+
+    def delete(repo: str, *, expected: str) -> bool:
+        if then is not None:
+            then()
+        raise RefWriteUnknownError(_UNKNOWN_CAUSE)
+
+    monkeypatch.setattr(refs, "delete_lock", delete)
+
+
+def test_break_unknown_outcome_records_no_break_failed(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = h.put_lock(_record())
+    _unknown_delete(monkeypatch)
+    with pytest.raises(ReclaimError, match="unknown") as caught:
+        reclaim.break_lock(REPO, actor="human on mac.local", reason="stuck")
+    message = str(caught.value)
+    assert "HTTP 502" in message
+    assert "HTTP 503" in message
+    assert "did not land" not in message
+    assert isinstance(caught.value.__cause__, RefWriteUnknownError)
+    assert h.origin.sha(refs.LOCK_REF) == sha
+    # The break entry stands; no break-failed entry says the lock was never removed.
+    assert [e.action for e in h.entries()] == ["break"]
+    assert h.rearm_runs == []
+    assert len(h.comments) == 2
+    _repo, number, body = h.comments[1]
+    assert number == "5300"
+    assert "unknown" in body
+    assert "HTTP 502" in body
+    assert "HTTP 503" in body
+    assert "vrg-release-lock status" in body
+    assert "did not land" not in body
+
+
+def test_break_unknown_outcome_without_issue_posts_no_comment(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h.put_lock(_record(tracking_issue=""))
+    _unknown_delete(monkeypatch)
+    with pytest.raises(ReclaimError, match="unknown") as caught:
+        reclaim.break_lock(REPO, actor="human on mac.local", reason="stuck")
+    assert "HTTP 502" in str(caught.value)
+    assert "HTTP 503" in str(caught.value)
+    assert h.comments == []
+    assert [e.action for e in h.entries()] == ["break"]
+    assert h.rearm_runs == []
+
+
+def test_break_unknown_outcome_comment_failure_is_named(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h.put_lock(_record())
+
+    def fail_comments() -> None:
+        h.comment_error = RuntimeError("no token")  # the break's own comment already landed
+
+    _unknown_delete(monkeypatch, then=fail_comments)
+    with pytest.raises(ReclaimError, match="unknown") as caught:
+        reclaim.break_lock(REPO, actor="human on mac.local", reason="stuck")
+    message = str(caught.value)
+    assert "HTTP 502" in message
+    assert "HTTP 503" in message
+    assert "also failed" in message
+    assert "no token" in message
+    assert "did not land" not in message
+    assert len(h.comments) == 1
+    assert [e.action for e in h.entries()] == ["break"]
+    assert h.rearm_runs == []
+
+
+def test_break_unknown_outcome_through_the_real_transport(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = h.put_lock(_record())
+    real_append = history.append
+    real_read_output = git.read_output
+    network_down = False
+
+    def append_then_drop_network(repo: str, entry: history.HistoryEntry) -> None:
+        nonlocal network_down
+        real_append(repo, entry)  # the break entry lands, then the network drops
+        network_down = True
+
+    def read_output(*args: str) -> str:
+        for subcommand in ("push", "ls-remote"):
+            if network_down and subcommand in args:
+                stderr = f"{subcommand} broke"
+                raise subprocess.CalledProcessError(1, ("git", *args), stderr=stderr)
+        return real_read_output(*args)
+
+    monkeypatch.setattr(history, "append", append_then_drop_network)
+    monkeypatch.setattr(git, "read_output", read_output)
+    with pytest.raises(ReclaimError, match="unknown") as caught:
+        reclaim.break_lock(REPO, actor="human on mac.local", reason="stuck")
+    network_down = False  # so the history can be read back
+    message = str(caught.value)
+    assert "push broke" in message
+    assert "ls-remote broke" in message
+    assert isinstance(caught.value.__cause__, RefWriteUnknownError)
+    assert h.origin.sha(refs.LOCK_REF) == sha
+    assert [e.action for e in h.entries()] == ["break"]
+    assert h.rearm_runs == []

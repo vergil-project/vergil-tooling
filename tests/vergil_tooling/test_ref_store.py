@@ -6,12 +6,13 @@ Exercised against a local bare repository served as ``origin``; see
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
 from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, make_origin
-from vergil_tooling.lib import retry
+from vergil_tooling.lib import git, retry
 from vergil_tooling.lib.ref_store import transport
 from vergil_tooling.lib.ref_store.history import AppendedHistory
 
@@ -101,3 +102,74 @@ def test_appended_history_read_failure_raises_the_read_class(
     monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
     with pytest.raises(_ReadError, match="reading"):
         _history().read(REPO)
+
+
+class _UnknownError(_WriteError):
+    """A test write whose outcome is unknown."""
+
+
+def _fail_push_and_listing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every push and every ``ls-remote`` of the origin fail, as a dropped network does."""
+    real = git.read_output
+
+    def read_output(*args: str) -> str:
+        for subcommand in ("push", "ls-remote"):
+            if subcommand in args:
+                stderr = f"{subcommand} broke"
+                raise subprocess.CalledProcessError(1, ("git", *args), stderr=stderr)
+        return real(*args)
+
+    monkeypatch.setattr(git, "read_output", read_output)
+
+
+_NEW = "1" * 40
+
+
+def test_write_ref_outcome_failed_push_and_reread_raise_unknown(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del origin
+    _fail_push_and_listing(monkeypatch)
+    with transport.scratch(REPO, _WriteError) as where:
+        with pytest.raises(_UnknownError, match="push broke") as caught:
+            transport.write_ref_outcome(
+                where,
+                REF,
+                new=_NEW,
+                expected=None,
+                read_error=_ReadError,
+                write_error=_WriteError,
+                unknown_error=_UnknownError,
+            )
+        assert "ls-remote broke" in str(caught.value)
+        assert isinstance(caught.value.__cause__, _ReadError)
+        with pytest.raises(_UnknownError, match="push broke") as delete_caught:
+            transport.write_ref(
+                where,
+                REF,
+                new=None,
+                expected=_NEW,
+                read_error=_ReadError,
+                write_error=_WriteError,
+                unknown_error=_UnknownError,
+            )
+        assert "ls-remote broke" in str(delete_caught.value)
+
+
+def test_write_ref_failed_push_and_reread_default_raise_write_error(
+    origin: Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del origin
+    _fail_push_and_listing(monkeypatch)
+    with transport.scratch(REPO, _WriteError) as where:
+        with pytest.raises(_WriteError, match="push broke") as caught:
+            transport.write_ref(
+                where,
+                REF,
+                new=_NEW,
+                expected=None,
+                read_error=_ReadError,
+                write_error=_WriteError,
+            )
+    assert type(caught.value) is _WriteError
+    assert "ls-remote broke" in str(caught.value)
