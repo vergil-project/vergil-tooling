@@ -108,9 +108,9 @@ Run inside dev containers launched by `vrg-container-run`.
 | [vrg-version-divergence](cli-tools-overview.md#vrg-version-divergence) | Fail when the head branch's version was not bumped |
 | [vrg-freeze-refs](cli-tools-overview.md#vrg-freeze-refs) | Pin internal action references in workflow YAML to a release tag |
 | [vrg-ci-evidence](cli-tools-overview.md#vrg-ci-evidence) | Harvest and bundle a release's CI evidence |
-| [vrg-docs-stage](cli-tools-overview.md#vrg-docs-stage) | Stage the changelog and release notes into the docs build |
+| [vrg-docs-stage](cli-tools-overview.md#vrg-docs-stage) | Stage the changelog, release notes, the hub's Repositories page and the member sites' hub header link into the docs build |
 | [vrg-docs-patch-nav](cli-tools-overview.md#vrg-docs-patch-nav) | Add the release version pages to the `mkdocs.yml` nav |
-| [vrg-docs-nav-check](cli-tools-overview.md#vrg-docs-nav-check) | Check a built docs site's navigation against the org's navigation standard |
+| [vrg-docs-nav-check](cli-tools-overview.md#vrg-docs-nav-check) | Judge a built docs site's navigation against the org's navigation standard, with audit, coverage and merge modes for reports across a checkout or an org |
 | [Markdown validation](lint/markdown-standards.md) | Markdownlint with bundled canonical config |
 
 ## Claude Code Hooks
