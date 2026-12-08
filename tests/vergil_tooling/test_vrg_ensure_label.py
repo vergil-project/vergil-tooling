@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -215,7 +215,7 @@ def test_main_single_label_with_color_description() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _repo_with(*names: str) -> AbstractContextManager[MagicMock]:
+def _repo_with(*names: str) -> AbstractContextManager[MagicMock | AsyncMock]:
     """Patch ``gh label list`` to report a repo that has exactly *names*."""
     return patch(f"{_MOD}.github.read_json", return_value=[{"name": n} for n in names])
 

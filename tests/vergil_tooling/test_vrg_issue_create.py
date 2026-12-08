@@ -6,7 +6,7 @@ import subprocess
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -49,7 +49,7 @@ def label_gh(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 
 @pytest.fixture(autouse=True)
-def queue_kind() -> Iterator[MagicMock]:
+def queue_kind() -> Iterator[MagicMock | AsyncMock]:
     """The resolved epic is a non-deferred epic unless a test says otherwise (#3673)."""
     with patch(f"{_MOD}.epics.queue_kind", return_value=None) as mock_kind:
         yield mock_kind
@@ -80,7 +80,7 @@ def _assert_linked(
 
 
 @pytest.fixture(autouse=True)
-def dep_kind() -> Iterator[MagicMock]:
+def dep_kind() -> Iterator[MagicMock | AsyncMock]:
     """Every --blocked-by dependency is a plain task unless a test says otherwise."""
     with patch(f"{_MOD}.epics.non_task_kind", return_value=None) as mock_kind:
         yield mock_kind
@@ -627,7 +627,7 @@ def _sectioned(tmp_path: Path, names: list[str], extra: str = "") -> Path:
     return body_file
 
 
-def _run_kind(kind: str, extra: list[str]) -> tuple[int, MagicMock]:
+def _run_kind(kind: str, extra: list[str]) -> tuple[int, MagicMock | AsyncMock]:
     with (
         patch(f"{_MOD}.github.current_repo", return_value="org/repo"),
         patch(f"{_MOD}.epics.resolve_epic_ref", return_value=EPIC),

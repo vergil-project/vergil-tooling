@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -23,21 +23,21 @@ _TASK = epics.IssueRef("org", "repo", 42)
 
 
 @pytest.fixture(autouse=True)
-def _task_is_a_task() -> Generator[MagicMock]:
+def _task_is_a_task() -> Generator[MagicMock | AsyncMock]:
     """Every --task is a plain task unless a test says otherwise (no gh label read)."""
     with patch(f"{_MOD}.epics.non_task_kind", return_value=None) as mock_kind:
         yield mock_kind
 
 
 @pytest.fixture(autouse=True)
-def _epic_labels() -> Generator[MagicMock]:
+def _epic_labels() -> Generator[MagicMock | AsyncMock]:
     """Every --epic is a plain epic head unless a test says otherwise (no gh label read)."""
     with patch("vergil_tooling.lib.epics._labels", return_value={"epic"}) as mock_labels:
         yield mock_labels
 
 
 @pytest.fixture(autouse=True)
-def _epic_is_top_level() -> Generator[MagicMock]:
+def _epic_is_top_level() -> Generator[MagicMock | AsyncMock]:
     """Every --epic is a top-level issue unless a test says otherwise (no gh parent read)."""
     with patch("vergil_tooling.lib.epics._container_parent", return_value=None) as mock_parent:
         yield mock_parent

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -43,14 +43,14 @@ def _open_pr(**overrides: Any) -> trust.PRRef:
 
 
 @pytest.fixture
-def sleep() -> Iterator[MagicMock]:
+def sleep() -> Iterator[MagicMock | AsyncMock]:
     with patch(_MOD + ".time.sleep") as mock:
         yield mock
 
 
 def _run(
     create_effect: list[object], open_prs: list[object], spec: PRSpec = _SPEC
-) -> tuple[CreatedPR, MagicMock, MagicMock]:
+) -> tuple[CreatedPR, MagicMock | AsyncMock, MagicMock | AsyncMock]:
     create = MagicMock(side_effect=create_effect)
     with patch(_MOD + ".open_trusted_prs", side_effect=open_prs) as lookup:
         created = create_or_adopt(create, spec, opener="this run", rerun="run again")

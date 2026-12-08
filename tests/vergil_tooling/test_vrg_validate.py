@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, mock_open, patch
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Sequence
@@ -1258,7 +1258,9 @@ def _metadata(
 
 
 @contextmanager
-def _cargo_metadata(stdout: str, returncode: int = 0, stderr: str = "") -> Generator[MagicMock]:
+def _cargo_metadata(
+    stdout: str, returncode: int = 0, stderr: str = ""
+) -> Generator[MagicMock | AsyncMock]:
     completed = subprocess.CompletedProcess(
         ["cargo", "metadata"], returncode, stdout=stdout, stderr=stderr
     )

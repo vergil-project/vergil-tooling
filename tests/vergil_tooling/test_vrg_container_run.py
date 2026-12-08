@@ -6,7 +6,7 @@ import io
 import os
 import sys
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -378,7 +378,9 @@ def test_network_printed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
 # -- current directory vs resolved repo root (#4594) --------------------------
 
 
-def _launch_from(cwd: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+def _launch_from(
+    cwd: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> MagicMock | AsyncMock:
     monkeypatch.chdir(cwd)
     with (
         patch("vergil_tooling.bin.vrg_container_run.git.repo_root", return_value=repo_root),
@@ -599,7 +601,7 @@ def _run_resolving(
     root: Path,
     resolver: Callable[[Path, str], Resolution | None] = container.repo_resolution,
     argv: list[str] | None = None,
-) -> tuple[int, MagicMock]:
+) -> tuple[int, MagicMock | AsyncMock]:
     env = {"GH_TOKEN": "tok", WINDOW_ENV: str(FIXTURE_WINDOW)}
     with (
         patch("vergil_tooling.bin.vrg_container_run.repo_resolution", side_effect=resolver),
@@ -907,7 +909,9 @@ def test_main_passes_test_tuning_env_to_container(tmp_path: Path) -> None:
     assert "VRG_TEST_CONTEXT=ci" in mock_exec.call_args[0][1]
 
 
-def _launch_for_trivy(tmp_path: Path, runtime: str, env: dict[str, str]) -> tuple[int, MagicMock]:
+def _launch_for_trivy(
+    tmp_path: Path, runtime: str, env: dict[str, str]
+) -> tuple[int, MagicMock | AsyncMock]:
     repo = tmp_path / "repo"
     repo.mkdir(exist_ok=True)
     (repo / "pyproject.toml").write_text("[project]\n")
@@ -1084,7 +1088,9 @@ def test_non_cpp_repo_never_resolves_token(tmp_path: Path) -> None:
 # -- VRG_VERSION_WINDOW override (issue #3392) ---------------------------------
 
 
-def _run_with_env(tmp_path: Path, env: dict[str, str]) -> tuple[int, MagicMock, MagicMock]:
+def _run_with_env(
+    tmp_path: Path, env: dict[str, str]
+) -> tuple[int, MagicMock | AsyncMock, MagicMock | AsyncMock]:
     (tmp_path / "pyproject.toml").write_text("[project]\n")
     with (
         patch("vergil_tooling.bin.vrg_container_run.git.repo_root", return_value=tmp_path),

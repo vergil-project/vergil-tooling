@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -895,7 +895,7 @@ def _merges_after(gh: MagicMock, reads: int) -> MagicMock:
 
 def _watch(
     gh: MagicMock, *, deadline: int = 2400, clock: Callable[[], float] | None = None
-) -> MagicMock:
+) -> MagicMock | AsyncMock:
     """Run the watch on *gh*; return the ``time.sleep`` mock."""
     with contextlib.ExitStack() as stack:
         stack.enter_context(patch(_MOD + ".github", gh))

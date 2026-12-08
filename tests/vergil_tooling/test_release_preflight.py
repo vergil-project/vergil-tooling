@@ -6,7 +6,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -108,7 +108,7 @@ def _prs_for_branch(
 
 
 @pytest.fixture(autouse=True)
-def trusted_reads() -> Iterator[MagicMock]:
+def trusted_reads() -> Iterator[MagicMock | AsyncMock]:
     """Serve the trust layer's reads from :data:`_BODIES` and :data:`_FORK_PRS`.
 
     Every close is trusted. Yields the ``close_judgement`` stand-in for a test
@@ -130,7 +130,7 @@ def trusted_reads() -> Iterator[MagicMock]:
 
 
 @pytest.fixture(autouse=True)
-def develop_cd_gate() -> Iterator[MagicMock]:
+def develop_cd_gate() -> Iterator[MagicMock | AsyncMock]:
     """Stub the develop-CD gate, which reads GitHub, out of every preflight run.
 
     The gate's own tests call :func:`check_develop_cd` directly.
@@ -140,7 +140,7 @@ def develop_cd_gate() -> Iterator[MagicMock]:
 
 
 @pytest.fixture(autouse=True)
-def nightly_gate() -> Iterator[MagicMock]:
+def nightly_gate() -> Iterator[MagicMock | AsyncMock]:
     """Stub the nightly publish-gate check, which reads GitHub, out of every preflight run.
 
     The check's own tests call :func:`check_nightly_publish_gate` directly.
@@ -153,7 +153,7 @@ _JUDGED = "d" * 40
 
 
 @pytest.fixture(autouse=True)
-def release_lock() -> Iterator[MagicMock]:
+def release_lock() -> Iterator[MagicMock | AsyncMock]:
     """Stub the lock and quiesce, and the develop head read, out of every preflight run.
 
     Yields the ``_lock_and_quiesce`` stand-in; its return value is the lock
@@ -179,7 +179,7 @@ _ISSUES = (IssueEntry("owner/repo#10", (1, 2)),)
 
 
 @pytest.fixture(autouse=True)
-def release_contents() -> Iterator[MagicMock]:
+def release_contents() -> Iterator[MagicMock | AsyncMock]:
     """Stub the release-contents read, which reads git and GitHub, out of every preflight run.
 
     Its own tests call :func:`_release_contents` directly.
@@ -189,7 +189,7 @@ def release_contents() -> Iterator[MagicMock]:
 
 
 @pytest.fixture(autouse=True)
-def ownership_check() -> Iterator[MagicMock]:
+def ownership_check() -> Iterator[MagicMock | AsyncMock]:
     """Stub the ownership check, which reads the ownership ref, out of every preflight run.
 
     Its own tests are in test_release_ownership.py. The lock-run tests below
@@ -2207,7 +2207,7 @@ def _gate(
     states: list[str] | None = None,
     runs: list[dict[str, Any]] | None = None,
     jobs: dict[str, Any] | None = None,
-) -> Generator[MagicMock]:
+) -> Generator[MagicMock | AsyncMock]:
     """Fake the CD lookups the gate makes; yields the ``watch_run`` mock."""
     with (
         patch(_CD + ".find_run", return_value=run) as find,
@@ -2528,7 +2528,7 @@ _NIGHTLY_OK = _nightly_jobs(
 @contextlib.contextmanager
 def _nightly(
     *, runs: list[dict[str, Any]], jobs: dict[str, Any] | None = None
-) -> Generator[tuple[MagicMock, MagicMock, MagicMock]]:
+) -> Generator[tuple[MagicMock | AsyncMock, MagicMock | AsyncMock, MagicMock | AsyncMock]]:
     """Fake the nightly lookups; yields the run-list, jobs-read and mark-warn mocks."""
     with (
         patch(_CD + ".list_nightly_runs", return_value=runs) as listing,
@@ -2924,7 +2924,7 @@ def _resume(
     post_merge: Path | None = _RESUME_WT,
     acquire_error: ReleaseError | None = None,
     version_error: ReleaseError | None = None,
-) -> tuple[ReleaseContext, dict[str, MagicMock]]:
+) -> tuple[ReleaseContext, dict[str, MagicMock | AsyncMock]]:
     """Run a resume preflight whose tracking issue records *done*; return the ctx and mocks.
 
     *post_merge* is what the post-merge worktree set-up returns (#4889),

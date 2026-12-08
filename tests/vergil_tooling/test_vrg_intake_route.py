@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -28,7 +28,7 @@ _MOD = "vergil_tooling.bin.vrg_intake_route"
 ITEM = IssueRef("org", ".github", 352)
 
 
-def _run(argv: list[str], result: RouteResult | None = None) -> tuple[int, MagicMock]:
+def _run(argv: list[str], result: RouteResult | None = None) -> tuple[int, MagicMock | AsyncMock]:
     with patch(
         f"{_MOD}.intake_route.route", return_value=result or RouteResult(ITEM, "none")
     ) as mock_route:

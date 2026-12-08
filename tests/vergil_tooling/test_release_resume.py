@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -926,7 +926,9 @@ def test_holds_lock_at_is_false_once_unlock_is_done(
 # --- the unlock stage on a resume -------------------------------------------------
 
 
-def _unlock(found: LockState, *, deleted: bool = True) -> tuple[ReleaseContext, MagicMock]:
+def _unlock(
+    found: LockState, *, deleted: bool = True
+) -> tuple[ReleaseContext, MagicMock | AsyncMock]:
     ctx = _resume_ctx()
     with (
         patch(_GUARD + ".lock_refs.read_lock", return_value=found),

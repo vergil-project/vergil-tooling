@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -21,14 +21,14 @@ _REAL_EPIC_HEAD = epics.epic_head
 
 
 @pytest.fixture(autouse=True)
-def _ensure_labels_ok() -> Iterator[MagicMock]:
+def _ensure_labels_ok() -> Iterator[MagicMock | AsyncMock]:
     """Patch label ensuring as vrg_epic_create imports it: no test reaches gh for it."""
     with patch(f"{_MOD}.ensure_labels_or_report", return_value=True) as mock_ensure:
         yield mock_ensure
 
 
 @pytest.fixture(autouse=True)
-def _primary_is_a_head() -> Iterator[MagicMock]:
+def _primary_is_a_head() -> Iterator[MagicMock | AsyncMock]:
     """Every --proxy-for primary is a chain head unless a test says otherwise (no gh read)."""
     with patch(f"{_MOD}.epics.epic_head", side_effect=lambda ref: ref) as mock_head:
         yield mock_head
@@ -106,7 +106,7 @@ def test_dedups_epic_label() -> None:
 # --- the derived category label (vergil-project/.github#1450) -------------------
 
 
-def _create(argv: list[str]) -> tuple[int, MagicMock]:
+def _create(argv: list[str]) -> tuple[int, MagicMock | AsyncMock]:
     with (
         patch(f"{_MOD}.github.current_repo", return_value="org/tooling"),
         patch(f"{_MOD}.epics.resolve_epic_home", return_value="org/.github"),

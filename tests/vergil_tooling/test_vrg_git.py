@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -996,7 +996,7 @@ def test_push_allowed_when_not_frozen(tmp_path: Path) -> None:
 
 def _run_frozen_push(
     tmp_path: Path, argv: list[str], *, publishable_branch: str | None
-) -> tuple[int, MagicMock]:
+) -> tuple[int, MagicMock | AsyncMock]:
     from vergil_tooling.lib.pr_workflow.freeze import FreezeCheck
 
     check = FreezeCheck(
@@ -2936,7 +2936,7 @@ class TestWorktreeAddFetch:
         monkeypatch: pytest.MonkeyPatch,
         argv: list[str],
         fetch: subprocess.CompletedProcess[str] | None = None,
-    ) -> tuple[int, list[str], MagicMock]:
+    ) -> tuple[int, list[str], MagicMock | AsyncMock]:
         """Run *argv* as a worktree add from the root; return (rc, call order, git mock)."""
         root = tmp_path / "repo"
         (root / ".worktrees").mkdir(parents=True)
@@ -3135,7 +3135,7 @@ class TestWorktreeAddBranchDirLockstep:
         monkeypatch: pytest.MonkeyPatch,
         argv: list[str],
         issue: object = None,
-    ) -> tuple[int, MagicMock]:
+    ) -> tuple[int, MagicMock | AsyncMock]:
         root = self._make_root(tmp_path)
         monkeypatch.chdir(root)
         with (
@@ -3332,7 +3332,7 @@ class TestCheckIssueIsOpenTask:
     @staticmethod
     def _check(
         branch: str, return_value: object = None, side_effect: object = None
-    ) -> tuple[str | None, MagicMock]:
+    ) -> tuple[str | None, MagicMock | AsyncMock]:
         with patch(
             "vergil_tooling.bin.vrg_git.github.read_json",
             return_value=return_value,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -152,7 +152,7 @@ prefix = "{prefix}"
 """
 
 
-def _scorecard_image_for(tmp_path: Path, argv: list[str]) -> tuple[int, MagicMock]:
+def _scorecard_image_for(tmp_path: Path, argv: list[str]) -> tuple[int, MagicMock | AsyncMock]:
     with (
         patch("vergil_tooling.bin.vrg_scorecard.git.repo_root", return_value=tmp_path),
         patch("vergil_tooling.bin.vrg_scorecard.github.get_installation_token", return_value="t"),

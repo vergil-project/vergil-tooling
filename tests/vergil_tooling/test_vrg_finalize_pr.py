@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from subprocess import CompletedProcess
 from typing import TYPE_CHECKING, Any
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -275,7 +275,7 @@ def _no_closing_refs() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _no_advisory_sync() -> Iterator[MagicMock]:
+def _no_advisory_sync() -> Iterator[MagicMock | AsyncMock]:
     """Default: the advisory sync syncs nothing, with no gh call (vergil-tooling#4583)."""
     with patch(
         _MOD + ".security_records.sync_issues", return_value=security_records.IssueSyncResult()
@@ -3059,7 +3059,9 @@ def test_no_wait_cd_fatal(capsys: pytest.CaptureFixture[str]) -> None:
     )
 
 
-def _report(runs: list[dict[str, Any]], *, supersede: object = None) -> tuple[MagicMock, MagicMock]:
+def _report(
+    runs: list[dict[str, Any]], *, supersede: object = None
+) -> tuple[MagicMock | AsyncMock, MagicMock | AsyncMock]:
     """Run :func:`_report_cd_run` against a ``gh run list`` of *runs*.
 
     *supersede* is what the supersede lookup returns, or raises if an exception.
