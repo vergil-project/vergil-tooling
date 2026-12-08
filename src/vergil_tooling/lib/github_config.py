@@ -507,11 +507,10 @@ def desired_automation_environment() -> DesiredEnvironment:
 GITHUB_ACTIONS_INTEGRATION_ID = 15368
 GHAS_INTEGRATION_ID = 57789
 
-# The primary languages CodeQL analyzes: the single definition behind both the
-# CI-gates ruleset (``security / codeql`` and the GHAS ``CodeQL`` check are
-# required only for these) and ``vrg-github-repo-init``'s rendered ``ci.yml``
-# (``run-codeql: false`` for every other language), so a repo is never required
-# to report a CodeQL check its CI skips (vergil-project/vergil-tooling#4381).
+# The primary languages CodeQL analyzes. It now decides only the rendered
+# ``ci.yml`` line (``run-codeql: false`` for every other language): the CI-gates
+# ruleset no longer requires ``security / codeql`` or the GHAS ``CodeQL`` check
+# (epic vergil-project/.github#2029, vergil-project/vergil-tooling#4381).
 #
 # It is keyed by *primary-language* name, a subset of ``primary-language`` in
 # ``config._ENUMS``, because it is tested against ``project.primary_language``.
@@ -680,11 +679,6 @@ def _ci_gate_checks(
     # after a passing ``security / semgrep`` job, because it depends on GitHub's
     # asynchronous processing of the uploaded report (vergil-project/vergil-tooling#5227).
     checks.append(_make_ghas_check("Trivy"))
-
-    # CodeQL for supported languages, backed by GHAS code scanning
-    if lang in CODEQL_LANGUAGES:
-        checks.append(_make_check("security / codeql"))
-        checks.append(_make_ghas_check("CodeQL"))
 
     # Matrixed CI kinds are gated on the *stable*, version-agnostic
     # ``<kind> / evidence`` aggregate each reusable workflow emits — one per

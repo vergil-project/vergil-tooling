@@ -2064,14 +2064,12 @@ def _checks_terminal(checks: list[dict[str, str]], required: Collection[str]) ->
 
 
 # The fleet's required checks that a workflow job's output creates under another
-# name, mapped to the job that produces each (#4294). All three come from
-# vergil-actions' ci-security.yml: its ``semgrep``, ``trivy`` and ``codeql`` jobs
-# upload SARIF, and the GitHub Advanced Security app then registers ``Semgrep OSS``,
-# ``Trivy`` and ``CodeQL`` with no ``<job> /`` prefix (see
-# ``github_config.desired_ci_gates_rulesets``). A producing job that fails before
-# its upload leaves its check unregistered for good.
+# name, mapped to the job that produces each (#4294). Both come from
+# vergil-actions' ci-security.yml: its ``semgrep`` and ``trivy`` jobs upload SARIF,
+# and the GitHub Advanced Security app then registers ``Semgrep OSS`` and ``Trivy``
+# with no ``<job> /`` prefix (see ``github_config.desired_ci_gates_rulesets``). A
+# producing job that fails before its upload leaves its check unregistered for good.
 UPLOADED_CHECK_JOBS: dict[str, str] = {
-    "CodeQL": "codeql",
     "Semgrep OSS": "semgrep",
     "Trivy": "trivy",
 }

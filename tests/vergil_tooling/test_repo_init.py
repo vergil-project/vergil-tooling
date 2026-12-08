@@ -737,10 +737,10 @@ class TestRenderCiWorkflow:
 
     @pytest.mark.parametrize("language", [*sorted(_ENUMS["primary-language"]), ""])
     def test_codeql_run_matches_ruleset_requirement(self, language: str) -> None:
-        # For every primary language (and none), ci.yml runs CodeQL exactly when
-        # the CI-gates ruleset requires its checks, so the ruleset never waits
-        # on a check the workflow skips (issue #4381).
-        from vergil_tooling.lib.github_config import desired_ci_gates_rulesets
+        # Render-only (epic vergil-project/.github#2029, step 1): ci.yml runs CodeQL
+        # exactly for the CODEQL_LANGUAGES primary languages, and skips it for every
+        # other language and for no language. A later task replaces this test.
+        from vergil_tooling.lib.github_config import CODEQL_LANGUAGES
 
         ctx = RepoInitContext(org="vergil-project", name="test")
         ctx.primary_language = language
@@ -748,27 +748,7 @@ class TestRenderCiWorkflow:
         ctx.release_model = "tagged-release"
         runs_codeql = "run-codeql: false" not in render_ci_workflow(ctx)
 
-        project = ProjectConfig(
-            repository_type="library",
-            versioning_scheme="semver",
-            branching_model="library-release",
-            release_model="tagged-release",
-            primary_language=language or None,
-        )
-        ruleset = desired_ci_gates_rulesets(
-            project, CiConfig(versions=["latest"], integration_tests=False)
-        )[0]
-        required = {
-            str(check["context"])
-            for rule in ruleset.rules
-            if rule["type"] == "required_status_checks"
-            for check in cast("dict[str, list[dict[str, object]]]", rule["parameters"])[
-                "required_status_checks"
-            ]
-        }
-        requires_codeql = "security / codeql" in required
-        assert requires_codeql == ("CodeQL" in required)
-        assert runs_codeql == requires_codeql
+        assert runs_codeql == (language in CODEQL_LANGUAGES)
 
     def test_no_language_workflow(self) -> None:
         ctx = RepoInitContext(org="vergil-project", name="test")
