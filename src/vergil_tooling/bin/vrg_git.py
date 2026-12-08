@@ -1096,6 +1096,20 @@ def _branch_format_error(branch: str) -> str:
     return f"branch name must include a repo issue number ({branch}). {branch_names.FORMAT_HINT}"
 
 
+def _scratch_branch_refusal(branch: str) -> str | None:
+    """Refuse a malformed ``scratch/`` branch name; None when it is well formed.
+
+    A scratch branch is not an issue branch, so there is no issue lookup and no
+    directory lockstep. Its only creation rule is the scratch form, read from
+    lib.branch_names so it matches the vrg-commit guard.
+    """
+    if branch_names.parse_scratch_branch(branch) is not None:
+        return None
+    return (
+        f"scratch branch name is not well formed ({branch}). {branch_names.SCRATCH_FORMAT_HINT}"
+    )
+
+
 def _check_worktree_add(args: list[str]) -> str | None:
     """Reject a ``worktree add`` that violates the work-unit conventions.
 
@@ -1136,8 +1150,11 @@ def _check_worktree_add(args: list[str]) -> str | None:
 
     # Branch/directory lockstep: only when -b/-B creates an issue-family branch.
     # A worktree adopting an existing branch (no -b), or creating a release/*
-    # branch, carries no issue number and is left untouched.
+    # branch, carries no issue number and is left untouched. A scratch/ branch
+    # gets the scratch-form check only: it is not an issue branch.
     new_branch = _parse_new_branch(("-b", "-B"), args)
+    if new_branch is not None and branch_names.is_scratch_branch(new_branch):
+        return _scratch_branch_refusal(new_branch)
     if new_branch is None or not branch_names.requires_issue_number(new_branch):
         return None
     if not branch_names.is_valid_issue_branch(new_branch):
@@ -1277,6 +1294,8 @@ def _check_new_branch_name(subcmd: str, args: list[str]) -> str | None:
         if create_flags is None:
             return None
         new_branch = _parse_new_branch(create_flags, args)
+    if new_branch is not None and branch_names.is_scratch_branch(new_branch):
+        return _scratch_branch_refusal(new_branch)
     if new_branch is None or not branch_names.requires_issue_number(new_branch):
         return None
     if not branch_names.is_valid_issue_branch(new_branch):
