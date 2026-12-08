@@ -198,6 +198,39 @@ def test_status_legacy_comment_exits_1(layer: trust_stubs.FakeItems) -> None:
     assert "delete the legacy comment and run the task again" in message
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "## Awaiting a ruling\n\nN0.1: something\n\nN0.2: other",
+        "#Awaiting a ruling\n\nN0.1: something",
+        "### Awaiting a ruling   \n\nN0.1: something",
+    ],
+)
+def test_status_markdown_headed_legacy_comment_exits_1(
+    layer: trust_stubs.FakeItems, capsys: pytest.CaptureFixture[str], body: str
+) -> None:
+    set_issue(layer, by_agent(7, body))
+    with pytest.raises(TriageError) as caught:
+        stat()
+    message = "\n".join(caught.value.problems)
+    assert "comment 7 is a legacy-format comment" in message
+    assert "delete the legacy comment and run the task again" in message
+    code, out, err = run(capsys, "status", "--issue", "o/r#7")
+    assert (code, out) == (1, "")
+    assert "comment 7 is a legacy-format comment" in err
+
+
+def test_tally_counts_markdown_headed_legacy_comment(
+    layer: trust_stubs.FakeItems, capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_issue(layer, by_agent(1, "## Awaiting a ruling\n\nN0.1: something\n\nN0.2: other"))
+    code, out, err = run(capsys, "tally", "--issue", "o/r#7", "--json")
+    assert code == 0
+    data = json.loads(out)
+    assert (data["legacy"], data["untiered"], data["a"], data["b"], data["c"]) == (1, 0, 0, 0, 0)
+    assert "comment 1 is a legacy-format comment" in err
+
+
 def test_status_settled_heading_without_a_record_is_refused(layer: trust_stubs.FakeItems) -> None:
     set_issue(layer, by_agent(1, f"{SETTLED_HEADING}\n\n- N0.1 [A]: x"))
     with pytest.raises(TriageError, match="comment 1 has the 'Settled in the run' heading"):

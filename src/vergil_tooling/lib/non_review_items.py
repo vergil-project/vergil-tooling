@@ -227,6 +227,11 @@ def _validate_record(payload: dict[str, Any]) -> None:
         _check_record_item(item, settled=heading == "settled")
 
 
+def heading_of(body: str) -> str:
+    """The first line of *body* as heading text, without leading ``#`` markers or spaces."""
+    return body.split("\n", 1)[0].lstrip("#").strip()
+
+
 def _is_carrier(body: str) -> bool:
     """Whether a comment's first line is one of the two headings that carry non-review items."""
     return body.split("\n", 1)[0] in (SETTLED_HEADING, HEADING)
