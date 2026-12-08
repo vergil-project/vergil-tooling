@@ -13,11 +13,12 @@ from vergil_tooling.lib.update_deps.preflight import preflight
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from typing import NoReturn
 
 _MOD = "vergil_tooling.lib.update_deps.preflight"
 
 
-def _sync_ok(monkeypatch) -> None:
+def _sync_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".check_gh_auth", lambda: "owner/repo")
     monkeypatch.setattr(_MOD + ".config.read_config", lambda root: None)
     monkeypatch.setattr(_MOD + ".git.current_branch", lambda: "develop")
@@ -31,13 +32,13 @@ def _sync_ok(monkeypatch) -> None:
     monkeypatch.setattr(_MOD + ".git.remote_branches", lambda: {"develop", "main"})
 
 
-def test_preflight_creates_worktree_and_chdirs(monkeypatch) -> None:
+def test_preflight_creates_worktree_and_chdirs(monkeypatch: pytest.MonkeyPatch) -> None:
     _sync_ok(monkeypatch)
     chdirs: list[Path] = []
     made: dict[str, object] = {}
     wt_path = Path("/tmp/repo/.worktrees/deps-update-2.1.243")  # noqa: S108
 
-    def _fake_create(root, *, branch, base):  # noqa: ARG001
+    def _fake_create(root: Path, *, branch: str, base: str) -> Path:  # noqa: ARG001
         made.update(branch=branch, base=base)
         return wt_path
 
@@ -52,14 +53,14 @@ def test_preflight_creates_worktree_and_chdirs(monkeypatch) -> None:
     assert chdirs == [wt_path]
 
 
-def test_preflight_wraps_worktree_error(monkeypatch) -> None:
+def test_preflight_wraps_worktree_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """A ManagedWorktreeError from the shared helper is translated into the
     pipeline's own UpdateDepsError at the preflight boundary."""
     from vergil_tooling.lib.managed_worktree import ManagedWorktreeError
 
     _sync_ok(monkeypatch)
 
-    def _raise(root, *, branch, base):  # noqa: ARG001
+    def _raise(root: Path, *, branch: str, base: str) -> NoReturn:  # noqa: ARG001
         raise ManagedWorktreeError("path already exists")
 
     monkeypatch.setattr(_MOD + ".create_worktree", _raise)
@@ -68,14 +69,14 @@ def test_preflight_wraps_worktree_error(monkeypatch) -> None:
         preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
 
 
-def test_preflight_existing_deps_branch_fails_loud(monkeypatch) -> None:
+def test_preflight_existing_deps_branch_fails_loud(monkeypatch: pytest.MonkeyPatch) -> None:
     """A second off-cycle run on the same develop version must not reuse or
     clobber the in-flight deps/update-<version> branch (Review Focus 2)."""
     from vergil_tooling.lib.managed_worktree import ManagedWorktreeError
 
     _sync_ok(monkeypatch)
 
-    def collide(root, *, branch, base):  # noqa: ARG001
+    def collide(root: Path, *, branch: str, base: str) -> NoReturn:  # noqa: ARG001
         msg = f"branch {branch} already exists"
         raise ManagedWorktreeError(msg)
 
@@ -86,7 +87,7 @@ def test_preflight_existing_deps_branch_fails_loud(monkeypatch) -> None:
     assert "dependency-update PR" in str(info.value)
 
 
-def test_preflight_existing_local_deps_branch_fails_loud(monkeypatch) -> None:
+def test_preflight_existing_local_deps_branch_fails_loud(monkeypatch: pytest.MonkeyPatch) -> None:
     _sync_ok(monkeypatch)
     seen: list[str] = []
     monkeypatch.setattr(_MOD + ".git.ref_exists", lambda ref: seen.append(ref) or True)
@@ -97,7 +98,7 @@ def test_preflight_existing_local_deps_branch_fails_loud(monkeypatch) -> None:
     assert seen == ["refs/heads/deps/update-2.1.243"]
 
 
-def test_preflight_deps_branch_on_origin_fails_loud(monkeypatch) -> None:
+def test_preflight_deps_branch_on_origin_fails_loud(monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed run deletes its local branch; the PR head survives on origin."""
     _sync_ok(monkeypatch)
     monkeypatch.setattr(_MOD + ".git.remote_branches", lambda: {"develop", "deps/update-2.1.243"})
@@ -118,7 +119,7 @@ def _pr(state: str, number: int = 7, head: str = _HEAD) -> PullRequest:
 
 
 def _existing(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     prs: list[PullRequest],
     *,
     local: bool = False,
@@ -146,7 +147,7 @@ def _existing(
     monkeypatch.setattr(_MOD + ".branch_sweep.current_tip", lambda repo, branch: remote_tip)
     monkeypatch.setattr(_MOD + ".github.run", lambda *a: calls["gh"].append(a))
 
-    def _create(root, *, branch, base):  # noqa: ARG001
+    def _create(root: Path, *, branch: str, base: str) -> Path:  # noqa: ARG001
         calls["created"].append(branch)
         return Path("/tmp/repo/.worktrees/deps-update-2.1.243")  # noqa: S108
 
@@ -155,7 +156,9 @@ def _existing(
     return calls
 
 
-def test_preflight_merged_pr_reports_done(monkeypatch, capsys) -> None:
+def test_preflight_merged_pr_reports_done(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A branch left on origin after its PR merged: the update is done (exit 0)."""
     calls = _existing(monkeypatch, [_pr("CLOSED", 3, "b" * 40), _pr("MERGED", 7)])
     ctx = preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
@@ -169,14 +172,18 @@ def test_preflight_merged_pr_reports_done(monkeypatch, capsys) -> None:
     assert "already merged in https://github.com/owner/repo/pull/7" in out
 
 
-def test_preflight_merged_pr_with_local_branch_reports_done(monkeypatch) -> None:
+def test_preflight_merged_pr_with_local_branch_reports_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls = _existing(monkeypatch, [_pr("MERGED")], local=True, remote=False)
     ctx = preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
     assert ctx.landed_pr_url == "https://github.com/owner/repo/pull/7"
     assert calls["git"] == [("fetch", "origin", "develop")]
 
 
-def test_preflight_closed_pr_deletes_stale_branch_and_continues(monkeypatch, capsys) -> None:
+def test_preflight_closed_pr_deletes_stale_branch_and_continues(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     calls = _existing(monkeypatch, [_pr("CLOSED")], local=True, remote=True)
     ctx = preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
     assert ctx.landed_pr_url is None
@@ -188,7 +195,9 @@ def test_preflight_closed_pr_deletes_stale_branch_and_continues(monkeypatch, cap
     assert f"Deleted stale local branch {_BRANCH}" in out
 
 
-def test_preflight_closed_pr_remote_only_skips_local_delete(monkeypatch) -> None:
+def test_preflight_closed_pr_remote_only_skips_local_delete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls = _existing(monkeypatch, [_pr("CLOSED")])
     preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
     assert len(calls["gh"]) == 1
@@ -196,14 +205,16 @@ def test_preflight_closed_pr_remote_only_skips_local_delete(monkeypatch) -> None
     assert calls["created"] == [_BRANCH]
 
 
-def test_preflight_closed_pr_local_only_skips_remote_delete(monkeypatch) -> None:
+def test_preflight_closed_pr_local_only_skips_remote_delete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls = _existing(monkeypatch, [_pr("CLOSED")], local=True, remote=False)
     preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
     assert calls["gh"] == []
     assert ("branch", "-D", _BRANCH) in calls["git"]
 
 
-def test_preflight_closed_pr_remote_delete_failure_refuses(monkeypatch) -> None:
+def test_preflight_closed_pr_remote_delete_failure_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _existing(monkeypatch, [_pr("CLOSED")])
 
     def _fail(*a: str) -> None:
@@ -216,7 +227,7 @@ def test_preflight_closed_pr_remote_delete_failure_refuses(monkeypatch) -> None:
     assert calls["created"] == []
 
 
-def test_preflight_closed_pr_local_delete_failure_refuses(monkeypatch) -> None:
+def test_preflight_closed_pr_local_delete_failure_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _existing(monkeypatch, [_pr("CLOSED")], local=True, remote=False)
 
     def _git(*a: str) -> None:
@@ -229,7 +240,7 @@ def test_preflight_closed_pr_local_delete_failure_refuses(monkeypatch) -> None:
     assert calls["created"] == []
 
 
-def test_preflight_open_pr_refuses_in_flight(monkeypatch) -> None:
+def test_preflight_open_pr_refuses_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _existing(monkeypatch, [_pr("MERGED", 3), _pr("OPEN", 9)])
     with pytest.raises(UpdateDepsError, match=r"open PR #9\)\. An earlier dependency update"):
         preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
@@ -237,7 +248,7 @@ def test_preflight_open_pr_refuses_in_flight(monkeypatch) -> None:
     assert calls["created"] == []
 
 
-def test_preflight_no_pr_refuses_in_flight(monkeypatch) -> None:
+def test_preflight_no_pr_refuses_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _existing(monkeypatch, [])
     with pytest.raises(UpdateDepsError, match="it has no PR"):
         preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
@@ -245,7 +256,7 @@ def test_preflight_no_pr_refuses_in_flight(monkeypatch) -> None:
     assert calls["created"] == []
 
 
-def test_preflight_unexpected_pr_state_refuses(monkeypatch) -> None:
+def test_preflight_unexpected_pr_state_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     _existing(monkeypatch, [_pr("DRAFTY")])
     with pytest.raises(UpdateDepsError, match="unexpected state 'DRAFTY'"):
         preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
@@ -259,7 +270,7 @@ def test_preflight_unexpected_pr_state_refuses(monkeypatch) -> None:
     ],
 )
 def test_preflight_reused_branch_tip_refuses(
-    monkeypatch, local, remote, local_tip, remote_tip
+    monkeypatch: pytest.MonkeyPatch, local: bool, remote: bool, local_tip: str, remote_tip: str
 ) -> None:
     """A tip that is not the last PR's head holds commits no PR covers: never delete it."""
     calls = _existing(
@@ -280,7 +291,9 @@ def test_preflight_reused_branch_tip_refuses(
     "error",
     [subprocess.CalledProcessError(1, ["gh"]), ValueError("bad response")],
 )
-def test_preflight_pr_lookup_failure_refuses(monkeypatch, error) -> None:
+def test_preflight_pr_lookup_failure_refuses(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
     _existing(monkeypatch, [])
 
     def _raise(repo: str, branch: str) -> list[PullRequest]:
@@ -291,7 +304,7 @@ def test_preflight_pr_lookup_failure_refuses(monkeypatch, error) -> None:
         preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
 
 
-def test_preflight_rejects_non_develop(monkeypatch) -> None:
+def test_preflight_rejects_non_develop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".check_gh_auth", lambda: "owner/repo")
     monkeypatch.setattr(_MOD + ".config.read_config", lambda root: None)
     monkeypatch.setattr(_MOD + ".git.current_branch", lambda: "feature/x")
@@ -299,7 +312,7 @@ def test_preflight_rejects_non_develop(monkeypatch) -> None:
         preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
 
 
-def test_preflight_rejects_dirty_tree(monkeypatch) -> None:
+def test_preflight_rejects_dirty_tree(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".check_gh_auth", lambda: "owner/repo")
     monkeypatch.setattr(_MOD + ".config.read_config", lambda root: None)
     monkeypatch.setattr(_MOD + ".git.current_branch", lambda: "develop")
@@ -308,7 +321,7 @@ def test_preflight_rejects_dirty_tree(monkeypatch) -> None:
         preflight(repo_root=Path("/tmp/repo"))  # noqa: S108
 
 
-def test_preflight_rejects_out_of_sync_develop(monkeypatch) -> None:
+def test_preflight_rejects_out_of_sync_develop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".check_gh_auth", lambda: "owner/repo")
     monkeypatch.setattr(_MOD + ".config.read_config", lambda root: None)
     monkeypatch.setattr(_MOD + ".git.current_branch", lambda: "develop")
@@ -322,7 +335,9 @@ def test_preflight_rejects_out_of_sync_develop(monkeypatch) -> None:
 # --- The fast-forward vrg-release asks for (spec §6.6 of epic #1218) ---
 
 
-def _behind_develop(monkeypatch, events: list[str], *, ancestor: bool = True) -> dict[str, str]:
+def _behind_develop(
+    monkeypatch: pytest.MonkeyPatch, events: list[str], *, ancestor: bool = True
+) -> dict[str, str]:
     """A clean develop one merge behind origin/develop; git calls go to *events*."""
     _sync_ok(monkeypatch)
     refs = {"HEAD": "a" * 40, "origin/develop": "b" * 40}
@@ -354,7 +369,7 @@ def _behind_develop(monkeypatch, events: list[str], *, ancestor: bool = True) ->
     monkeypatch.setattr(_MOD + ".git.is_ancestor", lambda _a, _d: ancestor)
     monkeypatch.setattr(_MOD + ".checkout_lock", fake_lock)
 
-    def fake_create(_root, *, branch, base):  # noqa: ARG001
+    def fake_create(_root: Path, *, branch: str, base: str) -> Path:  # noqa: ARG001
         events.append("create-worktree")
         return Path("/tmp/repo/.worktrees/deps")  # noqa: S108
 
@@ -363,7 +378,9 @@ def _behind_develop(monkeypatch, events: list[str], *, ancestor: bool = True) ->
     return refs
 
 
-def test_update_deps_preflight_fast_forwards_from_release(monkeypatch, capsys) -> None:
+def test_update_deps_preflight_fast_forwards_from_release(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     events: list[str] = []
     refs = _behind_develop(monkeypatch, events)
     preflight(repo_root=Path("/tmp/repo"), fast_forward=True)  # noqa: S108
@@ -378,7 +395,9 @@ def test_update_deps_preflight_fast_forwards_from_release(monkeypatch, capsys) -
     assert "Fast-forwarded develop aaaaaaaa..bbbbbbbb" in capsys.readouterr().out
 
 
-def test_update_deps_preflight_diverged_refuses_from_release(monkeypatch) -> None:
+def test_update_deps_preflight_diverged_refuses_from_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     events: list[str] = []
     _behind_develop(monkeypatch, events, ancestor=False)
     with pytest.raises(UpdateDepsError, match="has diverged from origin/develop"):
@@ -390,7 +409,7 @@ def test_update_deps_preflight_diverged_refuses_from_release(monkeypatch) -> Non
     ]
 
 
-def test_update_deps_preflight_standalone_unchanged(monkeypatch) -> None:
+def test_update_deps_preflight_standalone_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run standalone, a develop behind origin still refuses, with no lock taken."""
     events: list[str] = []
     refs = _behind_develop(monkeypatch, events)

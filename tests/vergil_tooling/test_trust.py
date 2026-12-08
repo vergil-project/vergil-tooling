@@ -313,7 +313,9 @@ def test_read_issue_outsider_body_reported_without_require(fake: Any) -> None:
 class FakeBodies:
     """A fake ``github.graphql`` for :func:`trust.read_bodies`: one item answer per number."""
 
-    def __init__(self, items: dict[int, Any], body_edits: list[dict[str, Any]] | None = None):
+    def __init__(
+        self, items: dict[int, Any], body_edits: list[dict[str, Any]] | None = None
+    ) -> None:
         self.items = items
         self.body_edits = body_edits or []
         self.calls: list[tuple[str, dict[str, object]]] = []

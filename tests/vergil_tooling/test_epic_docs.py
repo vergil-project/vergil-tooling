@@ -716,7 +716,7 @@ def test_entry_for_rejects_bad_input() -> None:
 class _Tree:
     """A fake org: directory listings and files by (repo, path), with default branches."""
 
-    def __init__(self, files: set[tuple[str, str]], branches: dict[str, str] | None = None):
+    def __init__(self, files: set[tuple[str, str]], branches: dict[str, str] | None = None) -> None:
         self.files = files
         self.branches = branches or {_HOME: "develop", "vergil-vm": "main"}
         self.listed: list[str] = []

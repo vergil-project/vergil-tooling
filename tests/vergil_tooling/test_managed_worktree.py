@@ -25,7 +25,7 @@ def test_worktree_path_slugifies_branch(tmp_path: Path) -> None:
     assert path == tmp_path / ".worktrees" / "release-2.1.0"
 
 
-def test_create_worktree_adds_off_base(tmp_path: Path, monkeypatch) -> None:
+def test_create_worktree_adds_off_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: runs.append(a))
     path = create_worktree(tmp_path, branch="chore/dep-update-20260610", base="develop")
@@ -41,7 +41,9 @@ def test_create_worktree_adds_off_base(tmp_path: Path, monkeypatch) -> None:
     ) in runs
 
 
-def test_create_worktree_rejects_existing_path(tmp_path: Path, monkeypatch) -> None:
+def test_create_worktree_rejects_existing_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: None)
     target = tmp_path / ".worktrees" / "chore-dep-update-20260610"
     target.mkdir(parents=True)
@@ -49,7 +51,9 @@ def test_create_worktree_rejects_existing_path(tmp_path: Path, monkeypatch) -> N
         create_worktree(tmp_path, branch="chore/dep-update-20260610", base="develop")
 
 
-def test_create_detached_worktree_adds_on_no_branch(tmp_path: Path, monkeypatch) -> None:
+def test_create_detached_worktree_adds_on_no_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: runs.append(a))
     path = create_detached_worktree(tmp_path, branch="release/2.1.0", base="develop")
@@ -59,7 +63,9 @@ def test_create_detached_worktree_adds_on_no_branch(tmp_path: Path, monkeypatch)
     assert runs == [("worktree", "add", "--detach", str(expected), "develop")]
 
 
-def test_create_detached_worktree_rejects_existing_path(tmp_path: Path, monkeypatch) -> None:
+def test_create_detached_worktree_rejects_existing_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: runs.append(a))
     (tmp_path / ".worktrees" / "release-2.1.0").mkdir(parents=True)
@@ -68,7 +74,9 @@ def test_create_detached_worktree_rejects_existing_path(tmp_path: Path, monkeypa
     assert runs == []
 
 
-def test_adopt_worktree_attaches_to_existing_branch(tmp_path: Path, monkeypatch) -> None:
+def test_adopt_worktree_attaches_to_existing_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: runs.append(a))
     path = adopt_worktree(tmp_path, branch="release/2.1.0")
@@ -78,7 +86,9 @@ def test_adopt_worktree_attaches_to_existing_branch(tmp_path: Path, monkeypatch)
     assert ("worktree", "add", str(expected), "release/2.1.0") in runs
 
 
-def test_adopt_worktree_reuses_existing_path(tmp_path: Path, monkeypatch) -> None:
+def test_adopt_worktree_reuses_existing_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: runs.append(a))
     target = tmp_path / ".worktrees" / "release-2.1.0"
@@ -128,7 +138,9 @@ def test_adopt_worktree_names_a_branch_checked_out_elsewhere(
     assert not (repo / ".worktrees" / "release-2.1.0").exists()
 
 
-def test_adopt_worktree_wraps_any_add_failure(tmp_path: Path, monkeypatch) -> None:
+def test_adopt_worktree_wraps_any_add_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def _fail(*args: str) -> None:
         raise subprocess.CalledProcessError(128, ("git", *args), stderr="fatal: boom")
 
@@ -140,7 +152,7 @@ def test_adopt_worktree_wraps_any_add_failure(tmp_path: Path, monkeypatch) -> No
     assert isinstance(info.value.__cause__, subprocess.CalledProcessError)
 
 
-def test_remove_worktree_force_removes(tmp_path: Path, monkeypatch) -> None:
+def test_remove_worktree_force_removes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: runs.append(a))
     remove_worktree(tmp_path / ".worktrees" / "x", branch="deps/update-x", reason="test")
@@ -148,7 +160,7 @@ def test_remove_worktree_force_removes(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_remove_worktree_logs_the_removal(
-    tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Every managed removal (update-deps' worktree among them) is logged with its reason."""
     monkeypatch.setattr(_MOD + ".git.run", lambda *_a: None)
@@ -161,7 +173,7 @@ def test_remove_worktree_logs_the_removal(
 
 
 def test_remove_worktree_failure_logs_nothing(
-    tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A removal git refused is no removal: nothing is logged."""
 

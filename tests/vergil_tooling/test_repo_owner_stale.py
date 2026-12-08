@@ -37,26 +37,26 @@ def test_unreadable_is_not_stale_with_reason() -> None:
     assert verdict == stale.Staleness(stale=False, reason="unreadable")
 
 
-def test_stale_when_task_closed(tmp_path, monkeypatch) -> None:
+def test_stale_when_task_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     states = {TASK: "CLOSED", EPIC: "OPEN"}
     monkeypatch.setattr(stale, "_issue_state", lambda ref: states[ref])
     verdict = stale.judge(_states(tmp_path))
     assert verdict == stale.Staleness(stale=True, reason="task closed")
 
 
-def test_stale_when_epic_closed(tmp_path, monkeypatch) -> None:
+def test_stale_when_epic_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     states = {TASK: "OPEN", EPIC: "CLOSED"}
     monkeypatch.setattr(stale, "_issue_state", lambda ref: states[ref])
     verdict = stale.judge(_states(tmp_path))
     assert verdict == stale.Staleness(stale=True, reason="epic closed")
 
 
-def test_open_task_and_epic_is_not_stale(tmp_path, monkeypatch) -> None:
+def test_open_task_and_epic_is_not_stale(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stale, "_issue_state", lambda ref: "OPEN")
     assert stale.judge(_states(tmp_path)).stale is False
 
 
-def test_issue_read_failure_raises(tmp_path, monkeypatch) -> None:
+def test_issue_read_failure_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def failing_read(*args: str) -> object:
         del args
         raise subprocess.CalledProcessError(1, ["gh"], output="", stderr="HTTP 502")
@@ -67,7 +67,9 @@ def test_issue_read_failure_raises(tmp_path, monkeypatch) -> None:
         stale.judge(_states(tmp_path))
 
 
-def test_other_task_holder_is_judged_on_its_own_task(tmp_path, monkeypatch) -> None:
+def test_other_task_holder_is_judged_on_its_own_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     seen: list[str] = []
 
     def state_of(ref: str) -> str:
@@ -82,14 +84,16 @@ def test_other_task_holder_is_judged_on_its_own_task(tmp_path, monkeypatch) -> N
 
 
 @pytest.mark.parametrize("reply", [{}, {"state": "WEIRD"}])
-def test_unexpected_issue_reply_raises(tmp_path: Path, monkeypatch, reply: dict) -> None:
+def test_unexpected_issue_reply_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict
+) -> None:
     monkeypatch.setattr(github, "read_json", lambda *args: reply)
     monkeypatch.setattr(github, "target_org", lambda org: contextlib.nullcontext())
     with pytest.raises(stale.IssueReadError, match="no OPEN or CLOSED state"):
         stale.judge(_states(tmp_path))
 
 
-def test_issue_state_reads_the_open_state(monkeypatch) -> None:
+def test_issue_state_reads_the_open_state(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(github, "read_json", lambda *args: {"state": "OPEN"})
     monkeypatch.setattr(github, "target_org", lambda org: contextlib.nullcontext())
     assert stale._issue_state(TASK) == "OPEN"

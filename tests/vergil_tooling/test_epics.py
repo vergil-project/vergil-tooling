@@ -1712,7 +1712,7 @@ def test_find_epic_by_title_uses_supplied_labels() -> None:
     assert "archive" in args and "ad-hoc" in args and "epic" not in args
 
 
-def _fake_issue_list(rows: list[dict]):
+def _fake_issue_list(rows: list[dict]) -> Callable[..., list[dict]]:
     """A ``gh issue list`` stand-in that pages like gh: newest first, ``--limit`` rows.
 
     gh returns at most 30 rows when no ``--limit`` is passed (#3822).
@@ -1968,7 +1968,13 @@ def test_ensure_adhoc_epic_create_self_heals_labels() -> None:
 
 def test_ensure_adhoc_archive_heals_legacy_in_place() -> None:
     # No new-form archive exists, but a legacy one does: heal it, don't create.
-    def fake_find(home, title, *, prefer_oldest=False, labels=("epic", "ad-hoc")):
+    def fake_find(
+        home: str,
+        title: str,
+        *,
+        prefer_oldest: bool = False,
+        labels: tuple[str, ...] = ("epic", "ad-hoc"),
+    ) -> IssueRef | None:
         if tuple(labels) == ("archive", "ad-hoc"):
             return None  # no new-form archive yet
         if title == "Epic (ad hoc): tooling — 2026-Q3":

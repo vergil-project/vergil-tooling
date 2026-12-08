@@ -803,7 +803,7 @@ def test_fetch_config_from_ref_no_content_field() -> None:
 # -- _resolve_config (main -> develop -> local cwd) --------------------------
 
 
-def _by_ref(results: dict[str, object]):
+def _by_ref(results: dict[str, object]) -> Callable[[str, str], object]:
     """Build a _fetch_config_from_ref side_effect from a ref->result mapping."""
 
     def _fake(_repo: str, ref: str) -> object:

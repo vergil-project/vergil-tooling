@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -17,6 +18,9 @@ from vergil_tooling.lib.labels import (
     load_labels,
     sync_labels,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # GitHub default labels that must not collide with the registry.
 #
@@ -180,7 +184,7 @@ def _spec(name: str) -> dict[str, str]:
     return next(entry for entry in load_labels()["labels"] if entry["name"] == name)
 
 
-def _fake_gh(repo_labels: dict[str, tuple[str, str]]):
+def _fake_gh(repo_labels: dict[str, tuple[str, str]]) -> Callable[..., None]:
     """A stand-in for ``gh label create --force`` over an in-memory label set."""
 
     def run(*args: str) -> None:

@@ -4,6 +4,7 @@ import dataclasses
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -32,6 +33,10 @@ from vergil_tooling.lib.update_deps.failure import failure_summary, tail_output
 from vergil_tooling.lib.update_deps.orchestrator import run_update
 from vergil_tooling.lib.update_deps.report import HeldBack
 from vergil_tooling.lib.update_deps.updater import UpdateResult
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import NoReturn
 
 _MOD = "vergil_tooling.lib.update_deps.pr"
 
@@ -154,7 +159,7 @@ def test_pr_body_escapes_linkage_text_quoted_from_failure_output() -> None:
     assert "see #8 in prose" in body
 
 
-def test_prepare_pr_pushes_ensures_label_and_labels_pr(monkeypatch) -> None:
+def test_prepare_pr_pushes_ensures_label_and_labels_pr(monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[list[str]] = []
     git_runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".ensure_labels", lambda repo, names: runs.append([repo, *names]))
@@ -226,7 +231,9 @@ def _prepare_with_create(
     return ctx, creates, gh_runs, slept
 
 
-def test_prepare_pr_adopts_the_pr_a_failed_create_opened_and_labels_it(monkeypatch) -> None:
+def test_prepare_pr_adopts_the_pr_a_failed_create_opened_and_labels_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The label is added after the create, so an adopted PR is labelled again."""
     ctx, creates, gh_runs, slept = _prepare_with_create(monkeypatch, [_TIMEOUT], [[_OPEN_DEPS_PR]])
     assert ctx.pr_url == _DEPS_PR
@@ -235,7 +242,7 @@ def test_prepare_pr_adopts_the_pr_a_failed_create_opened_and_labels_it(monkeypat
     assert slept == []
 
 
-def test_prepare_pr_refuses_an_open_pr_it_did_not_open(monkeypatch) -> None:
+def test_prepare_pr_refuses_an_open_pr_it_did_not_open(monkeypatch: pytest.MonkeyPatch) -> None:
     other = dataclasses.replace(_OPEN_DEPS_PR, head_oid="ffff")
     with pytest.raises(UpdateDepsError, match="was not adopted") as exc:
         _prepare_with_create(monkeypatch, [_TIMEOUT], [[other]])
@@ -244,7 +251,7 @@ def test_prepare_pr_refuses_an_open_pr_it_did_not_open(monkeypatch) -> None:
     assert "its head commit is 'ffff', not 'h0'" in str(exc.value)
 
 
-def test_prepare_pr_create_that_really_failed_is_retried(monkeypatch) -> None:
+def test_prepare_pr_create_that_really_failed_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, creates, gh_runs, slept = _prepare_with_create(monkeypatch, [_TIMEOUT, _DEPS_PR], [[]])
     assert ctx.pr_url == _DEPS_PR
     assert len(creates) == 2
@@ -303,7 +310,7 @@ class _Path:
         )
 
 
-def _arm_ctx(monkeypatch) -> UpdateDepsContext:
+def _arm_ctx(monkeypatch: pytest.MonkeyPatch) -> UpdateDepsContext:
     monkeypatch.setattr(_MOD + ".git.read_output", lambda *a: _HEAD)  # noqa: ARG005
     # The update never merges its PR itself: GitHub's auto-merge does (spec §5.4).
     monkeypatch.setattr(_MOD + ".pr_merge.wait_and_merge", _never("wait_and_merge"))
@@ -315,14 +322,16 @@ def _arm_ctx(monkeypatch) -> UpdateDepsContext:
     return ctx
 
 
-def _never(name: str):
+def _never(name: str) -> Callable[..., None]:
     def _fail(*a: object, **k: object) -> None:
         pytest.fail(f"{name} called with {a} {k}")
 
     return _fail
 
 
-def _real_path_under(monkeypatch, lock: LockState) -> tuple[list[str], list[int]]:
+def _real_path_under(
+    monkeypatch: pytest.MonkeyPatch, lock: LockState
+) -> tuple[list[str], list[int]]:
     """Run the real ``pr_path.arm`` with *lock* as the release lock, GitHub stubbed.
 
     Returns the PRs auto-merge was turned on for and the PRs an arming ref
@@ -373,7 +382,9 @@ def _held_lock(token: str) -> LockState:
     return LockState(sha="c" * 40, record=record, error="")
 
 
-def test_holder_pass_lets_the_release_deps_pr_arm_under_lock(monkeypatch) -> None:
+def test_holder_pass_lets_the_release_deps_pr_arm_under_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The release's own update arms with the holder's pass while its lock is held."""
     token = "t" * 32
     enabled, created = _real_path_under(monkeypatch, _held_lock(token))
@@ -392,7 +403,7 @@ def test_holder_pass_lets_the_release_deps_pr_arm_under_lock(monkeypatch) -> Non
     assert not ctx.held
 
 
-def test_standalone_update_deps_held_under_lock(monkeypatch) -> None:
+def test_standalone_update_deps_held_under_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     """A standalone vrg-update-deps passes no holder's pass: its PR is held, never armed."""
     enabled, created = _real_path_under(monkeypatch, _held_lock("t" * 32))
     monkeypatch.setattr(_MOD + ".pr_merge.wait_until_merged", _never("wait_until_merged"))
@@ -405,7 +416,7 @@ def test_standalone_update_deps_held_under_lock(monkeypatch) -> None:
     assert ctx.merged is False
 
 
-def test_a_stale_holder_pass_is_held_too(monkeypatch) -> None:
+def test_a_stale_holder_pass_is_held_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass that is not the token of the lock as it stands is no pass at all."""
     enabled, _created = _real_path_under(monkeypatch, _held_lock("t" * 32))
     monkeypatch.setattr(_MOD + ".pr_merge.wait_until_merged", _never("wait_until_merged"))
@@ -415,7 +426,7 @@ def test_a_stale_holder_pass_is_held_too(monkeypatch) -> None:
     assert ctx.held == "held for release 2.1.243"
 
 
-def test_run_update_passes_holder_pass_to_path(monkeypatch) -> None:
+def test_run_update_passes_holder_pass_to_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """``run_update(holder_pass=…)`` reaches ``pr_path.arm`` through the merge stage."""
     orchestrator = "vergil_tooling.lib.update_deps.orchestrator"
     state_ctx = _arm_ctx(monkeypatch)
@@ -447,7 +458,7 @@ def test_run_update_passes_holder_pass_to_path(monkeypatch) -> None:
     assert path.passes == [None]
 
 
-def test_deps_pr_armed_with_merge_method(monkeypatch) -> None:
+def test_deps_pr_armed_with_merge_method(monkeypatch: pytest.MonkeyPatch) -> None:
     """The path works MERGE out from the dependency-update label, pinned to the pushed head."""
     snap = _snapshot(("dependency-update",))
     read = pr_path._PR(snap=snap, draft=False, repo="o/r", number=9, branch=snap.head_ref)  # noqa: SLF001
@@ -486,7 +497,7 @@ def test_deps_pr_armed_with_merge_method(monkeypatch) -> None:
     assert ctx.merged is True
 
 
-def test_deps_pr_waits_and_never_merges(monkeypatch) -> None:
+def test_deps_pr_waits_and_never_merges(monkeypatch: pytest.MonkeyPatch) -> None:
     """``armed``: wait until GitHub merges it, with the finalize deadline; no merge call."""
     path = _Path("armed")
     monkeypatch.setattr(_MOD + ".pr_path.arm", path)
@@ -504,7 +515,9 @@ def test_deps_pr_waits_and_never_merges(monkeypatch) -> None:
     assert ctx.merged is True
 
 
-def test_deps_pr_merged_by_the_path_returns_without_waiting(monkeypatch) -> None:
+def test_deps_pr_merged_by_the_path_returns_without_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(_MOD + ".pr_path.arm", _Path("merged"))
     monkeypatch.setattr(_MOD + ".pr_merge.wait_until_merged", _never("wait_until_merged"))
     ctx = _arm_ctx(monkeypatch)
@@ -513,7 +526,7 @@ def test_deps_pr_merged_by_the_path_returns_without_waiting(monkeypatch) -> None
     assert ctx.merged is True
 
 
-def test_deps_pr_refused_recorded_with_reason_no_wait(monkeypatch) -> None:
+def test_deps_pr_refused_recorded_with_reason_no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".pr_path.arm", _Path("refused", "provenance violations found"))
     monkeypatch.setattr(_MOD + ".pr_merge.wait_until_merged", _never("wait_until_merged"))
     recorded: list[str] = []
@@ -525,7 +538,9 @@ def test_deps_pr_refused_recorded_with_reason_no_wait(monkeypatch) -> None:
     assert ctx.merged is False
 
 
-def test_arm_and_wait_held_returns_without_waiting(monkeypatch, capsys) -> None:
+def test_arm_and_wait_held_returns_without_waiting(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A standalone update held by a release: reported, no wait, no merge failure recorded."""
     monkeypatch.setattr(_MOD + ".pr_path.arm", _Path("held", "held for release 2.1.244"))
     monkeypatch.setattr(_MOD + ".pr_merge.wait_until_merged", _never("wait_until_merged"))
@@ -539,8 +554,14 @@ def test_arm_and_wait_held_returns_without_waiting(monkeypatch, capsys) -> None:
     assert f"{_PR_URL}: held for release 2.1.244; the release's re-arm sweep arms it" in out
 
 
-def test_deps_pr_path_error_raises(monkeypatch) -> None:
-    def _broken(url, *, clone=None, head=None, holder_pass=None):  # noqa: ARG001
+def test_deps_pr_path_error_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _broken(
+        url: str,
+        *,
+        clone: Path | None = None,
+        head: str | None = None,
+        holder_pass: str | None = None,
+    ) -> NoReturn:  # noqa: ARG001
         msg = f"{url}: reading the PR failed: boom"
         raise pr_path.PRPathError(msg)
 
@@ -553,7 +574,7 @@ def test_deps_pr_path_error_raises(monkeypatch) -> None:
     assert ctx.merged is False
 
 
-def test_deps_pr_bad_deadline_refuses_before_arming(monkeypatch) -> None:
+def test_deps_pr_bad_deadline_refuses_before_arming(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".pr_path.arm", _never("pr_path.arm"))
     monkeypatch.setenv("VRG_FINALIZE_DEADLINE", "soon")
     ctx = _arm_ctx(monkeypatch)
@@ -561,7 +582,7 @@ def test_deps_pr_bad_deadline_refuses_before_arming(monkeypatch) -> None:
         pr.arm_and_wait(ctx)
 
 
-def test_deps_pr_raises_without_branch(monkeypatch) -> None:
+def test_deps_pr_raises_without_branch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".pr_path.arm", _never("pr_path.arm"))
     ctx = _arm_ctx(monkeypatch)
     ctx.branch = None
@@ -576,7 +597,9 @@ def test_deps_pr_raises_without_branch(monkeypatch) -> None:
         (False, "Branch deps/update-2.1.243 already deleted on origin."),
     ],
 )
-def test_delete_merged_branch_deletes_on_origin(monkeypatch, capsys, existed, message) -> None:
+def test_delete_merged_branch_deletes_on_origin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], existed: bool, message: str
+) -> None:
     """The merged branch is deleted as its own API step, not gh pr merge --delete-branch."""
     endpoints: list[str] = []
     monkeypatch.setattr(
@@ -590,7 +613,7 @@ def test_delete_merged_branch_deletes_on_origin(monkeypatch, capsys, existed, me
 
 
 def test_delete_merged_branch_counts_a_422_missing_reference_as_deleted(
-    monkeypatch, capsys
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """delete-on-merge got there first: GitHub answers 422 "Reference does not exist"."""
 
@@ -608,7 +631,7 @@ def test_delete_merged_branch_counts_a_422_missing_reference_as_deleted(
     assert "Branch deps/update-2.1.243 already deleted on origin." in capsys.readouterr().out
 
 
-def test_delete_merged_branch_other_422_raises(monkeypatch) -> None:
+def test_delete_merged_branch_other_422_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     def _refused(ep: str) -> bool:
         raise github.GitHubAPIError(1, ("gh", "api", ep), stderr="gh: Validation Failed (HTTP 422)")
 
@@ -617,7 +640,9 @@ def test_delete_merged_branch_other_422_raises(monkeypatch) -> None:
         pr.delete_merged_branch(_ctx())
 
 
-def test_delete_merged_branch_deletes_a_local_copy(monkeypatch, capsys) -> None:
+def test_delete_merged_branch_deletes_a_local_copy(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A local branch left by an earlier run is deleted too (#4952)."""
     monkeypatch.setattr(_MOD + ".github.delete_if_exists", lambda ep: True)  # noqa: ARG005
     refs: list[str] = []
@@ -630,7 +655,7 @@ def test_delete_merged_branch_deletes_a_local_copy(monkeypatch, capsys) -> None:
     assert "Deleted merged branch deps/update-2.1.243 locally." in capsys.readouterr().out
 
 
-def test_delete_merged_branch_origin_failure_raises(monkeypatch) -> None:
+def test_delete_merged_branch_origin_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed deletion on origin is loud and fails the run (#4952)."""
 
     def _fail(ep: str) -> bool:
@@ -648,7 +673,7 @@ def test_delete_merged_branch_origin_failure_raises(monkeypatch) -> None:
     assert "git push origin --delete deps/update-2.1.243" in message
 
 
-def test_delete_merged_branch_local_failure_raises(monkeypatch) -> None:
+def test_delete_merged_branch_local_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".github.delete_if_exists", lambda ep: False)  # noqa: ARG005
     monkeypatch.setattr(_MOD + ".git.ref_exists", lambda ref: True)  # noqa: ARG005
 
@@ -680,8 +705,10 @@ def test_arm_and_wait_raises_without_pr_url() -> None:
         pr.arm_and_wait(ctx)
 
 
-def test_arm_and_wait_records_a_failed_wait_instead_of_raising(monkeypatch) -> None:
-    def _abort(url, *, deadline_secs):  # noqa: ARG001
+def test_arm_and_wait_records_a_failed_wait_instead_of_raising(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _abort(url: str, *, deadline_secs: int) -> NoReturn:  # noqa: ARG001
         msg = "nope"
         raise pr_merge.MergeAbortError(msg)
 
@@ -696,7 +723,7 @@ def test_arm_and_wait_records_a_failed_wait_instead_of_raising(monkeypatch) -> N
     assert ctx.merged is False
 
 
-def test_record_merge_failure_lists_failed_checks(monkeypatch) -> None:
+def test_record_merge_failure_lists_failed_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".github.failed_check_names", lambda url: ["test / 3.12"])
     edits: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -714,7 +741,7 @@ def test_record_merge_failure_lists_failed_checks(monkeypatch) -> None:
     assert "## Failure: merge" in edits[0][1]
 
 
-def test_record_merge_failure_without_failed_checks(monkeypatch) -> None:
+def test_record_merge_failure_without_failed_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".github.failed_check_names", lambda url: [])
     monkeypatch.setattr(_MOD + ".github.edit_pr_body", lambda url, *, body: None)
     ctx = _ctx()
@@ -788,15 +815,15 @@ def test_update_fix_task_body_without_updater_name() -> None:
     assert "re-run `vrg-update-deps` from a clean `develop`" in body
 
 
-def _no_open_tasks(monkeypatch) -> None:
+def _no_open_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".github.read_json", lambda *a: [])
 
 
-def test_file_fix_task_for_update_failure_needs_no_pr(monkeypatch) -> None:
+def test_file_fix_task_for_update_failure_needs_no_pr(monkeypatch: pytest.MonkeyPatch) -> None:
     _no_open_tasks(monkeypatch)
     bodies: list[str] = []
 
-    def fake_run(cmd, **_kw):
+    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         bodies.append(Path(cmd[cmd.index("--body-file") + 1]).read_text(encoding="utf-8"))
         return subprocess.CompletedProcess(
             cmd,
@@ -805,7 +832,7 @@ def test_file_fix_task_for_update_failure_needs_no_pr(monkeypatch) -> None:
             stderr="",
         )
 
-    def no_edit(url, *, body):  # noqa: ARG001
+    def no_edit(url: str, *, body: str) -> NoReturn:  # noqa: ARG001
         msg = "an update failure has no PR body to edit"
         raise AssertionError(msg)
 
@@ -823,12 +850,12 @@ def test_fix_task_body_requires_failure() -> None:
         pr.build_fix_task_body(_ctx())
 
 
-def test_file_fix_task_creates_adhoc_issue_and_links_pr(monkeypatch) -> None:
+def test_file_fix_task_creates_adhoc_issue_and_links_pr(monkeypatch: pytest.MonkeyPatch) -> None:
     _no_open_tasks(monkeypatch)
     seen: dict[str, object] = {}
     cmds: list[list[str]] = []
 
-    def fake_run(cmd, **kw):
+    def fake_run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
         cmds.append(list(cmd))
         seen["kw"] = kw
         seen["body"] = Path(cmd[cmd.index("--body-file") + 1]).read_text(encoding="utf-8")
@@ -860,7 +887,9 @@ def test_file_fix_task_creates_adhoc_issue_and_links_pr(monkeypatch) -> None:
     ("version", "url", "kind"),
     [(None, "u", "validation"), ("2.1.243", None, "validation"), (None, None, "update")],
 )
-def test_file_fix_task_requires_version_and_pr(version, url, kind) -> None:
+def test_file_fix_task_requires_version_and_pr(
+    version: str | None, url: str | None, kind: FailureKind
+) -> None:
     ctx = _ctx()
     ctx.version = version
     ctx.pr_url = url
@@ -882,7 +911,7 @@ def test_file_fix_task_requires_failure() -> None:
         pr.file_fix_task(ctx)
 
 
-def test_file_fix_task_fails_loud_on_error(monkeypatch) -> None:
+def test_file_fix_task_fails_loud_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
     _no_open_tasks(monkeypatch)
     monkeypatch.setattr(
         _MOD + ".subprocess.run",
@@ -896,7 +925,7 @@ def test_file_fix_task_fails_loud_on_error(monkeypatch) -> None:
     assert info.value.detail == "no installation"
 
 
-def test_file_fix_task_fails_loud_on_unparseable_output(monkeypatch) -> None:
+def test_file_fix_task_fails_loud_on_unparseable_output(monkeypatch: pytest.MonkeyPatch) -> None:
     _no_open_tasks(monkeypatch)
     monkeypatch.setattr(
         _MOD + ".subprocess.run",
@@ -909,7 +938,7 @@ def test_file_fix_task_fails_loud_on_unparseable_output(monkeypatch) -> None:
         pr.file_fix_task(ctx)
 
 
-def test_cleanup_worktree_chdir_remove_delete(monkeypatch) -> None:
+def test_cleanup_worktree_chdir_remove_delete(monkeypatch: pytest.MonkeyPatch) -> None:
     chdirs: list[Path] = []
     removed: list[Path] = []
     runs: list[tuple[str, ...]] = []
@@ -929,7 +958,7 @@ def test_cleanup_worktree_noop_without_path() -> None:
     pr.cleanup_worktree(ctx)  # returns early; no error
 
 
-def test_cleanup_worktree_skips_branch_delete_when_none(monkeypatch) -> None:
+def test_cleanup_worktree_skips_branch_delete_when_none(monkeypatch: pytest.MonkeyPatch) -> None:
     removed: list[Path] = []
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".os.chdir", lambda p: None)
@@ -970,7 +999,7 @@ def _read_issue(repo: str, number: int) -> trust.IssueContent:
 
 
 @pytest.fixture(autouse=True)
-def _trusted_reads(monkeypatch) -> None:
+def _trusted_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     _BODIES.clear()
     monkeypatch.setattr(_MOD + ".trust.read_issue", _read_issue)
 
@@ -993,13 +1022,13 @@ def _task(number: int, title: str, kind: str) -> dict[str, object]:
     }
 
 
-def test_find_open_fix_task_matches_title_and_failure_kind(monkeypatch) -> None:
+def test_find_open_fix_task_matches_title_and_failure_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     # GitHub search is a broad net: filter for the exact title and the same
     # failure kind, and reuse the oldest match (#3560).
     title = "Fix failed dependency update for 2.1.243"
     calls: list[tuple[str, ...]] = []
 
-    def fake_read_json(*args):
+    def fake_read_json(*args: str) -> list[object]:
         calls.append(args)
         return [
             _task(30, title, "update"),
@@ -1022,7 +1051,9 @@ def test_find_open_fix_task_matches_title_and_failure_kind(monkeypatch) -> None:
 _TITLE = "Fix failed dependency update for 2.1.243"
 
 
-def test_fix_task_by_outsider_not_adopted(monkeypatch, capsys) -> None:
+def test_fix_task_by_outsider_not_adopted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """An outsider's look-alike fix task is never adopted, and it is reported."""
     rows = [_task(27, _TITLE, "update")]
     _BODIES[27] = None
@@ -1036,14 +1067,14 @@ def test_fix_task_by_outsider_not_adopted(monkeypatch, capsys) -> None:
     assert "SPAM-MARKER-TEXT" not in err
 
 
-def test_older_outsider_fix_task_never_hides_a_trusted_one(monkeypatch) -> None:
+def test_older_outsider_fix_task_never_hides_a_trusted_one(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [_task(27, _TITLE, "update"), _task(31, _TITLE, "update")]
     _BODIES[27] = None
     monkeypatch.setattr(_MOD + ".github.read_json", lambda *a: rows)
     assert pr.find_open_fix_task("o/r", "2.1.243", "update") == "https://github.com/o/r/issues/31"
 
 
-def test_fix_task_judged_from_the_trusted_body(monkeypatch) -> None:
+def test_fix_task_judged_from_the_trusted_body(monkeypatch: pytest.MonkeyPatch) -> None:
     """The failure heading is read from the trust layer's body, not the listing's."""
     rows = [_task(27, _TITLE, "update")]
     _BODIES[27] = "Intro.\n\n## Failure: validation\n"
@@ -1051,10 +1082,10 @@ def test_fix_task_judged_from_the_trusted_body(monkeypatch) -> None:
     assert pr.find_open_fix_task("o/r", "2.1.243", "update") is None
 
 
-def test_fix_task_trust_read_failure_files_nothing(monkeypatch) -> None:
+def test_fix_task_trust_read_failure_files_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".github.read_json", lambda *a: [_task(27, _TITLE, "update")])
 
-    def _fail(*_a, **_k):
+    def _fail(*_a: object, **_k: object) -> NoReturn:
         raise trust.TrustReadError("read_issue o/r#27", "the GraphQL call failed")
 
     monkeypatch.setattr(_MOD + ".trust.read_issue", _fail)
@@ -1064,7 +1095,7 @@ def test_fix_task_trust_read_failure_files_nothing(monkeypatch) -> None:
     assert "the GraphQL call failed" in (info.value.detail or "")
 
 
-def test_find_open_fix_task_none_for_other_version_or_kind(monkeypatch) -> None:
+def test_find_open_fix_task_none_for_other_version_or_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         _MOD + ".github.read_json",
         lambda *a: [
@@ -1075,10 +1106,10 @@ def test_find_open_fix_task_none_for_other_version_or_kind(monkeypatch) -> None:
     assert pr.find_open_fix_task("o/r", "2.1.243", "update") is None
 
 
-def _limited(rows):
+def _limited(rows: list[dict[str, object]]) -> Callable[..., list[dict[str, object]]]:
     """A ``gh issue list`` stand-in that returns at most ``--limit`` rows (30 without one)."""
 
-    def fake(*args):
+    def fake(*args: str) -> list[dict[str, object]]:
         return rows[: int(args[args.index("--limit") + 1]) if "--limit" in args else 30]
 
     return fake
@@ -1089,13 +1120,15 @@ def _other_tasks(count: int) -> list[dict[str, object]]:
     return [_task(100 + i, title, "update") for i in range(count)]
 
 
-def test_find_open_fix_task_sees_a_task_past_row_30(monkeypatch) -> None:
+def test_find_open_fix_task_sees_a_task_past_row_30(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [*_other_tasks(30), _task(27, "Fix failed dependency update for 2.1.243", "update")]
     monkeypatch.setattr(_MOD + ".github.read_json", _limited(rows))
     assert pr.find_open_fix_task("o/r", "2.1.243", "update") == "https://github.com/o/r/issues/27"
 
 
-def test_find_open_fix_task_refuses_a_search_that_may_be_truncated(monkeypatch) -> None:
+def test_find_open_fix_task_refuses_a_search_that_may_be_truncated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # A matching task past the limit would be filed again, so a full page refuses.
     rows = _other_tasks(pr._FIX_TASK_SEARCH_LIMIT)
     monkeypatch.setattr(_MOD + ".github.read_json", _limited(rows))
@@ -1103,9 +1136,9 @@ def test_find_open_fix_task_refuses_a_search_that_may_be_truncated(monkeypatch) 
         pr.find_open_fix_task("o/r", "2.1.243", "update")
 
 
-def test_find_open_fix_task_fails_loud_when_lookup_fails(monkeypatch) -> None:
+def test_find_open_fix_task_fails_loud_when_lookup_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     # Never guess: a failed lookup must not silently file a possible duplicate.
-    def _fail(*args):
+    def _fail(*args: str) -> NoReturn:
         raise subprocess.CalledProcessError(1, ["gh", *args], stderr="HTTP 502")
 
     monkeypatch.setattr(_MOD + ".github.read_json", _fail)
@@ -1114,18 +1147,20 @@ def test_find_open_fix_task_fails_loud_when_lookup_fails(monkeypatch) -> None:
     assert "HTTP 502" in (info.value.detail or "")
 
 
-def test_find_open_fix_task_fails_loud_on_unexpected_json(monkeypatch) -> None:
+def test_find_open_fix_task_fails_loud_on_unexpected_json(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".github.read_json", lambda *a: {"message": "odd"})
     with pytest.raises(UpdateDepsError, match="unexpected JSON"):
         pr.find_open_fix_task("o/r", "2.1.243", "update")
 
 
-def _no_issue_create(cmd, **_kw):
+def _no_issue_create(cmd: list[str], **_kw: object) -> NoReturn:
     msg = f"a repeat failure must not file a new fix task: {cmd}"
     raise AssertionError(msg)
 
 
-def test_file_fix_task_repeat_update_failure_comments_on_open_task(monkeypatch, capsys) -> None:
+def test_file_fix_task_repeat_update_failure_comments_on_open_task(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     # Re-running at the same version after a transient failure (#3560): the
     # open task gets the new failure as a comment, and the summary links it.
     monkeypatch.setattr(
@@ -1150,7 +1185,7 @@ def test_file_fix_task_repeat_update_failure_comments_on_open_task(monkeypatch, 
     assert "Fix task: https://github.com/o/r/issues/11." in failure_summary(ctx)
 
 
-def test_file_fix_task_repeat_validation_failure_links_pr(monkeypatch) -> None:
+def test_file_fix_task_repeat_validation_failure_links_pr(monkeypatch: pytest.MonkeyPatch) -> None:
     # A validation failure after the earlier PR was closed unmerged: the new
     # PR links the existing task, and the comment names the new PR.
     monkeypatch.setattr(
@@ -1172,13 +1207,15 @@ def test_file_fix_task_repeat_validation_failure_links_pr(monkeypatch) -> None:
     assert "Fix task: https://github.com/o/r/issues/12" in edits[0]
 
 
-def test_file_fix_task_files_new_task_for_a_different_version(monkeypatch) -> None:
+def test_file_fix_task_files_new_task_for_a_different_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         _MOD + ".github.read_json",
         lambda *a: [_task(11, "Fix failed dependency update for 2.1.242", "update")],
     )
 
-    def fake_run(cmd, **_kw):
+    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(
             cmd,
             0,

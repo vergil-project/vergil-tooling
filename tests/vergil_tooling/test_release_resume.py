@@ -79,7 +79,7 @@ def test_find_resume_target_none_raises() -> None:
         find_resume_target("o/r", _STAGES)
 
 
-def _limited(rows: list[dict[str, object]]):
+def _limited(rows: list[dict[str, object]]) -> Callable[..., list[dict[str, object]]]:
     """A ``gh issue list`` stand-in that returns at most ``--limit`` rows (30 without one)."""
 
     def fake(*args: str) -> list[dict[str, object]]:

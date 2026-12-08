@@ -3270,7 +3270,9 @@ class _LockRun:
     real :func:`preflight._lock_and_quiesce` and the real unlock guard run.
     """
 
-    def __init__(self, stack: contextlib.ExitStack, *, cd_gate: MagicMock, contents: MagicMock):
+    def __init__(
+        self, stack: contextlib.ExitStack, *, cd_gate: MagicMock, contents: MagicMock
+    ) -> None:
         self.events: list[tuple[object, ...]] = []
         self.owner = FakeLockOwner(self.events)
         self.pending: list[list[PendingDepsPr]] = []
