@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 from subprocess import CompletedProcess
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -64,7 +64,8 @@ class _FakeGh:
         queue = {"list": self.lists, "view": self.views}[command[2]]
         item = queue.pop(0)
         if isinstance(item, CompletedProcess):
-            return item
+            # Entries are text-mode results (stdout a str), so the narrowed type is that.
+            return cast("CompletedProcess[str]", item)
         return CompletedProcess(args=command, returncode=0, stdout=json.dumps(item))
 
 
