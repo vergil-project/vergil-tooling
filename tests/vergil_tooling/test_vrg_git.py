@@ -3222,6 +3222,37 @@ class TestWorktreeAddBranchDirLockstep:
         assert rc == 0
         mock_run.assert_called_once()
 
+    def test_well_formed_scratch_branch_allowed_any_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A scratch branch has no issue lookup and no directory lockstep; only
+        # the anchoring check applies, and the directory name is free.
+        argv = ["worktree", "add", "-b", "scratch/o/r/9-x", ".worktrees/anything"]
+        rc, mock_run = self._run(tmp_path, monkeypatch, argv)
+        assert rc == 0
+        mock_run.assert_called_once()
+
+    def test_malformed_scratch_branch_denied(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        argv = ["worktree", "add", "-b", "scratch/no-number", ".worktrees/x"]
+        rc, mock_run = self._run(tmp_path, monkeypatch, argv)
+        assert rc == 1
+        mock_run.assert_not_called()
+        err = capsys.readouterr().err
+        assert "scratch branch name is not well formed (scratch/no-number)" in err
+        assert "Expected format: scratch/{owner}/{repo}/{issue}-{description}" in err
+
+    def test_scratch_branch_still_anchored(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Anchoring is unchanged for scratch: a path outside .worktrees/ is refused.
+        argv = ["worktree", "add", "-b", "scratch/o/r/9-x", "elsewhere"]
+        rc, mock_run = self._run(tmp_path, monkeypatch, argv)
+        assert rc == 1
+        mock_run.assert_not_called()
+        assert "must be a direct child" in capsys.readouterr().err
+
 
 class TestCheckNewBranchName:
     """`checkout -b` / `switch -c` enforce the issue-number rule at creation."""
@@ -3247,6 +3278,30 @@ class TestCheckNewBranchName:
 
     def test_release_branch_allowed(self) -> None:
         assert _check_new_branch_name("checkout", ["-b", "release/2.1.180"]) is None
+
+    def test_well_formed_scratch_allowed_without_lookup(self) -> None:
+        scratch = "scratch/vergil-project/vergil-tooling/5582-design-guard-scratch"
+        with patch("vergil_tooling.bin.vrg_git.github.read_json") as mock_read:
+            assert _check_new_branch_name("checkout", ["-b", scratch]) is None
+            assert _check_new_branch_name("switch", ["-c", scratch]) is None
+        mock_read.assert_not_called()
+
+    def test_encoded_dot_scratch_allowed_without_lookup(self) -> None:
+        scratch = "scratch/vergil-project/%2Egithub/1919-design-guard"
+        with patch("vergil_tooling.bin.vrg_git.github.read_json") as mock_read:
+            assert _check_new_branch_name("checkout", ["-b", scratch]) is None
+            assert _check_new_branch_name("switch", ["-c", scratch]) is None
+        mock_read.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "name",
+        ["scratch/no-number", "scratch/o/r/x-1", "scratch/o/r/", "scratch/o/.github/1919-x"],
+    )
+    def test_malformed_scratch_refused(self, name: str) -> None:
+        msg = _check_new_branch_name("checkout", ["-b", name])
+        assert msg is not None
+        assert f"scratch branch name is not well formed ({name})" in msg
+        assert "Expected format: scratch/{owner}/{repo}/{issue}-{description}" in msg
 
     def test_plain_checkout_allowed(self) -> None:
         assert _check_new_branch_name("checkout", ["develop"]) is None
@@ -3578,6 +3633,16 @@ class TestBranchCreateGuard:
             msg = _check_new_branch_name("branch", ["feature/12-ok"])
         assert msg is not None
         assert "could not read issue #12" in msg
+
+    def test_malformed_scratch_branch_rejected(self) -> None:
+        msg = _check_new_branch_name("branch", ["scratch/no-number"])
+        assert msg is not None
+        assert "scratch branch name is not well formed" in msg
+
+    def test_well_formed_scratch_branch_allowed_without_lookup(self) -> None:
+        with patch("vergil_tooling.bin.vrg_git.github.read_json") as mock_read:
+            assert _check_new_branch_name("branch", ["scratch/o/r/9-x", "origin/develop"]) is None
+        mock_read.assert_not_called()
 
     def test_rename_to_malformed_issue_name_rejected(self) -> None:
         assert _check_new_branch_name("branch", ["-m", "feature/no-number"]) is not None

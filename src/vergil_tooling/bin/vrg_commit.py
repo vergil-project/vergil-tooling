@@ -1,6 +1,9 @@
 """Commit wrapper that constructs standards-compliant commit messages.
 
-Performs branch / context validation before invoking ``git commit``.
+Performs branch / context validation before invoking ``git commit``. A
+``scratch/<owner>/<repo>/<N>-<slug>`` branch (local, never-pushed validation
+scratch commits in another repo) is accepted by its own form check instead of
+the issue-branch checks.
 Commits carry no AI co-author trailer (#3200).
 
 ``--fixup <commit>`` instead makes a ``fixup! <subject>`` commit of an earlier
@@ -235,9 +238,12 @@ def _validate_fixup_target(commit: str) -> int:
 
 
 def _validate_commit_context(root: Path, branching_model: str) -> int:
-    """Run the five branch / context checks before any commit.
+    """Run the branch / context checks before any commit.
 
-    Returns 0 on success, 1 on rejection (with diagnostic on stderr).
+    Checks 1 and 2 always run. A ``scratch/`` branch then takes its own form
+    check, accepted under any branching model, and skips checks 3 to 5, which
+    are for issue branches. Returns 0 on success, 1 on rejection (with
+    diagnostic on stderr).
     """
     current_branch = git.current_branch()
 
@@ -254,6 +260,17 @@ def _validate_commit_context(root: Path, branching_model: str) -> int:
             f"ERROR: direct commits to protected branches are forbidden ({current_branch}).",
             "Create a short-lived branch and open a PR.",
         )
+
+    # Scratch branches: local, never-pushed commits of a validation procedure in
+    # a repo other than the task's own. They are not issue branches, so the
+    # branching model, issue-number and main-worktree checks do not apply.
+    if branch_names.is_scratch_branch(current_branch):
+        if branch_names.parse_scratch_branch(current_branch) is None:
+            return _reject(
+                f"ERROR: scratch branch name is not well formed ({current_branch}).",
+                branch_names.SCRATCH_FORMAT_HINT,
+            )
+        return 0
 
     if branching_model and branching_model not in _BRANCHING_MODELS:
         return _reject(
