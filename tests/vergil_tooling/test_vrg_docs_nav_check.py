@@ -446,8 +446,10 @@ def test_coverage_json_labels_the_source(capsys: pytest.CaptureFixture[str]) -> 
     assert report["findings"][0]["source"] == "coverage"
 
 
-def _report(path: Path, findings: list[dict[str, str]]) -> Path:
-    path.write_text(json.dumps({"mode": "audit", "findings": findings}), encoding="utf-8")
+def _report(path: Path, findings: list[dict[str, str]], **identity: str | None) -> Path:
+    """Write a report; *identity* sets its ``org`` and ``repo`` keys when given."""
+    document = {"mode": "audit", **identity, "findings": findings}
+    path.write_text(json.dumps(document), encoding="utf-8")
     return path
 
 
@@ -457,6 +459,8 @@ def test_merge_keeps_every_site_and_coverage(
     build = _report(
         tmp_path / "one.json",
         [{"source": "build", "rule": "orphan", "path": "a.html", "message": "m1"}],
+        org="vergil-project",
+        repo="vergil-tooling",
     )
     links = _report(
         tmp_path / "two.json",
@@ -464,20 +468,101 @@ def test_merge_keeps_every_site_and_coverage(
             {"source": "links", "rule": "docs-link", "path": "README.md:3", "message": "m2"},
             {"source": "published", "rule": "tab-cap", "path": "index.html", "message": "m3"},
         ],
+        org="vergil-project",
+        repo="vergil-tooling",
     )
     coverage = _report(
         tmp_path / "three.json",
         [{"source": "coverage", "rule": "coverage", "path": "new", "message": "m4"}],
+        org="logical-minds-foundry",
+        repo=None,
     )
 
     rc = main(["--merge", str(build), str(links), str(coverage)])
 
     assert rc == 1
     out = capsys.readouterr().out
-    assert "docs-nav: build: orphan: a.html: m1" in out
-    assert "docs-nav: links: docs-link: README.md:3: m2" in out
-    assert "docs-nav: published: tab-cap: index.html: m3" in out
-    assert "docs-nav: coverage: coverage: new: m4" in out
+    assert "docs-nav: vergil-project/vergil-tooling: build: orphan: a.html: m1" in out
+    assert "docs-nav: vergil-project/vergil-tooling: links: docs-link: README.md:3: m2" in out
+    assert "docs-nav: vergil-project/vergil-tooling: published: tab-cap: index.html: m3" in out
+    assert "docs-nav: logical-minds-foundry: coverage: coverage: new: m4" in out
+
+
+@pytest.mark.parametrize(
+    ("identity", "label"),
+    [
+        ({"org": "vergil-project", "repo": "vergil-tooling"}, "vergil-project/vergil-tooling"),
+        ({"org": "logical-minds-foundry", "repo": None}, "logical-minds-foundry"),
+        ({"org": None, "repo": "vergil-tooling"}, "PATH"),
+        ({"org": None, "repo": None}, "PATH"),
+        ({}, "PATH"),
+    ],
+)
+def test_merge_label_forms(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    identity: dict[str, str | None],
+    label: str,
+) -> None:
+    report = _report(
+        tmp_path / "one.json",
+        [{"source": "build", "rule": "orphan", "path": "a.html", "message": "m"}],
+        **identity,
+    )
+    expected = str(report) if label == "PATH" else label
+
+    assert main(["--merge", str(report)]) == 1
+    assert f"docs-nav: {expected}: build: orphan: a.html: m" in capsys.readouterr().out
+
+
+def test_merge_json_names_the_repo_of_each_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    build = _report(
+        tmp_path / "one.json",
+        [{"source": "build", "rule": "orphan", "path": "a.html", "message": "m1"}],
+        org="vergil-project",
+        repo="vergil-tooling",
+    )
+    coverage = _report(
+        tmp_path / "two.json",
+        [{"source": "coverage", "rule": "coverage", "path": "new", "message": "m2"}],
+        org="logical-minds-foundry",
+        repo=None,
+    )
+
+    rc = main(["--merge", str(build), str(coverage), "--json"])
+
+    assert rc == 1
+    document = json.loads(capsys.readouterr().out)
+    assert document == {
+        "mode": "merge",
+        "findings": [
+            {
+                "repo": "vergil-project/vergil-tooling",
+                "source": "build",
+                "rule": "orphan",
+                "path": "a.html",
+                "message": "m1",
+            },
+            {
+                "repo": "logical-minds-foundry",
+                "source": "coverage",
+                "rule": "coverage",
+                "path": "new",
+                "message": "m2",
+            },
+        ],
+    }
+
+
+def test_merge_json_of_clean_reports_exits_0(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clean = _report(tmp_path / "clean.json", [])
+
+    assert main(["--merge", str(clean), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"mode": "merge", "findings": []}
 
 
 def test_merge_of_clean_reports_exits_0(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -502,6 +587,11 @@ def test_merge_missing_input_exits_2(tmp_path: Path, capsys: pytest.CaptureFixtu
         '{"findings": [1]}',
         '{"findings": [{"source": "nope", "rule": "orphan", "path": "a", "message": "m"}]}',
         '{"findings": [{"source": "build", "rule": "nope", "path": "a", "message": "m"}]}',
+        '{"org": 1, "repo": "r", "findings": []}',
+        '{"org": "o", "repo": ["r"], "findings": []}',
+        '{"org": true, "findings": []}',
+        '{"org": "", "repo": "r", "findings": []}',
+        '{"org": "o", "repo": "", "findings": []}',
     ],
 )
 def test_merge_unreadable_input_exits_2(
