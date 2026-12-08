@@ -48,7 +48,7 @@ from vergil_tooling.lib.vm_cloud import (
     tofu_state_dir,
     zone_to_region,
 )
-from vergil_tooling.lib.vm_spec import ComposedSpec, spec_fingerprint, state_slug
+from vergil_tooling.lib.vm_spec import ComposedSpec, SpecError, spec_fingerprint, state_slug
 from vergil_tooling.lib.vm_transport import IapTransport, SshTransport
 
 _RFC1035 = re.compile(r"^[a-z]([-a-z0-9]*[a-z0-9])?$")
@@ -263,8 +263,8 @@ class TestProvisionParams:
             apt_repos=[
                 {
                     "name": "n",
-                    "key_url": "k",
-                    "uri": "u",
+                    "key_url": "https://k.example/gpg",
+                    "uri": "https://u.example",
                     "suite": "s",
                     "components": "c",
                 }
@@ -276,7 +276,7 @@ class TestProvisionParams:
         )
         assert params == {
             "EXTRA_PACKAGES": "git vim",
-            "APT_REPOS": "n|k|u|s|c",
+            "APT_REPOS": "n|https://k.example/gpg|https://u.example|s|c",
             "VAGRANT_PLUGINS": "p1 p2",
             "PORT_FORWARDS": "8080|host:80;9090|host:90",
             "NESTED_VIRT": "true",
@@ -290,11 +290,26 @@ class TestProvisionParams:
     def test_multiple_apt_repos_joined_by_semicolon(self) -> None:
         params = provision_params(
             apt_repos=[
-                {"name": "a", "key_url": "k1", "uri": "u1", "suite": "s1", "components": "c1"},
-                {"name": "b", "key_url": "k2", "uri": "u2", "suite": "s2", "components": "c2"},
+                {
+                    "name": "a",
+                    "key_url": "https://k1.example/gpg",
+                    "uri": "https://u1.example",
+                    "suite": "s1",
+                    "components": "c1",
+                },
+                {
+                    "name": "b",
+                    "key_url": "https://k2.example/gpg",
+                    "uri": "https://u2.example",
+                    "suite": "s2",
+                    "components": "c2",
+                },
             ]
         )
-        assert params["APT_REPOS"] == "a|k1|u1|s1|c1;b|k2|u2|s2|c2"
+        assert params["APT_REPOS"] == (
+            "a|https://k1.example/gpg|https://u1.example|s1|c1;"
+            "b|https://k2.example/gpg|https://u2.example|s2|c2"
+        )
 
 
 class TestProvisionEnv:
@@ -2989,3 +3004,31 @@ def test_cloud_init_drain_thread_blocks_the_stop_signals() -> None:
     for mask in masks:
         assert {int(signal.SIGTERM), int(signal.SIGHUP)} <= mask
     assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == mask_before
+
+
+class TestProvisionParamsRejectsHostileValues:
+    """The shared choke point refuses unsafe strings for both backends (#5709)."""
+
+    @pytest.mark.parametrize("bad", ["$(id)", '"; id #', "`id`", "a b"])
+    def test_packages(self, bad: str) -> None:
+        with pytest.raises(SpecError, match="packages entry"):
+            provision_params(packages=[bad])
+
+    def test_port_forwards(self) -> None:
+        with pytest.raises(SpecError, match="port_forwards entry"):
+            provision_params(port_forwards=["80|h:80;$(id)"])
+
+    def test_apt_repo(self) -> None:
+        repo = {
+            "name": "n",
+            "key_url": "https://k.example/gpg",
+            "uri": "https://u.example",
+            "suite": "s",
+            "components": 'c"',
+        }
+        with pytest.raises(SpecError, match="apt_repos components"):
+            provision_params(apt_repos=[repo])
+
+    def test_vagrant_plugins(self) -> None:
+        with pytest.raises(SpecError, match="vagrant_plugins entry"):
+            provision_params(vagrant_plugins=["$HOME"])

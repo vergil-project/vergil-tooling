@@ -21,6 +21,7 @@ from vergil_tooling.lib.vm_spec import (
     split_state_slug,
     state_slug,
     validate_instance_name,
+    validate_provision_values,
     validate_repo_segment,
 )
 
@@ -1138,3 +1139,60 @@ def test_split_state_slug_invalid_raises() -> None:
     # because validate_repo_segment prevents '--' in repo names at parse time.
     with pytest.raises(ValueError, match="unparseable"):
         split_state_slug("a--b--c--d--e")  # 5 segments — not a valid form
+
+
+_HOSTILE = ['x"; id #', "$(id)", "`id`", "a$b", "a\\b", "a b", "a;b", "a|b", "", "a\nb", "a'b"]
+
+
+class TestProvisionValueAllowlist:
+    """Provisioning strings reach a root-sourced file in the guest (#5709)."""
+
+    def test_valid_values_pass(self) -> None:
+        validate_provision_values(
+            packages=["qemu-system-x86", "libstdc++6", "g++:amd64"],
+            apt_repos=[_REPO, {**_REPO, "components": "main contrib"}],
+            vagrant_plugins=["vagrant-libvirt"],
+            port_forwards=["3000|10.50.0.2:3000"],
+        )
+
+    @pytest.mark.parametrize("bad", _HOSTILE)
+    def test_hostile_package_rejected(self, bad: str) -> None:
+        with pytest.raises(SpecError, match="packages entry"):
+            validate_provision_values(packages=[bad])
+
+    @pytest.mark.parametrize("bad", _HOSTILE)
+    def test_hostile_plugin_rejected(self, bad: str) -> None:
+        with pytest.raises(SpecError, match="vagrant_plugins entry"):
+            validate_provision_values(vagrant_plugins=[bad])
+
+    @pytest.mark.parametrize("bad", [*_HOSTILE, "3000|host", "3000|h:80;1|h:2", "x|h:80"])
+    def test_hostile_port_forward_rejected(self, bad: str) -> None:
+        with pytest.raises(SpecError, match="port_forwards entry"):
+            validate_provision_values(port_forwards=[bad])
+
+    @pytest.mark.parametrize("field", ["name", "key_url", "uri", "suite", "components"])
+    @pytest.mark.parametrize("bad", _HOSTILE)
+    def test_hostile_apt_repo_field_rejected(self, field: str, bad: str) -> None:
+        if field == "components" and bad == "a b":
+            pytest.skip("components is a space-separated list")
+        with pytest.raises(SpecError, match=f"apt_repos {field}"):
+            validate_provision_values(apt_repos=[{**_REPO, field: bad}])
+
+    def test_missing_apt_repo_field_rejected(self) -> None:
+        repo = {k: v for k, v in _REPO.items() if k != "suite"}
+        with pytest.raises(SpecError, match="apt_repos suite"):
+            validate_provision_values(apt_repos=[repo])
+
+    def test_apt_repo_name_cannot_traverse(self) -> None:
+        with pytest.raises(SpecError, match="apt_repos name"):
+            validate_provision_values(apt_repos=[{**_REPO, "name": "../../etc/x"}])
+
+    @pytest.mark.parametrize("bad", ["ftp://h/x", "http://", "https://h/a b", "https://h/$(id)"])
+    def test_non_http_or_hostile_url_rejected(self, bad: str) -> None:
+        with pytest.raises(SpecError, match="apt_repos uri"):
+            validate_provision_values(apt_repos=[{**_REPO, "uri": bad}])
+
+    def test_compose_rejects_hostile_overlay(self) -> None:
+        stanza = dataclasses.replace(_mq_stanza(), packages=["git", "$(id)"])
+        with pytest.raises(SpecError, match="packages entry"):
+            compose_vm_spec(identity="vergil-user", base=BASE, stanza=stanza, override=None)
