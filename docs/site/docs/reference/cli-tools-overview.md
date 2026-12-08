@@ -4465,6 +4465,10 @@ pinned release, so this is a release action, not a local override.
 | Exit codes | `--site-dir`: 0 no findings, or findings in a report-only org; 1 findings in an enforcing org. `--audit`, `--coverage`, `--merge`: 1 on any finding, 0 otherwise. 2 internal error or unusable argument, in every mode |
 | Status | Active |
 
+In vergil-tooling's own checkout, the command is not on the self-repo image's
+PATH, so `vrg-container-run -- vrg-docs-nav-check ...` fails there. Run it as
+`vrg-container-run -- uv run vrg-docs-nav-check ...` instead.
+
 The audit modes judge more than the docs stage's one site. They never enforce:
 they print every finding, labelled by its source, and exit 1 when there is any.
 
@@ -4484,9 +4488,14 @@ they print every finding, labelled by its source, and exit 1 when there is any.
 - `--coverage ORG` reports the org's non-archived repositories that the
   [docs lists](#vrg-docs-nav-check) do not name, and each repository whose
   `develop` branch has `docs/site/mkdocs.yml` that the lists do not mark
-  `docs_site`. Both are rule `coverage`.
+  `docs_site`. Both are rule `coverage`. The org's `docs-coverage` ops job
+  runs this check daily, from vergil-actions' `ops-docs-coverage.yml`. It fails
+  on any finding or internal error, and reports to the org's operations queue.
 - `--merge JSON [JSON ...]` combines the reports that `--audit --json` and
-  `--coverage ORG --json` wrote into one report.
+  `--coverage ORG --json` wrote into one report. Its text output names each
+  finding's source and rule, but not the repo it came from, and `--merge` takes
+  no `--json`: the parser rejects `--json` unless `--audit` or `--coverage` is
+  given. So a merged report across repos is read per input file.
 
 Text output prints one line per finding, as
 `docs-nav: <source>: <rule>: <path>: <message>`. `--json` prints the report as
