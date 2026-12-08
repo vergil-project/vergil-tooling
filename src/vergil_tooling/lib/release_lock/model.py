@@ -88,6 +88,14 @@ class RefWriteError(ReleaseLockError):
     """A release-lock ref write failed for any reason but a lease mismatch."""
 
 
+class RefWriteUnknownError(RefWriteError):
+    """A release-lock ref write whose outcome is unknown.
+
+    Its push failed, and so did the re-read that would have told whether it landed.
+    The write may have landed; a caller must not report it as not landed.
+    """
+
+
 class LockParseError(ValueError):
     """A lock's JSON text is not a valid :class:`LockRecord`."""
 

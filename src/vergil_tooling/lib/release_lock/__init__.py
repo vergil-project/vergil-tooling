@@ -27,7 +27,14 @@ from vergil_tooling.lib.release_lock.model import (
     LockParseError,
     RefReadError,
     RefWriteError,
+    RefWriteUnknownError,
     ReleaseLockError,
 )
 
-__all__ = ["LockParseError", "RefReadError", "RefWriteError", "ReleaseLockError"]
+__all__ = [
+    "LockParseError",
+    "RefReadError",
+    "RefWriteError",
+    "RefWriteUnknownError",
+    "ReleaseLockError",
+]
