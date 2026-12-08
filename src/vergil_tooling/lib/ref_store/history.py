@@ -168,7 +168,8 @@ class AppendedHistory:
             ):
                 msg = f"{what} has a field of the wrong type"
                 raise self.read_error(msg)
-        return data
+        checked: dict[str, str | list[str]] = data
+        return checked
 
     def read(self, repo: str) -> list[dict[str, str | list[str]]]:
         """Every entry in *repo*'s history, oldest first; *read_error* on any failure."""

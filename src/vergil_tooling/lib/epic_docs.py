@@ -652,7 +652,8 @@ def discover(
         msg = f"not documents: {', '.join(sorted(wanted - set(DOCS)))}"
         raise ValueError(msg)
     if not wanted:
-        return dict.fromkeys(DOCS)
+        checked: dict[str, DocLink | None] = dict.fromkeys(DOCS)
+        return checked
     body = _outside_section(body)
     dirs = frozenset(epic_dirs) if epic_dirs is not None else None
     if dirs is None:
@@ -679,7 +680,8 @@ def _found_directory(
     if len(holding) > 1:
         raise Ambiguous("directories", (f"epics/{name}/" for name, _ in holding))
     if not holding:
-        return dict.fromkeys(DOCS)
+        checked: dict[str, DocLink | None] = dict.fromkeys(DOCS)
+        return checked
     documents = holding[0][1]
     return {doc: documents[doc] if doc in wanted else None for doc in DOCS}
 

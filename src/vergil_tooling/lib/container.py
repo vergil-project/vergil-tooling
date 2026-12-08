@@ -134,7 +134,8 @@ def read_package_json(path: Path) -> dict[str, object]:
     if not isinstance(data, dict):
         reason = f"the top level is a JSON {type(data).__name__}, not an object"
         raise _package_json_error(path, reason)
-    return data
+    checked: dict[str, object] = data
+    return checked
 
 
 def report_package_json_error(exc: PackageJsonError) -> NoReturn:

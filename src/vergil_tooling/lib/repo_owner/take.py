@@ -286,7 +286,8 @@ def _taken_repos(run: RunIdentity) -> tuple[str, ...]:
     if not isinstance(repos, list) or not all(isinstance(repo, str) for repo in repos):
         msg = f"{path} does not list repos"
         raise RunDirError(msg)
-    return tuple(repos)
+    checked: tuple[str, ...] = tuple(repos)
+    return checked
 
 
 def give_up(

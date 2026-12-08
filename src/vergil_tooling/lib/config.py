@@ -638,7 +638,8 @@ def _parse_shared_from(value: Any, source: str) -> tuple[str, str]:
     if len(parts) != _ORG_REPO_PARTS or not all(parts):
         msg = f"{source}: [vm].shared_from must be 'org/repo' (got {value!r})"
         raise ConfigError(msg)
-    return (parts[0], parts[1])
+    checked: tuple[str, str] = (parts[0], parts[1])
+    return checked
 
 
 def _parse_role_overlay(
@@ -1006,7 +1007,8 @@ def _pkg_str_list(value: Any, where: str, source: str) -> list[str]:
     if not isinstance(value, list) or len(strings) != len(items):
         msg = f"{source}: {where} must be a list of strings (got {value!r})"
         raise ConfigError(msg)
-    return strings
+    checked: list[str] = strings
+    return checked
 
 
 def _pkg_req_str(raw: dict[str, Any], key: str, source: str) -> str:

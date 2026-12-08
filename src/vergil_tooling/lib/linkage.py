@@ -69,7 +69,7 @@ def normalize_linkage(value: str) -> tuple[str, str | None]:
     offending value so the caller can surface it verbatim).
     """
     match = LINKAGE_VALUE_RE.match(value)
-    keyword = match.group("keyword") if match else None
+    keyword: str | None = match.group("keyword") if match else None
     if keyword not in ALLOWED_LINKAGES:
         allowed = ", ".join(ALLOWED_LINKAGES)
         raise ValueError(
@@ -83,7 +83,8 @@ def normalize_linkage(value: str) -> tuple[str, str | None]:
         f"linkage {value!r} includes an issue number; using bare {keyword!r} "
         "(the issue number is appended automatically)."
     )
-    return keyword, warning
+    checked: tuple[str, str | None] = keyword, warning
+    return checked
 
 
 # Any issue-linkage keyword (Ref, or the close/fix/resolve family) followed by an

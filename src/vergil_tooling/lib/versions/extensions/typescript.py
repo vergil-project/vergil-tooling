@@ -104,7 +104,8 @@ def _object_field(path: Path, data: dict[str, object], field: str) -> dict[str, 
             f"Fix: make {field} an object"
         )
         raise VersionsError(msg)
-    return value
+    checked: dict[str, object] = value
+    return checked
 
 
 def _check_dev_engines(path: Path, dev_engines: dict[str, object]) -> None:

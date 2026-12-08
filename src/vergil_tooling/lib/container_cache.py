@@ -761,7 +761,9 @@ def find_cached_image(
     for line in result.stdout.splitlines():
         match = pattern.match(line.strip())
         if match is not None:
-            return (match.group(0), match["hash"])
+            whole: str = match.group(0)
+            digest: str = match["hash"]
+            return whole, digest
     return None
 
 

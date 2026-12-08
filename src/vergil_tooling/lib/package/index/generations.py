@@ -78,7 +78,8 @@ _REPOMD = frozenset({"repomd.xml", "repomd.xml.asc"})
 def _digest(path: str) -> str | None:
     """The SHA-256 a content-addressed path names, or ``None`` if it is not one."""
     m = _DEB.fullmatch(path) or _RPM.fullmatch(path)
-    return m["sha256"] if m else None
+    checked: str | None = m["sha256"] if m else None
+    return checked
 
 
 def http_fetch(url: str) -> bytes | None:

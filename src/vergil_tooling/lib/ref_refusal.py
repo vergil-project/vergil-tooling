@@ -54,7 +54,9 @@ def _refs_write(cmd: object) -> tuple[str, str | None, str] | None:
     operation = _OPERATIONS.get(method)
     if operation is None:
         return None
-    return match.group(1), match.group(2), operation
+    repo: str = match.group(1)
+    ref: str | None = match.group(2)
+    return repo, ref, operation
 
 
 def ruleset_hint(exc: subprocess.CalledProcessError) -> str | None:

@@ -114,7 +114,8 @@ def reported_install(output: str) -> tuple[str, str] | None:
     found = None
     for match in _REPORTED_RE.finditer(output):
         found = (match.group("version"), match.group("commit"))
-    return found
+    checked: tuple[str, str] | None = found
+    return checked
 
 
 def _require_promote(ctx: ReleaseContext) -> None:

@@ -1185,8 +1185,9 @@ def vm_probe(transport: Transport, *, fingerprint: bool = False) -> tuple[int, i
     if fingerprint:
         fp_match = _FINGERPRINT_RE.search(result.stdout)
         if fp_match:
-            stamped = fp_match.group(1).strip() or None
-    return (agents, humans, stamped)
+            fingerprint_text: str = fp_match.group(1)
+            stamped = fingerprint_text.strip() or None
+    return agents, humans, stamped
 
 
 def vm_occupancy(transport: Transport) -> tuple[int, int]:

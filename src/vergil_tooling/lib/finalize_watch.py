@@ -526,7 +526,8 @@ def pr_repo_and_number(snap: Snapshot) -> tuple[str, int]:
     if match is None:
         msg = f"{snap.url}: cannot read the repository and number from the PR's URL"
         raise FinalizeWatchError(msg)
-    return match.group(1), int(match.group(2))
+    checked: tuple[str, int] = match.group(1), int(match.group(2))
+    return checked
 
 
 def require_clone_of(clone: Path, repo: str, pr: str) -> None:

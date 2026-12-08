@@ -127,7 +127,8 @@ def confirm_develop(ctx: ReleaseContext) -> None:
 
 
 def _cancelled(job: dict[str, Any]) -> bool:
-    return job.get("conclusion") == "cancelled"
+    checked: bool = job.get("conclusion") == "cancelled"
+    return checked
 
 
 def _release_supersede_group(run_id: str, run_url: str, jobs: list[dict[str, Any]]) -> str | None:

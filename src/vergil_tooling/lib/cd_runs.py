@@ -215,7 +215,8 @@ def _parse_run_list(
     if not isinstance(runs, list):
         msg = f"`{' '.join(command)}` returned {type(runs).__name__}, not a list of runs"
         raise CDRunLookupError(msg)
-    return runs
+    checked: list[dict[str, object]] = runs
+    return checked
 
 
 def _match_cd_run(runs: list[dict[str, object]], head_sha: str) -> dict[str, object] | None:
@@ -671,9 +672,13 @@ def _job_family(name: str) -> str:
 
 def _did_not_succeed(job: dict[str, Any]) -> bool:
     """A completed job whose conclusion is neither ``success`` nor ``skipped``."""
-    return job.get("status") == "completed" and job.get("conclusion") not in (
-        "success",
-        "skipped",
+    return bool(
+        job.get("status") == "completed"
+        and job.get("conclusion")
+        not in (
+            "success",
+            "skipped",
+        )
     )
 
 

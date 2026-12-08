@@ -44,7 +44,8 @@ class FailureOutput:
 def _stage_closed(line: str, name: str) -> str | None:
     """The status symbol if *line* is *name*'s closing status line, else None."""
     match = re.match(rf"^([✓⚠✗]) {re.escape(name)}(?:  | — |$)", line)
-    return match.group(1) if match else None
+    checked: str | None = match.group(1) if match else None
+    return checked
 
 
 def _failing_stages(stdout: str) -> tuple[list[str], list[str]]:
@@ -119,7 +120,8 @@ def combined_output(exc: subprocess.CalledProcessError) -> str:
         for s in (exc.output, exc.stderr)
         if s
     ]
-    return "\n".join(t.rstrip("\n") for t in texts if t.strip())
+    checked: str = "\n".join(t.rstrip("\n") for t in texts if t.strip())
+    return checked
 
 
 def tail_output(text: str, *, lines: int = 200, max_chars: int = 20_000) -> str:

@@ -22,7 +22,8 @@ from vergil_tooling.lib.rulings import RulingError
 
 def is_interactive() -> bool:
     """Whether stdin and stdout are both terminals."""
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    checked: bool = sys.stdin.isatty() and sys.stdout.isatty()
+    return checked
 
 
 def require_login(human: str, prog: str) -> None:

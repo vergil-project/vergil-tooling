@@ -865,7 +865,7 @@ def _is_qualifying_run(run: Mapping[str, Any], workflow: str) -> bool:
     Cancelled and in-progress runs are excluded: only a run that completed
     successfully attests the release commit.
     """
-    return (
+    return bool(
         run.get("name") == workflow
         and run.get("status") == "completed"
         and run.get("conclusion") == "success"
@@ -883,7 +883,8 @@ def _is_own_run(run: Mapping[str, Any], repo: str) -> bool:
     """
     head_repo = run.get("head_repository")
     full_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
-    return isinstance(full_name, str) and full_name.lower() == repo.lower()
+    checked: bool = isinstance(full_name, str) and full_name.lower() == repo.lower()
+    return checked
 
 
 @dataclass(frozen=True)
