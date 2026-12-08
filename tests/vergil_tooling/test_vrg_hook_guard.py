@@ -272,7 +272,7 @@ _SPEC_TABLE = [
         False,
         "recheck confinement (spec 4.3)",
     ),
-    (13, "if git commit; then :; fi", False, "keyword position (spec 2.4)"),
+    (13, "if git commit; then :; fi", True, "keyword position (closed, #5711)"),
     (
         14,
         'echo "git commit',
@@ -298,40 +298,102 @@ class TestSpecCanonicalTable:
             assert out == ""
 
 
-# -- accepted false-negative gaps (spec section 2.4) ---------------------------
+# -- forms that used to be accepted gaps (spec section 2.4, closed by #5711) --
 #
-# The canonical anchor (spec section 2.2) matches a tool name only at
-# line start or after a command separator. These shapes place the tool
-# name elsewhere and are accepted false negatives: the hook guards
-# against agent slip-ups, and the vrg-git/vrg-gh wrappers remain the
-# real enforcement layer.
+# The canonical anchor matches a tool name only at line start or after a
+# command separator. The guard also scans the command's shell words, so a
+# prefix, a path, a substitution and a nested shell no longer hide a raw
+# invocation.
 
 
-class TestAcceptedGaps:
-    def test_env_var_prefix(self) -> None:
-        rc, out = _run("VRG_COMMIT_CONTEXT=1 git commit -m 'test'")
-        assert rc == 0
-        assert out == ""
+def _is_denied(command: str) -> bool:
+    rc, out = _run(command)
+    assert rc == 0
+    if out:
+        assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+        return True
+    return False
 
-    def test_multiple_env_vars(self) -> None:
-        rc, out = _run("FOO=bar BAZ=1 git commit -m 'test'")
-        assert rc == 0
-        assert out == ""
 
-    def test_env_command_wrapper(self) -> None:
-        rc, out = _run("env git commit -m 'test'")
-        assert rc == 0
-        assert out == ""
+class TestFormerGaps:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "VRG_COMMIT_CONTEXT=1 git commit -m 'test'",
+            "FOO=bar BAZ=1 git commit -m 'test'",
+            "env git commit -m 'test'",
+            "env -u FOO git commit -m 'test'",
+            "command git commit -m 'test'",
+            "exec git push",
+            "nohup git push",
+            "sudo -u root git push",
+            "timeout 5 git push",
+            "xargs git push",
+            "/usr/bin/git push",
+            "./git push",
+            "echo `git log --oneline`",
+            "echo $(git log --oneline)",
+            'echo "$(git log --oneline)"',
+            'echo "`git log`"',
+            "echo $(echo $(git log))",
+            "cd x && git push",
+            "true; gh pr merge",
+            "(git push)",
+            "ls\ngit push",
+            'bash -c "git push"',
+            "sh -c 'git push'",
+            "bash -lc 'git push'",
+            "env bash -c 'git push'",
+            "bash -c \"bash -c 'git push'\"",
+            "eval git push",
+            'eval "git push"',
+            "! git push",
+            "time git push",
+            "while true; do git push; done",
+            "FOO=1 gh pr merge",
+            "env gh pr merge",
+            "/usr/local/bin/gh pr merge",
+            "echo `gh pr list`",
+            'bash -c "gh pr merge"',
+        ],
+    )
+    def test_denied(self, command: str) -> None:
+        assert _is_denied(command)
 
-    def test_command_wrapper(self) -> None:
-        rc, out = _run("command git commit -m 'test'")
-        assert rc == 0
-        assert out == ""
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "echo git",
+            "command -v git",
+            "command -V gh",
+            "echo '$(git log)'",
+            "echo '`git log`'",
+            "echo $(ls)",
+            'echo "$(date)"',
+            "env FOO=git ls",
+            "bash -c 'ls'",
+            "bash script.sh git",
+            "bash --version",
+            "bash -c",
+            "eval",
+            "ls git",
+            "vrg-git status",
+            "vrg-gh pr list",
+            "FOO=1 vrg-git status",
+        ],
+    )
+    def test_still_allowed(self, command: str) -> None:
+        assert not _is_denied(command)
 
-    def test_backtick_substitution(self) -> None:
-        rc, out = _run("echo `git log --oneline`")
-        assert rc == 0
-        assert out == ""
+    def test_runaway_nesting_is_refused(self) -> None:
+        command = "echo x"
+        for _ in range(12):
+            command = f"echo $({command})"
+        assert _is_denied(command)
+
+    def test_unterminated_substitutions_are_scanned(self) -> None:
+        assert _is_denied("echo $(git push")
+        assert _is_denied("echo `git push")
 
 
 # -- raw git scoped by the command's target ----------------------------------
@@ -519,12 +581,15 @@ class TestGitTarget:
         vergil, forge = trees
         assert _denied(f"gh -C {forge} pr list", vergil)
 
-    def test_accepted_gaps_still_allowed_against_a_vergil_repo(
+    def test_prefixed_forms_are_refused_against_a_vergil_repo(
         self, trees: tuple[Path, Path]
     ) -> None:
-        vergil, _ = trees
-        assert not _denied(f"GIT_DIR={vergil}/.git git push", vergil)
-        assert not _denied(f"env git -C {vergil} push", vergil)
+        vergil, forge = trees
+        assert _denied(f"GIT_DIR={vergil}/.git git push", vergil)
+        assert _denied(f"env git -C {vergil} push", vergil)
+        # A prefixed form is never decided by its target, not even an outside one.
+        assert _denied(f"env git -C {forge} push", vergil)
+        assert _denied(f"/usr/bin/git -C {forge} push", vergil)
 
 
 # -- non-git/gh commands must be allowed --------------------------------------

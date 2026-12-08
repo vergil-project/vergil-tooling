@@ -4,8 +4,13 @@
 
 The hook guard is a Claude Code `PreToolUse` hook that blocks raw
 `git` and `gh` commands in agent sessions. It delegates to
-`vrg-hook-guard` (when vergil-tooling is installed) or falls back
-to a `jq`-based hard deny. In an agent identity, `vrg-hook-guard` also
+`vrg-hook-guard` (when vergil-tooling is installed) or, when it is
+not, refuses every `Bash` command (see
+[The fallback refuses every Bash command](#the-fallback-refuses-every-bash-command)).
+`vrg-hook-guard` finds a raw `git` or `gh` past a variable assignment, a
+wrapper such as `env`, `command` or `sudo`, a path such as `/usr/bin/git`,
+a `$(...)` or backtick substitution, and a nested `bash -c` or `eval`.
+In an agent identity, `vrg-hook-guard` also
 refuses raw reads of issue and PR content (see
 [Raw content reads](#raw-content-reads)).
 
@@ -62,9 +67,20 @@ still allows everything, malformed input included. When the input
 names no usable `cwd`, the managed-repo check uses the hook process's
 own working directory.
 
-The shim's `jq` fallback behaves the same way. It also refuses every
-call, with exit code 2, when neither `vrg-hook-guard` nor `jq` is
-installed.
+The shim's `jq` fallback fails closed on the same input, with the same
+exit code 2. It also refuses every call, with exit code 2, when neither
+`vrg-hook-guard` nor `jq` is installed.
+
+## The fallback refuses every Bash command
+
+Shell cannot be checked safely with a first-word match: a compound
+command, an assignment or wrapper prefix, a subshell and a nested shell
+all hide a raw `git` or `gh`. So when `vrg-hook-guard` is not on `PATH`,
+the shim does not try to parse the command. It denies every `Bash`
+command, with a JSON `permissionDecision: "deny"` on stdout and exit 0,
+and keeps no allowance, not even for an install command. A payload for a
+tool other than `Bash` passes through. Install vergil-tooling from a
+terminal outside the agent session to lift the refusal.
 
 The five branch/context checks below live in `vrg-commit` itself and
 run before `git commit` is invoked:
