@@ -102,7 +102,9 @@ leading dot is written as `%2E` instead, so the branch for task 1919 in
 `vergil-project/.github` is `scratch/vergil-project/%2Egithub/1919-<slug>`.
 The encoded form is accepted only as an upper-case `%2E` followed by the
 normal repo characters; a raw leading dot is malformed. Ordinary repo names
-keep the plain form.
+keep the plain form. A repo or slug that git would refuse in a ref, one
+containing `..` or ending in `.lock` or `.`, is malformed too, and the check
+applies to the decoded repo name as well as the encoded branch text.
 
 Scratch branches are for local, never-pushed scratch commits only. `vrg-commit`
 accepts a well-formed scratch branch under any branching model, and refuses a
