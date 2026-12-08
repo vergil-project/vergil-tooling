@@ -19946,9 +19946,10 @@ pull request.</p>
 from every org. A repository in another listed org (<code>logical-minds-foundry</code>,
 <code>mnemosys-project</code> or <code>mq-rest-admin-project</code>) also has its links to its
 own org's host judged, against that org's sites. Those hits follow the
-org's mode, <code>enforcing</code>: until an org is enforcing, each such hit is
-printed as a <code>warning:</code> line and the check still passes. No org is
-enforcing yet. A repository in an org the inventory does not list gets
+org's mode, <code>enforcing</code>. <code>vergil-project</code>, <code>logical-minds-foundry</code> and
+<code>mnemosys-project</code> are enforcing, so in those orgs each such hit fails the
+check. <code>mq-rest-admin-project</code> is report-only, so in it each such hit prints a
+<code>warning:</code> line and the check still passes. A repository in an org the inventory does not list gets
 only the vergil-project check, and links to any other org's Pages host
 are not judged.</p>
 <h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
