@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import stat
 import subprocess
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
@@ -17,27 +15,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _MOD = "vergil_tooling.bin.vrg_diagram"
-
-_FAKE_D2 = """\
-#!/bin/sh
-src="$3"
-out="$4"
-if grep -q BAD "$src"; then
-    echo "fake d2: line 1: unexpected token" >&2
-    exit 1
-fi
-printf '<?xml version="1.0"?><svg/>' > "$out"
-"""
-
-
-@pytest.fixture
-def fake_d2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    bin_dir = tmp_path / "fakebin"
-    bin_dir.mkdir()
-    script = bin_dir / "d2"
-    script.write_text(_FAKE_D2)
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
 
 @pytest.fixture
@@ -92,7 +69,6 @@ def test_render_default_renders_every_discovered_source(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     in_container: MagicMock,
-    fake_d2: None,
 ) -> None:
     _git_repo(tmp_path)
     (tmp_path / "context.d2").write_text("a -> b\n")
@@ -107,7 +83,6 @@ def test_render_named_paths_exit_0(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     in_container: MagicMock,
-    fake_d2: None,
 ) -> None:
     source = tmp_path / "flow.d2"
     source.write_text("a -> b\n")
@@ -121,19 +96,17 @@ def test_render_reports_each_problem_and_exits_1(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     in_container: MagicMock,
-    fake_d2: None,
 ) -> None:
     good = tmp_path / "good.d2"
     good.write_text("a -> b\n")
     bad = tmp_path / "bad.d2"
-    bad.write_text("BAD ->\n")
+    bad.write_text("a -> {\n")
     missing = tmp_path / "missing.d2"
 
     assert vrg_diagram.main(["render", str(bad), str(good), str(missing)]) == 1
 
     err = capsys.readouterr().err
-    assert f"ERROR: {bad}" in err
-    assert "unexpected token" in err
+    assert f"ERROR: {bad}: d2 failed" in err
     assert f"ERROR: {missing}: no such source file" in err
     assert (tmp_path / "good.svg").exists()
     assert not (tmp_path / "bad.svg").exists()

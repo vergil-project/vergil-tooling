@@ -1,15 +1,13 @@
 """Tests for the D2 render wrapper and source discovery (``lib/diagram.py``).
 
-The D2 binary is replaced by a small shell script on ``PATH`` that copies
-its output file and fails on a marker word, so these tests pin the wrapper's
-behaviour (the arguments it passes, where the SVG lands, how a failure is
-reported) without depending on D2's own output.
+The render tests run the real ``d2`` binary that the dev container ships
+(pinned, see ``vergil-containers`` ``docker/pins``). They fail when ``d2`` is
+not on ``PATH``; there is no skip and no fake binary. Only the test that
+checks the missing-binary error removes ``d2`` from ``PATH``.
 """
 
 from __future__ import annotations
 
-import os
-import stat
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -20,60 +18,34 @@ from vergil_tooling.lib import diagram
 if TYPE_CHECKING:
     from pathlib import Path
 
-_FAKE_D2 = """\
-#!/bin/sh
-# Fake d2: args are --layout elk <src> <out>.
-src="$3"
-out="$4"
-if [ ! -f "$src" ]; then
-    echo "fake d2: cannot read $src" >&2
-    exit 2
-fi
-if grep -q BAD "$src"; then
-    echo "fake d2: line 1: unexpected token" >&2
-    exit 1
-fi
-printf '<?xml version="1.0"?><svg/>' > "$out"
-"""
-
-
-@pytest.fixture
-def fake_d2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    bin_dir = tmp_path / "fakebin"
-    bin_dir.mkdir()
-    script = bin_dir / "d2"
-    script.write_text(_FAKE_D2)
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    return script
-
 
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)  # noqa: S603, S607
 
 
-def test_render_writes_svg_beside_source(tmp_path: Path, fake_d2: Path) -> None:
+def test_render_writes_svg_beside_source(tmp_path: Path) -> None:
     source = tmp_path / "context.d2"
     source.write_text("a -> b\n")
 
     svg = diagram.render(source)
 
     assert svg == tmp_path / "context.svg"
-    assert svg.read_text().startswith("<?xml")
+    assert svg.is_file()
+    assert svg.read_text().startswith(("<?xml", "<svg"))
 
 
-def test_render_reports_d2_failure(tmp_path: Path, fake_d2: Path) -> None:
+def test_render_reports_d2_failure(tmp_path: Path) -> None:
     source = tmp_path / "broken.d2"
-    source.write_text("BAD ->\n")
+    source.write_text("a -> {\n")
 
-    with pytest.raises(diagram.DiagramError, match="unexpected token") as info:
+    with pytest.raises(diagram.DiagramError, match=r"d2 failed \(exit [1-9]\d*\): \S") as info:
         diagram.render(source)
 
     assert str(source) in str(info.value)
     assert not (tmp_path / "broken.svg").exists()
 
 
-def test_render_names_missing_source(tmp_path: Path, fake_d2: Path) -> None:
+def test_render_names_missing_source(tmp_path: Path) -> None:
     source = tmp_path / "gone.d2"
 
     with pytest.raises(diagram.DiagramError, match="no such source file"):
