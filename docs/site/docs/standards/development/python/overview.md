@@ -35,7 +35,7 @@ Where each tool lives follows the
 
 - The repository declares pytest, pytest-cov and any pytest plugins, because
   its tests import them.
-- The image owns ruff, mypy, pip-audit and pip-licenses. This migration is
+- The image owns ruff, pip-audit and pip-licenses. This migration is
   pending
   ([vergil-project/.github#1210](https://github.com/vergil-project/.github/issues/1210)):
   repositories still declare these tools until it lands.
