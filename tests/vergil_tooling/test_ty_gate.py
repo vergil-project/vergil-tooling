@@ -204,7 +204,7 @@ def test_extend_select_keeps_select_all(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(shutil.which("ruff") is None, reason="ruff not installed")
 def test_extend_select_overrides_global_ignore(tmp_path: Path) -> None:
-    """Under ``ignore = ["ANN"]``, the gate's ``--extend-select`` still reports an unannotated def."""
+    """Under ``ignore = ["ANN"]``, the gate's ``--extend-select`` still reports ANN001."""
     (tmp_path / "pyproject.toml").write_text('[tool.ruff.lint]\nignore = ["ANN"]\n')
     (tmp_path / "x.py").write_text("def f(x):\n    return x\n", encoding="utf-8")
     assert "ANN001" in _ruff_codes(tmp_path, "x.py")

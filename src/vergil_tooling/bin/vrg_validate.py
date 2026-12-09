@@ -119,9 +119,9 @@ from vergil_tooling.lib.languages import (
     rust_coverage_export_cmd,
 )
 from vergil_tooling.lib.progress import Stage, StageMode
-from vergil_tooling.lib.ty_gate import TyVersionError, parse_ty_version
 from vergil_tooling.lib.sarif import evaluate_findings, format_summary, parse_sarif
 from vergil_tooling.lib.semgrep import resolve_rulesets, run_scan, scan_failure_message
+from vergil_tooling.lib.ty_gate import TyVersionError, parse_ty_version
 from vergil_tooling.lib.validate_record import NOT_BOOTSTRAPPED, StageSkip, write_record
 from vergil_tooling.lib.versions import VersionsError
 from vergil_tooling.lib.versions.floors import check_floors, check_toolchain_selection

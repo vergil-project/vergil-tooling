@@ -25,6 +25,7 @@ import yaml
 from vergil_tooling.bin import vrg_docs_patch_nav, vrg_docs_stage
 from vergil_tooling.bin.vrg_validate import (
     _CONAN_AUDIT_TOKEN_ENV,
+    PreparedCommand,
     ValidationError,
     _build_stages,
     _check_custom_validator,
@@ -37,10 +38,10 @@ from vergil_tooling.bin.vrg_validate import (
     _install_stage,
     _interpreter_version,
     _not_bootstrapped_stage,
-    _probe_xdist,
-    _python_test_stage,
     _prepare_gate_command,
     _prepare_transcribed,
+    _probe_xdist,
+    _python_test_stage,
     _python_version_test_stage,
     _repo_files,
     _resolve_test_workers,
@@ -64,9 +65,7 @@ from vergil_tooling.bin.vrg_validate import (
     check_rust_lockfile,
     main,
 )
-from vergil_tooling.bin.vrg_validate import PreparedCommand
 from vergil_tooling.lib import doc_sites, git, languages, ty_gate
-from vergil_tooling.lib.ty_gate import ANN_RULES, ty_check_argv
 from vergil_tooling.lib.config import ConfigError, TestConfig
 from vergil_tooling.lib.container_cache import unbootstrapped_manifests
 from vergil_tooling.lib.docs import render_repositories_page
@@ -86,6 +85,7 @@ from vergil_tooling.lib.repo_init import (
     render_vergil_toml,
     step_scaffold_config_files,
 )
+from vergil_tooling.lib.ty_gate import ANN_RULES, ty_check_argv
 from vergil_tooling.lib.validate_record import RECORD_PATH, StageSkip, read_record
 
 _MOD = "vergil_tooling.bin.vrg_validate"
@@ -581,6 +581,25 @@ def test_command_stage_prints_the_prepared_command_and_skips_a_refused_one(
     assert "Running (typecheck): ty check rebuilt\n" in out
     assert "second" not in out
     runner.assert_called_once_with(rebuilt)
+
+
+def test_command_stage_with_prepare_and_no_runner_runs_the_prepared_command() -> None:
+    prepared = PreparedCommand(cmd=["ty", "check", "built"], probes=())
+    with patch(_MOD + ".progress.run", return_value=0) as m_run:
+        stage = _command_stage(
+            "typecheck",
+            [["ty", "check"]],
+            mode="fail_defer",
+            prepare=lambda _cmd: prepared,
+        )
+        stage.fn(None)
+    m_run.assert_called_once_with(["ty", "check", "built"], check=False)
+
+
+def test_prepare_refuses_a_checked_transcript_with_no_version_command() -> None:
+    bare = Transcript("ty", "quality-ty.log", ("ty", "check"), (), min_version=(1, 3, 0))
+    with pytest.raises(ValueError, match="names no version command"):
+        _prepare_transcribed(_TY_CMD, bare)
 
 
 def test_transcript_without_build_cmd_runs_its_registry_command_unchanged() -> None:

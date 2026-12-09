@@ -33,14 +33,12 @@ node_modules/
 __pycache__/
 *.pyc
 .pytest_cache/
-.mypy_cache/
 .ruff_cache/
 *.egg-info/
 .coverage
 .coverage.*
 pip-audit.json
 quality-ruff.json
-quality-mypy.xml
 # <<< vergil-managed <<<
 
 # --- Repo-local extras (beyond the managed fence) ---

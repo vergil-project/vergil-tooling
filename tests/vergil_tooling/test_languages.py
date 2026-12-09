@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from vergil_tooling.lib import gitignore, languages
-from vergil_tooling.lib.ty_gate import ANN_RULES, TY_MINIMUM_VERSION, ty_check_argv
 from vergil_tooling.lib.languages import (
     _RUST_LICENSES_ALLOWLIST,
     _TYPESCRIPT_LICENSES_ALLOWLIST,
@@ -44,6 +43,7 @@ from vergil_tooling.lib.languages import (
     rust_coverage_export_cmd,
     supported_languages,
 )
+from vergil_tooling.lib.ty_gate import ANN_RULES, TY_MINIMUM_VERSION, ty_check_argv
 
 
 def _joined(cmds: list[list[str]]) -> list[str]:

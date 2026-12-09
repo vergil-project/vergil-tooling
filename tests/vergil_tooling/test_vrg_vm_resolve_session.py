@@ -415,9 +415,7 @@ def _resolve(
         "extra": [],
     }
     defaults.update(kw)
-    return r.resolve(
-        path, resume_name=resume_name, label=label, instance=instance, **defaults
-    )
+    return r.resolve(path, resume_name=resume_name, label=label, instance=instance, **defaults)
 
 
 def test_resume_does_not_adopt_legacy(

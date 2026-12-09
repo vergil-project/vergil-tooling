@@ -60,14 +60,12 @@ def rule_names(schema_text: str) -> list[str]:
 
 
 def _json_object(value: object) -> dict[str, object] | None:
-    """*value* as a JSON object with string keys, or ``None`` when it is not one."""
+    """*value* as a JSON object, or ``None`` when it is not one."""
     if not isinstance(value, dict):
         return None
     members: dict[str, object] = {}
     for key, member in value.items():
-        if not isinstance(key, str):
-            return None
-        members[key] = member
+        members[str(key)] = member
     return members
 
 
