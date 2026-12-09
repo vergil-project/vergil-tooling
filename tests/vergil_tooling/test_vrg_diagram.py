@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -215,3 +216,49 @@ def test_task_graph_write_failure_exits_1(
 
     assert f"ERROR: {plan}: cannot write the plan: disk full" in capsys.readouterr().err
     assert plan.read_text(encoding="utf-8") == original
+
+
+def test_task_graph_success_leaves_no_temp_file_and_keeps_mode(
+    tmp_path: Path,
+) -> None:
+    plan = tmp_path / "plan.md"
+    plan.write_text(_plan_text(), encoding="utf-8")
+    plan.chmod(0o640)
+
+    assert vrg_diagram.main(["task-graph", str(plan)]) == 0
+
+    assert _START in plan.read_text(encoding="utf-8")
+    assert stat.S_IMODE(plan.stat().st_mode) == 0o640
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["plan.md"]
+
+
+def test_task_graph_write_failure_keeps_plan_byte_identical_and_no_temp(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = tmp_path / "plan.md"
+    original = _plan_text()
+    plan.write_bytes(original.encode("utf-8"))
+
+    with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+        assert vrg_diagram.main(["task-graph", str(plan)]) == 1
+
+    assert f"ERROR: {plan}: cannot write the plan: disk full" in capsys.readouterr().err
+    assert plan.read_bytes() == original.encode("utf-8")
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["plan.md"]
+
+
+def test_task_graph_replace_failure_keeps_plan_byte_identical_and_no_temp(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = tmp_path / "plan.md"
+    original = _plan_text()
+    plan.write_bytes(original.encode("utf-8"))
+
+    with patch.object(Path, "replace", side_effect=OSError("rename refused")):
+        assert vrg_diagram.main(["task-graph", str(plan)]) == 1
+
+    assert f"ERROR: {plan}: cannot write the plan: rename refused" in capsys.readouterr().err
+    assert plan.read_bytes() == original.encode("utf-8")
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["plan.md"]

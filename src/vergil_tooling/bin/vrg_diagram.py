@@ -26,8 +26,11 @@ error.
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from vergil_tooling.lib import delivery_table, diagram, git
@@ -96,11 +99,31 @@ def _task_graph(plan: str) -> int:
     if updated == text:
         return EXIT_OK
     try:
-        path.write_text(updated, encoding="utf-8")
+        _write_atomically(path, updated)
     except OSError as exc:
         print(f"ERROR: {plan}: cannot write the plan: {exc}", file=sys.stderr)
         return EXIT_PROBLEM
     return EXIT_OK
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    """Replace *path* with *text* through a temporary file beside it.
+
+    The temporary file sits in the plan's own directory, so the replace is a
+    rename on one filesystem: an interrupted write leaves the old plan intact
+    rather than a truncated one. The plan's file mode is carried over, and the
+    temporary file is removed if the write or the replace fails.
+    """
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(descriptor)
+    temp = Path(name)
+    try:
+        temp.write_text(text, encoding="utf-8")
+        shutil.copymode(path, temp)
+        temp.replace(path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def _render(paths: list[str]) -> int:
