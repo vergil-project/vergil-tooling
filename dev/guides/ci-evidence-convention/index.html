@@ -20593,7 +20593,7 @@ every repository.</p>
 <h3 id="one-uniform-evidence-source-always-artifacts">One uniform evidence source — always artifacts<a class="headerlink" href="#one-uniform-evidence-source-always-artifacts" title="Permanent link">&para;</a></h3>
 <p>Every gate — <strong>including the security scanners</strong> — uploads its report(s) as a
 <code>ci-evidence-&lt;gate&gt;</code> artifact <strong>unconditionally</strong>, decoupled from any
-code-scanning upload. CodeQL, Trivy and Semgrep each drop their SARIF as an
+code-scanning upload. Trivy and Semgrep each drop their SARIF as an
 artifact alongside their code-scanning upload.</p>
 <p>The harvester therefore reads <strong>artifacts only</strong> and never touches the
 code-scanning API — one code path, no GHAS branching, one fewer external
@@ -20604,9 +20604,9 @@ fragment (computed from its own SARIF at gate time), never from a server API.</p
 artifact. It is the gate's self-description:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="p">{</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">"gate"</span><span class="p">:</span><span class="w"> </span><span class="s2">"security"</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">"tools"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"codeql"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="w"> </span><span class="p">}],</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">"tools"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trivy"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"semgrep"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="w"> </span><span class="p">}],</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="nt">"metrics"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"findings_by_severity"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"critical"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"high"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nt">"files"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"python.sarif"</span><span class="p">,</span><span class="w"> </span><span class="s2">"trivy-results.sarif"</span><span class="p">,</span><span class="w"> </span><span class="s2">"semgrep-results.sarif"</span><span class="p">]</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nt">"files"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"trivy-results.sarif"</span><span class="p">,</span><span class="w"> </span><span class="s2">"semgrep-results.sarif"</span><span class="p">]</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">}</span>
 </code></pre></div>
 <table>
@@ -20656,7 +20656,7 @@ show the <strong>intended shape</strong>, not what every bundle carries today:</
   leg, so that language's <code>quality</code> gate carries only its common and custom
   transcripts.</li>
 <li>Since vergil-actions v2.1.75 the <code>security</code> gate names its scanners
-  (<code>trivy</code> and <code>semgrep</code>, plus <code>codeql</code> when its job ran and passed), where
+  (<code>trivy</code> and <code>semgrep</code>), where
   it used to ship an empty <code>tools</code> array.</li>
 </ul>
 <p>These are producer-side gaps, not schema changes: the fields exist and the
@@ -20695,7 +20695,7 @@ prefix:</p>
 </thead>
 <tbody>
 <tr>
-<td><code>security / …</code>, plus GHAS <code>Trivy</code> / <code>Semgrep OSS</code> / <code>CodeQL</code></td>
+<td><code>security / …</code>, plus GHAS <code>Trivy</code> / <code>Semgrep OSS</code></td>
 <td><code>security</code></td>
 <td>Yes</td>
 </tr>
@@ -20752,8 +20752,7 @@ and at least one report file, or the release fails completeness.
 <code>docs</code> is low-signal; the absence of either does not fail the release.</p>
 <h3 id="per-repo-correctness-for-free">Per-repo correctness for free<a class="headerlink" href="#per-repo-correctness-for-free" title="Permanent link">&para;</a></h3>
 <p>Because the set is <em>derived</em>, a repo with a different real profile — a
-language CodeQL does not analyze (CodeQL not required), a non-Python stack, or a
-gate legitimately disabled —
+non-Python stack, or a gate legitimately disabled —
 demands evidence for exactly the gates it actually gates on. It cannot
 spuriously fail for a gate it never ran. Adding a future required gate
 automatically pulls it into the evidence set via the shared config; the
@@ -20799,7 +20798,7 @@ security SARIF are <strong>not</strong> per-version:</p>
 </tr>
 <tr>
 <td><code>security</code></td>
-<td><code>python.sarif</code>, <code>trivy-results.sarif</code>, <code>semgrep-results.sarif</code></td>
+<td><code>trivy-results.sarif</code>, <code>semgrep-results.sarif</code></td>
 </tr>
 </tbody>
 </table>
@@ -21084,7 +21083,7 @@ self-describing and verifiable:</p>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>   ├─ manifest.json          # top-level machine index (see below)
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>   ├─ checks.json            # raw check-runs snapshot (name, conclusion)
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>   ├─ gates/
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>   │   ├─ security/          # python.sarif, trivy-results.sarif, semgrep-results.sarif, evidence.json
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>   │   ├─ security/          # trivy-results.sarif, semgrep-results.sarif, evidence.json
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>   │   ├─ test/              # coverage-&lt;ver&gt;.xml, junit-&lt;ver&gt;.xml (per Python version), evidence.json
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>   │   ├─ audit/             # pip-audit-&lt;ver&gt;.json, licenses-&lt;ver&gt;.json (per Python version), evidence.json
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>   │   ├─ quality/           # quality-common.log, quality-custom.log, quality-ruff-&lt;ver&gt;.json, quality-mypy-&lt;ver&gt;.xml (per Python version), evidence.json
@@ -21096,7 +21095,7 @@ self-describing and verifiable:</p>
 <li><code>checks.json</code> is the <strong>raw</strong> check-run snapshot — distinct from the manifest's
   curated view — capturing each counted check's name and conclusion. Only the
   check runs of the selected CI run's own check suite (created by GitHub
-  Actions) and the <code>CodeQL</code>, <code>Semgrep OSS</code> and <code>Trivy</code> checks created by
+  Actions) and the <code>Semgrep OSS</code> and <code>Trivy</code> checks created by
   GitHub Advanced Security count; a check run of the same name from another
   App or workflow is left out.</li>
 <li><code>gates/sbom/</code> is present only when the release built a package SBOM. The
@@ -21131,9 +21130,9 @@ the provenance anchor, and a per-gate summary with per-file <code>sha256</code>:
 <a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="w">    </span><span class="p">{</span>
 <a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="w">      </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"security"</span><span class="p">,</span>
 <a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="w">      </span><span class="nt">"conclusion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"success"</span><span class="p">,</span>
-<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="w">      </span><span class="nt">"tools"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"codeql"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="w"> </span><span class="p">}],</span>
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="w">      </span><span class="nt">"tools"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trivy"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"semgrep"</span><span class="p">,</span><span class="w"> </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="w"> </span><span class="p">}],</span>
 <a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="w">      </span><span class="nt">"metrics"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"findings_by_severity"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"critical"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"high"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a><span class="w">      </span><span class="nt">"files"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gates/security/python.sarif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"sha256"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="w"> </span><span class="p">}],</span>
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a><span class="w">      </span><span class="nt">"files"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gates/security/trivy-results.sarif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"sha256"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="w"> </span><span class="p">}],</span>
 <a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a><span class="w">      </span><span class="nt">"skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
 <a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a><span class="w">    </span><span class="p">},</span>
 <a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a><span class="w">    </span><span class="p">{</span>
@@ -21225,7 +21224,7 @@ reads only what that earlier attempt produced:</p>
 <ul>
 <li><strong>Workflow checks:</strong> the conclusions come from that attempt's own jobs, not
   the commit's latest check runs.</li>
-<li><strong>Scanner checks:</strong> the <code>CodeQL</code>, <code>Semgrep OSS</code> and <code>Trivy</code> checks are the
+<li><strong>Scanner checks:</strong> the <code>Semgrep OSS</code> and <code>Trivy</code> checks are the
   newest that started between the attempt's first job and the next attempt.</li>
 <li><strong>Artifacts:</strong> each gate's evidence is its per-attempt copy,
   <code>ci-evidence-&lt;gate&gt;-attempt-&lt;n&gt;</code>, where <code>&lt;n&gt;</code> is the attempt that ran the
@@ -21253,7 +21252,7 @@ gate file's <code>sha256</code> matches its <code>manifest.json</code> entry:</p
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>tar<span class="w"> </span>-xzf<span class="w"> </span>v2.1.129-ci-evidence.tar.gz
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nb">cd</span><span class="w"> </span>evidence
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="c1"># For each gate file listed in manifest.json:</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>sha256sum<span class="w"> </span>gates/security/python.sarif
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>sha256sum<span class="w"> </span>gates/security/trivy-results.sarif
 <a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># compare against manifest.json → gates[].files[].sha256</span>
 </code></pre></div>
 <p>Every file listed in the manifest carries a <code>sha256</code>, so an automated auditor
