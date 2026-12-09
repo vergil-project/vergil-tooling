@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.379] - 2026-12-09
+
+### CI
+
+- move vergil-tooling to the dev container images (#5807) (#5823)
+
+### Documentation
+
+- add the visuals convention page, templates and shared D2 style (#5829)
+
+### Features
+
+- add vrg-diagram render (#5824)
+- add the delivery-table format and vrg-diagram task-graph (#5827)
+
+### Refactoring
+
+- annotate tests and fix strict ty diagnostics for the ty-only gate (#5821)
+
 ## [2.1.378] - 2026-12-08
 
 ### Bug fixes
