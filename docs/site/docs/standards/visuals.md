@@ -119,10 +119,11 @@ Forgejo configuration raises the limit.
 ## Shared D2 style
 
 Each D2 source copies this block in, one fill colour per layer of the fleet:
-host, VM, containers and forge. The colours are those of the architecture
-diagram of epic 2053 in `vergil-project/.github`, so every Vergil picture reads
-the same way. Nothing imports this block across repositories, and nothing
-enforces it. Keep the colours and class names as they are.
+host, VM, containers and forge. The colours are those of the
+[architecture diagram](https://vergil-project.github.io/docs/platform/architecture/)
+on the Vergil docs site, so every Vergil picture reads the same way. Nothing
+imports this block across repositories, and nothing enforces it. Keep the
+colours and class names as they are.
 
 ```d2
 # Shared Vergil style: one fill colour per layer of the fleet.
