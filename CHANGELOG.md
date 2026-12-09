@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.380] - 2026-12-09
+
+### Chores
+
+- uv lock --upgrade
+
+### Documentation
+
+- drop CodeQL from the site guides (#5836)
+- point the shared D2 style at the published architecture diagram (#5837)
+- document the ty-only Python gate (#5810) (#5842)
+
+### Features
+
+- run ty alone as the strict Python type gate and remove mypy (#5840)
+
 ## [2.1.379] - 2026-12-09
 
 ### CI
