@@ -58,6 +58,26 @@ def detect_runtime() -> str:
     raise SystemExit(1)
 
 
+def in_dev_container() -> bool:
+    """Return True when this process runs inside a dev container.
+
+    The container marks itself with ``/.dockerenv``, or its root is an
+    overlay mount in ``/proc/1/mountinfo``. A host without either returns
+    False, and so does a host where ``/proc`` cannot be read.
+    """
+    if Path("/.dockerenv").exists():
+        return True
+    try:
+        with Path("/proc/1/mountinfo").open() as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 5 and parts[4] == "/" and "overlay" in parts:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def _fallback_image(prefix: str) -> str:
     return f"{_GHCR}/{prefix}-base:latest"
 
@@ -134,7 +154,8 @@ def read_package_json(path: Path) -> dict[str, object]:
     if not isinstance(data, dict):
         reason = f"the top level is a JSON {type(data).__name__}, not an object"
         raise _package_json_error(path, reason)
-    return data
+    checked: dict[str, object] = data
+    return checked
 
 
 def report_package_json_error(exc: PackageJsonError) -> NoReturn:

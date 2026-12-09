@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from vergil_tooling.bin.vrg_ensure_label import main, parse_args
 from vergil_tooling.lib import github
 from vergil_tooling.lib.labels import load_labels
+
+if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
+    from unittest.mock import MagicMock
 
 _MOD = "vergil_tooling.bin.vrg_ensure_label"
 
@@ -210,12 +215,12 @@ def test_main_single_label_with_color_description() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _repo_with(*names: str):
+def _repo_with(*names: str) -> AbstractContextManager[MagicMock | AsyncMock]:
     """Patch ``gh label list`` to report a repo that has exactly *names*."""
     return patch(f"{_MOD}.github.read_json", return_value=[{"name": n} for n in names])
 
 
-def _deleted(mock_run) -> list[str]:
+def _deleted(mock_run: MagicMock) -> list[str]:
     return [c.args[2] for c in mock_run.call_args_list if c.args[1] == "delete"]
 
 

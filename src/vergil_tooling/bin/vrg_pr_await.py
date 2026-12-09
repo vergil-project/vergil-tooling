@@ -171,13 +171,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def pr_owner(pr: str) -> str | None:
     """The owner of *pr* when it is a PR URL, else ``None`` (cwd resolution)."""
     match = _PR_URL_OWNER_RE.search(pr)
-    return match.group(1) if match else None
+    checked: str | None = match.group(1) if match else None
+    return checked
 
 
 def pr_repo(pr: str) -> str | None:
     """The ``owner/repo`` of *pr* when it is a PR URL, else ``None``."""
     match = _PR_URL_REPO_RE.search(pr)
-    return match.group(1) if match else None
+    checked: str | None = match.group(1) if match else None
+    return checked
 
 
 def api_error_message(pr: str, exc: github.GitHubAPIError) -> str:

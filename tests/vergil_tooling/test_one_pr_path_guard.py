@@ -28,7 +28,7 @@ import itertools
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -260,7 +260,7 @@ _PR = "https://github.com/o/r/pull/5"
 
 
 @pytest.fixture
-def develop_pr() -> Iterator[MagicMock]:
+def develop_pr() -> Iterator[MagicMock | AsyncMock]:
     """A human-run release whose PR's base is develop; ``github.merge`` is watched."""
     from vergil_tooling.lib.identity_mode import IdentityMode
 

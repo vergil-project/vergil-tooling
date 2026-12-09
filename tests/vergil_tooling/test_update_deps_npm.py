@@ -15,6 +15,8 @@ from vergil_tooling.lib.update_deps.updaters.npm import NpmUpdater
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from vergil_tooling.lib.update_deps.updater import UpdateResult
+
 _MOD = "vergil_tooling.lib.update_deps.updaters.npm"
 UPDATE = ["vrg-container-run", "--", "npm", "update", "--ignore-scripts"]
 CI = ("vrg-container-run", "--", "npm", "ci", "--ignore-scripts")
@@ -78,13 +80,13 @@ def _outdated_entry(current: str | None, wanted: str, latest: str) -> dict[str, 
 
 def _apply(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     before: str,
     after: str,
     manifest_after: str | None = None,
     runner: _Runner | None = None,
-):
+) -> UpdateResult:
     _project(tmp_path, before)
     calls: list[list[str]] = []
 
@@ -122,7 +124,9 @@ def test_default_runner_is_cargos() -> None:
 # ---- apply -------------------------------------------------------------------
 
 
-def test_update_runs_in_container_with_ignore_scripts(tmp_path: Path, monkeypatch) -> None:
+def test_update_runs_in_container_with_ignore_scripts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     lock = _lock(("vitest", "5.0.0"))
     runner = _Runner()
     _apply(tmp_path, monkeypatch, before=lock, after=lock, runner=runner)
@@ -132,7 +136,7 @@ def test_update_runs_in_container_with_ignore_scripts(tmp_path: Path, monkeypatc
         assert "--ignore-scripts" in cmd
 
 
-def test_update_reports_moved_packages(tmp_path: Path, monkeypatch) -> None:
+def test_update_reports_moved_packages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _apply(
         tmp_path,
         monkeypatch,
@@ -156,7 +160,9 @@ def test_update_reports_moved_packages(tmp_path: Path, monkeypatch) -> None:
     assert result.held_back == []
 
 
-def test_update_summary_counts_past_the_limit(tmp_path: Path, monkeypatch) -> None:
+def test_update_summary_counts_past_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     names = [f"p{i}" for i in range(7)]
     result = _apply(
         tmp_path,
@@ -168,7 +174,9 @@ def test_update_summary_counts_past_the_limit(tmp_path: Path, monkeypatch) -> No
     assert result.commit_message.count("\n- ") == 7
 
 
-def test_nested_copies_are_itemized_together(tmp_path: Path, monkeypatch) -> None:
+def test_nested_copies_are_itemized_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     result = _apply(
         tmp_path,
         monkeypatch,
@@ -178,7 +186,7 @@ def test_nested_copies_are_itemized_together(tmp_path: Path, monkeypatch) -> Non
     assert result.packages == [PackageChange(name="semver", old="6.3.0, 7.6.0", new="6.3.0, 7.7.0")]
 
 
-def test_lock_rewritten_without_moves(tmp_path: Path, monkeypatch) -> None:
+def test_lock_rewritten_without_moves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _apply(
         tmp_path,
         monkeypatch,
@@ -191,7 +199,7 @@ def test_lock_rewritten_without_moves(tmp_path: Path, monkeypatch) -> None:
     assert result.commit_message == "chore(deps): refresh package-lock.json"
 
 
-def test_update_no_changes(tmp_path: Path, monkeypatch) -> None:
+def test_update_no_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lock = _lock(("vitest", "5.0.0"))
     result = _apply(tmp_path, monkeypatch, before=lock, after=lock)
     assert result.changed is False
@@ -200,7 +208,9 @@ def test_update_no_changes(tmp_path: Path, monkeypatch) -> None:
     assert result.commit_message == "chore(deps): npm update"
 
 
-def test_root_workspace_and_link_entries_are_not_packages(tmp_path: Path, monkeypatch) -> None:
+def test_root_workspace_and_link_entries_are_not_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     lock = json.loads(_lock(("vitest", "5.0.0")))
     lock["packages"]["packages/lib"] = {"name": "lib", "version": "0.1.0"}
     lock["packages"]["node_modules/lib"] = {"resolved": "packages/lib", "link": True}
@@ -210,7 +220,7 @@ def test_root_workspace_and_link_entries_are_not_packages(tmp_path: Path, monkey
     assert npm.locked_package_versions(lock) == {"vitest": ["5.0.0"]}
 
 
-def test_apply_reads_the_worktree(tmp_path: Path, monkeypatch) -> None:
+def test_apply_reads_the_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _project(worktree, _lock(("vitest", "5.0.0")))
@@ -219,7 +229,7 @@ def test_apply_reads_the_worktree(tmp_path: Path, monkeypatch) -> None:
     assert result.changed is False
 
 
-def test_apply_fills_held_back(tmp_path: Path, monkeypatch) -> None:
+def test_apply_fills_held_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lock = _lock(("vitest", "5.0.0"))
     runner = _Runner({"vitest": _outdated_entry("5.0.0", "5.0.0", "6.0.0")})
     result = _apply(tmp_path, monkeypatch, before=lock, after=lock, runner=runner)
@@ -228,7 +238,7 @@ def test_apply_fills_held_back(tmp_path: Path, monkeypatch) -> None:
     ]
 
 
-def test_changed_package_json_fails(tmp_path: Path, monkeypatch) -> None:
+def test_changed_package_json_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lock = _lock(("vitest", "5.0.0"))
     rewritten = json.dumps({**MANIFEST, "devDependencies": {"vitest": "^5.1.0"}}, indent=2) + "\n"
     with pytest.raises(UpdateDepsError, match=r"npm update changed package\.json") as exc_info:
@@ -237,14 +247,16 @@ def test_changed_package_json_fails(tmp_path: Path, monkeypatch) -> None:
     assert exc_info.value.command == "vrg-container-run -- npm update --ignore-scripts"
 
 
-def test_package_json_whitespace_change_fails(tmp_path: Path, monkeypatch) -> None:
+def test_package_json_whitespace_change_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     lock = _lock(("vitest", "5.0.0"))
     same_json = json.dumps(MANIFEST) + "\n"
     with pytest.raises(UpdateDepsError, match=r"npm update changed package\.json"):
         _apply(tmp_path, monkeypatch, before=lock, after=lock, manifest_after=same_json)
 
 
-def test_moved_entry_without_license_fails(tmp_path: Path, monkeypatch) -> None:
+def test_moved_entry_without_license_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(UpdateDepsError, match=r"no license field: left-pad@1\.3\.1\b"):
         _apply(
             tmp_path,
@@ -254,7 +266,7 @@ def test_moved_entry_without_license_fails(tmp_path: Path, monkeypatch) -> None:
         )
 
 
-def test_added_entry_without_license_fails(tmp_path: Path, monkeypatch) -> None:
+def test_added_entry_without_license_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(
         UpdateDepsError, match=r"no license field: fresh@0\.5\.0, other@1\.0\.0\."
     ) as exc_info:
@@ -267,12 +279,14 @@ def test_added_entry_without_license_fails(tmp_path: Path, monkeypatch) -> None:
     assert exc_info.value.command == "package-lock.json"
 
 
-def test_unchanged_entry_without_license_passes(tmp_path: Path, monkeypatch) -> None:
+def test_unchanged_entry_without_license_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     lock = _lock(("old", "1.0.0", None))
     assert _apply(tmp_path, monkeypatch, before=lock, after=lock).changed is False
 
 
-def test_update_failure_raises(tmp_path: Path, monkeypatch) -> None:
+def test_update_failure_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _project(tmp_path, _lock())
 
     def fail(cmd: list[str], **kw: object) -> int:
@@ -286,7 +300,9 @@ def test_update_failure_raises(tmp_path: Path, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("version", [1, None, "3", True])
-def test_pre_v2_lockfile_fails(tmp_path: Path, monkeypatch, version: object) -> None:
+def test_pre_v2_lockfile_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: object
+) -> None:
     lock = json.loads(_lock(("vitest", "5.0.0")))
     lock["lockfileVersion"] = version
     _project(tmp_path, json.dumps(lock))
@@ -316,7 +332,9 @@ def test_malformed_lock_packages_fail(tmp_path: Path, packages: object, why: str
 
 
 @pytest.mark.parametrize("text", ["{", "[]", b"\xff\xfe".decode("latin-1")])
-def test_unreadable_lockfile_fails(tmp_path: Path, monkeypatch, text: str) -> None:
+def test_unreadable_lockfile_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
     _project(tmp_path, "")
     (tmp_path / "package-lock.json").write_text(text, encoding="latin-1")
     monkeypatch.setattr(_MOD + ".progress.run", lambda cmd, **kw: pytest.fail("ran npm"))
@@ -325,7 +343,7 @@ def test_unreadable_lockfile_fails(tmp_path: Path, monkeypatch, text: str) -> No
     assert exc_info.value.command == str(tmp_path / "package-lock.json")
 
 
-def test_lockfile_directory_fails(tmp_path: Path, monkeypatch) -> None:
+def test_lockfile_directory_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "package.json").write_text("{}")
     (tmp_path / "package-lock.json").mkdir()
     monkeypatch.setattr(_MOD + ".progress.run", lambda cmd, **kw: pytest.fail("ran npm"))
@@ -334,7 +352,9 @@ def test_lockfile_directory_fails(tmp_path: Path, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("text", ["{", "[]"])
-def test_unreadable_package_json_fails(tmp_path: Path, monkeypatch, text: str) -> None:
+def test_unreadable_package_json_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
     _project(tmp_path, _lock())
     (tmp_path / "package.json").write_text(text)
     monkeypatch.setattr(_MOD + ".progress.run", lambda cmd, **kw: pytest.fail("ran npm"))

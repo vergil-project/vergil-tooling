@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -17,6 +18,9 @@ from vergil_tooling.lib.labels import (
     load_labels,
     sync_labels,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # GitHub default labels that must not collide with the registry.
 #
@@ -180,7 +184,7 @@ def _spec(name: str) -> dict[str, str]:
     return next(entry for entry in load_labels()["labels"] if entry["name"] == name)
 
 
-def _fake_gh(repo_labels: dict[str, tuple[str, str]]):
+def _fake_gh(repo_labels: dict[str, tuple[str, str]]) -> Callable[..., None]:
     """A stand-in for ``gh label create --force`` over an in-memory label set."""
 
     def run(*args: str) -> None:
@@ -342,5 +346,14 @@ def test_sync_labels_rejects_non_list_label_listing() -> None:
         patch("vergil_tooling.lib.labels.github.read_json", return_value={"message": "nope"}),
         patch("vergil_tooling.lib.labels.github.run"),
         pytest.raises(TypeError, match="unexpected `gh label list` output for o/r"),
+    ):
+        sync_labels("o/r")
+
+
+def test_sync_labels_rejects_a_label_entry_that_is_not_an_object() -> None:
+    with (
+        patch("vergil_tooling.lib.labels.github.read_json", return_value=["bug"]),
+        patch("vergil_tooling.lib.labels.github.run"),
+        pytest.raises(TypeError, match="unexpected `gh label list` entry for o/r"),
     ):
         sync_labels("o/r")

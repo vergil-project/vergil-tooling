@@ -18,6 +18,8 @@ from vergil_tooling.lib.update_deps.updaters.cargo import CargoUpdater
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from vergil_tooling.lib.update_deps.updater import UpdateResult
+
 _MOD = "vergil_tooling.lib.update_deps.updaters.cargo"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 METADATA = [
@@ -110,7 +112,7 @@ def _project(root: Path, lock: str) -> Path:
     return path
 
 
-def _install(monkeypatch, runner: _Runner) -> None:
+def _install(monkeypatch: pytest.MonkeyPatch, runner: _Runner) -> None:
     monkeypatch.setattr(_MOD + ".run_captured", runner)
 
 
@@ -136,7 +138,7 @@ def test_default_fetch_is_the_sparse_index() -> None:
 # ---- cargo metadata --------------------------------------------------------
 
 
-def test_metadata_runs_in_container(tmp_path: Path, monkeypatch) -> None:
+def test_metadata_runs_in_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _project(tmp_path, _lock())
     runner = _Runner(_metadata(_member("app", [])))
     _install(monkeypatch, runner)
@@ -145,7 +147,7 @@ def test_metadata_runs_in_container(tmp_path: Path, monkeypatch) -> None:
     assert all(call[0] == "vrg-container-run" for call in runner.calls)
 
 
-def test_metadata_failure_raises(tmp_path: Path, monkeypatch) -> None:
+def test_metadata_failure_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _project(tmp_path, _lock())
     _install(monkeypatch, _Runner(code=101))
     with pytest.raises(UpdateDepsError, match=r"cargo metadata failed \(exit 101\)") as exc_info:
@@ -163,7 +165,9 @@ def test_metadata_failure_raises(tmp_path: Path, monkeypatch) -> None:
         (CONTAINER_HEADER + "[1]\n", "no JSON object"),
     ],
 )
-def test_metadata_without_json_raises(tmp_path: Path, monkeypatch, stdout: str, why: str) -> None:
+def test_metadata_without_json_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stdout: str, why: str
+) -> None:
     _project(tmp_path, _lock())
     runner = _Runner()
     runner.stdout = stdout
@@ -195,7 +199,9 @@ def test_metadata_without_json_raises(tmp_path: Path, monkeypatch, stdout: str, 
         (_metadata({**_member("a", []), "rust_version": 1}), "rust_version is not a string"),
     ],
 )
-def test_malformed_metadata_raises(tmp_path: Path, monkeypatch, metadata, why: str) -> None:
+def test_malformed_metadata_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metadata: dict[str, Any], why: str
+) -> None:
     _project(tmp_path, _lock())
     _install(monkeypatch, _Runner(metadata))
     with pytest.raises(UpdateDepsError, match=why):
@@ -205,13 +211,19 @@ def test_malformed_metadata_raises(tmp_path: Path, monkeypatch, metadata, why: s
 # ---- the held-back report --------------------------------------------------
 
 
-def _held(tmp_path: Path, monkeypatch, metadata, lock: str, index) -> list[HeldBack]:
+def _held(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    metadata: dict[str, Any],
+    lock: str,
+    index: dict[str, list[tuple[str, bool, str | None]]],
+) -> list[HeldBack]:
     _project(tmp_path, lock)
     _install(monkeypatch, _Runner(metadata))
     return cargo.held_back(_ctx(tmp_path), _index(index))
 
 
-def test_held_back_outside_requirement(tmp_path: Path, monkeypatch) -> None:
+def test_held_back_outside_requirement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entries = _held(
         tmp_path,
         monkeypatch,
@@ -230,7 +242,7 @@ def test_held_back_outside_requirement(tmp_path: Path, monkeypatch) -> None:
     ]
 
 
-def test_held_back_rust_version(tmp_path: Path, monkeypatch) -> None:
+def test_held_back_rust_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entries = _held(
         tmp_path,
         monkeypatch,
@@ -242,7 +254,7 @@ def test_held_back_rust_version(tmp_path: Path, monkeypatch) -> None:
     assert (entries[0].current, entries[0].latest) == ("1.0.200", "1.0.210")
 
 
-def test_held_back_both_reasons(tmp_path: Path, monkeypatch) -> None:
+def test_held_back_both_reasons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entries = _held(
         tmp_path,
         monkeypatch,
@@ -255,7 +267,7 @@ def test_held_back_both_reasons(tmp_path: Path, monkeypatch) -> None:
     ]
 
 
-def test_held_back_by_resolver(tmp_path: Path, monkeypatch) -> None:
+def test_held_back_by_resolver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A sibling's ``=1.0.150`` holds the crate below a newest version both reqs could reach."""
     metadata = _metadata(
         _member("app", [_dep("serde", "^1.0.100")], rust_version="1.90"),
@@ -286,7 +298,9 @@ def test_held_back_by_resolver(tmp_path: Path, monkeypatch) -> None:
     ]
 
 
-def test_not_held_back_when_only_yanked_newer(tmp_path: Path, monkeypatch) -> None:
+def test_not_held_back_when_only_yanked_newer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     entries = _held(
         tmp_path,
         monkeypatch,
@@ -300,7 +314,7 @@ def test_not_held_back_when_only_yanked_newer(tmp_path: Path, monkeypatch) -> No
     assert entries == []
 
 
-def test_not_held_back_when_nothing_stable(tmp_path: Path, monkeypatch) -> None:
+def test_not_held_back_when_nothing_stable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entries = _held(
         tmp_path,
         monkeypatch,
@@ -311,7 +325,9 @@ def test_not_held_back_when_nothing_stable(tmp_path: Path, monkeypatch) -> None:
     assert entries == []
 
 
-def test_inherited_dependency_uses_metadata_requirement(tmp_path: Path, monkeypatch) -> None:
+def test_inherited_dependency_uses_metadata_requirement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """``serde.workspace = true`` reaches cargo metadata as the workspace's requirement."""
     (tmp_path / "Cargo.toml").write_text(
         '[workspace]\nmembers = ["app"]\n[workspace.dependencies]\nserde = "~1.0.100"\n'
@@ -323,7 +339,7 @@ def test_inherited_dependency_uses_metadata_requirement(tmp_path: Path, monkeypa
     assert [e.note for e in entries] == ["outside the Cargo.toml requirement"]
 
 
-def test_path_and_git_dependencies_skipped(tmp_path: Path, monkeypatch) -> None:
+def test_path_and_git_dependencies_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def fetch(url: str) -> bytes:
         pytest.fail(f"fetched {url}")
 
@@ -338,7 +354,7 @@ def test_path_and_git_dependencies_skipped(tmp_path: Path, monkeypatch) -> None:
 
 @pytest.mark.parametrize("patched_source", [None, "git+https://github.com/o/serde#abc"])
 def test_patched_crates_io_dependency_skipped(
-    tmp_path: Path, monkeypatch, patched_source: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, patched_source: str | None
 ) -> None:
     """A crates.io dependency that [patch.crates-io] points at a path or git crate is skipped."""
     fetched: list[str] = []
@@ -356,7 +372,7 @@ def test_patched_crates_io_dependency_skipped(
 
 
 def test_crates_io_dependency_patched_to_other_registry_fails_loud(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A crates.io dependency locked only from another registry is never skipped silently."""
     other = "sparse+https://registry.example.com/"
@@ -366,7 +382,9 @@ def test_crates_io_dependency_patched_to_other_registry_fails_loud(
         cargo.held_back(_ctx(tmp_path), _index({}))
 
 
-def test_other_registry_dependency_fails_loud(tmp_path: Path, monkeypatch) -> None:
+def test_other_registry_dependency_fails_loud(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _project(tmp_path, _lock())
     deps = [_dep("internal", "^1", source="sparse+https://registry.example.com/")]
     _install(monkeypatch, _Runner(_metadata(_member("app", deps))))
@@ -375,7 +393,7 @@ def test_other_registry_dependency_fails_loud(tmp_path: Path, monkeypatch) -> No
 
 
 def test_dev_and_build_dependencies_are_checked_and_deduplicated(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fetched: list[str] = []
     table = {"cc": _stable("1.0.0", "2.0.0"), "serde": _stable("1.0.0", "2.0.0")}
@@ -402,7 +420,7 @@ def test_dev_and_build_dependencies_are_checked_and_deduplicated(
 
 
 def test_multi_version_lock_picks_the_version_the_requirement_matches(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     entries = _held(
         tmp_path,
@@ -414,7 +432,7 @@ def test_multi_version_lock_picks_the_version_the_requirement_matches(
     assert [(e.current, e.latest) for e in entries] == [("0.7.3", "0.9.1")]
 
 
-def test_unlocked_dependency_fails_loud(tmp_path: Path, monkeypatch) -> None:
+def test_unlocked_dependency_fails_loud(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(UpdateDepsError, match="no matching version locked"):
         _held(
             tmp_path,
@@ -425,7 +443,9 @@ def test_unlocked_dependency_fails_loud(tmp_path: Path, monkeypatch) -> None:
         )
 
 
-def test_unparseable_requirement_wraps_value_error(tmp_path: Path, monkeypatch) -> None:
+def test_unparseable_requirement_wraps_value_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with pytest.raises(UpdateDepsError, match=r"serde .*'not a req'") as exc_info:
         _held(
             tmp_path,
@@ -437,7 +457,9 @@ def test_unparseable_requirement_wraps_value_error(tmp_path: Path, monkeypatch) 
     assert isinstance(exc_info.value.__cause__, ValueError)
 
 
-def test_invalid_member_rust_version_fails_loud(tmp_path: Path, monkeypatch) -> None:
+def test_invalid_member_rust_version_fails_loud(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with pytest.raises(UpdateDepsError, match="app: not a rust-version"):
         _held(
             tmp_path,
@@ -448,7 +470,9 @@ def test_invalid_member_rust_version_fails_loud(tmp_path: Path, monkeypatch) -> 
         )
 
 
-def test_index_failure_propagates_from_held_back(tmp_path: Path, monkeypatch) -> None:
+def test_index_failure_propagates_from_held_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def fetch(url: str) -> bytes:
         raise OSError("connection reset")
 
@@ -463,14 +487,14 @@ def test_index_failure_propagates_from_held_back(tmp_path: Path, monkeypatch) ->
 
 def _apply(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     before: str,
     after: str,
     porcelain: str = " M Cargo.lock",
     metadata: dict[str, Any] | None = None,
     index: sparse_index.Fetch | None = None,
-):
+) -> UpdateResult:
     path = _project(tmp_path, before)
     calls: list[list[str]] = []
 
@@ -487,7 +511,7 @@ def _apply(
     return result
 
 
-def test_cargo_update_reports_moved_crates(tmp_path: Path, monkeypatch) -> None:
+def test_cargo_update_reports_moved_crates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _apply(
         tmp_path,
         monkeypatch,
@@ -511,7 +535,9 @@ def test_cargo_update_reports_moved_crates(tmp_path: Path, monkeypatch) -> None:
     assert result.held_back == []
 
 
-def test_cargo_update_summary_counts_past_the_limit(tmp_path: Path, monkeypatch) -> None:
+def test_cargo_update_summary_counts_past_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     names = [f"c{i}" for i in range(7)]
     result = _apply(
         tmp_path,
@@ -523,7 +549,7 @@ def test_cargo_update_summary_counts_past_the_limit(tmp_path: Path, monkeypatch)
     assert result.commit_message.count("\n- ") == 7
 
 
-def test_cargo_update_multi_version_crate(tmp_path: Path, monkeypatch) -> None:
+def test_cargo_update_multi_version_crate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _apply(
         tmp_path,
         monkeypatch,
@@ -534,7 +560,9 @@ def test_cargo_update_multi_version_crate(tmp_path: Path, monkeypatch) -> None:
     assert result.summary == "rand 0.7.3, 0.8.4 -> 0.7.3, 0.8.5"
 
 
-def test_cargo_lock_rewritten_without_moves(tmp_path: Path, monkeypatch) -> None:
+def test_cargo_lock_rewritten_without_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     result = _apply(
         tmp_path,
         monkeypatch,
@@ -546,7 +574,7 @@ def test_cargo_lock_rewritten_without_moves(tmp_path: Path, monkeypatch) -> None
     assert result.commit_message == "chore(deps): refresh Cargo.lock"
 
 
-def test_cargo_update_no_changes(tmp_path: Path, monkeypatch) -> None:
+def test_cargo_update_no_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lock = _lock(("serde", "1.0.200"))
     result = _apply(tmp_path, monkeypatch, before=lock, after=lock, porcelain="")
     assert result.changed is False
@@ -554,7 +582,7 @@ def test_cargo_update_no_changes(tmp_path: Path, monkeypatch) -> None:
     assert result.summary == "cargo update (no changes)"
 
 
-def test_apply_fills_held_back(tmp_path: Path, monkeypatch) -> None:
+def test_apply_fills_held_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lock = _lock(("serde", "1.0.200"))
     result = _apply(
         tmp_path,
@@ -568,7 +596,7 @@ def test_apply_fills_held_back(tmp_path: Path, monkeypatch) -> None:
     assert [(e.name, e.latest) for e in result.held_back] == [("serde", "2.0.0")]
 
 
-def test_apply_reads_the_worktree(tmp_path: Path, monkeypatch) -> None:
+def test_apply_reads_the_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     worktree = tmp_path / "wt"
     worktree.mkdir()
     lock = _lock(("serde", "1.0.200"))
@@ -580,7 +608,7 @@ def test_apply_reads_the_worktree(tmp_path: Path, monkeypatch) -> None:
     assert result.changed is False
 
 
-def test_cargo_update_failure_raises(tmp_path: Path, monkeypatch) -> None:
+def test_cargo_update_failure_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _project(tmp_path, _lock())
 
     def fail(cmd: list[str], **kw: object) -> int:
@@ -593,7 +621,9 @@ def test_cargo_update_failure_raises(tmp_path: Path, monkeypatch) -> None:
     assert exc_info.value.detail == "Updating\nno network"
 
 
-def test_corrupt_manifest_raises_before_update(tmp_path: Path, monkeypatch) -> None:
+def test_corrupt_manifest_raises_before_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _project(tmp_path, _lock())
     (tmp_path / "Cargo.toml").write_text("[package\n")
     monkeypatch.setattr(_MOD + ".progress.run", lambda cmd, **kw: pytest.fail("ran cargo"))
@@ -602,7 +632,7 @@ def test_corrupt_manifest_raises_before_update(tmp_path: Path, monkeypatch) -> N
     assert exc_info.value.command == str(tmp_path / "Cargo.toml")
 
 
-def test_unreadable_lockfile_raises(tmp_path: Path, monkeypatch) -> None:
+def test_unreadable_lockfile_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "Cargo.toml").write_text("[package]\n")
     (tmp_path / "Cargo.lock").mkdir()
     monkeypatch.setattr(_MOD + ".progress.run", lambda cmd, **kw: pytest.fail("ran cargo"))

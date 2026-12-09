@@ -6,7 +6,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -48,7 +48,7 @@ def _ctx(*failed: FailedJob, resume: bool = True) -> ReleaseContext:
 
 
 @pytest.fixture(autouse=True)
-def write_state() -> Iterator[MagicMock]:
+def write_state() -> Iterator[MagicMock | AsyncMock]:
     """Stand in for the tracking-issue write: keep the new state on *ctx*."""
 
     def fake(ctx: ReleaseContext, new: StateBlock) -> None:

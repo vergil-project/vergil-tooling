@@ -6,7 +6,7 @@ import itertools
 import json
 import subprocess
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -37,7 +37,7 @@ def _err(stderr: str) -> subprocess.CalledProcessError:
 
 def _wait(
     reads: Sequence[str | Exception], *, attempt: int | None = None, timeout: float = 1e9
-) -> tuple[RunView, MagicMock, MagicMock]:
+) -> tuple[RunView, MagicMock | AsyncMock, MagicMock | AsyncMock]:
     sleep = MagicMock()
     with patch(_READ, side_effect=list(reads)) as read:
         view = wait_run_completed(

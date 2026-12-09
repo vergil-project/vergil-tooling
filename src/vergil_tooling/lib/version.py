@@ -145,7 +145,8 @@ def _toml_header_path(line: str) -> tuple[str, ...] | None:
     m = _TOML_HEADER_RE.match(line)
     if m is None:
         return None
-    return tuple(part.strip().strip("\"'") for part in m["name"].split("."))
+    name: str = m["name"]
+    return tuple(part.strip().strip("\"'") for part in name.split("."))
 
 
 def _rewrite_cargo_version(text: str, old: str, new: str) -> str:
@@ -759,7 +760,8 @@ def _read_version(text: str, language: str, name: str | None = None) -> str:
                 'Fix: declare the version in it as Version = "<version>"'
             )
             raise VersionFileError(msg)
-        return m.group(1)
+        checked: str = m.group(1)
+        return checked
 
     if language == "claude-plugin":
         return _read_plugin_version(text, name or ".claude-plugin/plugin.json")

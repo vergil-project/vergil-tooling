@@ -1,20 +1,26 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from vergil_tooling.bin import vrg_update_deps
+
+if TYPE_CHECKING:
+    import pytest
 
 _MOD = "vergil_tooling.bin.vrg_update_deps"
 
 
-def test_main_refuses_agent_identity(monkeypatch, capsys) -> None:
+def test_main_refuses_agent_identity(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setattr(_MOD + ".identity_mode.is_human", lambda: False)
     rc = vrg_update_deps.main([])
     assert rc == 1
     assert "human" in capsys.readouterr().err.lower()
 
 
-def test_main_runs_pipeline_for_human(monkeypatch) -> None:
+def test_main_runs_pipeline_for_human(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
     monkeypatch.setattr(_MOD + ".identity_mode.is_human", lambda: True)
     monkeypatch.setattr(_MOD + ".git.repo_root", lambda: Path("/tmp/r"))  # noqa: S108
@@ -28,7 +34,7 @@ def test_main_runs_pipeline_for_human(monkeypatch) -> None:
     assert seen["root"] == Path("/tmp/r")  # noqa: S108
 
 
-def test_only_flag_threads_to_state(monkeypatch) -> None:
+def test_only_flag_threads_to_state(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
     monkeypatch.setattr(_MOD + ".identity_mode.is_human", lambda: True)
     monkeypatch.setattr(_MOD + ".git.repo_root", lambda: Path("/tmp/r"))  # noqa: S108
@@ -42,7 +48,7 @@ def test_only_flag_threads_to_state(monkeypatch) -> None:
     assert seen["skip"] is None
 
 
-def test_vergil_flag_implies_only_vergil(monkeypatch) -> None:
+def test_vergil_flag_implies_only_vergil(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
     monkeypatch.setattr(_MOD + ".identity_mode.is_human", lambda: True)
     monkeypatch.setattr(_MOD + ".git.repo_root", lambda: Path("/tmp/r"))  # noqa: S108

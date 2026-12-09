@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -31,7 +31,7 @@ def _api_error() -> github.GitHubAPIError:
 
 
 @pytest.fixture
-def resolve() -> Generator[MagicMock]:
+def resolve() -> Generator[MagicMock | AsyncMock]:
     """Patch resolve() and read_sources(), so these tests check the CLI's own logic."""
     with (
         patch(f"{_MOD}.design_sources.resolve") as mock_resolve,

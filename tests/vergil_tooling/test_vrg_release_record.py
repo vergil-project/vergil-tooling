@@ -131,7 +131,7 @@ def _record(version: str, prs: tuple[tuple[int, str], ...] = ((7, "a" * 40),)) -
 
 def _closing_pr(
     number: int, sha: str, *, author: str = _HUMAN, merged: bool = True, repo: str = _REPO
-) -> dict:
+) -> dict[str, Any]:
     """A merged PR node in *repo* that closes its own #5 from its body, with the trust-check fields.
 
     Its timeline's totalCount counts items of every type, as GitHub's does

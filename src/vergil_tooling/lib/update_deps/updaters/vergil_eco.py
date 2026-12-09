@@ -58,7 +58,8 @@ _SOURCE_VALUE_RE = re.compile(r'(?m)^vergil\s*=\s*"([^"]*)"')
 def _source_value(base: Path) -> str | None:
     """The ``vergil = "..."`` value ``set_source_version`` would rewrite, if present."""
     match = _SOURCE_VALUE_RE.search((base / "vergil.toml").read_text())
-    return match.group(1) if match is not None else None
+    checked: str | None = match.group(1) if match is not None else None
+    return checked
 
 
 def set_source_version(base: Path, target: str) -> bool:

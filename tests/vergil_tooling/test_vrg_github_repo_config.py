@@ -9,7 +9,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -168,7 +168,7 @@ _APP_ID = 7654321
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_automation_app() -> Iterator[tuple[MagicMock, MagicMock]]:
+def _hermetic_automation_app() -> Iterator[tuple[MagicMock | AsyncMock, MagicMock | AsyncMock]]:
     """Resolve the automation App's slug and ID without GitHub."""
     with (
         patch(f"{_MODULE}.automation_app_slug", return_value=_APP_SLUG) as mock_slug,
@@ -254,7 +254,9 @@ def test_audit_github_noncompliant_returns_one() -> None:
 
 
 @contextlib.contextmanager
-def _in_tree(*, self_repo: bool = True, code: int = 0) -> Generator[tuple[MagicMock, MagicMock]]:
+def _in_tree(
+    *, self_repo: bool = True, code: int = 0
+) -> Generator[tuple[MagicMock | AsyncMock, MagicMock | AsyncMock]]:
     """The in-tree path with the clone's self-repo test and child exit code fixed.
 
     The installed-template audit must never run on this path."""
@@ -344,7 +346,7 @@ def _mock_github_not_checked(*, drift: bool = False) -> ConfigDiff:
     )
 
 
-def _run_main(command: str, diff: ConfigDiff) -> tuple[int, MagicMock]:
+def _run_main(command: str, diff: ConfigDiff) -> tuple[int, MagicMock | AsyncMock]:
     with (
         patch(f"{_MODULE}._cwd_matches_repo", return_value=True),
         patch(f"{_MODULE}.audit_local_config", return_value=_mock_local_compliant()),
@@ -803,7 +805,7 @@ def test_fetch_config_from_ref_no_content_field() -> None:
 # -- _resolve_config (main -> develop -> local cwd) --------------------------
 
 
-def _by_ref(results: dict[str, object]):
+def _by_ref(results: dict[str, object]) -> Callable[[str, str], object]:
     """Build a _fetch_config_from_ref side_effect from a ref->result mapping."""
 
     def _fake(_repo: str, ref: str) -> object:
@@ -1946,7 +1948,7 @@ def _update_env(
     github_diff: ConfigDiff | None = None,
     sync: Callable[..., SyncResult] = _merged,
     fixers: list[Callable[[Path], bool]] | None = None,
-) -> tuple[contextlib.ExitStack, dict[str, MagicMock]]:
+) -> tuple[contextlib.ExitStack, dict[str, MagicMock | AsyncMock]]:
     """Patch ``update``'s collaborators: the identity, the GitHub side and the PR.
 
     The managed-file side uses the hermetic clone and audit unless a test

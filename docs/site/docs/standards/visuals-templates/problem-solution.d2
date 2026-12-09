@@ -1,0 +1,34 @@
+# Shared Vergil style: one fill colour per layer of the fleet.
+# Copy this block into each .d2 source; nothing imports or enforces it.
+classes: {
+  host: {
+    style.fill: "#f4f1ea"
+  }
+  vm: {
+    style.fill: "#e6eef8"
+  }
+  containers: {
+    style.fill: "#eaf5ea"
+  }
+  forge: {
+    style.fill: "#fbeaea"
+  }
+}
+
+direction: right
+
+problem: Today {
+  class: host
+  manual: Manual step
+  lost: Context lost
+  manual -> lost: causes
+}
+
+solution: Proposed {
+  class: vm
+  automated: Automated step
+  record: Shared record
+  automated -> record: writes
+}
+
+problem -> solution: replaced by

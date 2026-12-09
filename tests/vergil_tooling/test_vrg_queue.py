@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -35,14 +35,14 @@ _MOD = "vergil_tooling.bin.vrg_queue"
 
 
 @pytest.fixture(autouse=True)
-def dotgithub_exists() -> Iterator[MagicMock]:
+def dotgithub_exists() -> Iterator[MagicMock | AsyncMock]:
     # The org-wide default probes <owner>/.github; it exists unless a test says not.
     with patch(f"{_MOD}.epics.github.repo_exists", return_value=True) as exists:
         yield exists
 
 
 @pytest.fixture(autouse=True)
-def no_owned_repos() -> Iterator[MagicMock]:
+def no_owned_repos() -> Iterator[MagicMock | AsyncMock]:
     # The hoshin view's owned repos come from the fleet; no test reads it unless it says so.
     with patch(f"{_MOD}.queue_view.owned_repos", return_value=[]) as owned:
         yield owned
@@ -1315,7 +1315,7 @@ def _ops(
     queue: ops_queue.OpsQueue | None = None,
     authors: trusted_authors.TrustedAuthors = _OPS_AUTHORS,
     load_error: Exception | None = None,
-) -> tuple[int, str, str, MagicMock]:
+) -> tuple[int, str, str, MagicMock | AsyncMock]:
     """Run ``vrg-queue`` with *argv*; the read is patched to return *queue*, the clock is fixed."""
     with (
         patch(f"{_MOD}.datetime") as clock,

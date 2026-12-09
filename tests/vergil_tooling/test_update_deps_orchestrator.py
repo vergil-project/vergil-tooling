@@ -101,7 +101,7 @@ def test_require_ctx_raises_when_missing() -> None:
         run_updaters_stage(state)
 
 
-def test_preflight_stage_populates_ctx_and_bump(monkeypatch) -> None:
+def test_preflight_stage_populates_ctx_and_bump(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_ctx = UpdateDepsContext(repo="o/r", repo_root=Path("/tmp/r"))  # noqa: S108
     monkeypatch.setattr(_MOD + ".preflight", _preflight_returning(fake_ctx))
     state = UpdateDepsState(repo_root=Path("/tmp/r"), vergil_bump="v2.2")  # noqa: S108
@@ -110,7 +110,7 @@ def test_preflight_stage_populates_ctx_and_bump(monkeypatch) -> None:
     assert fake_ctx.vergil_bump == "v2.2"
 
 
-def test_run_updaters_commits_changed_only(monkeypatch) -> None:
+def test_run_updaters_commits_changed_only(monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: runs.append(a))
     state, ctx = _state()
@@ -121,7 +121,7 @@ def test_run_updaters_commits_changed_only(monkeypatch) -> None:
     assert sum(1 for r in runs if r[0] == "commit") == 1
 
 
-def test_run_updaters_no_changes_sets_flag_false(monkeypatch) -> None:
+def test_run_updaters_no_changes_sets_flag_false(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: None)
     state, ctx = _state()
     state.registry = [_NoChange()]
@@ -129,7 +129,7 @@ def test_run_updaters_no_changes_sets_flag_false(monkeypatch) -> None:
     assert ctx.any_changes is False
 
 
-def test_run_updaters_honors_skip(monkeypatch) -> None:
+def test_run_updaters_honors_skip(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: None)
     state, ctx = _state()
     state.registry = [_Changed(), _NoChange()]
@@ -139,7 +139,7 @@ def test_run_updaters_honors_skip(monkeypatch) -> None:
     assert ctx.any_changes is False
 
 
-def test_run_updaters_honors_only(monkeypatch) -> None:
+def test_run_updaters_honors_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: None)
     state, ctx = _state()
     state.registry = [_Changed(), _NoChange()]
@@ -149,7 +149,7 @@ def test_run_updaters_honors_only(monkeypatch) -> None:
     assert ctx.any_changes is True
 
 
-def test_validate_stage_skips_when_no_changes(monkeypatch) -> None:
+def test_validate_stage_skips_when_no_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     called = {"ran": False}
     monkeypatch.setattr(_MOD + ".validate.run_validation", lambda: called.update(ran=True))
     state, ctx = _state()
@@ -158,7 +158,7 @@ def test_validate_stage_skips_when_no_changes(monkeypatch) -> None:
     assert called["ran"] is False
 
 
-def test_prepare_pr_stage_runs_only_on_changes(monkeypatch) -> None:
+def test_prepare_pr_stage_runs_only_on_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = {"n": 0}
     monkeypatch.setattr(_MOD + ".pr.prepare_pr", lambda ctx: calls.update(n=calls["n"] + 1))  # noqa: ARG005
     state, ctx = _state()
@@ -168,7 +168,7 @@ def test_prepare_pr_stage_runs_only_on_changes(monkeypatch) -> None:
     assert calls["n"] == 1
 
 
-def test_merge_stage_runs_only_on_changes(monkeypatch) -> None:
+def test_merge_stage_runs_only_on_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = {"n": 0}
     monkeypatch.setattr(_MOD + ".pr.arm_and_wait", lambda ctx, **kw: calls.update(n=calls["n"] + 1))  # noqa: ARG005
     state, ctx = _state()
@@ -178,7 +178,9 @@ def test_merge_stage_runs_only_on_changes(monkeypatch) -> None:
     assert calls["n"] == 1
 
 
-def test_already_landed_update_is_a_clean_noop(monkeypatch, capsys) -> None:
+def test_already_landed_update_is_a_clean_noop(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Preflight found deps/update-<v>'s PR merged (#3330): nothing runs, exit 0."""
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: pytest.fail("git ran"))
     monkeypatch.setattr(_MOD + ".pr.cleanup_worktree", lambda ctx: pytest.fail("cleaned up"))  # noqa: ARG005
@@ -206,7 +208,7 @@ def test_already_landed_update_is_a_clean_noop(monkeypatch, capsys) -> None:
     assert deleted == ["deps/update-2.1.243"]
 
 
-def test_finalize_removes_worktree_on_noop(monkeypatch) -> None:
+def test_finalize_removes_worktree_on_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     cleaned = {"done": False}
     monkeypatch.setattr(_MOD + ".pr.cleanup_worktree", lambda ctx: cleaned.update(done=True))  # noqa: ARG005
     state, ctx = _state()
@@ -215,7 +217,9 @@ def test_finalize_removes_worktree_on_noop(monkeypatch) -> None:
     assert cleaned["done"] is True
 
 
-def test_finalize_removes_worktree_then_deletes_the_merged_branch(monkeypatch) -> None:
+def test_finalize_removes_worktree_then_deletes_the_merged_branch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     order: list[str] = []
     monkeypatch.setattr(_MOD + ".pr.cleanup_worktree", lambda ctx: order.append("cleanup"))  # noqa: ARG005
     monkeypatch.setattr(_MOD + ".pr.delete_merged_branch", lambda ctx: order.append("delete"))  # noqa: ARG005
@@ -227,7 +231,9 @@ def test_finalize_removes_worktree_then_deletes_the_merged_branch(monkeypatch) -
     assert order == ["cleanup", "delete"]
 
 
-def test_finalize_reports_a_held_pr_and_keeps_its_branch(monkeypatch, capsys) -> None:
+def test_finalize_reports_a_held_pr_and_keeps_its_branch(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A PR a release holds is not merged: finalize says so and keeps its branch."""
     monkeypatch.setattr(_MOD + ".pr.cleanup_worktree", lambda ctx: None)  # noqa: ARG005
     monkeypatch.setattr(_MOD + ".pr.delete_merged_branch", lambda ctx: pytest.fail("deleted"))  # noqa: ARG005
@@ -245,7 +251,9 @@ def test_finalize_reports_a_held_pr_and_keeps_its_branch(monkeypatch, capsys) ->
 
 
 @pytest.mark.parametrize("kind", ["validation", "merge"])
-def test_finalize_keeps_the_branch_of_a_pr_that_did_not_merge(monkeypatch, kind) -> None:
+def test_finalize_keeps_the_branch_of_a_pr_that_did_not_merge(
+    monkeypatch: pytest.MonkeyPatch, kind: FailureKind
+) -> None:
     """An unmerged PR's branch stays on origin for a resume (#4952)."""
     monkeypatch.setattr(_MOD + ".pr.cleanup_worktree", lambda ctx: None)  # noqa: ARG005
     monkeypatch.setattr(_MOD + ".pr.delete_merged_branch", lambda ctx: pytest.fail("deleted"))  # noqa: ARG005
@@ -256,7 +264,9 @@ def test_finalize_keeps_the_branch_of_a_pr_that_did_not_merge(monkeypatch, kind)
     finalize_stage(state)
 
 
-def test_run_update_raises_when_the_merged_branch_cannot_be_deleted(monkeypatch) -> None:
+def test_run_update_raises_when_the_merged_branch_cannot_be_deleted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A failed deletion fails the update, after the worktree is gone (#4952)."""
     state_ctx = UpdateDepsContext(repo="o/r", repo_root=Path("/tmp/r"))  # noqa: S108
     state_ctx.branch = "deps/update-2.1.243"
@@ -320,7 +330,7 @@ def _failure(kind: FailureKind) -> DepsFailure:
     return DepsFailure(kind=kind, message="m", output_tail="t", reproduce="r")
 
 
-def test_updater_error_is_recorded_and_stops_updaters(monkeypatch) -> None:
+def test_updater_error_is_recorded_and_stops_updaters(monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[tuple[str, ...]] = []
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: runs.append(a))
     state, ctx = _state()
@@ -337,7 +347,7 @@ def test_updater_error_is_recorded_and_stops_updaters(monkeypatch) -> None:
     assert ctx.has_work is False
 
 
-def test_updater_error_without_detail(monkeypatch) -> None:
+def test_updater_error_without_detail(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Bare(_Boom):
         def apply(self, ctx: UpdateDepsContext) -> UpdateResult:  # noqa: ARG002
             raise UpdateDepsError(phase="update", command="c", message="bare")
@@ -351,7 +361,7 @@ def test_updater_error_without_detail(monkeypatch) -> None:
     assert ctx.failure.output_heading == TAIL_HEADING
 
 
-def test_updater_process_error_is_recorded(monkeypatch) -> None:
+def test_updater_process_error_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_MOD + ".git.run", lambda *a: None)
     state, ctx = _state()
     state.registry = [_ProcBoom(), _Changed()]
@@ -365,7 +375,7 @@ def test_updater_process_error_is_recorded(monkeypatch) -> None:
     assert ctx.results == []
 
 
-def test_validation_failure_is_recorded_not_raised(monkeypatch) -> None:
+def test_validation_failure_is_recorded_not_raised(monkeypatch: pytest.MonkeyPatch) -> None:
     def _red() -> None:
         raise UpdateDepsError(
             phase="validate",
@@ -387,7 +397,7 @@ def test_validation_failure_is_recorded_not_raised(monkeypatch) -> None:
     assert ctx.failure.reproduce == "vrg-container-run -- vrg-validate"
 
 
-def test_validation_failure_without_detail(monkeypatch) -> None:
+def test_validation_failure_without_detail(monkeypatch: pytest.MonkeyPatch) -> None:
     def _red() -> None:
         raise UpdateDepsError(phase="validate", command="v", message="Validation failed.")
 
@@ -400,7 +410,7 @@ def test_validation_failure_without_detail(monkeypatch) -> None:
     assert ctx.failure.output_heading == TAIL_HEADING
 
 
-def test_validate_stage_runs_on_green(monkeypatch) -> None:
+def test_validate_stage_runs_on_green(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(_MOD + ".validate.run_validation", lambda: calls.append("v"))
     state, ctx = _state()
@@ -410,7 +420,7 @@ def test_validate_stage_runs_on_green(monkeypatch) -> None:
     assert ctx.failure is None
 
 
-def test_validation_failure_still_opens_pr_but_skips_merge(monkeypatch) -> None:
+def test_validation_failure_still_opens_pr_but_skips_merge(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(_MOD + ".pr.prepare_pr", lambda ctx: calls.append("prepare"))  # noqa: ARG005
     monkeypatch.setattr(_MOD + ".pr.arm_and_wait", lambda ctx, **kw: calls.append("merge"))  # noqa: ARG005
@@ -424,7 +434,7 @@ def test_validation_failure_still_opens_pr_but_skips_merge(monkeypatch) -> None:
     assert calls == ["prepare", "fix"]
 
 
-def test_merge_failure_files_fix_task(monkeypatch) -> None:
+def test_merge_failure_files_fix_task(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 
     def _merge(ctx: UpdateDepsContext, **_kw: object) -> None:
@@ -440,7 +450,7 @@ def test_merge_failure_files_fix_task(monkeypatch) -> None:
     assert calls == ["merge", "fix"]
 
 
-def test_fix_task_stage_noop_on_success(monkeypatch) -> None:
+def test_fix_task_stage_noop_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(_MOD + ".pr.file_fix_task", lambda ctx: calls.append("fix"))  # noqa: ARG005
     state, ctx = _state()
@@ -449,7 +459,7 @@ def test_fix_task_stage_noop_on_success(monkeypatch) -> None:
     assert calls == []
 
 
-def test_update_failure_opens_no_pr_but_files_a_task(monkeypatch) -> None:
+def test_update_failure_opens_no_pr_but_files_a_task(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(_MOD + ".pr.prepare_pr", lambda ctx: calls.append("prepare"))  # noqa: ARG005
     monkeypatch.setattr(_MOD + ".pr.arm_and_wait", lambda ctx, **kw: calls.append("merge"))  # noqa: ARG005
@@ -466,7 +476,9 @@ def test_update_failure_opens_no_pr_but_files_a_task(monkeypatch) -> None:
     assert calls == ["fix"]
 
 
-def test_finalize_prints_report_on_noop(monkeypatch, capsys) -> None:
+def test_finalize_prints_report_on_noop(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setattr(_MOD + ".pr.cleanup_worktree", lambda ctx: None)  # noqa: ARG005
     state, ctx = _state()
     ctx.results = [
@@ -485,14 +497,18 @@ def test_finalize_prints_report_on_noop(monkeypatch, capsys) -> None:
     assert "No updates found" in out
 
 
-def test_finalize_prints_empty_report(monkeypatch, capsys) -> None:
+def test_finalize_prints_empty_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setattr(_MOD + ".pr.cleanup_worktree", lambda ctx: None)  # noqa: ARG005
     state, _ = _state()
     finalize_stage(state)
     assert "No dependencies are held back" in capsys.readouterr().out
 
 
-def test_finalize_reports_failure_and_still_cleans_up(monkeypatch, capsys) -> None:
+def test_finalize_reports_failure_and_still_cleans_up(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     cleaned: list[bool] = []
     monkeypatch.setattr(_MOD + ".pr.cleanup_worktree", lambda ctx: cleaned.append(True))  # noqa: ARG005
     state, ctx = _state()
@@ -520,7 +536,9 @@ def test_status_stage_quiet_on_success() -> None:
     status_stage(state)  # no raise
 
 
-def test_run_update_runs_stages_in_order_and_always_cleans_up(monkeypatch) -> None:
+def test_run_update_runs_stages_in_order_and_always_cleans_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     order: list[str] = []
     ctx = UpdateDepsContext(repo="o/r", repo_root=Path("/tmp/r"))  # noqa: S108
     monkeypatch.setattr(_MOD + ".preflight", _preflight_returning(ctx))
@@ -544,7 +562,7 @@ def test_run_update_runs_stages_in_order_and_always_cleans_up(monkeypatch) -> No
     ]
 
 
-def test_run_update_uses_given_registry(monkeypatch) -> None:
+def test_run_update_uses_given_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = UpdateDepsContext(repo="o/r", repo_root=Path("/tmp/r"))  # noqa: S108
     seen: list[list[object]] = []
     monkeypatch.setattr(_MOD + ".preflight", _preflight_returning(ctx))
@@ -559,7 +577,7 @@ def test_run_update_uses_given_registry(monkeypatch) -> None:
     assert seen[1] == list(DEFAULT_REGISTRY)
 
 
-def test_run_update_passes_fast_forward_to_preflight(monkeypatch) -> None:
+def test_run_update_passes_fast_forward_to_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     """Only a caller that asks (vrg-release's stage) gets the fast-forwarding preflight."""
     ctx = UpdateDepsContext(repo="o/r", repo_root=Path("/tmp/r"))  # noqa: S108
     calls: list[bool] = []
@@ -578,7 +596,7 @@ def test_run_update_passes_fast_forward_to_preflight(monkeypatch) -> None:
     assert calls == [False, True]
 
 
-def test_run_update_returns_recorded_failure(monkeypatch) -> None:
+def test_run_update_returns_recorded_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = UpdateDepsContext(repo="o/r", repo_root=Path("/tmp/r"))  # noqa: S108
     monkeypatch.setattr(_MOD + ".preflight", _preflight_returning(ctx))
 
@@ -596,7 +614,7 @@ def test_run_update_returns_recorded_failure(monkeypatch) -> None:
     assert filed == [ctx]
 
 
-def test_run_update_cleans_up_when_a_stage_raises(monkeypatch) -> None:
+def test_run_update_cleans_up_when_a_stage_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     order: list[str] = []
     ctx = UpdateDepsContext(repo="o/r", repo_root=Path("/tmp/r"))  # noqa: S108
     monkeypatch.setattr(_MOD + ".preflight", _preflight_returning(ctx))
@@ -612,7 +630,9 @@ def test_run_update_cleans_up_when_a_stage_raises(monkeypatch) -> None:
     assert order == ["finalize"]
 
 
-def test_run_update_preflight_error_propagates_without_cleanup(monkeypatch) -> None:
+def test_run_update_preflight_error_propagates_without_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     cleaned: list[bool] = []
 
     def _bad(*, repo_root: Path, fast_forward: bool) -> UpdateDepsContext:  # noqa: ARG001
@@ -684,7 +704,11 @@ def _index_down(url: str) -> bytes:
     ],
 )
 def test_orchestrator_records_cargo_failures(
-    tmp_path: Path, monkeypatch, capsys, case: str, message: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    message: str,
 ) -> None:
     cargo_mod = "vergil_tooling.lib.update_deps.updaters.cargo"
     (tmp_path / "Cargo.toml").write_text('[package]\nname = "app"\nversion = "0.1.0"\n')
@@ -755,7 +779,11 @@ def _npm_outdated(cmd: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
     ],
 )
 def test_orchestrator_records_npm_failures(
-    tmp_path: Path, monkeypatch, capsys, case: str, message: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    message: str,
 ) -> None:
     npm_mod = "vergil_tooling.lib.update_deps.updaters.npm"
     (tmp_path / "package.json").write_text('{"name": "app"}\n')

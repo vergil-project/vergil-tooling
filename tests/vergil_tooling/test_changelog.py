@@ -35,7 +35,8 @@ _OK = _sp.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
 
 def _cliff_args(mock_run: MagicMock) -> tuple[str, ...]:
-    return tuple(mock_run.call_args[0][0])
+    argv: list[str] = mock_run.call_args[0][0]
+    return tuple(argv)
 
 
 @pytest.mark.parametrize(

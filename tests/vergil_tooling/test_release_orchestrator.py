@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -53,7 +53,7 @@ def _initial(version: str, done: tuple[str, ...] = ()) -> release_state.StateBlo
 
 
 @pytest.fixture(autouse=True)
-def write_state() -> Iterator[MagicMock]:
+def write_state() -> Iterator[MagicMock | AsyncMock]:
     """Stand in for the tracking-issue write every successful stage makes: keep it on *ctx*."""
 
     def fake(ctx: ReleaseContext, new: release_state.StateBlock) -> None:
@@ -64,7 +64,7 @@ def write_state() -> Iterator[MagicMock]:
 
 
 @pytest.fixture(autouse=True)
-def no_stray_merge() -> Iterator[MagicMock]:
+def no_stray_merge() -> Iterator[MagicMock | AsyncMock]:
     """The stray-merge check (it reads git and GitHub) finds nothing unless a test says so."""
     with patch(_MOD + ".stray_merges", return_value=[]) as m_stray:
         yield m_stray
@@ -429,7 +429,9 @@ def test_tracked_stage_lists_a_deferred_publish_as_failed(name: str) -> None:
     assert ctx.deferred_failures == [name]
 
 
-def _held_run(name: str, ctx: ReleaseContext) -> tuple[MagicMock, MagicMock, MagicMock]:
+def _held_run(
+    name: str, ctx: ReleaseContext
+) -> tuple[MagicMock | AsyncMock, MagicMock | AsyncMock, MagicMock | AsyncMock]:
     """Run tracked stage *name* on *ctx*; return its fn, warn and comment mocks."""
     state = ReleaseState(version_override=None, repo_root=Path("/tmp/repo"))  # noqa: S108
     state.ctx = ctx
@@ -629,7 +631,7 @@ def test_phase_details_promote_with_a_deferred_publish_still_promotes(deferred: 
     assert _phase_details(ctx, "promote") == "Promoted v2.1 -> v2.1.0"
 
 
-def _run_promote_stage(ctx: ReleaseContext) -> MagicMock:
+def _run_promote_stage(ctx: ReleaseContext) -> MagicMock | AsyncMock:
     state = ReleaseState(version_override=None, repo_root=Path("/tmp/repo"))  # noqa: S108
     state.ctx = ctx
     with (
@@ -717,7 +719,7 @@ def _run_tail(  # noqa: PLR0913
     strays: list[str] | None = None,
     rearm_error: Exception | None = None,
     done: tuple[str, ...] = (),
-) -> tuple[int, ReleaseContext, dict[str, MagicMock]]:
+) -> tuple[int, ReleaseContext, dict[str, MagicMock | AsyncMock]]:
     """Run the real stages in *names* through the pipeline, with GitHub stubbed.
 
     A CD publish job in *cd_deferred* is recorded as failed and cd-publish
@@ -770,7 +772,7 @@ def _run_tail(  # noqa: PLR0913
         rc = progress.run_pipeline(
             state, stages, command="vrg-release", label="vrg-release", args=args, repo_root=tmp_path
         )
-    mocks = {
+    mocks: dict[str, MagicMock | AsyncMock] = {
         "gh": m_gh,
         "complete": m_complete,
         "failed": m_failed,
@@ -1125,7 +1127,7 @@ def test_update_deps_failure_does_not_hold_install(
 
 def _run_develop_then_publish(
     tmp_path: Path, state: ReleaseState, confirm: MagicMock
-) -> tuple[int, MagicMock]:
+) -> tuple[int, MagicMock | AsyncMock]:
     """Run the real confirm-develop, cd-publish and close-tracking stages on *state*."""
     names = ("confirm-develop", "cd-publish", "close-tracking")
     args = argparse.Namespace(output_format="plain", output_window=None)
@@ -1793,7 +1795,7 @@ _DONE_THROUGH_FINALIZE = (
 _PREFLIGHT = "vergil_tooling.lib.release.preflight"
 
 
-def _tracked_run(name: str, ctx: ReleaseContext, fn: MagicMock) -> MagicMock:
+def _tracked_run(name: str, ctx: ReleaseContext, fn: MagicMock) -> MagicMock | AsyncMock:
     """Run *fn* as tracked stage *name* on *ctx*; return the tick-stage mock."""
     state = ReleaseState(version_override=None, repo_root=Path("/tmp/repo"))  # noqa: S108
     state.ctx = ctx

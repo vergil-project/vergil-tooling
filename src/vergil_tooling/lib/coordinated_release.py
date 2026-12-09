@@ -99,7 +99,8 @@ def target_of(line: str) -> str:
     if match is None:  # pragma: no cover - line_in only returns a matching line
         msg = f"not a Coordinated release line: {line!r}"
         raise GroupError(msg)
-    return match.group(1)
+    checked: str = match.group(1)
+    return checked
 
 
 def _group(task: str, slugs: list[str]) -> Group:

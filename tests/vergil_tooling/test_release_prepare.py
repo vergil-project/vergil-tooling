@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -476,7 +476,7 @@ _OPEN_RELEASE_PR = trust.PRRef(
 
 def _prepare_with_create(
     create_effect: list[object], open_prs: list[object]
-) -> tuple[ReleaseContext, MagicMock, MagicMock, MagicMock]:
+) -> tuple[ReleaseContext, MagicMock | AsyncMock, MagicMock | AsyncMock, MagicMock | AsyncMock]:
     ctx = _ctx()
     with (
         patch(_MOD + ".create_tracking_issue"),

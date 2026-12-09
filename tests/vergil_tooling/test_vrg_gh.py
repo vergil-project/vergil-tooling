@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -638,7 +638,9 @@ def _token_call(argv: list[str], *, app_mode: bool = True) -> tuple[int, dict[st
     ):
         mock_run.return_value = _completed()
         rc = main(argv)
-    kwargs = dict(mock_token.call_args.kwargs) if mock_token.call_args else None
+    kwargs: dict[str, object] | None = (
+        dict(mock_token.call_args.kwargs) if mock_token.call_args else None
+    )
     return rc, kwargs
 
 
@@ -1314,7 +1316,7 @@ class TestOperationalCloseGate:
         monkeypatch.setenv("VRG_IDENTITY_MODE", "user")
 
     @pytest.fixture
-    def gh(self) -> Iterator[MagicMock]:
+    def gh(self) -> Iterator[MagicMock | AsyncMock]:
         with (
             patch(
                 "vergil_tooling.bin.vrg_gh.github.get_installation_token",
@@ -1434,7 +1436,7 @@ class TestTransferGate:
         monkeypatch.setenv("VRG_IDENTITY_MODE", "user")
 
     @pytest.fixture
-    def gh(self) -> Iterator[MagicMock]:
+    def gh(self) -> Iterator[MagicMock | AsyncMock]:
         with (
             patch(
                 "vergil_tooling.bin.vrg_gh.github.get_installation_token",
@@ -1513,7 +1515,7 @@ class TestUpdateBranchGate:
         monkeypatch.setenv("VRG_IDENTITY_MODE", "user")
 
     @pytest.fixture
-    def gh(self) -> Iterator[MagicMock]:
+    def gh(self) -> Iterator[MagicMock | AsyncMock]:
         with (
             patch(
                 "vergil_tooling.bin.vrg_gh.github.get_installation_token",
@@ -1670,7 +1672,7 @@ class TestPrEditClosingLines:
     """
 
     @pytest.fixture
-    def gh(self) -> Iterator[MagicMock]:
+    def gh(self) -> Iterator[MagicMock | AsyncMock]:
         with (
             patch(
                 "vergil_tooling.bin.vrg_gh.github.get_installation_token",
@@ -1682,7 +1684,7 @@ class TestPrEditClosingLines:
             yield mock_run
 
     @pytest.fixture
-    def pr(self) -> Iterator[MagicMock]:
+    def pr(self) -> Iterator[MagicMock | AsyncMock]:
         """The PR's current state: a develop PR with ``_DEVELOP_BODY``, unless a test sets it."""
         with patch(
             "vergil_tooling.bin.vrg_gh.github.read_json",

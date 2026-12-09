@@ -259,7 +259,8 @@ class _Endpoint:
         with urllib.request.urlopen(  # noqa: S310 -- a fixed https:// API base
             self._request(), timeout=_REQUEST_TIMEOUT_SECS
         ) as resp:
-            return int(resp.status), resp.read()
+            checked: tuple[int, bytes] = int(resp.status), resp.read()
+            return checked
 
     def fail(self, detail: str) -> AppTokenError:
         return AppTokenError(f"{self.step} failed ({self.method} {self.path}): {detail}")

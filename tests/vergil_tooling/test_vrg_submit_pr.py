@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -274,7 +274,7 @@ _REAL_RUN_GATES = _run_gates
 
 
 @pytest.fixture(autouse=True)
-def _gates_pass() -> Iterator[MagicMock]:
+def _gates_pass() -> Iterator[MagicMock | AsyncMock]:
     """Default every submit's gate step to a pass, without reading git or GitHub.
 
     The gate tests (epic vergil-project/.github#1384, Task 9) re-patch the
@@ -285,7 +285,7 @@ def _gates_pass() -> Iterator[MagicMock]:
 
 
 @pytest.fixture(autouse=True)
-def _finalize_ok() -> Iterator[MagicMock]:
+def _finalize_ok() -> Iterator[MagicMock | AsyncMock]:
     """Default every submit's finalize run to a full success, without running it.
 
     Submit finalizes by default, so every submit-flow test would otherwise
@@ -1609,7 +1609,7 @@ _URL1 = "https://x/pull/1"
 _URL2 = "https://x/pull/2"
 
 
-def _cli_main(argv: list[str], *, finalize_rc: int = 0) -> tuple[int, MagicMock]:
+def _cli_main(argv: list[str], *, finalize_rc: int = 0) -> tuple[int, MagicMock | AsyncMock]:
     """Run the CLI mode with *argv*, the real chain and a finalize exiting *finalize_rc*."""
     with (
         patch(_MOD + "._chain_finalize", _real_chain_finalize),
@@ -2125,7 +2125,14 @@ def _open_pr(**overrides: Any) -> trust.PRRef:
 
 def _submit_with_create(
     create_effect: list[object], open_prs: list[object]
-) -> tuple[SubmitSummary, MagicMock, MagicMock, MagicMock, MagicMock, MagicMock]:
+) -> tuple[
+    SubmitSummary,
+    MagicMock | AsyncMock,
+    MagicMock | AsyncMock,
+    MagicMock | AsyncMock,
+    MagicMock | AsyncMock,
+    MagicMock | AsyncMock,
+]:
     """Run _submit_all on one PR with gh pr create and the open-PR lookup scripted."""
     with (
         patch(_MOD + "._push_branch"),
@@ -5541,10 +5548,12 @@ def coordinated_gate() -> Iterator[dict[str, Any]]:
     def line_of(ref: str) -> str | None:
         if state["read_error"] is not None:
             raise state["read_error"]
-        return state["lines"].get(ref)
+        lines: dict[str, str] = state["lines"]
+        return lines.get(ref)
 
     def read_owner(_repo: str) -> OwnerState:
-        return state["owner"]
+        owner: OwnerState = state["owner"]
+        return owner
 
     with (
         patch(_MOD + "._run_gates", _REAL_RUN_GATES),

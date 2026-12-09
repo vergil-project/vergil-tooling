@@ -45,7 +45,9 @@ def test_default_latest_is_pypi() -> None:
     assert PythonUvUpdater()._latest is pypi.latest_version
 
 
-def test_apply_reports_changed_when_lock_dirty(tmp_path: Path, monkeypatch) -> None:
+def test_apply_reports_changed_when_lock_dirty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _write_project(tmp_path)
     calls: list[list[str]] = []
     monkeypatch.setattr(_MOD + ".progress.run", lambda cmd, **kw: calls.append(list(cmd)) or 0)
@@ -57,7 +59,9 @@ def test_apply_reports_changed_when_lock_dirty(tmp_path: Path, monkeypatch) -> N
     assert result.held_back == []
 
 
-def test_apply_lists_the_packages_the_lock_moved(tmp_path: Path, monkeypatch) -> None:
+def test_apply_lists_the_packages_the_lock_moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The change list is the diff of the parsed uv.lock before and after the upgrade."""
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\ndependencies = ["a"]\n')
     lock = tmp_path / "uv.lock"
@@ -85,7 +89,9 @@ def test_apply_lists_the_packages_the_lock_moved(tmp_path: Path, monkeypatch) ->
     ]
 
 
-def test_apply_reports_unchanged_when_lock_clean(tmp_path: Path, monkeypatch) -> None:
+def test_apply_reports_unchanged_when_lock_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _write_project(tmp_path)
     monkeypatch.setattr(_MOD + ".progress.run", lambda cmd, **kw: 0)
     monkeypatch.setattr(_MOD + ".git.read_output", lambda *a: "")
@@ -94,7 +100,7 @@ def test_apply_reports_unchanged_when_lock_clean(tmp_path: Path, monkeypatch) ->
     assert result.packages == []
 
 
-def test_apply_attaches_held_back(tmp_path: Path, monkeypatch) -> None:
+def test_apply_attaches_held_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write_project(tmp_path)
     monkeypatch.setattr(_MOD + ".progress.run", lambda cmd, **kw: 0)
     monkeypatch.setattr(_MOD + ".git.read_output", lambda *a: "")
@@ -102,7 +108,7 @@ def test_apply_attaches_held_back(tmp_path: Path, monkeypatch) -> None:
     assert result.held_back == [_hb("a", "1.0", "2.0", "project.dependencies: a<2")]
 
 
-def test_apply_reads_the_upgraded_worktree(tmp_path: Path, monkeypatch) -> None:
+def test_apply_reads_the_upgraded_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "root"
     worktree = tmp_path / "wt"
     root.mkdir()

@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, mock_open, patch
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Sequence
@@ -1258,7 +1258,9 @@ def _metadata(
 
 
 @contextmanager
-def _cargo_metadata(stdout: str, returncode: int = 0, stderr: str = "") -> Generator[MagicMock]:
+def _cargo_metadata(
+    stdout: str, returncode: int = 0, stderr: str = ""
+) -> Generator[MagicMock | AsyncMock]:
     completed = subprocess.CompletedProcess(
         ["cargo", "metadata"], returncode, stdout=stdout, stderr=stderr
     )
@@ -2070,7 +2072,7 @@ _Ran = list[tuple[list[str], "dict[str, str] | None"]]
 def _version_stage(
     tmp_path: Path, version: str, *, default_version: str = "3.15", parallel: bool = True
 ) -> Callable[[object], None]:
-    return _python_version_test_stage(
+    stage: Callable[[object], None] = _python_version_test_stage(
         version,
         parallel=parallel,
         workers=8,
@@ -2078,6 +2080,7 @@ def _version_stage(
         default_version=lambda: default_version,
         env_root=tmp_path,
     ).fn
+    return stage
 
 
 def _run_version_stage(

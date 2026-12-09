@@ -513,7 +513,8 @@ def _reviewed(repo: Path, capsys: Cap, findings: list[dict[str, Any]]) -> tuple[
     review = _built(_argv(repo), capsys)
     result = _store_result(repo, "review", findings)
     _fix(repo)
-    return review["head_sha"], result
+    head_sha: str = review["head_sha"]
+    return head_sha, result
 
 
 # -- the validate record ------------------------------------------------------------
@@ -1949,7 +1950,8 @@ def _checked(repo: Path, capsys: Cap) -> tuple[str, list[str]]:
     statuses = {"R1": "fixed", "R2": "not-fixed"}
     check_result = _store_result(repo, "check", [_finding("C1")], statuses)
     _fix(repo, "x = 4\n")
-    return check["head_sha"], [review_result, check_result]
+    head_sha: str = check["head_sha"]
+    return head_sha, [review_result, check_result]
 
 
 def test_check_2_request_lists_review_and_check_ids(repo: Path, capsys: Cap) -> None:
@@ -2655,7 +2657,8 @@ def _batch_reviewed(repo: Path, capsys: Cap, pr_pages: dict[str, Any]) -> tuple[
     _write(repo, "src/x.py", "x = 3\n")
     _commit(repo, "fixup! the task's change (#42)")
     _record(repo)
-    return review["head_sha"], result
+    head_sha: str = review["head_sha"]
+    return head_sha, result
 
 
 def test_batch_pr_check_carries_the_batch(

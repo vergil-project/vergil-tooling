@@ -420,7 +420,8 @@ def init_markers(repo: str) -> list[MarkerInit]:
 
 def _error_text(exc: subprocess.CalledProcessError) -> str:
     stderr = exc.stderr.strip() if isinstance(exc.stderr, str) else ""
-    return stderr or f"exit {exc.returncode}"
+    checked: str = stderr or f"exit {exc.returncode}"
+    return checked
 
 
 def _git(clone: Path, *args: str) -> str:

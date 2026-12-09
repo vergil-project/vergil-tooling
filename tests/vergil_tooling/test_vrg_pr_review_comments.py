@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -47,7 +47,7 @@ _SPAM = "SPAM-MARKER-TEXT see https://example.invalid/x"
 
 
 @pytest.fixture
-def paginated() -> Iterator[MagicMock]:
+def paginated() -> Iterator[MagicMock | AsyncMock]:
     with patch(f"{_MOD}.github.read_json_paginated") as mock:
         yield mock
 
@@ -65,7 +65,7 @@ def _trusted(*comments: tuple[int, str], skipped: tuple[trust.Skipped, ...] = ()
 
 
 @pytest.fixture(autouse=True)
-def reviews(paginated: MagicMock) -> Iterator[MagicMock]:
+def reviews(paginated: MagicMock) -> Iterator[MagicMock | AsyncMock]:
     """The trust layer's read: by default it trusts every comment the listing returns."""
 
     def trust_all(_repo: str, _pr: int) -> object:

@@ -16,7 +16,7 @@ import itertools
 import json
 import subprocess
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -66,7 +66,7 @@ def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture()
-def rules() -> Iterator[MagicMock]:
+def rules() -> Iterator[MagicMock | AsyncMock]:
     with patch(RULES) as fake:
         yield fake
 
@@ -83,7 +83,7 @@ def _no_whole_group_check() -> Iterator[None]:
 
 
 @pytest.fixture()
-def real_whole_groups() -> Iterator[MagicMock]:
+def real_whole_groups() -> Iterator[MagicMock | AsyncMock]:
     """The real whole-group rule, with the group records faked: a group of #10 and #11."""
     group = Group(
         epic=IssueRef("acme", "tools", 7),
@@ -550,7 +550,7 @@ def ready_clone(clone: Path) -> Path:
 
 
 @pytest.fixture()
-def relay() -> Iterator[MagicMock]:
+def relay() -> Iterator[MagicMock | AsyncMock]:
     with patch("vergil_tooling.bin.vrg_pr_workflow.GitHubTransport") as fake:
         yield fake
 

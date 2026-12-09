@@ -44,10 +44,16 @@ def fake(tags: dict[str, str], calls: list[tuple[str, str]] | None = None) -> Ca
     return ls_remote
 
 
-def _script(resolved: ResolvedRef, **kwargs: str | None) -> str:
-    opts: dict[str, str | None] = {"python_dir_env": None, "tool_dir": None, "bin_dir": None}
-    opts.update(kwargs)
-    return "\n".join(install_lines(resolved, **opts))  # type: ignore[arg-type]
+def _script(
+    resolved: ResolvedRef,
+    *,
+    python_dir_env: str | None = None,
+    tool_dir: str | None = None,
+    bin_dir: str | None = None,
+) -> str:
+    return "\n".join(
+        install_lines(resolved, python_dir_env=python_dir_env, tool_dir=tool_dir, bin_dir=bin_dir)
+    )
 
 
 def _install_call(run: Run) -> list[str]:

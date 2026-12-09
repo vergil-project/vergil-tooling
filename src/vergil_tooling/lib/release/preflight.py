@@ -953,7 +953,8 @@ def _trusted_fix_task(repo: str, url: str) -> str | None:
     if body is None:
         return None
     link = _FIX_TASK_RE.search(body)
-    return link.group(1) if link else None
+    checked: str | None = link.group(1) if link else None
+    return checked
 
 
 def pending_deps_prs(repo: str) -> list[PendingDepsPr]:
@@ -1040,7 +1041,8 @@ def _fix_task_ref(url: str) -> tuple[str, str]:
             ),
         )
     issue_repo, number = match.groups()
-    return issue_repo, number
+    checked: tuple[str, str] = issue_repo, number
+    return checked
 
 
 def _require_trusted_close(url: str) -> None:

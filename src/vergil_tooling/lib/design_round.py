@@ -93,7 +93,8 @@ def heading_round(body: str) -> tuple[str, int] | None:
     match = _HEADING.match(first)
     if match is None:
         return None
-    return match.group(1), int(match.group(2))
+    title: str = match.group(1)
+    return title, int(match.group(2))
 
 
 def round_key(round_id: str) -> tuple[str, int]:

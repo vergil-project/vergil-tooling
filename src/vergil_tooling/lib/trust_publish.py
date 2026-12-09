@@ -337,7 +337,8 @@ def drift_report(result: DriftResult) -> list[str]:
             tofile=_EXPECTED_LABEL,
             lineterm="",
         )
-    return lines
+    checked: list[str] = lines
+    return checked
 
 
 def _int_field(item: dict[str, object], name: str, endpoint: str) -> int:

@@ -20,18 +20,25 @@ _REAL_DEFAULT_PINS_PATH = host_pins.default_pins_path
 _TODAY = datetime.date(2026, 10, 15)
 
 
-def _pin(**kw: object) -> HostPin:
-    base: dict[str, object] = {
-        "constraint": "2.40.x",
-        "inducing_release": "2.41.0",
-        "deterministic": True,
-        "reason": "2.41.0 breaks vrg-gh auth",
-        "state": "active",
-        "tracking_issue": "https://github.com/org/repo/issues/1",
-        "pinned_date": "2026-10-01",
-    }
-    base.update(kw)
-    return HostPin(**base)  # type: ignore[arg-type]
+def _pin(
+    *,
+    constraint: str = "2.40.x",
+    inducing_release: str = "2.41.0",
+    deterministic: bool = True,
+    reason: str = "2.41.0 breaks vrg-gh auth",
+    state: str = "active",
+    tracking_issue: str | None = "https://github.com/org/repo/issues/1",
+    pinned_date: str = "2026-10-01",
+) -> HostPin:
+    return HostPin(
+        constraint=constraint,
+        inducing_release=inducing_release,
+        deterministic=deterministic,
+        reason=reason,
+        state=state,
+        tracking_issue=tracking_issue,
+        pinned_date=pinned_date,
+    )
 
 
 @pytest.fixture
@@ -95,17 +102,23 @@ def test_reevaluation_incomparable_raises() -> None:
 # -- make_pin ----------------------------------------------------------------------
 
 
-def _make(**kw: object) -> HostPin:
-    base: dict[str, object] = {
-        "constraint": "1.x",
-        "inducing_release": "2.0",
-        "deterministic": True,
-        "reason": "breaks us",
-        "tracking_issue": None,
-        "today": _TODAY,
-    }
-    base.update(kw)
-    return host_pins.make_pin(**base)  # type: ignore[arg-type]
+def _make(
+    *,
+    constraint: str = "1.x",
+    inducing_release: str = "2.0",
+    deterministic: bool = True,
+    reason: str = "breaks us",
+    tracking_issue: str | None = None,
+    today: datetime.date = _TODAY,
+) -> HostPin:
+    return host_pins.make_pin(
+        constraint=constraint,
+        inducing_release=inducing_release,
+        deterministic=deterministic,
+        reason=reason,
+        tracking_issue=tracking_issue,
+        today=today,
+    )
 
 
 def test_pin_requires_reason() -> None:

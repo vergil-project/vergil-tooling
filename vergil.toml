@@ -33,6 +33,11 @@ vrg-vm update --all
 [ci]
 integration-tests = false
 
+# Temporary: dev container images; revert per vergil-project/.github#2098.
+[container]
+prefix = "dev"
+env-prefixes = []
+
 [dependencies]
 vergil = "v2.1"
 

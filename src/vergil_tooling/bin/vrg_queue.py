@@ -239,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
     # Each queue's stopped items (spec §5.3: a batch run stops the item, not the run).
     stops = {queue: trust.BatchStops() for queue in _VIEWS}
     # Scope the App token to the target's owner, not the cwd org (#3409).
+    # The single queue's items; bare mode reads every queue into results instead.
+    items: list[QueueItem] = []
     with github.target_org(owner):
         # The queues live in <owner>/.github, which must exist (#3613).
         home, name = epics.require_org_home(owner), owner

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import subprocess
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -39,7 +39,7 @@ _GROUPS = "vergil_tooling.lib.release_groups.record.groups_of"
 
 
 @pytest.fixture(autouse=True)
-def queue_kind() -> Iterator[MagicMock]:
+def queue_kind() -> Iterator[MagicMock | AsyncMock]:
     """Every epic is a non-deferred epic unless a test says otherwise (#3673)."""
     with patch(f"{_MOD}.epics.queue_kind", return_value=None) as mock_kind:
         yield mock_kind

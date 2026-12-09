@@ -94,4 +94,5 @@ def iter_workflow_refs(base: Path) -> Iterator[tuple[Path, str]]:
     for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
         text = path.read_text(encoding="utf-8")
         for match in _REF_RE.finditer(text):
-            yield path, match.group(2)
+            ref_path: str = match.group(2)
+            yield path, ref_path

@@ -266,7 +266,8 @@ def _repo_and_number(url: str) -> tuple[str, int]:
     if match is None:
         msg = f"{url}: cannot read the repository and number from the PR's URL"
         raise ValueError(msg)
-    return match.group(1), int(match.group(2))
+    checked: tuple[str, int] = match.group(1), int(match.group(2))
+    return checked
 
 
 def _read(pr_url: str) -> _PR:

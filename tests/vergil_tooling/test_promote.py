@@ -6,7 +6,7 @@ import itertools
 import subprocess as _sp
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -152,7 +152,7 @@ def _mutations(mock_run: MagicMock) -> list[list[str]]:
 @contextmanager
 def _patched(
     *, release_view: Callable[..., str] | str = "false", **kw: Any
-) -> Generator[tuple[MagicMock, MagicMock]]:
+) -> Generator[tuple[MagicMock | AsyncMock, MagicMock | AsyncMock]]:
     read = (
         MagicMock(side_effect=release_view)
         if callable(release_view)

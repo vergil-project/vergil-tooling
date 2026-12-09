@@ -108,9 +108,19 @@ nav:
           - vrg-design-guard: reference/dev/design-guard.md
           - vrg-epic-parent: reference/dev/epic-parent.md
           - vrg-design-sources: reference/dev/design-sources.md
+          - vrg-diagram: reference/dev/diagram.md
   - Standards:
       - Authoring:
           - Markdown Authoring: standards/markdown-authoring.md
+          - Visuals:
+              - Convention: standards/visuals.md
+              - Templates:
+                  - Context: standards/visuals-templates/context.md
+                  - Architecture: standards/visuals-templates/architecture.md
+                  - Problem and solution: standards/visuals-templates/problem-solution.md
+                  - Flow: standards/visuals-templates/flow.md
+                  - Sequence: standards/visuals-templates/sequence.md
+                  - State: standards/visuals-templates/state.md
           - Architecture: standards/architecture.md
       - Repository:
           - Repository Structure: standards/repository-structure.md

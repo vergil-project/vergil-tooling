@@ -6,7 +6,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -59,7 +59,7 @@ def _ctx() -> ReleaseContext:
 
 
 @pytest.fixture(autouse=True)
-def write_state() -> Iterator[MagicMock]:
+def write_state() -> Iterator[MagicMock | AsyncMock]:
     """Stand in for the tracking-issue write: keep the new state on *ctx*."""
 
     def fake(ctx: ReleaseContext, new: StateBlock) -> None:
@@ -1122,7 +1122,7 @@ def _recover(
     ctx: ReleaseContext,
     jobs: list[dict[str, Any]],
     passed: ci_evidence.PassedAttempt = _PASSED_LATEST,
-) -> MagicMock:
+) -> MagicMock | AsyncMock:
     """Run confirm_main on a resume whose recorded CD release run 222 is on main's tip."""
     with (
         patch(_MOD + "._cd_head_sha", return_value=_SHA),

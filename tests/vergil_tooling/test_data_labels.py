@@ -8,7 +8,8 @@ from importlib import resources
 
 def _labels() -> list[dict[str, str]]:
     data = json.loads(resources.files("vergil_tooling.data").joinpath("labels.json").read_text())
-    return data["labels"]
+    labels: list[dict[str, str]] = data["labels"]
+    return labels
 
 
 def test_archive_label_present_and_wellformed() -> None:

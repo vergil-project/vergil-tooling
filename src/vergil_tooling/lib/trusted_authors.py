@@ -46,7 +46,7 @@ import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -211,7 +211,7 @@ def orgs_table(raw: Mapping[str, object]) -> Mapping[str, object]:
     if not isinstance(value, dict):
         msg = f"[{ORGS_STANZA}] must be a table of [{ORGS_STANZA}.<org>] tables, got {value!r}"
         raise ValueError(msg)
-    return value
+    return cast("Mapping[str, object]", value)
 
 
 def vm_file_path() -> Path:
@@ -227,7 +227,8 @@ def identities_path() -> Path:
 def _read_toml(path: Path) -> dict[str, object]:
     try:
         with path.open("rb") as f:
-            return tomllib.load(f)
+            checked: dict[str, object] = tomllib.load(f)
+            return checked
     except tomllib.TOMLDecodeError as exc:
         msg = f"{path}: invalid TOML: {exc}"
         raise ValueError(msg) from exc

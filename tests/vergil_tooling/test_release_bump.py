@@ -4,7 +4,7 @@ import dataclasses
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -51,7 +51,7 @@ _MERGE_SHA = "b4c4me4ge5ha"
 
 
 @pytest.fixture(autouse=True)
-def _merge_commit() -> Iterator[MagicMock]:
+def _merge_commit() -> Iterator[MagicMock | AsyncMock]:
     """The merged back-merge PR's merge commit, recorded on every path (#3329)."""
     with patch(_MOD + ".github.merge_commit_sha", return_value=_MERGE_SHA) as m:
         yield m
@@ -479,7 +479,7 @@ _OPEN_BUMP_PR = trust.PRRef(
 
 def _bump_with_create(
     create: MagicMock, open_prs: list[object]
-) -> tuple[ReleaseContext, MagicMock, MagicMock, MagicMock]:
+) -> tuple[ReleaseContext, MagicMock | AsyncMock, MagicMock | AsyncMock, MagicMock | AsyncMock]:
     ctx = _ctx()
     with (
         patch(_MOD + ".git.run"),
@@ -563,7 +563,7 @@ def _snapshot(head_ref: str) -> finalize_watch.Snapshot:
     )
 
 
-def _fresh_bump(arm: MagicMock, wait: MagicMock) -> tuple[ReleaseContext, MagicMock]:
+def _fresh_bump(arm: MagicMock, wait: MagicMock) -> tuple[ReleaseContext, MagicMock | AsyncMock]:
     """Run the fresh path, a new back-merge PR, with the path and the wait replaced."""
     ctx = _ctx()
     with (

@@ -264,7 +264,8 @@ def _resolve_pr_state(branch: str) -> tuple[int | None, str | None, str | None]:
 def _lookup_failure(exc: Exception) -> str:
     """Why a branch's PR lookup failed: gh's stderr, or the trust layer's message."""
     if isinstance(exc, subprocess.CalledProcessError):
-        return (exc.stderr or failure_message(exc)).strip()
+        checked: str = (exc.stderr or failure_message(exc)).strip()
+        return checked
     return str(exc)
 
 

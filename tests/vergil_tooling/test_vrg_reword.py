@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -358,7 +358,7 @@ _SHAS = {"refs/remotes/origin/feature/1-x": "remotesha", "refs/heads/feature/1-x
 
 def _push_through_path(
     result: pr_path.PushResult | Exception,
-) -> tuple[int, MagicMock, MagicMock]:
+) -> tuple[int, MagicMock | AsyncMock, MagicMock | AsyncMock]:
     """Run ``_maybe_push`` on a branch with an open PR, the path answering *result*."""
     path_push = MagicMock()
     if isinstance(result, Exception):

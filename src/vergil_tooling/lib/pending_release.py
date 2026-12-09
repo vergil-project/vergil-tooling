@@ -294,7 +294,8 @@ def classify(title: str, branch: str | None, labels: Sequence[str]) -> tuple[Cha
     if (branch is not None and branch.startswith(_DEPS_BRANCH_PREFIX)) or _DEPS_LABEL in labels:
         return ChangeKind.DEPS, "deps"
     m = _CONVENTIONAL_RE.match(title)
-    return ChangeKind.OTHER, (m.group(1) if m else "-")
+    summary: str = m.group(1) if m else "-"
+    return ChangeKind.OTHER, summary
 
 
 def _obj(value: object, what: str) -> dict[str, object]:
@@ -832,7 +833,8 @@ def _trusted_authors() -> TrustedAuthors:
 def _process_reason(exc: subprocess.CalledProcessError) -> str:
     stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else exc.stderr
     if stderr and stderr.strip():
-        return stderr.strip()
+        checked: str = stderr.strip()
+        return checked
     return failure_message(exc)
 
 

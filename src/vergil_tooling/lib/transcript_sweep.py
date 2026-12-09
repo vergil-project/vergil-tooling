@@ -211,7 +211,9 @@ def _planned_as(
         matches = list(_PLANNED_AS.finditer(comment.body))
         if matches:
             last = matches[-1]
-            return last["owner"], last["repo"], int(last["number"])
+            owner: str = last["owner"]
+            repo: str = last["repo"]
+            return owner, repo, int(last["number"])
     return None
 
 

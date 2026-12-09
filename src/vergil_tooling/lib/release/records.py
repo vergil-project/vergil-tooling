@@ -169,7 +169,8 @@ def _split_ref(ref: str) -> tuple[str, int]:
     if match is None:
         msg = f"issue ref {ref!r} is not <owner>/<repo>#<N>"
         raise ValueError(msg)
-    return match.group("repo"), int(match.group("number"))
+    checked: tuple[str, int] = match.group("repo"), int(match.group("number"))
+    return checked
 
 
 def _issue_url(ref: str) -> str:

@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -79,7 +79,7 @@ def test_find_resume_target_none_raises() -> None:
         find_resume_target("o/r", _STAGES)
 
 
-def _limited(rows: list[dict[str, object]]):
+def _limited(rows: list[dict[str, object]]) -> Callable[..., list[dict[str, object]]]:
     """A ``gh issue list`` stand-in that returns at most ``--limit`` rows (30 without one)."""
 
     def fake(*args: str) -> list[dict[str, object]]:
@@ -926,7 +926,9 @@ def test_holds_lock_at_is_false_once_unlock_is_done(
 # --- the unlock stage on a resume -------------------------------------------------
 
 
-def _unlock(found: LockState, *, deleted: bool = True) -> tuple[ReleaseContext, MagicMock]:
+def _unlock(
+    found: LockState, *, deleted: bool = True
+) -> tuple[ReleaseContext, MagicMock | AsyncMock]:
     ctx = _resume_ctx()
     with (
         patch(_GUARD + ".lock_refs.read_lock", return_value=found),
