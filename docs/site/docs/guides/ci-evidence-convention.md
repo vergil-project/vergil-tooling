@@ -222,7 +222,7 @@ security SARIF are **not** per-version:
 | --------- | ------------------------------------------------------------------- |
 | `test`    | `coverage-<ver>.xml`, `junit-<ver>.xml`                             |
 | `audit`   | `pip-audit-<ver>.json`, `licenses-<ver>.json`                       |
-| `quality` | `quality-common.log`, `quality-custom.log`, `quality-build.log`, `quality-ruff-<ver>.json`, `quality-mypy-<ver>.xml` |
+| `quality` | `quality-common.log`, `quality-custom.log`, `quality-build.log`, `quality-ruff-<ver>.json` |
 | `security`| `trivy-results.sarif`, `semgrep-results.sarif`                      |
 
 A Rust repository's gates write their reports at the workspace root under
@@ -356,7 +356,7 @@ left out.
 
 Producers emit these files today: the check registry runs `pytest --cov …
 --cov-report=xml --junitxml=…`, `pip-audit` / license checks write `--output`
-JSON, and ruff / mypy write their machine-readable reports — each per Python
+JSON, and ruff writes its machine-readable report — each per Python
 version. The **empty-payload guard** enforces the prerequisite at harvest time:
 **no bundle is attached until its reports carry real data**, so a gate that
 emitted only an `evidence.json` envelope hard-fails rather than shipping an
@@ -416,7 +416,7 @@ v{version}-ci-evidence.tar.gz
    │   ├─ security/          # trivy-results.sarif, semgrep-results.sarif, evidence.json
    │   ├─ test/              # coverage-<ver>.xml, junit-<ver>.xml (per Python version), evidence.json
    │   ├─ audit/             # pip-audit-<ver>.json, licenses-<ver>.json (per Python version), evidence.json
-   │   ├─ quality/           # quality-common.log, quality-custom.log, quality-ruff-<ver>.json, quality-mypy-<ver>.xml (per Python version), evidence.json
+   │   ├─ quality/           # quality-common.log, quality-custom.log, quality-ruff-<ver>.json (per Python version), evidence.json
    │   └─ sbom/              # sbom.cdx.json (only when the release built a package SBOM)
    └─ README.md              # human orientation for the archive
 ```

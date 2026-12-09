@@ -3,7 +3,10 @@
 ## Rule
 
 All public functions and methods must have complete type hints. Enforce this
-with static type checkers: mypy in strict mode and ty with default settings.
+with ty, the sole static type checker, run at the strict level the vrg-validate
+gate sets (see the overview). A `# type: ignore` comment does not suppress
+anything there; a genuine false positive is suppressed with `ty: ignore[<rule>]`
+and its reason.
 
 ## Rationale
 
@@ -12,8 +15,8 @@ development.
 
 ## Type checker parity protocol
 
-Both `mypy` and `ty` are hard CI gates. Failing either one blocks the pull
-request.
+`ty` is the hard CI gate. Failing it blocks the pull request. `mypy` is no
+longer run.
 
 When the tools disagree, follow this protocol:
 

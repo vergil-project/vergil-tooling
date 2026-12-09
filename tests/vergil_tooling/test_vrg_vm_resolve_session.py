@@ -415,7 +415,7 @@ def _resolve(
         "extra": [],
     }
     defaults.update(kw)
-    return r.resolve(  # type: ignore[arg-type]
+    return r.resolve(
         path, resume_name=resume_name, label=label, instance=instance, **defaults
     )
 

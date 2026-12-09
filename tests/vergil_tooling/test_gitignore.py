@@ -80,7 +80,6 @@ _LEGACY_GITIGNORE_PATTERNS: tuple[str, ...] = (
     "__pycache__/",
     "*.pyc",
     ".pytest_cache/",
-    ".mypy_cache/",
     ".ruff_cache/",
     ".coverage",
     ".coverage.*",
@@ -89,7 +88,6 @@ _LEGACY_GITIGNORE_PATTERNS: tuple[str, ...] = (
     "pip-audit.json",
     "licenses.json",
     "quality-ruff.json",
-    "quality-mypy.xml",
     "docs/site/site/",
     "docs/site/docs/changelog.md",
     "docs/site/docs/releases/",
@@ -344,7 +342,8 @@ def test_compose_dedupes_overlap_between_base_and_fragment(
 def test_managed_vocabulary_contains_known_lines() -> None:
     vocab = gitignore.managed_vocabulary()
     assert "*.o" in vocab  # cpp (compiled-artifact pattern; the Conan globs left in #3034)
-    assert ".mypy_cache/" in vocab  # python
+    assert ".ruff_cache/" in vocab  # python
+    assert ".mypy_cache/" not in vocab  # mypy is gone from the python gate
     assert "build/" in vocab  # base
 
 

@@ -59,15 +59,25 @@ def rule_names(schema_text: str) -> list[str]:
     return names
 
 
+def _json_object(value: object) -> dict[str, object] | None:
+    """*value* as a JSON object with string keys, or ``None`` when it is not one."""
+    if not isinstance(value, dict):
+        return None
+    members: dict[str, object] = {}
+    for key, member in value.items():
+        if not isinstance(key, str):
+            return None
+        members[key] = member
+    return members
+
+
 def _rules_object(schema: object) -> dict[str, object]:
     """The ``properties`` object of ``definitions.Rules``, or a :class:`SnapshotError`."""
-    if not isinstance(schema, dict):
-        msg = "ty schema is not a JSON object"
-        raise SnapshotError(msg)
-    definitions = schema.get("definitions")
-    rules = definitions.get("Rules") if isinstance(definitions, dict) else None
-    properties = rules.get("properties") if isinstance(rules, dict) else None
-    if not isinstance(properties, dict):
+    root = _json_object(schema)
+    definitions = _json_object(root.get("definitions")) if root is not None else None
+    rules = _json_object(definitions.get("Rules")) if definitions is not None else None
+    properties = _json_object(rules.get("properties")) if rules is not None else None
+    if properties is None:
         msg = "ty schema has no definitions.Rules.properties object"
         raise SnapshotError(msg)
     return properties
@@ -99,7 +109,7 @@ def fetch_schema(commit: str) -> str:
         # The URL is a fixed https address built from a validated commit sha.
         with urllib.request.urlopen(url, timeout=_FETCH_TIMEOUT_SECONDS) as response:  # noqa: S310
             status = response.status
-            body = response.read()
+            body: bytes = response.read()
     except (urllib.error.URLError, OSError) as exc:
         msg = f"could not fetch {url}: {exc}"
         raise SnapshotError(msg) from exc

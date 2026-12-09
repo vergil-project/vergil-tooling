@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from vergil_tooling.lib import gitignore, languages
+from vergil_tooling.lib.ty_gate import ANN_RULES, TY_MINIMUM_VERSION, ty_check_argv
 from vergil_tooling.lib.languages import (
     _RUST_LICENSES_ALLOWLIST,
     _TYPESCRIPT_LICENSES_ALLOWLIST,
@@ -21,7 +22,6 @@ from vergil_tooling.lib.languages import (
     ESLINT_REPORT,
     JUNIT_REPORT,
     LICENSES_REPORT,
-    MYPY_REPORT,
     NPM_AUDIT_REPORT,
     PIP_AUDIT_REPORT,
     PIP_AUDIT_REQUIREMENTS,
@@ -60,7 +60,7 @@ def test_python_install_commands() -> None:
 
 def test_python_lint_commands() -> None:
     joined = _joined(language_commands("python", CheckKind.LINT))
-    assert "ruff check src/ tests/" in joined
+    assert f"ruff check --extend-select {','.join(ANN_RULES)} src/ tests/" in joined
     assert "ruff format --check src/ tests/" in joined
 
 
@@ -72,26 +72,15 @@ def test_python_lint_emits_ruff_json_report() -> None:
     assert "--output-format=json" in report_cmd[0]
     assert f"--output-file={RUFF_REPORT}" in report_cmd[0]
     # The developer-facing console invocations are preserved alongside it.
-    assert ["ruff", "check", "src/", "tests/"] in cmds
+    assert ["ruff", "check", "--extend-select", ",".join(ANN_RULES), "src/", "tests/"] in cmds
     assert ["ruff", "format", "--check", "src/", "tests/"] in cmds
 
 
-def test_python_typecheck_commands() -> None:
-    joined = _joined(language_commands("python", CheckKind.TYPECHECK))
-    assert "mypy src/ --junit-xml quality-mypy.xml" in joined
-    assert "ty check src tests" in joined
-
-
-def test_python_typecheck_mypy_emits_junit_xml() -> None:
-    """The mypy gate writes a JUnit-XML diagnostic report file."""
+def test_python_typecheck_is_ty_alone() -> None:
+    """ty is the sole Python type checker: TYPECHECK runs its strict command only."""
     cmds = language_commands("python", CheckKind.TYPECHECK)
-    mypy_cmd = [c for c in cmds if c[0] == "mypy"]
-    assert len(mypy_cmd) == 1
-    assert "--junit-xml" in mypy_cmd[0]
-    junit_idx = mypy_cmd[0].index("--junit-xml")
-    assert mypy_cmd[0][junit_idx + 1] == MYPY_REPORT
-    # ty stays stdout-only (unchanged).
-    assert ["ty", "check", "src", "tests"] in cmds
+    assert cmds == [ty_check_argv(TY_MINIMUM_VERSION)]
+    assert not any(c[0] == "mypy" for c in cmds)
 
 
 def test_python_test_commands() -> None:
@@ -325,7 +314,6 @@ def test_python_report_files_contract() -> None:
     """The shared report-path constants match the T8 path contract."""
     assert PYTHON_REPORT_FILES == (
         "quality-ruff.json",
-        "quality-mypy.xml",
         "quality-ty.log",
         "quality-build.log",
         "coverage.xml",
@@ -334,7 +322,6 @@ def test_python_report_files_contract() -> None:
         "licenses.json",
     )
     assert RUFF_REPORT == "quality-ruff.json"
-    assert MYPY_REPORT == "quality-mypy.xml"
     assert COVERAGE_REPORT == "coverage.xml"
     assert JUNIT_REPORT == "junit.xml"
     assert PIP_AUDIT_REPORT == "pip-audit.json"
