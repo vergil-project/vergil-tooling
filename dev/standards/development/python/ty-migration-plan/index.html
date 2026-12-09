@@ -18570,6 +18570,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#completion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Completion
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -20468,6 +20479,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#completion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Completion
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -20486,6 +20508,9 @@
 
 
 <h1 id="ty-adoption-migration-plan">Ty adoption migration plan<a class="headerlink" href="#ty-adoption-migration-plan" title="Permanent link">&para;</a></h1>
+<p>Status: complete. ty is the sole Python type checker; mypy is retired.</p>
+<p>The plan below is kept as the record of the migration. Its body describes the
+plan as written, not the current state.</p>
 <h2 id="purpose">Purpose<a class="headerlink" href="#purpose" title="Permanent link">&para;</a></h2>
 <p>Adopt <code>ty</code> as a peer type checker alongside <code>mypy</code>, run both in parallel long
 enough to build confidence, and then retire <code>mypy</code> once parity is proven.</p>
@@ -20575,6 +20600,10 @@ Phase 2 changes. Keep <code>mypy</code> as the sole gate until a new decision is
 <ul>
 <li>What criteria and duration define "parity" for cutover approval?</li>
 </ul>
+<h2 id="completion">Completion<a class="headerlink" href="#completion" title="Permanent link">&para;</a></h2>
+<p>Phase 5 (retire mypy) shipped in epic
+<a href="https://github.com/vergil-project/.github/issues/2084">vergil-project/.github#2084</a>.
+The gate it left is described in <a href="../type-hints/">Python type hints</a>.</p>
 
 
 

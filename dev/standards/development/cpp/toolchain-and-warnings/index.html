@@ -20319,7 +20319,7 @@ single source of truth.</p>
 <h2 id="typecheck-is-the-compiler">TYPECHECK Is "The Compiler"<a class="headerlink" href="#typecheck-is-the-compiler" title="Permanent link">&para;</a></h2>
 <p>For C++, the TYPECHECK stage is the <strong>warnings build</strong>: a full compile under
 each compiler and version with the curated warning set promoted to errors. There
-is no separate type checker the way Python has mypy or Rust has <code>cargo check</code> —
+is no separate type checker the way Python has ty or Rust has <code>cargo check</code> —
 the compiler itself, run strict, is the type-and-soundness gate.</p>
 <p>The warning flags are threaded into the build as a single <code>CMAKE_CXX_FLAGS</code>
 cache value, so the whole set lands on every translation unit's compile line.</p>

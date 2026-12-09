@@ -20405,11 +20405,6 @@ from it.</p>
   Says ESLint can be installed globally, but "any plugins or shareable configs
   that you use must still be installed locally". <em>Reading:</em> a technical
   constraint, so a repo whose ESLint config imports plugins declares them.</li>
-<li><a href="https://mypy.readthedocs.io/en/stable/installed_packages.html">mypy: Using installed packages</a>.
-  Says mypy finds installed packages only in the environment it runs in, and
-  that <code>--python-executable</code> points it at another environment's packages.
-  <em>Reading:</em> mypy needs the project's environment, not a declaration in the
-  project, so the image may own it.</li>
 <li><a href="https://vitest.dev/config/globals">Vitest: globals</a>. Says the default is
   <code>false</code>: "By default, <code>vitest</code> does not provide global APIs for
   explicitness." <em>Reading:</em> test files import Vitest, so the repo declares it.</li>
@@ -20437,7 +20432,7 @@ from it.</p>
 <tr>
 <td>Python</td>
 <td>pytest, pytest-cov, any pytest plugins</td>
-<td>ruff, mypy, pip-audit, pip-licenses (migration pending)</td>
+<td>ruff, pip-audit, pip-licenses (migration pending)</td>
 </tr>
 <tr>
 <td>Rust</td>
@@ -20454,7 +20449,7 @@ from it.</p>
   <code>vrg-npm-license-gate</code>, which reads <code>package-lock.json</code> (see the
   TypeScript standards'
   <a href="../typescript/overview/#license-gate">License gate</a>).</li>
-<li><strong>Python.</strong> Python repositories still declare ruff, mypy, pip-audit and
+<li><strong>Python.</strong> Python repositories still declare ruff, pip-audit and
   pip-licenses today. Moving them to the image under this guideline is
   pending, tracked by
   <a href="https://github.com/vergil-project/.github/issues/1210">vergil-project/.github#1210</a>.</li>
