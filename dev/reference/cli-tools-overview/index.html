@@ -28069,8 +28069,11 @@ carries Ansible content.</p>
 ELK layout engine (<code>--layout elk</code>). It writes each SVG beside its <code>.d2</code>
 source, as <code>&lt;name&gt;.svg</code>. With no <code>PATH</code>, it renders every <code>*.d2</code> the
 repository has, tracked or not yet committed, that git does not ignore. It
-is a thin wrapper: it checks nothing in the source. The full page is
-<a href="../dev/diagram/"><code>vrg-diagram</code></a>.</p>
+is a thin wrapper: it checks nothing in the source. Its <code>task-graph</code>
+subcommand writes a plan's Mermaid task graph from its delivery table, in
+place, between the task-graph markers; it refuses a table that breaks the
+format, naming the rule and the line, and leaves the plan unchanged. The
+full page is <a href="../dev/diagram/"><code>vrg-diagram</code></a>.</p>
 <table>
 <thead>
 <tr>
@@ -28085,19 +28088,19 @@ is a thin wrapper: it checks nothing in the source. The full page is
 </tr>
 <tr>
 <td>Args</td>
-<td><code>render [PATH ...]</code></td>
+<td><code>render [PATH ...]</code>, or <code>task-graph PLAN</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>Inside a dev container (run it as <code>vrg-container-run -- vrg-diagram render</code>)</td>
+<td><code>render</code>: inside a dev container (run it as <code>vrg-container-run -- vrg-diagram render</code>). <code>task-graph</code>: none, it is text work</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Renders every source it can and reports each failure on its own stderr line, naming the file</td>
+<td><code>render</code> renders every source it can and reports each failure on its own stderr line, naming the file. <code>task-graph</code> writes nothing and reports <code>ERROR: &lt;PLAN&gt;:&lt;line&gt;: &lt;rule&gt;</code> on a bad table</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 every source rendered, 1 a problem (a missing source, a source D2 cannot parse, a failed discovery, or no source to render), 2 usage error</td>
+<td>0 success, 1 a problem (for <code>render</code>: a missing source, a source D2 cannot parse, a failed discovery, or no source to render; for <code>task-graph</code>: a table that breaks the format, or an unreadable or unwritable plan), 2 usage error</td>
 </tr>
 <tr>
 <td>Status</td>
