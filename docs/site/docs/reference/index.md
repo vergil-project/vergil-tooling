@@ -98,7 +98,7 @@ Run inside dev containers launched by `vrg-container-run`.
 | [vrg-validate](cli-tools-overview.md#vrg-validate) | Unified validation driver (common + language-specific checks) |
 | [repo-profile](lint/repo-profile.md) | Repository profile attribute validation (a `vrg-validate` common check, not a command) |
 | [vrg-package](cli-tools-overview.md#vrg-package) | Build, install-test and index binary OS packages from `[package]` |
-| [vrg-diagram](cli-tools-overview.md#vrg-diagram) | Render D2 diagram sources to SVG with the pinned D2 and layout |
+| [vrg-diagram](cli-tools-overview.md#vrg-diagram) | Render D2 diagram sources to SVG with the pinned D2 and layout; write a plan's task graph from its delivery table |
 | [vrg-ci-resolve](cli-tools-overview.md#vrg-ci-resolve) | Resolve the repo's CI versions from the published version window |
 | [vrg-npm-audit-gate](cli-tools-overview.md#vrg-npm-audit-gate) | Gate an `npm audit` report, honoring the repo's `.npm-audit-exceptions` |
 | [vrg-npm-license-gate](cli-tools-overview.md#vrg-npm-license-gate) | Gate the licenses in `package-lock.json`, honoring the repo's `.npm-license-exceptions` |
