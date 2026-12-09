@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -12,7 +13,6 @@ from vergil_tooling.bin import vrg_diagram
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 _MOD = "vergil_tooling.bin.vrg_diagram"
 
@@ -110,3 +110,108 @@ def test_render_reports_each_problem_and_exits_1(
     assert f"ERROR: {missing}: no such source file" in err
     assert (tmp_path / "good.svg").exists()
     assert not (tmp_path / "bad.svg").exists()
+
+
+_HEADER = "| Task | Repo | Kind | What | Group | Blocked by |"
+_SEPARATOR = "|---|---|---|---|---|---|"
+_START = "<!-- vrg-diagram:task-graph -->"
+_END = "<!-- /vrg-diagram:task-graph -->"
+
+
+def _plan_text(second_group: str = "-") -> str:
+    return "\n".join(
+        [
+            "# Plan",
+            "",
+            "## Delivery",
+            "",
+            _HEADER,
+            _SEPARATOR,
+            "| 1 | `vergil-project/vergil-tooling` | task | One | - | - |",
+            f"| 2 | `vergil-project/vergil-tooling` | task | Two | {second_group} | 1 |",
+            "",
+        ]
+    )
+
+
+def test_task_graph_rewrites_plan_in_place(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = tmp_path / "plan.md"
+    plan.write_text(_plan_text(), encoding="utf-8")
+
+    assert vrg_diagram.main(["task-graph", str(plan)]) == 0
+
+    text = plan.read_text(encoding="utf-8")
+    assert "    n1 --> n2" in text
+    assert text.count(_START) == 1
+    assert text.count(_END) == 1
+    assert capsys.readouterr().err == ""
+
+    # A second run over the same plan changes nothing.
+    assert vrg_diagram.main(["task-graph", str(plan)]) == 0
+    assert plan.read_text(encoding="utf-8") == text
+
+
+def test_task_graph_refusal_names_rule_and_line_and_leaves_plan(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = tmp_path / "plan.md"
+    original = _plan_text(second_group="")
+    plan.write_text(original, encoding="utf-8")
+
+    assert vrg_diagram.main(["task-graph", str(plan)]) == 1
+
+    err = capsys.readouterr().err
+    assert f"ERROR: {plan}:8: a table cell must not be empty" in err
+    assert plan.read_text(encoding="utf-8") == original
+
+
+def test_task_graph_works_outside_the_dev_container(tmp_path: Path) -> None:
+    plan = tmp_path / "plan.md"
+    plan.write_text(_plan_text(), encoding="utf-8")
+
+    with patch(_MOD + ".in_dev_container", return_value=False) as mock:
+        assert vrg_diagram.main(["task-graph", str(plan)]) == 0
+
+    mock.assert_not_called()
+    assert _START in plan.read_text(encoding="utf-8")
+
+
+def test_task_graph_missing_plan_exits_1(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = tmp_path / "absent.md"
+
+    assert vrg_diagram.main(["task-graph", str(plan)]) == 1
+    assert f"ERROR: {plan}: cannot read the plan" in capsys.readouterr().err
+    assert not plan.exists()
+
+
+def test_task_graph_unreadable_plan_exits_1(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = tmp_path / "binary.md"
+    plan.write_bytes(b"\xff\xfe\x00 not text")
+
+    assert vrg_diagram.main(["task-graph", str(plan)]) == 1
+    assert f"ERROR: {plan}: cannot read the plan" in capsys.readouterr().err
+
+
+def test_task_graph_write_failure_exits_1(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = tmp_path / "plan.md"
+    original = _plan_text()
+    plan.write_text(original, encoding="utf-8")
+
+    with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+        assert vrg_diagram.main(["task-graph", str(plan)]) == 1
+
+    assert f"ERROR: {plan}: cannot write the plan: disk full" in capsys.readouterr().err
+    assert plan.read_text(encoding="utf-8") == original
