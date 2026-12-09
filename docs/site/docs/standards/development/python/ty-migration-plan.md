@@ -1,5 +1,10 @@
 # Ty adoption migration plan
 
+Status: complete. ty is the sole Python type checker; mypy is retired.
+
+The plan below is kept as the record of the migration. Its body describes the
+plan as written, not the current state.
+
 ## Purpose
 
 Adopt `ty` as a peer type checker alongside `mypy`, run both in parallel long
@@ -94,3 +99,9 @@ Phase 2 changes. Keep `mypy` as the sole gate until a new decision is made.
 ## Open questions
 
 - What criteria and duration define "parity" for cutover approval?
+
+## Completion
+
+Phase 5 (retire mypy) shipped in epic
+[vergil-project/.github#2084](https://github.com/vergil-project/.github/issues/2084).
+The gate it left is described in [Python type hints](type-hints.md).
