@@ -4180,6 +4180,24 @@ carries Ansible content.
 | Exit codes | 0 all passed, non-zero on first failure |
 | Status | Active (called internally by `vrg-validate`) |
 
+### vrg-diagram
+
+Renders D2 diagram sources to SVG with the fleet's pinned D2 binary and its
+ELK layout engine (`--layout elk`). It writes each SVG beside its `.d2`
+source, as `<name>.svg`. With no `PATH`, it renders every `*.d2` the
+repository has, tracked or not yet committed, that git does not ignore. It
+is a thin wrapper: it checks nothing in the source. The full page is
+[`vrg-diagram`](dev/diagram.md).
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_diagram` |
+| Args | `render [PATH ...]` |
+| Preconditions | Inside a dev container (run it as `vrg-container-run -- vrg-diagram render`) |
+| Failure mode | Renders every source it can and reports each failure on its own stderr line, naming the file |
+| Exit codes | 0 every source rendered, 1 a problem (a missing source, a source D2 cannot parse, a failed discovery, or no source to render), 2 usage error |
+| Status | Active |
+
 ### vrg-ci-resolve
 
 Resolve the repo's CI versions from the published version window, with

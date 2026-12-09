@@ -108,6 +108,7 @@ nav:
           - vrg-design-guard: reference/dev/design-guard.md
           - vrg-epic-parent: reference/dev/epic-parent.md
           - vrg-design-sources: reference/dev/design-sources.md
+          - vrg-diagram: reference/dev/diagram.md
   - Standards:
       - Authoring:
           - Markdown Authoring: standards/markdown-authoring.md
