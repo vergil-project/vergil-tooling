@@ -21,6 +21,7 @@ HEADER_LINE = "| Task | Repo | Kind | What | Group | Blocked by |"
 START_MARKER = "<!-- vrg-diagram:task-graph -->"
 END_MARKER = "<!-- /vrg-diagram:task-graph -->"
 EXTERNAL_CLASS = "external"
+EXTERNAL_STYLE = "fill:#f2f2f2,stroke:#666666,stroke-dasharray:4 2"
 
 _PLAN_ID = re.compile(r"[A-Z]?[0-9]+[a-z]?")
 _KEYWORD_IDS = frozenset({"doc-review", "retrospective"})
@@ -98,7 +99,7 @@ def render_graph(rows: list[Row]) -> str:
     body = ["flowchart TD", *nodes, *(f"    {src} --> {dst}" for src, dst in edges)]
     if externals:
         ext_ids = ",".join(node_ids[ref] for ref in externals)
-        body.append(f"    classDef {EXTERNAL_CLASS} fill:#f2f2f2,stroke:#666666,stroke-dasharray:4 2")
+        body.append(f"    classDef {EXTERNAL_CLASS} {EXTERNAL_STYLE}")
         body.append(f"    class {ext_ids} {EXTERNAL_CLASS}")
     return "\n".join(["```mermaid", *body, "```"])
 
@@ -172,7 +173,10 @@ def _read_table(lines: list[str], header: int) -> tuple[list[Row], int]:
     for number, row in numbered:
         for blocker in row.blocked_by:
             if not _FULL_REF.fullmatch(blocker) and blocker not in ids:
-                msg = f"Blocked by entry '{blocker}' is not a task in this table (write a full ref for a task outside it)"
+                msg = (
+                    f"Blocked by entry '{blocker}' is not a task in this table "
+                    "(write a full ref for a task outside it)"
+                )
                 raise DeliveryTableError(msg, number)
     return [row for _, row in numbered], index - 1
 
@@ -191,7 +195,10 @@ def _row(line: str, number: int, taken: set[str]) -> Row:
 
     task, repo, kind, what, group, blocked = cells
     if not _is_task_id(task):
-        msg = f"task ID '{task}' must be a plan ID (such as 5, 13a or D1), doc-review, retrospective or a full ref"
+        msg = (
+            f"task ID '{task}' must be a plan ID (such as 5, 13a or D1), "
+            "doc-review, retrospective or a full ref"
+        )
         raise DeliveryTableError(msg, number)
     if task in taken:
         msg = f"duplicate task ID '{task}'"
@@ -265,7 +272,11 @@ def _cells(line: str) -> list[str] | None:
 
 def _is_separator(line: str) -> bool:
     cells = _cells(line)
-    return cells is not None and len(cells) == 6 and all(_SEPARATOR_CELL.fullmatch(cell) for cell in cells)
+    return (
+        cells is not None
+        and len(cells) == 6
+        and all(_SEPARATOR_CELL.fullmatch(cell) for cell in cells)
+    )
 
 
 def _is_plan_id(value: str) -> bool:

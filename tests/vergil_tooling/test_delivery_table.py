@@ -23,27 +23,27 @@ EDGE = re.compile(r"^\s*(\S+) --> (\S+)$", re.MULTILINE)
 REAL_TABLE = """\
 | Task | Repo | Kind | What | Group | Blocked by |
 |---|---|---|---|---|---|
-| 1 | `vergil-project/.github` | task | Spec and plan (vergil-project/.github#2054) | - | - |
-| 2 | `vergil-project/vergil-containers` | task | Add the pinned D2 binary to the base image | - | - |
-| 3 | `vergil-project/vergil-containers` | deployment | Release vergil-containers; the dev image carries D2 | - | 2 |
-| 4 | `vergil-project/.github` | task | Delete the sample diagram once it is published | - | 15 |
+| 1 | `vergil-project/.github` | task | Spec and plan | - | - |
+| 2 | `vergil-project/vergil-containers` | task | Pinned D2 binary | - | - |
+| 3 | `vergil-project/vergil-containers` | deployment | Release containers | - | 2 |
+| 4 | `vergil-project/.github` | task | Delete the sample | - | 15 |
 | 5 | `vergil-project/vergil-tooling` | task | `vrg-diagram render` | - | 3 |
-| 6 | `vergil-project/vergil-tooling` | task | The delivery-table format and `vrg-diagram task-graph` | - | 5 |
-| 7 | `vergil-project/vergil-tooling` | task | Mermaid fence in the repo-init template and the tooling site | - | - |
-| 8 | `vergil-project/vergil-tooling` | task | Visuals convention, style snippet and templates on the tooling site | - | 1, 6, 7 |
+| 6 | `vergil-project/vergil-tooling` | task | Delivery-table format | - | 5 |
+| 7 | `vergil-project/vergil-tooling` | task | Mermaid fence | - | - |
+| 8 | `vergil-project/vergil-tooling` | task | Visuals convention | - | 1, 6, 7 |
 | 9 | `vergil-project/vergil-tooling` | deployment | Release vergil-tooling | - | 5, 6, 7, 8 |
-| 11a | `vergil-project/docs` | task | Mermaid fence in the `docs` site | - | - |
-| 11b | `vergil-project/vergil-vm` | task | Mermaid fence in the vergil-vm site | - | - |
-| 11c | `vergil-project/vergil-containers` | task | Mermaid fence in the vergil-containers site | - | - |
-| 11d | `vergil-project/vergil-actions` | task | Mermaid fence in the vergil-actions site | - | - |
-| 11e | `vergil-project/vergil-claude-plugin` | task | Mermaid fence in the vergil-claude-plugin site | - | - |
-| 12 | `vergil-project/vergil-claude-plugin` | task | `epic-create` produces and keeps visuals by default | - | 8 |
-| 13 | `vergil-project/vergil-claude-plugin` | task | `epic-rebase` regenerates the task graph in its draft | - | 8 |
-| 14 | `vergil-project/vergil-claude-plugin` | deployment | Release vergil-claude-plugin | - | 9, 11e, 12, 13 |
-| 15 | `vergil-project/docs` | task | Publish the Vergil architecture diagram | - | 1, 9, 11a |
-| 16 | `vergil-project/.github` | task | Record the Mermaid size requirement in epic #1996 (Evolution entry, scope change on vergil-services#3) | - | - |
-| doc-review | `vergil-project/vergil-tooling` | task | Documentation review: epic-visuals | - | 4, 11b, 11c, 11d, 14, 16 |
-| retrospective | `vergil-project/.github` | retrospective | Retrospective: epic-visuals | - | doc-review |
+| 11a | `vergil-project/docs` | task | Mermaid fence | - | - |
+| 11b | `vergil-project/vergil-vm` | task | Mermaid fence | - | - |
+| 11c | `vergil-project/vergil-containers` | task | Mermaid fence | - | - |
+| 11d | `vergil-project/vergil-actions` | task | Mermaid fence | - | - |
+| 11e | `vergil-project/vergil-claude-plugin` | task | Mermaid fence | - | - |
+| 12 | `vergil-project/vergil-claude-plugin` | task | epic-create visuals | - | 8 |
+| 13 | `vergil-project/vergil-claude-plugin` | task | epic-rebase graph | - | 8 |
+| 14 | `vergil-project/vergil-claude-plugin` | deployment | Release plugin | - | 9, 11e, 12, 13 |
+| 15 | `vergil-project/docs` | task | Publish the diagram | - | 1, 9, 11a |
+| 16 | `vergil-project/.github` | task | Mermaid size requirement | - | - |
+| doc-review | `vergil-project/vergil-tooling` | task | Doc review | - | 4, 11b, 11c, 11d, 14, 16 |
+| retrospective | `vergil-project/.github` | retrospective | Retrospective | - | doc-review |
 """
 
 
@@ -65,6 +65,18 @@ def _plan(*rows: str) -> str:
 
 def _doc(*lines: str) -> str:
     return "\n".join(lines) + "\n"
+
+
+def _under(
+    *rows: str,
+    heading: str = "## Delivery",
+    header: str = HEADER,
+    separator: str = SEPARATOR,
+) -> str:
+    return _doc(heading, "", header, separator, *rows)
+
+
+NOT_A_REF = "neither a task ID nor a full ref"
 
 
 GOOD = _plan(_row("1"), _row("2", blocked="1"))
@@ -274,8 +286,8 @@ def test_apply_graph_inserts_block_after_table_and_keeps_prose() -> None:
 @pytest.mark.parametrize(
     ("text", "rule", "marker"),
     [
-        pytest.param(GOOD + "\n" + START + "\n", "has no end marker", START, id="start-without-end"),
-        pytest.param(GOOD + "\n" + END + "\n", "has no start marker", END, id="end-without-start"),
+        pytest.param(GOOD + "\n" + START + "\n", "no end marker", START, id="start-without-end"),
+        pytest.param(GOOD + "\n" + END + "\n", "no start marker", END, id="end-without-start"),
     ],
 )
 def test_parse_refuses_marker_without_partner(text: str, rule: str, marker: str) -> None:
@@ -308,8 +320,8 @@ def test_parse_refuses_end_marker_before_start_marker() -> None:
     "text",
     [
         pytest.param(GOOD + START + "\n" + END + "\n", id="no-blank-line"),
-        pytest.param(GOOD + "\nProse.\n" + START + "\n" + END + "\n", id="prose-before-markers"),
-        pytest.param(GOOD + "Prose.\n" + START + "\n" + END + "\n", id="prose-straight-after-table"),
+        pytest.param(GOOD + "\nProse.\n" + START + "\n" + END + "\n", id="prose-first"),
+        pytest.param(GOOD + "Prose.\n" + START + "\n" + END + "\n", id="prose-no-blank"),
     ],
 )
 def test_parse_refuses_markers_not_directly_after_table(text: str) -> None:
@@ -322,8 +334,15 @@ def test_parse_refuses_markers_not_directly_after_table(text: str) -> None:
 @pytest.mark.parametrize(
     ("text", "rule", "line"),
     [
-        pytest.param(_doc("# Plan", "", "Nothing here."), "has no '## Delivery' heading", 0, id="no-heading"),
-        pytest.param(_doc("## Delivery ", "", HEADER, SEPARATOR, _row("1")), "has no '## Delivery' heading", 0, id="heading-trailing-space"),
+        pytest.param(
+            _doc("# Plan", "", "Nothing here."), "no '## Delivery' heading", 0, id="no-heading"
+        ),
+        pytest.param(
+            _under(_row("1"), heading="## Delivery "),
+            "no '## Delivery' heading",
+            0,
+            id="heading-space",
+        ),
         pytest.param(_doc("## Delivery", "", "Just prose."), "no table under", 1, id="no-table"),
         pytest.param(
             _doc("## Delivery", "", "Prose.", "", "## Other", "", HEADER, SEPARATOR, _row("1")),
@@ -332,59 +351,37 @@ def test_parse_refuses_markers_not_directly_after_table(text: str) -> None:
             id="table-in-next-section",
         ),
         pytest.param(
-            _doc("## Delivery", "", "| Task | Repo | Kind | What | Blocked by |", SEPARATOR, _row("1")),
+            _under(_row("1"), header="| Task | Repo | Kind | What | Blocked by |"),
             "header row",
             3,
             id="wrong-header",
         ),
-        pytest.param("## Delivery\n\n" + HEADER, "separator row", 4, id="header-at-end-of-plan"),
-        pytest.param(_doc("## Delivery", "", HEADER, _row("1")), "separator row", 4, id="no-separator"),
-        pytest.param(_doc("## Delivery", "", HEADER, "|a|b|c|d|e|f|", _row("1")), "separator row", 4, id="bad-separator"),
+        pytest.param("## Delivery\n\n" + HEADER, "separator row", 4, id="header-at-end"),
+        pytest.param(
+            _doc("## Delivery", "", HEADER, _row("1")), "separator row", 4, id="no-separator"
+        ),
+        pytest.param(
+            _under(_row("1"), separator="|a|b|c|d|e|f|"),
+            "separator row",
+            4,
+            id="bad-separator",
+        ),
         pytest.param(_doc("## Delivery", "", HEADER, SEPARATOR), "no task rows", 3, id="no-rows"),
         pytest.param(
-            _doc("## Delivery", "", HEADER, SEPARATOR, "| 1 | `a/b` | task | x | - | -"),
-            "start and end with",
-            5,
-            id="no-trailing-pipe",
+            _under("| 1 | `a/b` | task | x | - | -"), "start and end with", 5, id="no-pipe"
         ),
+        pytest.param(_under("| 1 | `a/b` | task | x | - |"), "6 cells", 5, id="five-cells"),
+        pytest.param(_under(_row("13A")), "task ID", 5, id="bad-task-id"),
+        pytest.param(_under(_row("owner/repo#x")), "task ID", 5, id="bad-full-ref"),
+        pytest.param(_under(_row("1", repo="not-a-repo")), "Repo", 5, id="bare-repo"),
+        pytest.param(_under("| 1 | `a/b | task | x | - | - |"), "Repo", 5, id="open-backtick"),
         pytest.param(
-            _doc("## Delivery", "", HEADER, SEPARATOR, "| 1 | `a/b` | task | x | - |"),
-            "6 cells",
-            5,
-            id="five-cells",
+            _under(_row("1"), _row("2", blocked="1, ")), "empty entry", 6, id="empty-entry"
         ),
-        pytest.param(_doc("## Delivery", "", HEADER, SEPARATOR, _row("13A")), "task ID", 5, id="bad-task-id"),
-        pytest.param(_doc("## Delivery", "", HEADER, SEPARATOR, _row("owner/repo#x")), "task ID", 5, id="bad-full-ref"),
-        pytest.param(_doc("## Delivery", "", HEADER, SEPARATOR, _row("1", repo="not-a-repo")), "Repo", 5, id="bare-repo"),
+        pytest.param(_under(_row("1"), _row("2", blocked="Five")), NOT_A_REF, 6, id="word-entry"),
+        pytest.param(_under(_row("1"), _row("2", blocked="1, -")), NOT_A_REF, 6, id="dash-entry"),
         pytest.param(
-            _doc("## Delivery", "", HEADER, SEPARATOR, "| 1 | `a/b | task | x | - | - |"),
-            "Repo",
-            5,
-            id="unclosed-backtick-repo",
-        ),
-        pytest.param(
-            _doc("## Delivery", "", HEADER, SEPARATOR, _row("1"), _row("2", blocked="1, ")),
-            "empty entry",
-            6,
-            id="empty-entry",
-        ),
-        pytest.param(
-            _doc("## Delivery", "", HEADER, SEPARATOR, _row("1"), _row("2", blocked="Five")),
-            "neither a task ID nor a full ref",
-            6,
-            id="word-entry",
-        ),
-        pytest.param(
-            _doc("## Delivery", "", HEADER, SEPARATOR, _row("1"), _row("2", blocked="1, -")),
-            "neither a task ID nor a full ref",
-            6,
-            id="dash-in-list",
-        ),
-        pytest.param(
-            _doc("## Delivery", "", HEADER, SEPARATOR, _row("1"), _row("2", blocked="owner/repo#x")),
-            "neither a task ID nor a full ref",
-            6,
-            id="bad-full-ref-entry",
+            _under(_row("1"), _row("2", blocked="owner/repo#x")), NOT_A_REF, 6, id="bad-ref"
         ),
     ],
 )
@@ -396,6 +393,7 @@ def test_parse_refuses_each_format_break(text: str, rule: str, line: int) -> Non
 
 
 def test_parse_ignores_prose_outside_the_table() -> None:
-    text = "# Plan\n\nIntro with | a pipe.\n\n## Delivery\n\n- A bullet.\n\n" + REAL_TABLE + "\n## Notes\n\n| not | the table |\n"
+    text = "# Plan\n\nIntro with | a pipe.\n\n## Delivery\n\n- A bullet.\n\n"
+    text += REAL_TABLE + "\n## Notes\n\n| not | the table |\n"
 
     assert len(delivery_table.parse(text)) == 21
