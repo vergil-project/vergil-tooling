@@ -1558,6 +1558,8 @@
       
         
       
+        
+      
     
     
     
@@ -1610,6 +1612,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.380/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.380
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20790,7 +20820,7 @@ for the measured evidence.</p>
   The custom job's transcript is <code>quality-custom.log</code>, and
   <code>quality / evidence</code> needs the job, so a failing custom validator fails
   that gate</li>
-<li><code>security</code> (<code>ci-security.yml</code>): CodeQL, Trivy and Semgrep</li>
+<li><code>security</code> (<code>ci-security.yml</code>): Trivy and Semgrep</li>
 <li><code>test</code> (<code>ci-test.yml</code>): the language's test command across the full
   version matrix</li>
 <li><code>version</code> (<code>ci-version-bump.yml</code>): fails when the PR's version equals
@@ -20856,10 +20886,9 @@ instead.</p>
 <h3 id="shared-security-workflow">Shared security workflow<a class="headerlink" href="#shared-security-workflow" title="Permanent link">&para;</a></h3>
 <p>The security scanners live in the reusable workflow
 <code>vergil-project/vergil-actions/.github/workflows/ci-security.yml</code>. It
-runs three scanner jobs and one aggregate. Because the caller's job is
+runs two scanner jobs and one aggregate. Because the caller's job is
 named <code>security</code>, the checks report as:</p>
 <ul>
-<li><code>security / codeql</code></li>
 <li><code>security / trivy</code></li>
 <li><code>security / semgrep</code></li>
 <li><code>security / evidence</code></li>
@@ -20875,11 +20904,7 @@ named <code>security</code>, the checks report as:</p>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">    </span><span class="nt">run-security</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">${{ inputs.run-security != 'false' }}</span>
 <a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">    </span><span class="nt">container-suffix</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python</span>
 </code></pre></div>
-<p>CodeQL is skipped when <code>run-codeql</code> is <code>false</code> (set for languages
-CodeQL does not support; <code>vrg-github-repo-init</code> reads the same language
-set as the <a href="#ci-gates">CI gates</a> ruleset, so a repo is never required to
-report a CodeQL check its CI skips).
-<code>container-suffix</code> is a deprecated no-op here, and the old
+<p><code>container-suffix</code> is a deprecated no-op here, and the old
 standards-compliance job is gone: PR issue linkage is now checked by
 <code>vrg-submit-pr</code> when it builds the PR body.</p>
 <div class="admonition tip">
@@ -21175,10 +21200,6 @@ require these checks. The list is computed from
 <td><code>[ci].images</code> is on</td>
 </tr>
 <tr>
-<td><code>security / codeql</code>, <code>CodeQL</code></td>
-<td>CodeQL supports the language (<code>python</code>, <code>go</code>, <code>rust</code>, <code>cpp</code> or <code>typescript</code>)</td>
-</tr>
-<tr>
 <td><code>Trivy</code></td>
 <td>Always</td>
 </tr>
@@ -21188,7 +21209,7 @@ require these checks. The list is computed from
 </tr>
 </tbody>
 </table>
-<p>The bare <code>CodeQL</code> and <code>Trivy</code> checks come from GitHub
+<p>The bare <code>Trivy</code> check comes from GitHub
 code scanning (GitHub Advanced Security), not from a workflow job. Every
 repository is public, so code scanning is always available and those
 checks are always required. The bare <code>Semgrep OSS</code> check is not required:

@@ -1560,6 +1560,8 @@
       
         
       
+        
+      
     
     
     
@@ -1612,6 +1614,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../../releases/v2.1.380/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.380
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20288,8 +20318,10 @@ and long-term survivability across repositories.</p>
 <h2 id="tooling-expectations">Tooling Expectations<a class="headerlink" href="#tooling-expectations" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Default linting: ruff.</li>
-<li>Default type checking: mypy in strict mode and ty with default settings.</li>
-<li>Mypy remains authoritative until ty cutover is explicitly approved.</li>
+<li>Default type checking: ty at its strictest. The vrg-validate gate runs
+  <code>ty check</code> with every warn rule an error, the ignore-by-default rules the
+  gate raises, and <code># type: ignore</code> not honoured. Its ruff selection adds the
+  annotation-presence rules (ANN001–003, ANN201–206). mypy is no longer run.</li>
 <li>If a repository uses different tools, document the reason and equivalents.</li>
 <li>Invoke Python as <code>python3</code> and use a project-specific environment for all
   Python commands. See <code>docs/development/environment-and-tooling.md</code>.</li>
@@ -20306,7 +20338,7 @@ and long-term survivability across repositories.</p>
 <ul>
 <li>The repository declares pytest, pytest-cov and any pytest plugins, because
   its tests import them.</li>
-<li>The image owns ruff, mypy, pip-audit and pip-licenses. This migration is
+<li>The image owns ruff, pip-audit and pip-licenses. This migration is
   pending
   (<a href="https://github.com/vergil-project/.github/issues/1210">vergil-project/.github#1210</a>):
   repositories still declare these tools until it lands.</li>

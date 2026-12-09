@@ -1558,6 +1558,8 @@
       
         
       
+        
+      
     
     
     
@@ -1610,6 +1612,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.380/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.380
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20660,16 +20690,10 @@ where it runs. No git hooks are installed: every check runs inside a
 <td><code>security / trivy</code></td>
 </tr>
 <tr>
-<td>CodeQL scan</td>
-<td><code>ci-security.yml</code></td>
-<td>-- (CI-only)</td>
-<td><code>security / codeql</code></td>
-</tr>
-<tr>
 <td>GitHub code scanning results</td>
 <td>GitHub, from the uploaded SARIF</td>
 <td>-- (CI-only)</td>
-<td><code>Trivy</code>, <code>CodeQL</code></td>
+<td><code>Trivy</code></td>
 </tr>
 <tr>
 <td>Strict docs build</td>
@@ -20751,14 +20775,9 @@ shell suites (vergil-actions#1108).</p>
 </thead>
 <tbody>
 <tr>
-<td><code>security / codeql</code></td>
+<td><code>Trivy</code></td>
 <td>CI-only</td>
-<td>It needs GitHub code scanning, its CLI is not in the dev images, and building its database is heavy.</td>
-</tr>
-<tr>
-<td><code>Trivy</code>, <code>CodeQL</code></td>
-<td>CI-only</td>
-<td>GitHub computes them from the uploaded SARIF for the changed lines, so they cannot run locally. The local semgrep and trivy stages cover the findings behind them. Semgrep's own result is gated by <code>security / semgrep</code>; its GHAS <code>Semgrep OSS</code> check is not required (vergil-project/vergil-tooling#5227).</td>
+<td>GitHub computes it from the uploaded SARIF for the changed lines, so it cannot run locally. The local semgrep and trivy stages cover the findings behind it. Semgrep's own result is gated by <code>security / semgrep</code>; its GHAS <code>Semgrep OSS</code> check is not required (vergil-project/vergil-tooling#5227).</td>
 </tr>
 <tr>
 <td><code>version / version-bump</code></td>
