@@ -7,7 +7,9 @@ from vergil_tooling.lib.update_deps.changes import PackageChange
 from vergil_tooling.lib.update_deps.updater import UpdateResult
 
 
-def _result(updater: str, packages: list[PackageChange] | None, *, changed: bool = True):
+def _result(
+    updater: str, packages: list[PackageChange] | None, *, changed: bool = True
+) -> UpdateResult:
     return UpdateResult(
         updater=updater, changed=changed, summary="s", commit_message="m", packages=packages
     )

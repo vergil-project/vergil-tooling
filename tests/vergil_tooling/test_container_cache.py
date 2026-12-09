@@ -10,7 +10,7 @@ import shlex
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -81,7 +81,7 @@ def _marker_language_resolution() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def build_space() -> Iterator[MagicMock]:
+def build_space() -> Iterator[MagicMock | AsyncMock]:
     # The low-disk auto-prune reads the real image store; stub it out. Its own
     # behaviour is tested in test_cache_space.py (#3571).
     with patch("vergil_tooling.lib.cache_space.ensure_build_space") as mock_space:

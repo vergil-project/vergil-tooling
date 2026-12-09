@@ -71,7 +71,7 @@ _FINDINGS_SARIF = {
 }
 
 
-def _write_sarif(path: Path, data: dict) -> Path:
+def _write_sarif(path: Path, data: dict[str, Any]) -> Path:
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
@@ -219,7 +219,7 @@ def _suppressed_sarif(
     suppressions: object,
     *,
     level: str = "warning",
-) -> dict:
+) -> dict[str, Any]:
     """A one-result SARIF document whose result carries ``suppressions``.
 
     The shape mirrors semgrep's real SARIF for an inline

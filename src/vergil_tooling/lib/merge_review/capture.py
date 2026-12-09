@@ -113,7 +113,8 @@ def _load_record(path: Path) -> dict[str, str]:
         if not isinstance(data[key], str) or not data[key]:
             msg = f"{RULE_CAPTURE}: the capture record's {key} must be a non-empty string"
             raise ResultError(msg)
-    return data
+    checked: dict[str, str] = data
+    return checked
 
 
 def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

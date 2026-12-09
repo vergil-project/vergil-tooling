@@ -79,7 +79,7 @@ def _managed_shim() -> bytes:
 
 
 def _settings_template() -> dict[str, object]:
-    data = json.loads(render_claude_settings())
+    data: dict[str, object] = json.loads(render_claude_settings())
     assert isinstance(data, dict)
     return data
 

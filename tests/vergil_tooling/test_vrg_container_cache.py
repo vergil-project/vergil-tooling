@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import subprocess
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -59,7 +59,7 @@ def _repo_name() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _cached_tooling() -> Iterator[MagicMock]:
+def _cached_tooling() -> Iterator[MagicMock | AsyncMock]:
     # status reads the release a cached image holds from the image; by
     # default it holds the release the pin v2.0 resolves to (v2.0.7).
     with patch(
@@ -606,7 +606,7 @@ _CA_LISTING = MagicMock(
 @contextlib.contextmanager
 def _clean_all_env(
     listing: MagicMock = _CA_LISTING, *, removed: list[tuple[str, str]] | None = None
-) -> Generator[MagicMock]:
+) -> Generator[MagicMock | AsyncMock]:
     with (
         patch(_CLI + ".detect_runtime", return_value="docker"),
         patch("vergil_tooling.lib.cache_prune.subprocess.run", return_value=listing),
@@ -711,7 +711,7 @@ def _projects(tmp_path: Path) -> Path:
 @contextlib.contextmanager
 def _prune_env(
     tmp_path: Path, *, removed: list[tuple[str, str]] | None = None
-) -> Generator[MagicMock]:
+) -> Generator[MagicMock | AsyncMock]:
     repo = (tmp_path / "org" / "repo-a").resolve()
     with (
         patch(_CLI + ".detect_runtime", return_value="nerdctl"),

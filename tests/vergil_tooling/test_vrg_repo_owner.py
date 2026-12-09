@@ -113,10 +113,13 @@ def _run_dir(home: Path) -> Path:
 
 
 def _run_json(run_dir: Path) -> dict[str, str]:
-    return json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    data: dict[str, str] = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    return data
 
 
-def test_take_cli_success_exit_0_json(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_take_cli_success_exit_0_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
     code = vrg_repo_owner.main([*_take_args(_run(tmp_path, "r1"), roots, GROUP, "--json")])
@@ -126,7 +129,9 @@ def test_take_cli_success_exit_0_json(tmp_path: Path, monkeypatch, capsys) -> No
     assert out["held"] == []
 
 
-def test_missing_main_clone_takes_nothing_exit_1(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_missing_main_clone_takes_nothing_exit_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, (ALPHA,))
     code = vrg_repo_owner.main(_take_args(_run(tmp_path, "r1"), roots, (ALPHA, BETA)))
@@ -135,7 +140,9 @@ def test_missing_main_clone_takes_nothing_exit_1(tmp_path: Path, monkeypatch, ca
     assert BETA in capsys.readouterr().err
 
 
-def test_take_cli_exit_3_for_task_hold_names_holder(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_take_cli_exit_3_for_task_hold_names_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     holder = _run(tmp_path, "r2")
     refs.take_owner(ALPHA, record((ALPHA,), holder, task=OTHER_TASK))
@@ -148,7 +155,9 @@ def test_take_cli_exit_3_for_task_hold_names_holder(tmp_path: Path, monkeypatch,
     assert origins[BETA].sha(refs.OWNER_REF) is None
 
 
-def test_take_cli_json_lists_every_hold_with_held_by(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_take_cli_json_lists_every_hold_with_held_by(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = _run(tmp_path, "r1")
     refs.take_owner(ALPHA, record((ALPHA,), _run(tmp_path, "r2"), task=OTHER_TASK))
@@ -163,7 +172,9 @@ def test_take_cli_json_lists_every_hold_with_held_by(tmp_path: Path, monkeypatch
     ]
 
 
-def test_take_cli_exit_5_for_unreadable_ref(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_take_cli_exit_5_for_unreadable_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     origins[ALPHA].set_ref(refs.OWNER_REF, origins[ALPHA].commit(refs.OWNER_FILE, "junk"))
     roots = _roots(tmp_path, GROUP)
@@ -173,7 +184,9 @@ def test_take_cli_exit_5_for_unreadable_ref(tmp_path: Path, monkeypatch, capsys)
     assert [hold["held_by"] for hold in out["held"]] == ["unreadable"]
 
 
-def test_status_json_fields(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_status_json_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=_run(tmp_path, "r1"))
     code = vrg_repo_owner.main(["status", "--repo", ALPHA, "--json"])
@@ -187,7 +200,9 @@ def test_status_json_fields(tmp_path: Path, monkeypatch, capsys) -> None:
     assert rows[0]["error"] == ""
 
 
-def test_status_unreadable_repo_exit_1_lists_rest(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_status_unreadable_repo_exit_1_lists_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     origins[ALPHA].set_ref(refs.OWNER_REF, origins[ALPHA].commit(refs.OWNER_FILE, "junk"))
     shutil.rmtree(origins[GAMMA].path)
@@ -205,7 +220,7 @@ def test_status_unreadable_repo_exit_1_lists_rest(tmp_path: Path, monkeypatch, c
 
 
 def test_give_up_cli_by_bound_run_exit_0_other_run_exit_1(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     owner = _run(tmp_path, "r1")
@@ -229,13 +244,13 @@ def test_give_up_cli_by_bound_run_exit_0_other_run_exit_1(
 
 
 def _handoff(run_: RunIdentity, *repos: str, check: bool = False) -> list[str]:
-    args = ["handoff", "--run-dir", run_.run_dir]
+    args: list[str] = ["handoff", "--run-dir", run_.run_dir]
     for repo in repos:
         args += ["--repo", repo]
     return [*args, "--check"] if check else args
 
 
-def test_handoff_writes_run_from_run_json(tmp_path: Path, monkeypatch) -> None:
+def test_handoff_writes_run_from_run_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = _run(tmp_path, "r1")
     take.take(epic=EPIC, task=TASK, repos=[ALPHA, BETA], run=mine)
@@ -253,7 +268,9 @@ def test_handoff_writes_run_from_run_json(tmp_path: Path, monkeypatch) -> None:
     }
 
 
-def test_handoff_refuses_repo_not_bound_to_run(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_handoff_refuses_repo_not_bound_to_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = _run(tmp_path, "r1")
     take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=mine)
@@ -263,7 +280,7 @@ def test_handoff_refuses_repo_not_bound_to_run(tmp_path: Path, monkeypatch, caps
     assert not Path(mine.run_dir, "handoff.json").exists()
 
 
-def test_handoff_check_passes_for_same_run(tmp_path: Path, monkeypatch) -> None:
+def test_handoff_check_passes_for_same_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = _run(tmp_path, "r1")
     take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=mine)
@@ -271,7 +288,9 @@ def test_handoff_check_passes_for_same_run(tmp_path: Path, monkeypatch) -> None:
     assert vrg_repo_owner.main(_handoff(mine, ALPHA, check=True)) == 0
 
 
-def test_handoff_check_fails_for_other_run(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_handoff_check_fails_for_other_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = _run(tmp_path, "r1")
     other = _run(tmp_path, "r2")
@@ -290,7 +309,9 @@ def test_handoff_check_fails_for_other_run(tmp_path: Path, monkeypatch, capsys) 
     assert "records another run" in capsys.readouterr().err
 
 
-def test_handoff_check_fails_without_handoff_json(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_handoff_check_fails_without_handoff_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = _run(tmp_path, "r1")
     take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=mine)
@@ -310,7 +331,7 @@ def test_bad_arguments_are_usage_errors(tmp_path: Path) -> None:
 
 
 def test_status_without_repo_covers_the_fleet_under_the_root(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, [ALPHA])
     roots = _roots(tmp_path, (ALPHA,))
@@ -320,7 +341,9 @@ def test_status_without_repo_covers_the_fleet_under_the_root(
     assert capsys.readouterr().out.startswith(f"{ALPHA}: unowned")
 
 
-def test_status_text_lines(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_status_text_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     delta = "org/delta"
     origins = make_origins(tmp_path, monkeypatch, [*GROUP, delta])
     monkeypatch.setattr(stale, "_issue_state", lambda ref: "CLOSED" if ref == TASK else "OPEN")
@@ -338,7 +361,9 @@ def test_status_text_lines(tmp_path: Path, monkeypatch, capsys) -> None:
     assert lines[delta].startswith(f"{delta}: error:")
 
 
-def test_status_issue_read_failure_is_an_error_row(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_status_issue_read_failure_is_an_error_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=_run(tmp_path, "r1"))
 
@@ -363,7 +388,7 @@ def test_gather_needs_a_timezone_aware_now() -> None:
 
 
 def test_take_cli_wait_retries_until_the_holder_releases(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
@@ -383,7 +408,9 @@ def test_take_cli_wait_retries_until_the_holder_releases(
     assert "taken: org/alpha, org/beta" in out
 
 
-def test_take_cli_wait_json_prints_only_the_result(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_take_cli_wait_json_prints_only_the_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
     refs.take_owner(ALPHA, record((ALPHA,), _run(tmp_path, "r2"), task=OTHER_TASK))
@@ -402,7 +429,9 @@ def test_take_cli_wait_json_prints_only_the_result(tmp_path: Path, monkeypatch, 
     assert out["taken"] == [ALPHA, BETA]
 
 
-def test_take_creates_run_json_when_absent(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_take_creates_run_json_when_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
     run_dir = _run_dir(_home(tmp_path, "r1"))
@@ -420,7 +449,9 @@ def test_take_creates_run_json_when_absent(tmp_path: Path, monkeypatch, capsys) 
     assert stat.S_IMODE(run_dir.stat().st_mode) == 0o700
 
 
-def test_take_reads_existing_run_json_and_keeps_its_token(tmp_path: Path, monkeypatch) -> None:
+def test_take_reads_existing_run_json_and_keeps_its_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
     run_dir = _run_dir(_home(tmp_path, "r1"))
@@ -435,7 +466,7 @@ def test_take_reads_existing_run_json_and_keeps_its_token(tmp_path: Path, monkey
 
 
 def test_take_after_lost_run_directory_is_held_by_the_earlier_run(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
@@ -450,7 +481,7 @@ def test_take_after_lost_run_directory_is_held_by_the_earlier_run(
 
 
 def test_take_refuses_a_symlinked_level_and_creates_nothing(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
@@ -466,7 +497,7 @@ def test_take_refuses_a_symlinked_level_and_creates_nothing(
 
 
 def test_take_refuses_a_build_symlink_and_creates_nothing(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
@@ -480,7 +511,7 @@ def test_take_refuses_a_build_symlink_and_creates_nothing(
 
 
 def test_take_refuses_a_run_directory_with_mode_755_and_repairs_nothing(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
@@ -494,7 +525,9 @@ def test_take_refuses_a_run_directory_with_mode_755_and_repairs_nothing(
     assert stat.S_IMODE(run_dir.stat().st_mode) == 0o755
 
 
-def test_take_refuses_a_run_directory_not_of_the_layout(tmp_path: Path, monkeypatch) -> None:
+def test_take_refuses_a_run_directory_not_of_the_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
     home = _home(tmp_path, "r1")
@@ -510,7 +543,7 @@ def test_take_refuses_a_run_directory_not_of_the_layout(tmp_path: Path, monkeypa
 
 
 def test_take_refuses_a_run_json_that_is_not_a_regular_file(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     roots = _roots(tmp_path, GROUP)
@@ -526,7 +559,7 @@ def test_take_refuses_a_run_json_that_is_not_a_regular_file(
 
 
 def test_load_or_create_in_refuses_an_identity_naming_another_run_dir(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir = _run_dir(_home(tmp_path, "r1"))
     other = RunIdentity(
@@ -538,7 +571,7 @@ def test_load_or_create_in_refuses_an_identity_naming_another_run_dir(
 
 
 def test_give_up_and_handoff_fail_without_run_json_and_create_nothing(
-    tmp_path: Path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = _run(tmp_path, "r1")
@@ -616,7 +649,8 @@ def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     def read_body(owner: str, repo: str, number: int, *, authors: object = None) -> str:
         env.io_scopes.append(env.scope)
-        return env.bodies[f"{owner}/{repo}#{number}"]
+        body: str = env.bodies[f"{owner}/{repo}#{number}"]
+        return body
 
     def write_body(owner: str, repo: str, number: int, body: str) -> None:
         env.io_scopes.append(env.scope)
@@ -624,7 +658,10 @@ def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         env.writes.append(body)
 
     def read_owner(repo: str) -> refs.OwnerState:
-        return env.owners.get(repo, refs.OwnerState(sha=None, record=None, error=""))
+        owner: refs.OwnerState = env.owners.get(
+            repo, refs.OwnerState(sha=None, record=None, error="")
+        )
+        return owner
 
     monkeypatch.setattr(github, "target_org", target_org)
     monkeypatch.setattr(issue_body, "read_body", read_body)

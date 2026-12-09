@@ -769,10 +769,7 @@ def _merged_prs_from_commit_api(repo: str, merge_sha: str) -> tuple[dict[int, st
     rest (open, or closed unmerged). Only a merged PR can have closed the
     release; the rest are never taken in its place (GHSA-r4j2-cwcp-xg56).
     """
-    prs = cast(
-        "list[dict[str, Any]]",
-        github.read_json_paginated(f"repos/{repo}/commits/{merge_sha}/pulls"),
-    )
+    prs = github.json_objects(github.read_json_paginated(f"repos/{repo}/commits/{merge_sha}/pulls"))
     merged: dict[int, str] = {}
     unmerged: list[int] = []
     for pr in prs:
@@ -868,7 +865,7 @@ def _is_qualifying_run(run: Mapping[str, Any], workflow: str) -> bool:
     Cancelled and in-progress runs are excluded: only a run that completed
     successfully attests the release commit.
     """
-    return (
+    return bool(
         run.get("name") == workflow
         and run.get("status") == "completed"
         and run.get("conclusion") == "success"
@@ -886,7 +883,8 @@ def _is_own_run(run: Mapping[str, Any], repo: str) -> bool:
     """
     head_repo = run.get("head_repository")
     full_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
-    return isinstance(full_name, str) and full_name.lower() == repo.lower()
+    checked: bool = isinstance(full_name, str) and full_name.lower() == repo.lower()
+    return checked
 
 
 @dataclass(frozen=True)
@@ -982,14 +980,12 @@ def select_passed_attempt(repo: str, head_sha: str, *, workflow: str = "CI") -> 
     # and silently sinks the whole harvest (issue #2335). Keeping the filter in
     # the URL preserves the GET verb.
     # Paginated: a commit re-run many times can exceed one page (issue #3160).
-    raw = github.read_json_paginated(
-        f"repos/{repo}/actions/runs?head_sha={head_sha}", "workflow_runs"
+    raw = github.json_objects(
+        github.read_json_paginated(
+            f"repos/{repo}/actions/runs?head_sha={head_sha}", "workflow_runs"
+        )
     )
-    runs = [
-        run
-        for run in cast("list[dict[str, Any]]", raw)
-        if _is_own_run(run, repo) and run.get("name") == workflow
-    ]
+    runs = [run for run in raw if _is_own_run(run, repo) and run.get("name") == workflow]
     if not runs:
         raise NoQualifyingRunError(head_sha, visible=False)
     passed: list[tuple[str, PassedAttempt]] = []
@@ -1182,11 +1178,13 @@ def read_attempt_gate_conclusions(
     a required gate names cannot be tied to the attempt.
     """
     conclusions = dict(scope.job_conclusions)
-    raw = github.read_json_paginated(
-        f"repos/{repo}/commits/{head_sha}/check-runs?filter=all", "check_runs"
+    raw = github.json_objects(
+        github.read_json_paginated(
+            f"repos/{repo}/commits/{head_sha}/check-runs?filter=all", "check_runs"
+        )
     )
     scanner: dict[str, tuple[datetime, int, str]] = {}
-    for run in cast("list[dict[str, Any]]", raw):
+    for run in raw:
         name = run.get("name")
         if _app_id(run) != GHAS_INTEGRATION_ID or name not in github.UPLOADED_CHECK_JOBS:
             continue
@@ -1309,8 +1307,9 @@ def download_evidence_artifacts(
     # Every page, not just the first 30: a release PR's CI run uploads more
     # artifacts than one default page holds, and a required gate's artifact on
     # page 2 otherwise reads as "no evidence artifact" (issue #3160).
-    raw = github.read_json_paginated(f"repos/{repo}/actions/runs/{run_id}/artifacts", "artifacts")
-    artifacts = cast("list[dict[str, Any]]", raw)
+    artifacts = github.json_objects(
+        github.read_json_paginated(f"repos/{repo}/actions/runs/{run_id}/artifacts", "artifacts")
+    )
     by_name: dict[str, list[dict[str, Any]]] = {}
     for artifact in artifacts:
         by_name.setdefault(str(artifact.get("name", "")), []).append(artifact)
@@ -1464,8 +1463,9 @@ def read_gate_conclusions(repo: str, head_sha: str, *, check_suite_id: int) -> d
     """
     # Paginated: a release PR's matrix CI registers more than 30 check runs, and
     # a gate check past the first page would otherwise read as absent (#3160).
-    raw = github.read_json_paginated(f"repos/{repo}/commits/{head_sha}/check-runs", "check_runs")
-    check_runs = cast("list[dict[str, Any]]", raw)
+    check_runs = github.json_objects(
+        github.read_json_paginated(f"repos/{repo}/commits/{head_sha}/check-runs", "check_runs")
+    )
     return {
         str(run["name"]): str(run.get("conclusion") or "")
         for run in check_runs

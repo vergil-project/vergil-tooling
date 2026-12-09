@@ -414,7 +414,9 @@ def test_head_workflow_runs_reads_every_run_on_the_commit(
     """The runs of the #1324 head: the cancelled run and the newer run that replaced it (#4692)."""
     calls: list[tuple[str, str | None, str | None]] = []
 
-    def fake_paginated(endpoint: str, key: str | None = None, *, jq: str | None = None) -> list:
+    def fake_paginated(
+        endpoint: str, key: str | None = None, *, jq: str | None = None
+    ) -> list[object]:
         calls.append((endpoint, key, jq))
         return [
             {
@@ -1945,6 +1947,11 @@ class TestReadJsonPaginated:
     def test_empty_output_is_an_empty_list(self) -> None:
         with patch("vergil_tooling.lib.retry.subprocess.run", return_value=_completed()):
             assert github.read_json_paginated("repos/o/r/releases") == []
+
+    def test_json_objects_passes_object_items_and_rejects_others(self) -> None:
+        assert github.json_objects([{"id": 1}, {"id": 2}]) == [{"id": 1}, {"id": 2}]
+        with pytest.raises(ValueError, match="non-object item: 'x'"):
+            github.json_objects([{"id": 1}, "x"])
 
     def test_page_missing_the_key_raises(self) -> None:
         stdout = json.dumps({"message": "weird"})

@@ -114,7 +114,8 @@ def _can_prompt() -> bool:
     The answer is read from stdin and the move and the prompt are written to
     stderr, so both must be terminals.
     """
-    return sys.stdin.isatty() and sys.stderr.isatty()
+    checked: bool = sys.stdin.isatty() and sys.stderr.isatty()
+    return checked
 
 
 def _confirmed(p: Promotion) -> bool:

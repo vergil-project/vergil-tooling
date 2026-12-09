@@ -6,7 +6,7 @@ import contextlib
 import json
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -70,7 +70,7 @@ AUTHORS = TrustedAuthors(
 
 
 @pytest.fixture(autouse=True)
-def standing_drain() -> Iterator[MagicMock]:
+def standing_drain() -> Iterator[MagicMock | AsyncMock]:
     # Every audit path also drains the intake/planning queue epics; stub it out
     # by default so tests that do not exercise it make no GitHub calls. Tests
     # that do exercise it patch drain_standing_org themselves (innermost wins).

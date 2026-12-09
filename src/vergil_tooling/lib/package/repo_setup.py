@@ -170,7 +170,8 @@ def _stderr(line: str) -> None:
 
 
 def _dnf_output(exc: subprocess.CalledProcessError) -> str:
-    return "\n".join(s.strip() for s in (exc.stdout, exc.stderr) if s and s.strip())
+    checked: str = "\n".join(s.strip() for s in (exc.stdout, exc.stderr) if s and s.strip())
+    return checked
 
 
 def dnf_refresh(

@@ -484,7 +484,8 @@ def http_fetch(url: str) -> tuple[str, str]:
         raise FetchError(msg) from exc
     except (OSError, UnicodeDecodeError) as exc:
         raise FetchError(str(exc)) from exc
-    return final, text
+    checked: tuple[str, str] = final, text
+    return checked
 
 
 def _site_key(start: str, url: str) -> str | None:

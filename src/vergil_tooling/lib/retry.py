@@ -251,14 +251,17 @@ def _run_bounded(args: tuple[Any, ...], kwargs: dict[str, Any]) -> subprocess.Co
     """One ``subprocess.run`` attempt, killed at the bound of the :func:`bounded` block, if any."""
     bound = _bound.get()
     if bound is None:
-        return subprocess.run(*args, **kwargs)  # noqa: S603
+        unbounded: subprocess.CompletedProcess[str] = subprocess.run(*args, **kwargs)  # noqa: S603
+        return unbounded
     left = _remaining(bound)
     own = kwargs.get("timeout")
     if own is not None and own <= left:
-        return subprocess.run(*args, **kwargs)  # noqa: S603
+        own_bound: subprocess.CompletedProcess[str] = subprocess.run(*args, **kwargs)  # noqa: S603
+        return own_bound
     try:
         timed: dict[str, Any] = {**kwargs, "timeout": left}
-        return subprocess.run(*args, **timed)  # noqa: S603
+        bounded_run: subprocess.CompletedProcess[str] = subprocess.run(*args, **timed)  # noqa: S603
+        return bounded_run
     except subprocess.TimeoutExpired as exc:
         raise _past_bound(bound, f"the call was stopped after {left:.1f}s") from exc
 

@@ -6,7 +6,7 @@ import io
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -28,7 +28,7 @@ _EPIC = IssueRef("org", ".github", 1)
 
 
 @pytest.fixture(autouse=True)
-def authors() -> Iterator[MagicMock]:
+def authors() -> Iterator[MagicMock | AsyncMock]:
     # Each view reads the trusted authors once, for the trust layer's reads.
     with patch(f"{_MOD}.load_trusted_authors", return_value=trust_stubs.AUTHORS) as loader:
         yield loader
@@ -945,7 +945,7 @@ def test_planning_unreadable_advisory_home_fails_loudly() -> None:
 
 def _planning_with_stops(
     views: dict[int, dict[str, Any]], advisories: list[Advisory]
-) -> tuple[list[QueueItem], trust.BatchStops, MagicMock]:
+) -> tuple[list[QueueItem], trust.BatchStops, MagicMock | AsyncMock]:
     """The planning view and its stops, with *advisories* as the org's listing."""
     children = [ChildState(IssueRef("org", ".github", n), "OPEN", "") for n in views]
     stops = trust.BatchStops()
@@ -1449,20 +1449,22 @@ def _adhoc(
     (none by default); an exception there is raised too.
     """
     gh = _FakeGh(views, listing=listing)
-    blocked = blockers or {}
-    natives = native or {}
+    blocked: Mapping[int, list[IssueRef] | Exception] = blockers or {}
+    natives: Mapping[int, tuple[epics.BlockerState, ...] | Exception] = native or {}
 
     def blockers_of(ref: IssueRef) -> list[IssueRef]:
         found = blocked.get(ref.number, [])
         if isinstance(found, Exception):
             raise found
-        return found
+        checked: list[IssueRef] = found
+        return checked
 
     def native_blockers_of(ref: IssueRef) -> tuple[epics.BlockerState, ...]:
         found = natives.get(ref.number, ())
         if isinstance(found, Exception):
             raise found
-        return found
+        checked: tuple[epics.BlockerState, ...] = found
+        return checked
 
     with (
         patch(f"{_MOD}.github.read_json", side_effect=gh),
@@ -2026,7 +2028,7 @@ def _hoshin(
     *,
     repo: str | None = None,
     signals: Any = _no_marks_signals,
-) -> tuple[list[queue_view.AdhocItem], MagicMock, MagicMock]:
+) -> tuple[list[queue_view.AdhocItem], MagicMock | AsyncMock, MagicMock | AsyncMock]:
     """Run :func:`queue_view.hoshin_items` on ``org/.github`` against fakes."""
     gh = _FakeGh(views)
     with (

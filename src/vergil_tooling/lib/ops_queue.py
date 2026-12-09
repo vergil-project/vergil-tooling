@@ -247,7 +247,10 @@ def job_of(title: str) -> tuple[str, str] | None:
     A title is ``ops: <repo> / <job> failing``.
     """
     found = _JOB_TITLE_RE.fullmatch(title)
-    return None if found is None else (found.group("repo"), found.group("job"))
+    checked: tuple[str, str] | None = (
+        None if found is None else (found.group("repo"), found.group("job"))
+    )
+    return checked
 
 
 def occurrence_query(repo: str, title: str, *, since: date) -> str:
@@ -570,7 +573,8 @@ def _run_url(report: _Report) -> str | None:
     """The run link in a report's own line form, else ``None``."""
     pattern = _RECOVERED_RE if report.marker == ops_report.MARKER_RECOVERED else _RUN_RE
     found = pattern.search(report.text)
-    return None if found is None else found.group(1)
+    checked: str | None = None if found is None else found.group(1)
+    return checked
 
 
 # --- every org -----------------------------------------------------------------

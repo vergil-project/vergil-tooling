@@ -7,7 +7,7 @@ import io
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -57,14 +57,14 @@ def _line(commit: str = _TAG_COMMIT, *, annotated: bool = True) -> str:
 
 
 @pytest.fixture
-def template() -> Iterator[MagicMock]:
+def template() -> Iterator[MagicMock | AsyncMock]:
     """Patch read_config; set ``.return_value.publish.install``."""
     with patch(_MOD + ".config.read_config") as mock_config:
         yield mock_config
 
 
 @pytest.fixture
-def ls_remote() -> Iterator[MagicMock]:
+def ls_remote() -> Iterator[MagicMock | AsyncMock]:
     """Stand in for the vX.Y check's one ``git ls-remote``: vX.Y names the release."""
     with patch(_MOD + ".git.read_output", return_value=_line()) as m_read:
         yield m_read

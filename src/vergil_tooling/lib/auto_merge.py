@@ -116,7 +116,8 @@ def _auto_merge_request(pr_url: str, step: str) -> dict[str, object] | None:
     if request is not None and not isinstance(request, dict):
         msg = f"{pr_url}: {step}: autoMergeRequest is neither an object nor null: {request!r}"
         raise AutoMergeError(msg)
-    return request
+    checked: dict[str, object] | None = request
+    return checked
 
 
 def auto_merge_enabled(pr_url: str) -> bool:

@@ -232,7 +232,7 @@ def _counts(body: str) -> dict[str, int] | None:
         raise RecordError(msg) from exc
     if payload is None:
         return None
-    kinds = payload["kinds"]
+    kinds: dict[str, int] | None = payload["kinds"]
     return {} if kinds is None else kinds
 
 
@@ -700,7 +700,8 @@ def _read_run_request(path: Path) -> dict[str, object]:
     if not isinstance(data, dict):
         msg = f"{path.name} must hold a JSON object"
         raise RecordError(msg)
-    return data
+    checked: dict[str, object] = data
+    return checked
 
 
 def _step_findings(path: Path, step: str) -> tuple[result.Finding, ...]:

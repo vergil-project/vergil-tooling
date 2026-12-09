@@ -1074,7 +1074,8 @@ def run_tolerating(
             cmd, check=False, text=True, capture_output=True, **kwargs
         )
         if result.returncode == 0 or is_answer(result):
-            return result
+            checked: subprocess.CompletedProcess[str] = result
+            return checked
         exc = subprocess.CalledProcessError(result.returncode, cmd, result.stdout, result.stderr)
         if attempt == retry.MAX_RETRIES or not retry.is_retryable(exc):
             missing_token = _is_missing_token_error(result.stderr)
@@ -1197,6 +1198,20 @@ def read_json_paginated(
             raise ValueError(msg)
         items.extend(cast("list[object]", page))
     return items
+
+
+def json_objects(items: list[object]) -> list[dict[str, Any]]:
+    """The items of a :func:`read_json_paginated` result, each checked to be a JSON object.
+
+    A non-object item raises ``ValueError`` rather than being passed on as one.
+    """
+    objects: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            msg = f"paginated response has a non-object item: {item!r}"
+            raise ValueError(msg)
+        objects.append(item)
+    return objects
 
 
 RATE_LIMIT_MAX_WAIT_SECS = 900
@@ -1344,7 +1359,8 @@ def _graphql_body(stdout: str) -> str:
     if _HTTP_STATUS_LINE.match(first_line) is None:
         msg = "GraphQL response has no HTTP status line first (gh api -i)"
         raise RuntimeError(msg)
-    return body
+    checked: str = body
+    return checked
 
 
 def graphql(query: str, **variables: object) -> dict[str, object]:
@@ -1450,7 +1466,8 @@ def post_json_with_status(
     )
     if result.returncode != 0 and _is_missing_token_error(result.stderr):
         raise MissingGitHubTokenError(result.returncode, cmd, result.stdout, result.stderr)
-    return result
+    checked: subprocess.CompletedProcess[str] = result
+    return checked
 
 
 def delete(endpoint: str) -> None:
@@ -1700,10 +1717,12 @@ def _status_check_rollup(pr: str) -> list[dict[str, object]]:
     cmd = ("pr", "view", pr, "--json", "statusCheckRollup", "--jq", ".statusCheckRollup")
     gh_cmd = ("gh", *cmd)
     rollup = _optional_list(read_json(*cmd), gh_cmd, "statusCheckRollup")
+    nodes: list[dict[str, object]] = []
     for node in rollup:
         if not isinstance(node, dict):
             raise _shape_error(gh_cmd, f"a statusCheckRollup node is {node!r}")
-    return cast("list[dict[str, object]]", rollup)
+        nodes.append(node)
+    return nodes
 
 
 def _rollup_check_runs(pr: str) -> dict[str, tuple[str, str]]:
@@ -1782,7 +1801,9 @@ def actions_run_of(link: str) -> tuple[str, str] | None:
     if match is None:
         msg = f"cannot read the repository of Actions job link {link!r}"
         raise ValueError(msg)
-    return match.group(1), match.group(2)
+    repo: str = match.group(1)
+    run_id: str = match.group(2)
+    return repo, run_id
 
 
 def run_completed(repo: str, run_id: str) -> bool:
@@ -2197,7 +2218,8 @@ def _repo_of_pr_url(url: object, pr: str, purpose: str) -> str:
             ("gh", "pr", "view", pr),
             stderr=f"cannot read the repository of PR {pr} from its URL {url!r} for {purpose}",
         )
-    return match.group(1)
+    checked: str = match.group(1)
+    return checked
 
 
 def pr_repo_and_number(pr: str, purpose: str) -> tuple[str, int]:
@@ -3162,9 +3184,10 @@ def download_api_binary(endpoint: str, dest: Path) -> None:
     def _attempt(env: dict[str, str] | None) -> subprocess.CompletedProcess[str]:
         kwargs: dict[str, Any] = {} if env is None else {"env": env}
         with dest.open("wb") as fh:
-            return subprocess.run(  # noqa: S603
+            checked: subprocess.CompletedProcess[str] = subprocess.run(  # noqa: S603
                 cmd, check=True, stdout=fh, stderr=subprocess.PIPE, text=True, **kwargs
             )
+            return checked
 
     try:
         retry.call_with_retry(_attempt, env_factory=_gh_env_factory())

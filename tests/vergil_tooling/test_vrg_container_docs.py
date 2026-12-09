@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -24,7 +24,7 @@ _real_stage_sources = vrg_container_docs._stage_sources
 
 
 @pytest.fixture(autouse=True)
-def stub_staging() -> Iterator[MagicMock]:
+def stub_staging() -> Iterator[MagicMock | AsyncMock]:
     """Stand in for host-side staging in the container-command tests.
 
     Staging itself is exercised against a real git repo in the
@@ -343,7 +343,7 @@ prefix = "{prefix}"
 """
 
 
-def _docs_image_for(tmp_path: Path, argv: list[str]) -> tuple[int, MagicMock]:
+def _docs_image_for(tmp_path: Path, argv: list[str]) -> tuple[int, MagicMock | AsyncMock]:
     with (
         patch(f"{_MOD}.git.repo_root", return_value=tmp_path),
         patch(f"{_MOD}.detect_runtime", return_value="docker"),
@@ -675,7 +675,7 @@ def _docs_repo(
 
 
 @pytest.fixture
-def no_evidence() -> Iterator[MagicMock]:
+def no_evidence() -> Iterator[MagicMock | AsyncMock]:
     """Stub vrg-docs-stage's GitHub lookups: repo o/r, no release evidence."""
     with (
         patch("vergil_tooling.bin.vrg_docs_stage.github.current_repo", return_value="o/r"),

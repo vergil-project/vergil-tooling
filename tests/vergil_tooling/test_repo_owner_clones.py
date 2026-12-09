@@ -52,7 +52,9 @@ def test_duplicate_clone_refused(tmp_path: Path) -> None:
         clones.main_clone("org1/alpha", [root])
 
 
-def test_status_lists_repos_under_projects_root(tmp_path: Path, monkeypatch) -> None:
+def test_status_lists_repos_under_projects_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = tmp_path / "projects"
     _clone(root, "org1/alpha", "org1/alpha")
     _clone(root, "org1/beta", "org1/beta")
@@ -65,7 +67,7 @@ def test_status_lists_repos_under_projects_root(tmp_path: Path, monkeypatch) -> 
     assert clones.fleet_repos([root]) == ["org1/alpha", "org1/beta"]
 
 
-def test_unreadable_origin_raises(tmp_path: Path, monkeypatch) -> None:
+def test_unreadable_origin_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "projects"
     _clone(root, "org1/alpha", "org1/alpha")
 
@@ -78,7 +80,7 @@ def test_unreadable_origin_raises(tmp_path: Path, monkeypatch) -> None:
         clones.fleet_repos([root])
 
 
-def test_github_error_on_org_check_raises(tmp_path: Path, monkeypatch) -> None:
+def test_github_error_on_org_check_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "projects"
     _clone(root, "org1/alpha", "org1/alpha")
 

@@ -200,7 +200,7 @@ _BEGIN = "<!-- vergil:template:claude-md:begin -->"
 _END = "<!-- vergil:template:claude-md:end -->"
 
 
-def _claude_md_items(tmp_path: Path) -> list:
+def _claude_md_items(tmp_path: Path) -> list[DiffItem]:
     diff = audit_local_config(tmp_path)
     return [i for i in diff.items if i.field == "local.claude_md"]
 
@@ -756,21 +756,21 @@ class TestCheckGitignore:
     def test_fenced_python_block_passes(self, tmp_path: Path) -> None:
         (tmp_path / "vergil.toml").write_text(_MINIMAL_VERGIL_TOML)
         _write_gitignore(tmp_path / ".gitignore", gitignore.render_block("python"))
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_gitignore(tmp_path, items)
         assert items == []
 
     def test_base_only_fence_on_no_language_repo_passes(self, tmp_path: Path) -> None:
         (tmp_path / "vergil.toml").write_text(_VERGIL_TOML_NO_LANG)
         _write_gitignore(tmp_path / ".gitignore", gitignore.render_block(None))
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_gitignore(tmp_path, items)
         assert items == []
 
     def test_neither_form_fails(self, tmp_path: Path) -> None:
         (tmp_path / "vergil.toml").write_text(_MINIMAL_VERGIL_TOML)
         _write_gitignore(tmp_path / ".gitignore", "just-some-random-line/\nanother\n")
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_gitignore(tmp_path, items)
         assert items, "expected a DiffItem when the fence is absent"
         assert {i.field for i in items} == {"local.gitignore"}
@@ -782,7 +782,7 @@ class TestCheckGitignore:
         (tmp_path / "vergil.toml").write_text(_MINIMAL_VERGIL_TOML)
         loose = "\n".join(sorted(gitignore.managed_vocabulary())) + "\n"
         _write_gitignore(tmp_path / ".gitignore", loose)
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_gitignore(tmp_path, items)
         assert items, "fenced-only mode must reject an unfenced managed superset"
         assert {i.field for i in items} == {"local.gitignore"}
@@ -790,7 +790,7 @@ class TestCheckGitignore:
     def test_absent_gitignore_fails(self, tmp_path: Path) -> None:
         # No .gitignore at all: the fence is missing, so the repo is non-compliant.
         (tmp_path / "vergil.toml").write_text(_MINIMAL_VERGIL_TOML)
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_gitignore(tmp_path, items)
         assert items, "an absent .gitignore has no fence and must fail"
         assert {i.field for i in items} == {"local.gitignore"}
@@ -800,17 +800,18 @@ class TestCheckGitignore:
         # and pass a base-only fence; the audit names the config failure instead.
         (tmp_path / "vergil.toml").write_text("not = [valid toml")
         _write_gitignore(tmp_path / ".gitignore", gitignore.render_block(None))
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_gitignore(tmp_path, items)
         assert len(items) == 1
         assert items[0].field == "local.gitignore"
         assert items[0].expected == "resolvable [project].primary-language"
+        assert isinstance(items[0].actual, str)
         assert items[0].actual.startswith("cannot resolve the fence language: ")
         assert "not valid TOML" in items[0].actual
 
     def test_absent_config_is_base_only(self, tmp_path: Path) -> None:
         _write_gitignore(tmp_path / ".gitignore", gitignore.render_block(None))
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_gitignore(tmp_path, items)
         assert items == []
 
@@ -839,19 +840,19 @@ class TestCheckDependabotYml:
     def test_audit_dependabot_canonical_passes(self, tmp_path: Path) -> None:
         (tmp_path / "vergil.toml").write_text(_MINIMAL_VERGIL_TOML)
         _write_dependabot(tmp_path, dependabot.render("python"))
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_dependabot_yml(tmp_path, items)
         assert items == []
 
     def test_audit_dependabot_absent_config_is_actions_only(self, tmp_path: Path) -> None:
         _write_dependabot(tmp_path, dependabot.render(None))
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_dependabot_yml(tmp_path, items)
         assert items == []
 
     def test_audit_dependabot_missing(self, tmp_path: Path) -> None:
         (tmp_path / "vergil.toml").write_text(_MINIMAL_VERGIL_TOML)
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_dependabot_yml(tmp_path, items)
         assert len(items) == 1
         assert items[0].field == "local.dependabot"
@@ -863,7 +864,7 @@ class TestCheckDependabotYml:
         # the uv ecosystem.
         (tmp_path / "vergil.toml").write_text(_MINIMAL_VERGIL_TOML)
         _write_dependabot(tmp_path, dependabot.render(None))
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_dependabot_yml(tmp_path, items)
         assert len(items) == 1
         assert items[0].field == "local.dependabot"
@@ -876,11 +877,12 @@ class TestCheckDependabotYml:
         # actions-only render and pass it; the audit names the config failure.
         (tmp_path / "vergil.toml").write_text("not = [valid toml")
         _write_dependabot(tmp_path, dependabot.render(None))
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_dependabot_yml(tmp_path, items)
         assert len(items) == 1
         assert items[0].field == "local.dependabot"
         assert items[0].expected == "resolvable [project].primary-language"
+        assert isinstance(items[0].actual, str)
         assert items[0].actual.startswith("cannot resolve the dependabot language: ")
         assert "not valid TOML" in items[0].actual
 
@@ -901,12 +903,12 @@ def _write_ops(dir_: Path, body: str) -> None:
 class TestCheckRequiredWorkflows:
     def test_present_wired_scheduled_passes(self, tmp_path: Path) -> None:
         _write_ops(tmp_path, _SCHED + "\njobs:\n" + _WIRED)
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_required_workflows(tmp_path, items)
         assert items == []
 
     def test_absent_fails(self, tmp_path: Path) -> None:
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_required_workflows(tmp_path, items)
         assert [i.field for i in items] == ["local.ops_workflow"]
         assert items[0].actual == "missing"
@@ -918,17 +920,17 @@ class TestCheckRequiredWorkflows:
             + "\njobs:\n  x:\n"
             + "    uses: vergil-project/vergil-actions/.github/workflows/ci.yml@v2.1\n",
         )
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_required_workflows(tmp_path, items)
         assert all(i.field == "local.ops_workflow" for i in items)
-        assert any("does not wire" in i.actual for i in items)
+        assert any(isinstance(i.actual, str) and "does not wire" in i.actual for i in items)
 
     def test_wired_but_unscheduled_fails(self, tmp_path: Path) -> None:
         _write_ops(tmp_path, "on:\n  workflow_dispatch:\n\njobs:\n" + _WIRED)
-        items: list = []
+        items: list[DiffItem] = []
         repo_config._check_required_workflows(tmp_path, items)
         assert all(i.field == "local.ops_workflow" for i in items)
-        assert any("no schedule" in i.actual for i in items)
+        assert any(isinstance(i.actual, str) and "no schedule" in i.actual for i in items)
 
 
 # --- per-language managed files (epic vergil-project/.github#1174) ---------

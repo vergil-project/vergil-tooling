@@ -48,7 +48,9 @@ def _owner(repo: str) -> str | None:
     return state.record.run.token
 
 
-def test_take_group_sorted_order_records_group_and_run(tmp_path: Path, monkeypatch) -> None:
+def test_take_group_sorted_order_records_group_and_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, [GAMMA, ALPHA, BETA])
     run_ = make_run(tmp_path, "r1")
     result = take.take(epic=EPIC, task=TASK, repos=[GAMMA, ALPHA, BETA], run=run_)
@@ -63,7 +65,9 @@ def test_take_group_sorted_order_records_group_and_run(tmp_path: Path, monkeypat
     assert taken == {"repos": list(GROUP)}
 
 
-def test_overlapping_takes_one_wins_loser_holds_nothing(tmp_path: Path, monkeypatch) -> None:
+def test_overlapping_takes_one_wins_loser_holds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     runs = {"first": make_run(tmp_path, "r1"), "second": make_run(tmp_path, "r2", "host-b")}
     groups = {"first": (ALPHA, BETA), "second": (BETA, GAMMA)}
@@ -87,7 +91,9 @@ def test_overlapping_takes_one_wins_loser_holds_nothing(tmp_path: Path, monkeypa
     assert all(_owner(repo) != runs[loser].token for repo in GROUP)
 
 
-def test_rerun_same_run_adopts_and_completes(tmp_path: Path, monkeypatch) -> None:
+def test_rerun_same_run_adopts_and_completes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     run_ = make_run(tmp_path, "r1")
     assert refs.take_owner(ALPHA, record((ALPHA, BETA), run_)) is not None
@@ -101,7 +107,9 @@ def test_rerun_same_run_adopts_and_completes(tmp_path: Path, monkeypatch) -> Non
     assert [entry.action for entry in history.read_history(BETA)] == ["take"]
 
 
-def test_rerun_other_host_exit_4_gives_back_nothing_foreign(tmp_path: Path, monkeypatch) -> None:
+def test_rerun_other_host_exit_4_gives_back_nothing_foreign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     other = make_run(tmp_path, "r2", host="host-b")
@@ -116,7 +124,9 @@ def test_rerun_other_host_exit_4_gives_back_nothing_foreign(tmp_path: Path, monk
     assert take.take_exit_code(result) == 4
 
 
-def test_same_task_other_group_is_held_by_run_kind(tmp_path: Path, monkeypatch) -> None:
+def test_same_task_other_group_is_held_by_run_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     assert refs.take_owner(ALPHA, record(GROUP, mine)) is not None
@@ -125,7 +135,9 @@ def test_same_task_other_group_is_held_by_run_kind(tmp_path: Path, monkeypatch) 
     assert origins[BETA].sha(refs.OWNER_REF) is None
 
 
-def test_held_by_other_task_exit_3_json_names_epic_task_run(tmp_path: Path, monkeypatch) -> None:
+def test_held_by_other_task_exit_3_json_names_epic_task_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     holder = make_run(tmp_path, "r2", host="host-b")
     assert refs.take_owner(ALPHA, record((ALPHA,), holder, task=OTHER_TASK, epic=EPIC)) is not None
@@ -137,7 +149,7 @@ def test_held_by_other_task_exit_3_json_names_epic_task_run(tmp_path: Path, monk
 
 
 def test_two_repos_held_by_two_tasks_both_named_nothing_written_after_first(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     refs.take_owner(ALPHA, record((ALPHA,), make_run(tmp_path, "r2"), task=OTHER_TASK))
@@ -151,7 +163,9 @@ def test_two_repos_held_by_two_tasks_both_named_nothing_written_after_first(
     assert origins[GAMMA].sha(refs.OWNER_REF) is None
 
 
-def test_hold_by_other_task_and_by_own_run_exits_4_not_3(tmp_path: Path, monkeypatch) -> None:
+def test_hold_by_other_task_and_by_own_run_exits_4_not_3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     refs.take_owner(ALPHA, record((ALPHA, GAMMA), mine))
@@ -161,7 +175,7 @@ def test_hold_by_other_task_and_by_own_run_exits_4_not_3(tmp_path: Path, monkeyp
     assert take.take_exit_code(result) == 4
 
 
-def test_unreadable_ref_exit_5(tmp_path: Path, monkeypatch) -> None:
+def test_unreadable_ref_exit_5(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     sha = origins[ALPHA].commit(refs.OWNER_FILE, "this is not json")
     origins[ALPHA].set_ref(refs.OWNER_REF, sha)
@@ -171,7 +185,9 @@ def test_unreadable_ref_exit_5(tmp_path: Path, monkeypatch) -> None:
     assert take.take_exit_code(result) == 5
 
 
-def test_give_back_failure_names_repos_still_held(tmp_path: Path, monkeypatch) -> None:
+def test_give_back_failure_names_repos_still_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     refs.take_owner(GAMMA, record(GROUP, make_run(tmp_path, "r2"), task=OTHER_TASK))
     real_delete = refs.delete_owner
@@ -191,7 +207,7 @@ def test_give_back_failure_names_repos_still_held(tmp_path: Path, monkeypatch) -
     assert ALPHA not in str(caught.value)
 
 
-def test_wait_retries_only_on_task_hold(tmp_path: Path, monkeypatch) -> None:
+def test_wait_retries_only_on_task_hold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     holder = make_run(tmp_path, "r2")
     refs.take_owner(ALPHA, record((ALPHA,), holder, task=OTHER_TASK))
@@ -228,7 +244,9 @@ def test_wait_retries_only_on_task_hold(tmp_path: Path, monkeypatch) -> None:
     assert take.take_exit_code(run_hold) == 4
 
 
-def test_wait_holds_nothing_between_attempts(tmp_path: Path, monkeypatch) -> None:
+def test_wait_holds_nothing_between_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     holder = make_run(tmp_path, "r2")
@@ -255,7 +273,9 @@ def test_wait_holds_nothing_between_attempts(tmp_path: Path, monkeypatch) -> Non
     assert origins[GAMMA].sha(refs.OWNER_REF) is not None
 
 
-def test_give_up_refuses_other_run_and_names_break(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_refuses_other_run_and_names_break(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     owner = make_run(tmp_path, "r1")
     _take(owner)
@@ -264,7 +284,7 @@ def test_give_up_refuses_other_run_and_names_break(tmp_path: Path, monkeypatch) 
     assert _owner(ALPHA) == owner.token
 
 
-def test_give_up_refuses_foreign_task(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_refuses_foreign_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     refs.take_owner(ALPHA, record((ALPHA,), mine, task=OTHER_TASK))
@@ -273,12 +293,16 @@ def test_give_up_refuses_foreign_task(tmp_path: Path, monkeypatch) -> None:
     assert _owner(ALPHA) == mine.token
 
 
-def test_give_up_unowned_counts_as_given_up(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_unowned_counts_as_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     assert take.give_up(task=TASK, repos=[ALPHA], run=make_run(tmp_path, "r1")) == (ALPHA,)
 
 
-def test_give_up_ref_gone_at_the_delete_counts_as_given_up(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_ref_gone_at_the_delete_counts_as_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     _take(mine, (ALPHA,))
@@ -295,7 +319,7 @@ def test_give_up_ref_gone_at_the_delete_counts_as_given_up(tmp_path: Path, monke
     assert history.read_history(ALPHA)[-1].action == "give-up"
 
 
-def test_give_up_no_repo_reads_taken_json(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_no_repo_reads_taken_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     _take(mine)
@@ -304,13 +328,17 @@ def test_give_up_no_repo_reads_taken_json(tmp_path: Path, monkeypatch) -> None:
         assert origins[repo].sha(refs.OWNER_REF) is None
 
 
-def test_give_up_no_repo_without_taken_json_fails(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_no_repo_without_taken_json_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     with pytest.raises(run.RunDirError, match="taken.json"):
         take.give_up(task=TASK, repos=None, run=make_run(tmp_path, "r1"))
 
 
-def test_every_take_and_give_up_in_history_with_actor(tmp_path: Path, monkeypatch) -> None:
+def test_every_take_and_give_up_in_history_with_actor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     _take(mine, (ALPHA,))
@@ -383,7 +411,9 @@ def test_current_rechecks_levels_creates_nothing(tmp_path: Path) -> None:
     assert not any(path.name == "absent" for path in operational.iterdir())
 
 
-def test_listing_failure_is_unreadable_hold_exit_5(tmp_path: Path, monkeypatch) -> None:
+def test_listing_failure_is_unreadable_hold_exit_5(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     real_read = refs.read_owner
 
@@ -401,7 +431,9 @@ def test_listing_failure_is_unreadable_hold_exit_5(tmp_path: Path, monkeypatch) 
     assert _owner(ALPHA) is None
 
 
-def test_lost_create_race_classifies_the_winner(tmp_path: Path, monkeypatch) -> None:
+def test_lost_create_race_classifies_the_winner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     real_take_owner = refs.take_owner
     winner = make_run(tmp_path, "r2", host="host-b")
@@ -419,7 +451,9 @@ def test_lost_create_race_classifies_the_winner(tmp_path: Path, monkeypatch) -> 
     assert _owner(ALPHA) is None
 
 
-def test_create_refused_with_ref_absent_is_a_write_error(tmp_path: Path, monkeypatch) -> None:
+def test_create_refused_with_ref_absent_is_a_write_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     real_take_owner = refs.take_owner
 
@@ -434,7 +468,9 @@ def test_create_refused_with_ref_absent_is_a_write_error(tmp_path: Path, monkeyp
     assert _owner(ALPHA) is None
 
 
-def test_write_failure_gives_back_what_it_took(tmp_path: Path, monkeypatch) -> None:
+def test_write_failure_gives_back_what_it_took(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     real_take_owner = refs.take_owner
 
@@ -450,7 +486,9 @@ def test_write_failure_gives_back_what_it_took(tmp_path: Path, monkeypatch) -> N
     assert _owner(ALPHA) is None
 
 
-def test_give_back_refused_compare_and_swap_is_named(tmp_path: Path, monkeypatch) -> None:
+def test_give_back_refused_compare_and_swap_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     refs.take_owner(GAMMA, record(GROUP, make_run(tmp_path, "r2"), task=OTHER_TASK))
     real_delete = refs.delete_owner
@@ -465,7 +503,9 @@ def test_give_back_refused_compare_and_swap_is_named(tmp_path: Path, monkeypatch
         _take(make_run(tmp_path, "r1"))
 
 
-def test_give_back_history_failure_is_named(tmp_path: Path, monkeypatch) -> None:
+def test_give_back_history_failure_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     refs.take_owner(GAMMA, record(GROUP, make_run(tmp_path, "r2"), task=OTHER_TASK))
 
@@ -479,7 +519,9 @@ def test_give_back_history_failure_is_named(tmp_path: Path, monkeypatch) -> None
         _take(make_run(tmp_path, "r1"))
 
 
-def test_wait_reports_only_when_holders_change(tmp_path: Path, monkeypatch) -> None:
+def test_wait_reports_only_when_holders_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     refs.take_owner(ALPHA, record((ALPHA,), make_run(tmp_path, "r2"), task=OTHER_TASK))
     reports: list[take.TakeResult] = []
@@ -505,7 +547,9 @@ def test_wait_reports_only_when_holders_change(tmp_path: Path, monkeypatch) -> N
     assert result.taken == GROUP
 
 
-def test_give_up_unreadable_listing_is_refused(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_unreadable_listing_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     _take(mine, (ALPHA,))
@@ -520,14 +564,16 @@ def test_give_up_unreadable_listing_is_refused(tmp_path: Path, monkeypatch) -> N
         take.give_up(task=TASK, repos=[ALPHA], run=mine)
 
 
-def test_give_up_unreadable_record_is_refused(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_unreadable_record_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     origins[ALPHA].set_ref(refs.OWNER_REF, origins[ALPHA].commit(refs.OWNER_FILE, "junk"))
     with pytest.raises(take.GiveUpError, match="unreadable"):
         take.give_up(task=TASK, repos=[ALPHA], run=make_run(tmp_path, "r1"))
 
 
-def test_give_up_delete_failures_are_named(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_delete_failures_are_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     _take(mine, (ALPHA,))
@@ -547,7 +593,7 @@ def test_give_up_delete_failures_are_named(tmp_path: Path, monkeypatch) -> None:
         take.give_up(task=TASK, repos=[ALPHA], run=mine)
 
 
-def test_give_up_history_failure_is_named(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_history_failure_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     _take(mine, (ALPHA,))
@@ -562,7 +608,9 @@ def test_give_up_history_failure_is_named(tmp_path: Path, monkeypatch) -> None:
         take.give_up(task=TASK, repos=[ALPHA], run=mine)
 
 
-def test_give_up_corrupt_taken_json_is_refused(tmp_path: Path, monkeypatch) -> None:
+def test_give_up_corrupt_taken_json_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     taken = Path(mine.run_dir) / "taken.json"
@@ -630,7 +678,9 @@ def test_run_json_problems_refused(tmp_path: Path) -> None:
         run.current(run_dir)
 
 
-def test_handoff_refuses_absent_and_unreadable_repos(tmp_path: Path, monkeypatch) -> None:
+def test_handoff_refuses_absent_and_unreadable_repos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     origins = make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     origins[BETA].set_ref(refs.OWNER_REF, origins[BETA].commit(refs.OWNER_FILE, "junk"))
@@ -642,7 +692,7 @@ def test_handoff_refuses_absent_and_unreadable_repos(tmp_path: Path, monkeypatch
     assert not (Path(mine.run_dir) / run.HANDOFF_FILE).exists()
 
 
-def test_check_handoff_problems_refused(tmp_path: Path, monkeypatch) -> None:
+def test_check_handoff_problems_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     mine = make_run(tmp_path, "r1")
     take.take(epic=EPIC, task=TASK, repos=[ALPHA], run=mine)
@@ -667,7 +717,9 @@ def test_check_handoff_problems_refused(tmp_path: Path, monkeypatch) -> None:
         run.check_handoff(mine, [ALPHA])
 
 
-def test_lost_race_then_unreadable_is_an_unreadable_hold(tmp_path: Path, monkeypatch) -> None:
+def test_lost_race_then_unreadable_is_an_unreadable_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
     real_take_owner = refs.take_owner
     real_read = refs.read_owner
@@ -690,7 +742,9 @@ def test_lost_race_then_unreadable_is_an_unreadable_hold(tmp_path: Path, monkeyp
     assert take.take_exit_code(result) == 5
 
 
-def test_write_failure_before_any_take_raises_as_is(tmp_path: Path, monkeypatch) -> None:
+def test_write_failure_before_any_take_raises_as_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     make_origins(tmp_path, monkeypatch, GROUP)
 
     def refuse(repo: str, rec: model.OwnerRecord) -> str | None:

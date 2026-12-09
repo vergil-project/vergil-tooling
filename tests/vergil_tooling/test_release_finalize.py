@@ -168,7 +168,7 @@ def test_build_summary_omits_reload_reminder_without_flag() -> None:
     assert "/reload-plugins" not in summary
 
 
-def test_teardown_worktree_chdirs_root_and_removes(monkeypatch) -> None:
+def test_teardown_worktree_chdirs_root_and_removes(monkeypatch: pytest.MonkeyPatch) -> None:
     """teardown returns cwd to the root checkout, then removes the worktree —
     the chdir must precede the removal so vrg-finalize-pr later runs from the
     main worktree even if removal hiccups (#1578)."""
@@ -189,7 +189,7 @@ def test_teardown_worktree_chdirs_root_and_removes(monkeypatch) -> None:
     assert ctx.worktree_path is None
 
 
-def test_teardown_worktree_noop_without_path(monkeypatch) -> None:
+def test_teardown_worktree_noop_without_path(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = _ctx()
     ctx.worktree_path = None
     removed: list[object] = []
@@ -200,7 +200,7 @@ def test_teardown_worktree_noop_without_path(monkeypatch) -> None:
 
 
 def test_teardown_worktree_with_none_succeeds_doing_nothing(
-    monkeypatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A resume past merge-release that found no worktree (#4889): the stage
     returns without error, so its tracked wrapper records it done."""
@@ -215,7 +215,7 @@ def test_teardown_worktree_with_none_succeeds_doing_nothing(
     assert "No release worktree to remove." in capsys.readouterr().out
 
 
-def test_teardown_worktree_skips_removal_when_already_gone(monkeypatch) -> None:
+def test_teardown_worktree_skips_removal_when_already_gone(monkeypatch: pytest.MonkeyPatch) -> None:
     """If the worktree dir is already gone (e.g. a prior partial run), still
     return to root but skip the removal call."""
     ctx = _ctx()

@@ -6,7 +6,7 @@ import json
 import subprocess
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -347,7 +347,7 @@ _REPORT_READY_ARGS = [
 @contextmanager
 def _queue_guard(
     return_value: str | None = None, side_effect: Exception | None = None
-) -> Generator[MagicMock]:
+) -> Generator[MagicMock | AsyncMock]:
     """Pass the earlier guards and stub ``epics.unbuildable_parent_kind`` as given."""
     with (
         patch("vergil_tooling.bin.vrg_pr_workflow.github.current_repo", return_value="org/repo"),

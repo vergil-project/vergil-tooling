@@ -358,7 +358,9 @@ class TestCheck:
             check(ORG)
 
     def test_check_item_not_an_object_raises(self, fake: FakeGitHub) -> None:
-        fake.org_variables = cast("list[dict[str, object]]", ["VRG_TRUSTED_AUTHORS"])
+        fake.org_variables = cast(
+            "list[dict[str, object]]", cast("object", ["VRG_TRUSTED_AUTHORS"])
+        )
         with pytest.raises(TrustPublishError, match="an item that is not an object"):
             check(ORG)
 

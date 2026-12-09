@@ -11,8 +11,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from subprocess import CompletedProcess
-from typing import TYPE_CHECKING
-from unittest.mock import ANY, MagicMock, patch
+from typing import TYPE_CHECKING, Any
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -275,7 +275,7 @@ def _no_closing_refs() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _no_advisory_sync() -> Iterator[MagicMock]:
+def _no_advisory_sync() -> Iterator[MagicMock | AsyncMock]:
     """Default: the advisory sync syncs nothing, with no gh call (vergil-tooling#4583)."""
     with patch(
         _MOD + ".security_records.sync_issues", return_value=security_records.IssueSyncResult()
@@ -779,12 +779,12 @@ def _cd_root(root: Path) -> Path:
     return root
 
 
-def _cd_list_resp(runs: list[dict]) -> CompletedProcess:
+def _cd_list_resp(runs: list[dict[str, Any]]) -> CompletedProcess[str]:
     """A ``gh run list`` response carrying *runs*."""
     return CompletedProcess(args=(), returncode=0, stdout=json.dumps(runs))
 
 
-def _cd_run(*, sha: str = _HEAD_SHA, run_id: int = 12345, status: str = "queued") -> dict:
+def _cd_run(*, sha: str = _HEAD_SHA, run_id: int = 12345, status: str = "queued") -> dict[str, Any]:
     return {
         "databaseId": run_id,
         "headSha": sha,
@@ -798,7 +798,7 @@ def _cd_view_resp(
     status: str,
     conclusion: str | None,
     url: str = "https://github.com/o/r/actions/runs/12345",
-) -> CompletedProcess:
+) -> CompletedProcess[str]:
     """A ``gh run view`` response."""
     return CompletedProcess(
         args=(),
@@ -902,7 +902,7 @@ def test_wait_treats_skipped_as_pass() -> None:
 def test_wait_polls_until_run_registers() -> None:
     # First list has no matching run (dispatch latency); second registers it;
     # then the run completes successfully.
-    calls: list[CompletedProcess] = [
+    calls: list[CompletedProcess[str]] = [
         _cd_list_resp([]),
         _cd_list_resp([_cd_run()]),
         _cd_view_resp("completed", "success"),
@@ -1074,11 +1074,11 @@ _RUN_URL = "https://github.com/o/r/actions/runs/12345"
 _SUPERSEDE_MSG = "Canceling since a higher priority waiting request for docker-publish-dev exists"
 
 
-def _job(job_id: int, conclusion: str) -> dict:
+def _job(job_id: int, conclusion: str) -> dict[str, Any]:
     return {"databaseId": job_id, "name": f"job {job_id}", "conclusion": conclusion}
 
 
-def _annotations(*messages: str) -> list[dict]:
+def _annotations(*messages: str) -> list[dict[str, Any]]:
     return [
         {"annotation_level": "failure", "path": ".github", "start_line": 1, "message": m}
         for m in messages
@@ -1088,7 +1088,7 @@ def _annotations(*messages: str) -> list[dict]:
 class _FakeRunApi:
     """A ``github.read_json`` fake serving a run's jobs and each job's annotations."""
 
-    def __init__(self, jobs: list[dict], annotations: dict[int, object]) -> None:
+    def __init__(self, jobs: list[dict[str, Any]], annotations: dict[int, object]) -> None:
         self.jobs = jobs
         self.annotations = annotations
         self.calls: list[tuple[str, ...]] = []
@@ -3059,7 +3059,9 @@ def test_no_wait_cd_fatal(capsys: pytest.CaptureFixture[str]) -> None:
     )
 
 
-def _report(runs: list[dict], *, supersede: object = None) -> tuple[MagicMock, MagicMock]:
+def _report(
+    runs: list[dict[str, Any]], *, supersede: object = None
+) -> tuple[MagicMock | AsyncMock, MagicMock | AsyncMock]:
     """Run :func:`_report_cd_run` against a ``gh run list`` of *runs*.
 
     *supersede* is what the supersede lookup returns, or raises if an exception.
@@ -3075,7 +3077,7 @@ def _report(runs: list[dict], *, supersede: object = None) -> tuple[MagicMock, M
     return run, mark_warn
 
 
-def _completed(conclusion: str) -> dict:
+def _completed(conclusion: str) -> dict[str, Any]:
     return {**_cd_run(status="completed"), "conclusion": conclusion}
 
 
@@ -3090,7 +3092,7 @@ def _completed(conclusion: str) -> dict:
     ],
 )
 def test_cd_report_prints_state_and_url_without_waiting(
-    run: dict, state: str, capsys: pytest.CaptureFixture[str]
+    run: dict[str, Any], state: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     gh, mark_warn = _report([run])
     assert capsys.readouterr().out == f"  CD: {state} https://github.com/o/r/actions/runs/12345\n"
@@ -3134,7 +3136,7 @@ def test_no_cd_run_reported(capsys: pytest.CaptureFixture[str]) -> None:
     mark_warn.assert_not_called()
 
 
-def _failed_listing() -> CompletedProcess:
+def _failed_listing() -> CompletedProcess[str]:
     return CompletedProcess(args=(), returncode=1, stdout="", stderr="oops")
 
 

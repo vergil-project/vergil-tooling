@@ -13,7 +13,7 @@ import time
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from unittest.mock import ANY, MagicMock, call, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -547,7 +547,7 @@ class TestStart:
     # The start pipeline includes a fail_fast update-plugins stage; mock it so
     # the pipeline tests don't reach the real claude/limactl call.
     @pytest.fixture(autouse=True)
-    def _mock_update_plugins(self) -> Iterator[MagicMock]:
+    def _mock_update_plugins(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm.update_plugins") as m:
             yield m
 
@@ -602,7 +602,7 @@ class TestStart:
 
 class TestStartStaleness:
     @pytest.fixture(autouse=True)
-    def _mock_update_plugins(self) -> Iterator[MagicMock]:
+    def _mock_update_plugins(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm.update_plugins") as m:
             yield m
 
@@ -754,7 +754,7 @@ class TestGrowDisk:
     """`vrg-vm grow-disk` (#5030): stop, `limactl edit --disk`, start; never shrink."""
 
     @pytest.fixture()
-    def lima(self) -> Iterator[dict[str, MagicMock]]:
+    def lima(self) -> Iterator[dict[str, MagicMock | AsyncMock]]:
         mod = "vergil_tooling.bin.vrg_vm."
         names = (
             "vm_status",
@@ -1147,12 +1147,12 @@ class TestTrustedAuthorsDelivery:
     """Every vrg-vm path that writes vergil config delivers the trusted authors (spec 4.4)."""
 
     @pytest.fixture(autouse=True)
-    def mock_trusted(self) -> Iterator[MagicMock]:
+    def mock_trusted(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm.inject_trusted_authors") as m:
             yield m
 
     @pytest.fixture()
-    def mock_shared(self) -> Iterator[MagicMock]:
+    def mock_shared(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm.inject_shared_paths") as m:
             yield m
 
@@ -1398,7 +1398,7 @@ class TestForgeAccessDelivery:
     """Every Lima path that delivers the shared paths delivers the forge access too."""
 
     @pytest.fixture()
-    def forge(self) -> Iterator[MagicMock]:
+    def forge(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm.inject_forge_access") as m:
             yield m
 
@@ -1677,7 +1677,7 @@ class TestDestroy:
 class TestRebuild:
     # The rebuild pipeline includes a fail_fast update-plugins stage; mock it.
     @pytest.fixture(autouse=True)
-    def _mock_update_plugins(self) -> Iterator[MagicMock]:
+    def _mock_update_plugins(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm.update_plugins") as m:
             yield m
 
@@ -1897,7 +1897,7 @@ class TestList:
     # hermetic regardless of the host's real ~/.config/vergil/tofu (and never try
     # to SSH a real box). Off-platform tests override this with their own patch.
     @pytest.fixture(autouse=True)
-    def _no_off_platform(self) -> Iterator[MagicMock]:
+    def _no_off_platform(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm._off_platform_vms", return_value=[]) as m:
             yield m
 
@@ -2401,7 +2401,7 @@ class TestUpdate:
     # vrg-vm update refreshes plugins too (via _update_instance); mock it so the
     # command tests don't reach the real claude/limactl call.
     @pytest.fixture(autouse=True)
-    def _mock_update_plugins(self) -> Iterator[MagicMock]:
+    def _mock_update_plugins(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm.update_plugins") as m:
             yield m
 
@@ -2787,7 +2787,7 @@ def config_file_multi(tmp_path: Path) -> Path:
 class TestUpdateAll:
     # vrg-vm update --all refreshes plugins per VM (via _update_instance); mock it.
     @pytest.fixture(autouse=True)
-    def _mock_update_plugins(self) -> Iterator[MagicMock]:
+    def _mock_update_plugins(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm.update_plugins") as m:
             yield m
 
@@ -2795,7 +2795,7 @@ class TestUpdateAll:
     # regardless of the host's real ~/.config/vergil/tofu. Tests that exercise the
     # off-platform report override this with their own patch.
     @pytest.fixture(autouse=True)
-    def _no_off_platform(self) -> Iterator[MagicMock]:
+    def _no_off_platform(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_vm._off_platform_vms", return_value=[]) as m:
             yield m
 
@@ -3421,7 +3421,7 @@ class TestSessionStaleness:
 @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
 class TestSession:
     def _inner(self, mock_exec: MagicMock) -> str:
-        cmd = mock_exec.call_args[0][1]
+        cmd: list[str] = mock_exec.call_args[0][1]
         return cmd[cmd.index("-c") + 1]
 
     @patch("vergil_tooling.bin.vrg_vm.update_tooling")
@@ -5390,7 +5390,7 @@ class _CloudPatches:
 
         _unset = object()
 
-        def _patch(target: str, return_value: object = _unset) -> MagicMock:
+        def _patch(target: str, return_value: object = _unset) -> MagicMock | AsyncMock:
             if return_value is _unset:
                 p = patch(target)
             else:
@@ -8272,7 +8272,7 @@ class TestDevToolingBanner:
     _BANNER = "DEV tooling (ref develop) — dev ref, not a release"
 
     @pytest.fixture
-    def dev_ref(self) -> Iterator[MagicMock]:
+    def dev_ref(self) -> Iterator[MagicMock | AsyncMock]:
         with patch("vergil_tooling.lib.vm_packages.dev_ref", return_value="develop") as m:
             yield m
 

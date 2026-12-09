@@ -108,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _orgs(args: argparse.Namespace, authors: TrustedAuthors) -> tuple[str, ...]:
-    return (args.org,) if args.org else vergil_orgs(authors)
+    checked: tuple[str, ...] = (args.org,) if args.org else vergil_orgs(authors)
+    return checked
 
 
 def _mode() -> identity_mode.IdentityMode:

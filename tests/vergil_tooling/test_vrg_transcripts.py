@@ -43,17 +43,22 @@ def env(paths: SharedPaths, monkeypatch: pytest.MonkeyPatch) -> World:
     return install(monkeypatch)
 
 
-def _empty_report(**fields: object) -> ts.SweepReport:
-    base: dict[str, object] = {
-        "archived": {},
-        "deleted": 0,
-        "off_convention": [],
-        "skipped": [],
-        "failures": [],
-        "stopped": None,
-    }
-    base.update(fields)
-    return ts.SweepReport(**base)  # type: ignore[arg-type]
+def _empty_report(
+    *,
+    archived: dict[str, tuple[int, int]] | None = None,
+    deleted: int = 0,
+    off_convention: list[str] | None = None,
+    failures: list[str] | None = None,
+    stopped: str | None = None,
+) -> ts.SweepReport:
+    return ts.SweepReport(
+        archived=archived if archived is not None else {},
+        deleted=deleted,
+        off_convention=off_convention if off_convention is not None else [],
+        skipped=[],
+        failures=failures if failures is not None else [],
+        stopped=stopped,
+    )
 
 
 @pytest.mark.parametrize("argv", [["sweep"], ["archive", "org/.github#7"], ["list"]])

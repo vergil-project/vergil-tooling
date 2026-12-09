@@ -6,7 +6,7 @@ import json
 import sys
 from dataclasses import replace
 from datetime import UTC, date, datetime
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -3118,8 +3118,8 @@ def test_proxy_link_problems_malformed_trusted_proxy_line() -> None:
     assert problems == ["malformed line in a comment on vergil-project/.github#1417"]
 
 
-def _epic_record(number: int, state: str, labels: list[str]) -> dict[str, Any]:
-    return {"number": number, "state": state, "labels": labels}
+def _epic_record(number: int, state: str, labels: list[str]) -> epic_docs.EpicRecord:
+    return _record(number, state=state, labels=tuple(labels))
 
 
 def test_proxy_link_drift_checks_only_open_proxies() -> None:
@@ -3136,9 +3136,7 @@ def test_proxy_link_drift_checks_only_open_proxies() -> None:
         return [f"problem with {proxy.slug}"]
 
     with patch.object(epic_audit, "_proxy_side_problems", side_effect=proxy_side):
-        problems = epic_audit.proxy_link_drift(
-            home, stops=trust.BatchStops(), listing=cast("list[epic_docs.EpicRecord]", listing)
-        )
+        problems = epic_audit.proxy_link_drift(home, stops=trust.BatchStops(), listing=listing)
     assert checked == [_PROXY]
     assert problems == ["problem with logical-minds-foundry/.github#320"]
 
@@ -3210,9 +3208,9 @@ def _proxy_closures(  # noqa: PLR0913 - each a knob of the faked reads
 ) -> tuple[list[epic_audit.ProxyClosure], list[str]]:
     """proxy_closures of the proxy home, the primary's close (by *closer*) read by the layer."""
     listing = [
-        {"number": 320, "state": "OPEN", "labels": ["epic", "proxy"]},
-        {"number": 321, "state": "CLOSED", "labels": ["epic", "proxy"]},
-        {"number": 5, "state": "OPEN", "labels": ["epic"]},
+        _epic_record(320, "OPEN", ["epic", "proxy"]),
+        _epic_record(321, "CLOSED", ["epic", "proxy"]),
+        _epic_record(5, "OPEN", ["epic"]),
     ]
     items = trust_stubs.FakeItems(closers={("vergil-project/.github", 1417): closer}, strict=True)
     with (
@@ -3225,7 +3223,7 @@ def _proxy_closures(  # noqa: PLR0913 - each a knob of the faked reads
             "logical-minds-foundry/.github",
             stops=trust.BatchStops() if stops is None else stops,
             authors=authors,
-            listing=cast("list[epic_docs.EpicRecord]", listing),
+            listing=listing,
         )
 
 
@@ -4108,9 +4106,7 @@ def test_proxy_closures_unreadable_primary_close_is_per_item_stop() -> None:
             "logical-minds-foundry/.github",
             stops=stops,
             authors=trust_stubs.AUTHORS,
-            listing=cast(
-                "list[epic_docs.EpicRecord]", [_epic_record(320, "OPEN", ["epic", "proxy"])]
-            ),
+            listing=[_epic_record(320, "OPEN", ["epic", "proxy"])],
         )
     assert (closures, errors) == ([], [])
     assert stops.stopped == (
@@ -4134,9 +4130,7 @@ def test_proxy_link_drift_untrusted_proxy_body_is_per_item_stop() -> None:
 
     stops = trust.BatchStops()
     with patch(f"{_PX}.primary_of", side_effect=primary_of):
-        problems = epic_audit.proxy_link_drift(
-            home, stops=stops, listing=cast("list[epic_docs.EpicRecord]", listing)
-        )
+        problems = epic_audit.proxy_link_drift(home, stops=stops, listing=listing)
     assert problems == []
     assert [(s.number, s.cause) for s in stops.stopped] == [
         (320, "untrusted"),

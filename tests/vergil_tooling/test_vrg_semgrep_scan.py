@@ -43,7 +43,9 @@ _FINDINGS_SARIF = {
 def test_clean_scan(tmp_path: Path) -> None:
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_CLEAN_SARIF))
         return ScanResult(returncode=0, sarif_produced=True)
 
@@ -58,7 +60,9 @@ def test_clean_scan(tmp_path: Path) -> None:
 def test_findings_scan(tmp_path: Path) -> None:
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_FINDINGS_SARIF))
         return ScanResult(returncode=1, sarif_produced=True)
 
@@ -152,7 +156,9 @@ def test_findings_scan_prints_no_semgrep_output(
 ) -> None:
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_FINDINGS_SARIF))
         return ScanResult(returncode=1, sarif_produced=True, stderr="noisy progress\n")
 
@@ -202,7 +208,9 @@ def test_unknown_language(tmp_path: Path) -> None:
 def test_extra_config(tmp_path: Path) -> None:
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_CLEAN_SARIF))
         return ScanResult(returncode=0, sarif_produced=True)
 
@@ -241,7 +249,9 @@ def test_language_ruleset_resolved_with_or_without_ci_extra_config(
     # caller that drops it gets the same scan.
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_CLEAN_SARIF))
         return ScanResult(returncode=0, sarif_produced=True)
 
@@ -258,7 +268,9 @@ def test_language_ruleset_resolved_with_or_without_ci_extra_config(
 def test_exclude_rule_threads_through(tmp_path: Path) -> None:
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_CLEAN_SARIF))
         return ScanResult(returncode=0, sarif_produced=True)
 
@@ -287,7 +299,9 @@ def test_exclude_rule_threads_through(tmp_path: Path) -> None:
 def test_dockerfile_and_workflow_flags(tmp_path: Path) -> None:
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_CLEAN_SARIF))
         return ScanResult(returncode=0, sarif_produced=True)
 
@@ -314,7 +328,9 @@ def test_dockerfile_and_workflow_flags(tmp_path: Path) -> None:
 def test_outputs_finding_count(tmp_path: Path) -> None:
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_FINDINGS_SARIF))
         return ScanResult(returncode=1, sarif_produced=True)
 
@@ -352,7 +368,9 @@ _SUPPRESSED_SARIF = {
 def test_nosemgrep_suppressed_finding_passes(tmp_path: Path) -> None:
     output = tmp_path / "results.sarif"
 
-    def _fake_scan(rulesets: list, target: object, out: object, **_kwargs: object) -> ScanResult:
+    def _fake_scan(
+        rulesets: list[str], target: object, out: object, **_kwargs: object
+    ) -> ScanResult:
         output.write_text(json.dumps(_SUPPRESSED_SARIF))
         return ScanResult(returncode=0, sarif_produced=True)
 

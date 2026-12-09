@@ -96,7 +96,7 @@ def test_sizing_rejects() -> None:
     with pytest.raises(ValueError, match="reason"):
         Sizing(14, "med", "Two\nlines.")
     with pytest.raises(ValueError, match="confidence"):
-        Sizing(14, cast("Confidence", "medium"), "One sentence.")
+        Sizing(14, cast("Confidence", cast("object", "medium")), "One sentence.")
     with pytest.raises(ValueError, match="positive"):
         Sizing(0, "med", "One sentence.")
 

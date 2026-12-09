@@ -68,7 +68,8 @@ def _open(req: urllib.request.Request) -> tuple[int, dict[str, str], bytes]:
     """Default opener: one HTTPS request, an HTTP error status returned (not raised)."""
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - https only (checked)
-            return int(resp.status), dict(resp.headers.items()), resp.read()
+            body: bytes = resp.read()
+            return int(resp.status), dict(resp.headers.items()), body
     except urllib.error.HTTPError as exc:
         return exc.code, dict(exc.headers.items()), exc.read()
 

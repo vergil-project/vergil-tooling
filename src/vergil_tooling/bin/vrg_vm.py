@@ -656,7 +656,8 @@ def _base_footprint(identity: Identity) -> dict[str, object]:
 
 def _requested_name(args: argparse.Namespace) -> str | None:
     """Return the --name value from args, or None if the flag is absent."""
-    return getattr(args, "name", None)
+    checked: str | None = getattr(args, "name", None)
+    return checked
 
 
 def _workspace_org_repo(workspace: str | None) -> tuple[str | None, str | None]:
@@ -3301,7 +3302,8 @@ def _command_override(args: argparse.Namespace) -> list[str]:
     override = list(args.cmd)
     if override and override[0] == "--":
         override = override[1:]
-    return override
+    checked: list[str] = override
+    return checked
 
 
 def _session_inner(

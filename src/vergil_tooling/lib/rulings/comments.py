@@ -70,7 +70,8 @@ def parse_issue_ref(ref: str) -> tuple[str, int]:
     if match is None:
         msg = f"--issue must be owner/repo#N, got {ref!r}"
         raise RulingError(msg)
-    return match.group(1), int(match.group(2))
+    checked: tuple[str, int] = match.group(1), int(match.group(2))
+    return checked
 
 
 def _comment_id(raw: str, where: str) -> int:

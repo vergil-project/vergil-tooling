@@ -7,7 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -165,7 +165,7 @@ def _gather(
     pages: list[dict[str, Any]] | None = None,
     tags: str = "",
     url: str = _URL,
-) -> tuple[PendingRelease, MagicMock, _GraphQL]:
+) -> tuple[PendingRelease, MagicMock | AsyncMock, _GraphQL]:
     head = dev if dev is not None else commits[-1]["sha"]
     graphql = _GraphQL(nodes)
     with (

@@ -243,7 +243,8 @@ def _open_section(heading: str, summaries: list[EpicSummary]) -> list[str]:
         lines.append("| --- | --- | --- | --- |")
         lines += [_row(epic) for epic in sorted(by_milestone[milestone], key=lambda e: e.number)]
         lines.append("")
-    return lines
+    checked: list[str] = lines
+    return checked
 
 
 def _completed_section(completed: list[CompletedEpic]) -> list[str]:

@@ -308,9 +308,8 @@ def test_deadline_exits_failure(
     fifo = tmp_path / "fifo"
     os.mkfifo(fifo)
     spawned: list[int] = []
-    real_popen = subprocess.Popen
 
-    class Spy(real_popen):  # type: ignore[type-arg,misc]
+    class Spy(subprocess.Popen[bytes]):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             spawned.append(self.pid)

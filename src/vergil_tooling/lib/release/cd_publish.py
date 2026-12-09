@@ -267,4 +267,5 @@ def _delivered_later(ctx: ReleaseContext, run_id: str, names: Sequence[str]) -> 
 
 
 def _succeeded(job: dict[str, Any]) -> bool:
-    return job.get("status") == "completed" and job.get("conclusion") == "success"
+    checked: bool = job.get("status") == "completed" and job.get("conclusion") == "success"
+    return checked

@@ -71,7 +71,9 @@ class _World:
             return "\n".join(self.shas)
         return ""
 
-    def prs_for_branch(self, repo: str, branch: str, *, state: str) -> tuple[list[object], list]:
+    def prs_for_branch(
+        self, repo: str, branch: str, *, state: str
+    ) -> tuple[list[object], list[object]]:
         assert repo == "owner/repo"
         assert state == "merged"
         self.branches.append(branch)

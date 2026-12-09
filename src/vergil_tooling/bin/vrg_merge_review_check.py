@@ -152,7 +152,8 @@ def _load_request(path: Path) -> dict[str, object]:
     if not isinstance(data, dict):
         msg = f"the request file {path} must hold a JSON object"
         raise ResultError(msg)
-    return data
+    checked: dict[str, object] = data
+    return checked
 
 
 if __name__ == "__main__":

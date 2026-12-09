@@ -141,7 +141,9 @@ def test_removed_protected_change_type_is_malformed() -> None:
     assert parse_marker(c, AGENT) is None
     assert malformed_marker(c, AGENT) is True
     with pytest.raises(RulingError, match="type"):
-        render_marker(Marker("request", None, None, cast("RequestKind", "protected-change")))
+        render_marker(
+            Marker("request", None, None, cast("RequestKind", cast("object", "protected-change")))
+        )
 
 
 def test_existing_requests_unchanged() -> None:
@@ -160,7 +162,7 @@ def test_request_kinds_are_only_the_exemption() -> None:
     "marker",
     [
         Marker("response", 1, 2, "merge-review-exemption"),
-        Marker("request", None, None, cast("RequestKind", "bogus")),
+        Marker("request", None, None, cast("RequestKind", cast("object", "bogus"))),
     ],
 )
 def test_render_marker_refuses_a_misplaced_or_unknown_type(marker: Marker) -> None:
