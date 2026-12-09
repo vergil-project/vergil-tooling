@@ -23,9 +23,7 @@ Running (lint): ruff check --output-format=json --output-file=quality-ruff.json 
 ✓ lint  0.4s
 
 → typecheck  starting...
-Running (typecheck): mypy src/ --junit-xml quality-mypy.xml
-Success: no issues found in 207 source files
-Running (typecheck): ty check src tests
+Running (typecheck): ty check --error-on-warning --config analysis.respect-type-ignore-comments=false --error blanket-ignore-comment --error disjoint-cast --error division-by-zero --error dynamic-function-decorator-return --error invalid-legacy-positional-parameter --error mismatched-enum-name --error mismatched-namedtuple-name --error mismatched-sentinel-name --error missing-type-argument --error possibly-missing-attribute --error possibly-missing-import --error possibly-unresolved-reference --error unsound-return --error unsound-yield --error unsupported-dynamic-base src tests
 warning[deprecated]: The overload of `contextmanager` is deprecated
    --> src/vergil_tooling/lib/github.py:425:2
     |
@@ -56,7 +54,7 @@ warning[deprecated]: The overload of `contextmanager` is deprecated
      |  ^^^^^^^^^^^^^^ Annotating the return type as `-> Iterator[Foo]` with `@contextmanager` is deprecated. Use `-> Generator[Foo]` instead.
 
 Found 14 diagnostics
-✗ typecheck  6.0s — ValidationError: 1 of 2 typecheck command(s) failed
+✗ typecheck  6.0s — ValidationError: 1 of 1 typecheck command(s) failed
 
 → test  starting...
 Running (test): pytest --cov=src --cov-branch --cov-fail-under=100 --cov-report=term-missing --cov-report=xml:coverage.xml --junitxml=junit.xml -n auto --dist worksteal
@@ -323,7 +321,7 @@ created path: licenses.json
 
 ─────────────────────────────────────────────
 ✗  failures:
-   typecheck — ValidationError: 1 of 2 typecheck command(s) failed
+   typecheck — ValidationError: 1 of 1 typecheck command(s) failed
 
 vrg-validate completed with errors  (total: 00:34)
 PipelineError: 1 stage failed (typecheck) · exit 1

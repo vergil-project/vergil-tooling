@@ -13,6 +13,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from importlib.resources import files
+from typing import TYPE_CHECKING
+
+from vergil_tooling.lib.ty_gate import ANN_RULES, TY_MINIMUM_VERSION, ty_check_argv
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class CheckKind(Enum):
@@ -83,13 +89,12 @@ class Language:
 # globs these exact names to bundle real report data instead of empty
 # envelopes. Keep this list in sync with the T8 composite glob.
 #
-# RUFF_REPORT and MYPY_REPORT close the ``quality`` gate's evidence gap: lint
-# and typecheck previously emitted no report files, so the producer bundled an
-# empty payload for that gate. These two filenames are the shared glob contract
-# with the T8 evidence-producer composite (vergil-actions#836) — a locked
-# contract with the producer bridge PR, so keep the names exact.
+# RUFF_REPORT closes the ``quality`` gate's evidence gap: lint previously
+# emitted no report file, so the producer bundled an empty payload for that
+# gate. This filename is the shared glob contract with the T8 evidence-producer
+# composite (vergil-actions#836) — a locked contract with the producer bridge
+# PR, so keep the name exact.
 RUFF_REPORT = "quality-ruff.json"
-MYPY_REPORT = "quality-mypy.xml"
 COVERAGE_REPORT = "coverage.xml"
 JUNIT_REPORT = "junit.xml"
 PIP_AUDIT_REPORT = "pip-audit.json"
@@ -115,7 +120,6 @@ BUILD_REPORT = "quality-build.log"
 # re-deriving the individual filenames.
 PYTHON_REPORT_FILES = (
     RUFF_REPORT,
-    MYPY_REPORT,
     TY_REPORT,
     BUILD_REPORT,
     COVERAGE_REPORT,
@@ -135,7 +139,7 @@ CARGO_DENY_REPORT = "cargo-deny.json"
 # §6.5): clippy's and ``cargo check``'s ``--message-format=json`` output, from
 # the LINT and TYPECHECK gates' own runs. The names are the contract with
 # vergil-actions' ``reports.sh`` (its ``rust/lint`` and ``rust/typecheck``
-# entries), beside RUFF_REPORT and MYPY_REPORT, so keep them exact.
+# entries), beside RUFF_REPORT, so keep them exact.
 CLIPPY_REPORT = "quality-clippy.json"
 CARGO_CHECK_REPORT = "quality-cargo-check.json"
 
@@ -189,12 +193,20 @@ class Transcript:
     the tool's version. The transcript holds each version command and its
     output, the command, every line the command printed and its exit status,
     and is rewritten on every run (vergil-project/vergil-tooling#4953).
+
+    ``min_version`` is the lowest version of the tool the gate accepts, and
+    ``build_cmd`` rebuilds the command from the version the first version
+    command printed. Both are ``None`` for a tool that runs as registered; a
+    transcript that sets either has its version checked before the command
+    runs (:func:`vergil_tooling.bin.vrg_validate._prepare_transcribed`).
     """
 
     tool: str
     report: str
     prefix: tuple[str, ...]
     version_cmds: tuple[tuple[str, ...], ...]
+    min_version: tuple[int, int, int] | None = None
+    build_cmd: Callable[[tuple[int, int, int]], list[str]] | None = None
 
 
 # The gate commands vrg-validate records a transcript for, by language and
@@ -204,7 +216,14 @@ class Transcript:
 _TRANSCRIPTS: dict[str, dict[CheckKind, tuple[Transcript, ...]]] = {
     "python": {
         CheckKind.TYPECHECK: (
-            Transcript("ty", TY_REPORT, ("ty", "check"), (("ty", "--version"),)),
+            Transcript(
+                "ty",
+                TY_REPORT,
+                ("ty", "check"),
+                (("ty", "--version"),),
+                min_version=TY_MINIMUM_VERSION,
+                build_cmd=ty_check_argv,
+            ),
         ),
         CheckKind.BUILD: (Transcript("uv", BUILD_REPORT, (), (("uv", "--version"),)),),
     },
@@ -253,7 +272,7 @@ def language_transcripts(language: str, kind: CheckKind) -> tuple[Transcript, ..
 TOOL_EVIDENCE: dict[str, dict[CheckKind, dict[str, tuple[str, ...]]]] = {
     "python": {
         CheckKind.LINT: {"ruff": (RUFF_REPORT,)},
-        CheckKind.TYPECHECK: {"mypy": (MYPY_REPORT,), "ty": (TY_REPORT,)},
+        CheckKind.TYPECHECK: {"ty": (TY_REPORT,)},
         CheckKind.BUILD: {"uv": (BUILD_REPORT,)},
         CheckKind.TEST: {"pytest": (JUNIT_REPORT,), "coverage.py": (COVERAGE_REPORT,)},
         CheckKind.AUDIT: {"pip-audit": (PIP_AUDIT_REPORT,), "pip-licenses": (LICENSES_REPORT,)},
@@ -807,21 +826,20 @@ _REGISTRY: dict[str, Language] = {
         checks={
             CheckKind.INSTALL: [["uv", "sync", "--frozen", "--group", "dev"]],
             CheckKind.LINT: [
-                ["ruff", "check", "src/", "tests/"],
+                ["ruff", "check", "--extend-select", ",".join(ANN_RULES), "src/", "tests/"],
                 ["ruff", "format", "--check", "src/", "tests/"],
                 [
                     "ruff",
                     "check",
+                    "--extend-select",
+                    ",".join(ANN_RULES),
                     "--output-format=json",
                     f"--output-file={RUFF_REPORT}",
                     "src/",
                     "tests/",
                 ],
             ],
-            CheckKind.TYPECHECK: [
-                ["mypy", "src/", "--junit-xml", MYPY_REPORT],
-                ["ty", "check", "src", "tests"],
-            ],
+            CheckKind.TYPECHECK: [ty_check_argv(TY_MINIMUM_VERSION)],
             # The declarative base gate argv. The command actually run is
             # *computed* by ``build_python_test_argv`` (invoked from
             # ``language_commands``), which appends xdist work-stealing when

@@ -27,7 +27,7 @@ def _record(**changes: object) -> OwnerRecord:
         "taken_at": "2026-11-29T10:00:00Z",
     }
     fields.update(changes)
-    return OwnerRecord(**fields)  # type: ignore[arg-type]
+    return OwnerRecord(**fields)
 
 
 def test_model_round_trip() -> None:

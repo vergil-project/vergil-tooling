@@ -154,7 +154,7 @@ def test_validation_output_isolates_the_failing_typecheck_stage() -> None:
     assert "error[invalid-assignment]" in text
     assert "tests/vergil_tooling/test_release_tracking.py:231:9" in text
     assert "error[invalid-argument-type]" in text
-    assert "✗ typecheck  6.0s — ValidationError: 1 of 2 typecheck command(s) failed" in text
+    assert "✗ typecheck  6.0s — ValidationError: 1 of 1 typecheck command(s) failed" in text
     # vrg-validate's own summary (failure list and full-log pointer) is kept.
     assert "PipelineError: 1 stage failed (typecheck) · exit 1" in text
     assert "full log → /workspace/.vergil/" in text

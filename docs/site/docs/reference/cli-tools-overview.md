@@ -4091,7 +4091,7 @@ between `BEGIN/END GENERATED MQSC METHODS` markers.
 ## Container tools
 
 Container tools run inside dev containers launched by `vrg-container-run`.
-They assume language toolchain dependencies (ruff, mypy, shellcheck,
+They assume language toolchain dependencies (ruff, ty, shellcheck,
 markdownlint, yamllint) are available on PATH.
 
 ### vrg-validate

@@ -14,8 +14,10 @@ and long-term survivability across repositories.
 ## Tooling Expectations
 
 - Default linting: ruff.
-- Default type checking: mypy in strict mode and ty with default settings.
-- Mypy remains authoritative until ty cutover is explicitly approved.
+- Default type checking: ty at its strictest. The vrg-validate gate runs
+  `ty check` with every warn rule an error, the ignore-by-default rules the
+  gate raises, and `# type: ignore` not honoured. Its ruff selection adds the
+  annotation-presence rules (ANN001–003, ANN201–206). mypy is no longer run.
 - If a repository uses different tools, document the reason and equivalents.
 - Invoke Python as `python3` and use a project-specific environment for all
   Python commands. See `docs/development/environment-and-tooling.md`.
