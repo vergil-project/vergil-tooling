@@ -76,7 +76,7 @@ import time
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vergil_tooling.lib import (
     audit_retry,
@@ -121,6 +121,7 @@ from vergil_tooling.lib.languages import (
 from vergil_tooling.lib.progress import Stage, StageMode
 from vergil_tooling.lib.sarif import evaluate_findings, format_summary, parse_sarif
 from vergil_tooling.lib.semgrep import resolve_rulesets, run_scan, scan_failure_message
+from vergil_tooling.lib.ty_gate import TyVersionError, parse_ty_version
 from vergil_tooling.lib.validate_record import NOT_BOOTSTRAPPED, StageSkip, write_record
 from vergil_tooling.lib.versions import VersionsError
 from vergil_tooling.lib.versions.floors import check_floors, check_toolchain_selection
@@ -226,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     # Prepend `.venv/bin` unconditionally. Under the container's anonymous
     # `.venv` mask the dir is empty at startup and populated by the install
     # stage; PATH resolves at exec time, so prepending a not-yet-existent dir is
-    # harmless and required for later bare `ruff`/`mypy`/`pytest` to resolve
+    # harmless and required for later bare `ruff`/`ty`/`pytest` to resolve
     # (#2486).
     venv_bin = Path.cwd() / ".venv" / "bin"
     if str(venv_bin) not in os.environ.get("PATH", "").split(os.pathsep):
@@ -634,25 +635,63 @@ def check_rust_lockfile(repo_root: Path) -> None:
         raise ValidationError(_RUST_LOCKFILE_MISSING)
 
 
+@dataclass(frozen=True)
+class VersionProbe:
+    """One version command of a transcript: its output, and whether it ran and exited 0."""
+
+    cmd: tuple[str, ...]
+    text: str
+    ok: bool
+
+
+@dataclass(frozen=True)
+class PreparedCommand:
+    """A gate command after its version probes, ready to run and to print.
+
+    ``cmd`` is the command that runs, which a transcript with a ``build_cmd``
+    rebuilds from the version it probed; ``probes`` are the version commands'
+    results, each probed once, before the command runs.
+    """
+
+    cmd: list[str]
+    probes: tuple[VersionProbe, ...]
+
+
 def _command_stage(
     label: str,
     cmds: list[list[str]] | Callable[[], list[list[str]]],
     *,
     mode: StageMode,
-    run_cmd: Callable[[list[str]], int] | None = None,
+    run_cmd: Callable[[Any], int] | None = None,
+    prepare: Callable[[list[str]], PreparedCommand | int] | None = None,
 ) -> Stage:
     """Run *cmds* as one stage; a callable is resolved when the stage runs.
 
-    Each command runs through *run_cmd*, which returns its exit code; the
-    default is a plain :func:`progress.run`.
+    Without *prepare*, each command is printed and run through *run_cmd*
+    (which takes the command's list, and returns its exit code); the default
+    is a plain :func:`progress.run`. With *prepare*, each command is first
+    prepared: a returned int is that command's result and the command does
+    not run, otherwise the line prints ``PreparedCommand.cmd`` and *run_cmd*
+    receives the :class:`PreparedCommand`.
     """
+
+    def run_one(cmd: list[str]) -> int:
+        if prepare is None:
+            print(f"Running ({label}): {' '.join(cmd)}")
+            return run_cmd(cmd) if run_cmd is not None else progress.run(cmd, check=False)
+        prepared = prepare(cmd)
+        if isinstance(prepared, int):
+            return prepared
+        print(f"Running ({label}): {' '.join(prepared.cmd)}")
+        if run_cmd is not None:
+            return run_cmd(prepared)
+        return progress.run(prepared.cmd, check=False)
 
     def fn(_ctx: object) -> None:
         resolved = cmds if isinstance(cmds, list) else cmds()
         failed = 0
         for cmd in resolved:
-            print(f"Running ({label}): {' '.join(cmd)}")
-            rc = run_cmd(cmd) if run_cmd is not None else progress.run(cmd, check=False)
+            rc = run_one(cmd)
             if rc != 0:
                 failed += 1
                 if mode == "fail_fast":
@@ -668,7 +707,8 @@ def _probe_version(cmd: Sequence[str]) -> tuple[str, bool]:
     """Run the version command *cmd*; return the text a transcript records and whether it ran.
 
     The text is the command's output, or the error that stopped it, which
-    is also printed.
+    is also printed. The probe runs with ``LC_ALL=C``, so the output a
+    version parse reads is in English whatever the caller's locale.
     """
     try:
         result = subprocess.run(  # noqa: S603
@@ -677,6 +717,7 @@ def _probe_version(cmd: Sequence[str]) -> tuple[str, bool]:
             text=True,
             check=False,
             timeout=300,
+            env={**os.environ, "LC_ALL": "C"},
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"error: `{' '.join(cmd)}` could not run: {exc}")
@@ -688,27 +729,90 @@ def _probe_version(cmd: Sequence[str]) -> tuple[str, bool]:
     return text, True
 
 
-def _run_transcribed(cmd: list[str], transcript: Transcript, repo_root: Path) -> int:
-    """Run *cmd* as :func:`progress.run` does, recording *transcript* as it runs.
+def _prepare_transcribed(cmd: list[str], transcript: Transcript) -> PreparedCommand | int:
+    """Probe *transcript*'s version commands once, and check and build the command.
+
+    Every version command runs once, here, before the command's console line
+    is printed. A transcript with a ``min_version`` or a ``build_cmd`` reads
+    the first version command's output: a probe that failed, output that is
+    not a version, or a version below ``min_version`` prints the error and
+    returns 1, and the command does not run. Otherwise the command is
+    ``build_cmd`` of the version read (or *cmd* when there is none), and the
+    result is the :class:`PreparedCommand`. A transcript with neither returns
+    the :class:`PreparedCommand` for *cmd* whatever its probes printed; a
+    failed probe still fails the command after it runs (see
+    :func:`_run_transcribed`).
+    """
+    probes: list[VersionProbe] = []
+    for version_cmd in transcript.version_cmds:
+        text, ok = _probe_version(version_cmd)
+        probes.append(VersionProbe(cmd=version_cmd, text=text, ok=ok))
+    if transcript.min_version is None and transcript.build_cmd is None:
+        return PreparedCommand(cmd=cmd, probes=tuple(probes))
+    if not probes:
+        msg = f"the {transcript.tool} transcript names no version command to check"
+        raise ValueError(msg)
+    first = probes[0]
+    if not first.ok:
+        print(
+            f"error: could not read the {transcript.tool} version: "
+            f"`{' '.join(first.cmd)}` did not succeed, so the gate cannot choose its command"
+        )
+        return 1
+    try:
+        version = parse_ty_version(first.text)
+    except TyVersionError:
+        print(
+            f"error: could not read the {transcript.tool} version from "
+            f"`{' '.join(first.cmd)}`; its output was:\n{first.text}"
+        )
+        return 1
+    if transcript.min_version is not None and version < transcript.min_version:
+        print(
+            f"error: {transcript.tool} {_dotted(version)} is older than the minimum "
+            f"{_dotted(transcript.min_version)} the gate requires"
+        )
+        return 1
+    built = transcript.build_cmd(version) if transcript.build_cmd is not None else cmd
+    return PreparedCommand(cmd=built, probes=tuple(probes))
+
+
+def _dotted(version: tuple[int, int, int]) -> str:
+    """A version tuple as ``major.minor.patch``."""
+    return ".".join(str(part) for part in version)
+
+
+def _prepare_gate_command(language: str, kind: CheckKind, cmd: list[str]) -> PreparedCommand | int:
+    """Prepare one command of *language*'s *kind* gate, with its transcript if it has one."""
+    transcript = command_transcript(language, kind, cmd)
+    if transcript is None:
+        return PreparedCommand(cmd=cmd, probes=())
+    return _prepare_transcribed(cmd, transcript)
+
+
+def _run_transcribed(prepared: PreparedCommand, transcript: Transcript, repo_root: Path) -> int:
+    """Run *prepared* as :func:`progress.run` does, recording *transcript* as it runs.
 
     The transcript, ``transcript.report`` at *repo_root*, is the gate's
     evidence for a tool that writes no report of its own
     (vergil-project/vergil-tooling#4953): each version command and its
     output, the command, every line it printed and its exit status, so a
-    tool that prints nothing on success still leaves real data. A version
-    command that cannot run or exits non-zero fails the command, after the
-    command itself has run, since the evidence would not name the tool's
-    version. A transcript that cannot be written fails it too. The command
-    runs through :func:`progress.run`, so what that raises (a command not
-    found) propagates as it does for any other gate command.
+    tool that prints nothing on success still leaves real data. The version
+    output is the one :func:`_prepare_transcribed` probed, so the tool is
+    not asked twice. A version command that cannot run or exits non-zero
+    fails the command, after the command itself has run, since the evidence
+    would not name the tool's version. A transcript that cannot be written
+    fails it too. The command runs through :func:`progress.run`, so what that
+    raises (a command not found) propagates as it does for any other gate
+    command.
     """
+    cmd = prepared.cmd
     report = repo_root / transcript.report
     lines = [f"# vrg-validate transcript: {transcript.tool}\n"]
     version_failed = False
-    for version_cmd in transcript.version_cmds:
-        text, ok = _probe_version(version_cmd)
-        lines.extend([f"$ {' '.join(version_cmd)}\n", text])
-        version_failed = version_failed or not ok
+    for probe in prepared.probes:
+        lines.extend([f"$ {' '.join(probe.cmd)}\n", probe.text])
+        version_failed = version_failed or not probe.ok
     lines.append(f"$ {' '.join(cmd)}\n")
     write_failed = f"error: could not write the {transcript.tool} transcript {report}"
     try:
@@ -735,12 +839,14 @@ def _run_transcribed(cmd: list[str], transcript: Transcript, repo_root: Path) ->
     return rc
 
 
-def _run_gate_command(language: str, kind: CheckKind, repo_root: Path, cmd: list[str]) -> int:
-    """Run one command of *language*'s *kind* gate, with its transcript if it has one."""
-    transcript = command_transcript(language, kind, cmd)
+def _run_gate_command(
+    language: str, kind: CheckKind, repo_root: Path, prepared: PreparedCommand
+) -> int:
+    """Run one prepared command of *language*'s *kind* gate, with its transcript if it has one."""
+    transcript = command_transcript(language, kind, prepared.cmd)
     if transcript is not None:
-        return _run_transcribed(cmd, transcript, repo_root)
-    return progress.run(cmd, check=False)
+        return _run_transcribed(prepared, transcript, repo_root)
+    return progress.run(prepared.cmd, check=False)
 
 
 def _run_audit_command(cmd: list[str]) -> int:
@@ -1562,6 +1668,7 @@ def _build_stages(
                             cmds,
                             mode="fail_defer",
                             run_cmd=partial(_run_gate_command, language, kind, repo_root),
+                            prepare=partial(_prepare_gate_command, language, kind),
                         )
                     )
                     continue

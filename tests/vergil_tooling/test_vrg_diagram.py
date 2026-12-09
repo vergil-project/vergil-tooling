@@ -21,6 +21,7 @@ _MOD = "vergil_tooling.bin.vrg_diagram"
 @pytest.fixture
 def in_container() -> Iterator[MagicMock]:
     with patch(_MOD + ".in_dev_container", return_value=True) as mock:
+        assert isinstance(mock, MagicMock)
         yield mock
 
 

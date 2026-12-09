@@ -24,7 +24,6 @@ from vergil_tooling.lib.languages import (
     COVERAGE_REPORT,
     JUNIT_REPORT,
     LICENSES_REPORT,
-    MYPY_REPORT,
     RUFF_REPORT,
     CheckKind,
     language_commands,
@@ -111,32 +110,6 @@ def test_lint_ruff_writes_json_report(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / RUFF_REPORT).is_file()
-
-
-def test_typecheck_mypy_writes_junit_report(tmp_path: Path) -> None:
-    """mypy, run with the registry's report flag, writes quality-mypy.xml."""
-    if shutil.which("mypy") is None:
-        import pytest
-
-        pytest.skip("mypy not installed in this environment")
-
-    (tmp_path / "clean.py").write_text("def f() -> int:\n    return 1\n")
-
-    mypy_cmd = _registry_cmd(CheckKind.TYPECHECK, "mypy")
-    junit_idx = mypy_cmd.index("--junit-xml")
-    report_flag = mypy_cmd[junit_idx : junit_idx + 2]
-    assert report_flag == ["--junit-xml", MYPY_REPORT]
-
-    result = subprocess.run(
-        ["mypy", "clean.py", *report_flag],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (tmp_path / MYPY_REPORT).is_file()
 
 
 def test_audit_pip_licenses_writes_report(tmp_path: Path) -> None:

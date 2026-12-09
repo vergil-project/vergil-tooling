@@ -73,11 +73,6 @@ from it.
   Says ESLint can be installed globally, but "any plugins or shareable configs
   that you use must still be installed locally". *Reading:* a technical
   constraint, so a repo whose ESLint config imports plugins declares them.
-- [mypy: Using installed packages](https://mypy.readthedocs.io/en/stable/installed_packages.html).
-  Says mypy finds installed packages only in the environment it runs in, and
-  that `--python-executable` points it at another environment's packages.
-  *Reading:* mypy needs the project's environment, not a declaration in the
-  project, so the image may own it.
 - [Vitest: globals](https://vitest.dev/config/globals). Says the default is
   `false`: "By default, `vitest` does not provide global APIs for
   explicitness." *Reading:* test files import Vitest, so the repo declares it.
@@ -92,7 +87,7 @@ from it.
 | Language | The repository declares | The image owns |
 |---|---|---|
 | TypeScript | typescript, eslint, typescript-eslint, `@eslint/js`, vitest, `@vitest/coverage-v8` | prettier |
-| Python | pytest, pytest-cov, any pytest plugins | ruff, mypy, pip-audit, pip-licenses (migration pending) |
+| Python | pytest, pytest-cov, any pytest plugins | ruff, pip-audit, pip-licenses (migration pending) |
 | Rust | nothing | cargo-deny, cargo-llvm-cov, cargo-nextest; rustfmt and clippy ship with the toolchain |
 
 - **TypeScript.** eslint is on the repository side because typescript-eslint
@@ -102,7 +97,7 @@ from it.
   `vrg-npm-license-gate`, which reads `package-lock.json` (see the
   TypeScript standards'
   [License gate](typescript/overview.md#license-gate)).
-- **Python.** Python repositories still declare ruff, mypy, pip-audit and
+- **Python.** Python repositories still declare ruff, pip-audit and
   pip-licenses today. Moving them to the image under this guideline is
   pending, tracked by
   [vergil-project/.github#1210](https://github.com/vergil-project/.github/issues/1210).

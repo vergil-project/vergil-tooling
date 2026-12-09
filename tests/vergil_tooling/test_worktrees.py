@@ -1418,7 +1418,7 @@ def _lock_record(**changes: str) -> LockRecord:
         "token": "a1b2c3",
     }
     fields.update(changes)
-    return LockRecord(**fields)  # type: ignore[arg-type]
+    return LockRecord(**fields)
 
 
 def test_release_protection_active_while_the_lock_is_held() -> None:

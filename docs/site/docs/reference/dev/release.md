@@ -330,10 +330,9 @@ required checks cannot be read (permissions or an API error), the wait
 prints a warning and falls back to waiting on registered checks only
 (issue #3061).
 
-A required check can also be one a job's upload creates: `Trivy` and
-`CodeQL` are registered by GitHub Advanced Security only once
-the `security / trivy` or `security / codeql` job uploads its SARIF
-results. When that job fails before its upload, the check never registers.
+A required check can also be one a job's upload creates: `Trivy` is
+registered by GitHub Advanced Security only once the `security / trivy`
+job uploads its SARIF results. When that job fails before its upload, the check never registers.
 So when a required check is unregistered and its producing job has already
 failed (or been cancelled), the wait stops at once,
 even with other checks still running. It fails naming the unregistered

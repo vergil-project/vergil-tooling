@@ -77,7 +77,7 @@ Each evidence-producing gate uploads exactly one workflow-run artifact:
 
 Every gate — **including the security scanners** — uploads its report(s) as a
 `ci-evidence-<gate>` artifact **unconditionally**, decoupled from any
-code-scanning upload. CodeQL, Trivy and Semgrep each drop their SARIF as an
+code-scanning upload. Trivy and Semgrep each drop their SARIF as an
 artifact alongside their code-scanning upload.
 
 The harvester therefore reads **artifacts only** and never touches the
@@ -93,9 +93,9 @@ artifact. It is the gate's self-description:
 ```json
 {
   "gate": "security",
-  "tools": [{ "name": "codeql", "version": "..." }],
+  "tools": [{ "name": "trivy", "version": "..." }, { "name": "semgrep", "version": "..." }],
   "metrics": { "findings_by_severity": { "critical": 0, "high": 0 } },
-  "files": ["python.sarif", "trivy-results.sarif", "semgrep-results.sarif"]
+  "files": ["trivy-results.sarif", "semgrep-results.sarif"]
 }
 ```
 
@@ -122,7 +122,7 @@ show the **intended shape**, not what every bundle carries today:
   leg, so that language's `quality` gate carries only its common and custom
   transcripts.
 - Since vergil-actions v2.1.75 the `security` gate names its scanners
-  (`trivy` and `semgrep`, plus `codeql` when its job ran and passed), where
+  (`trivy` and `semgrep`), where
   it used to ship an empty `tools` array.
 
 These are producer-side gaps, not schema changes: the fields exist and the
@@ -161,7 +161,7 @@ prefix:
 
 | Check name / prefix                                | Evidence gate | Evidence-producing? |
 | -------------------------------------------------- | ------------- | ------------------- |
-| `security / …`, plus GHAS `Trivy` / `Semgrep OSS` / `CodeQL` | `security`    | Yes                 |
+| `security / …`, plus GHAS `Trivy` / `Semgrep OSS`          | `security`    | Yes                 |
 | `test / …`                                         | `test`        | Yes                 |
 | `audit / …`                                        | `audit`       | Yes                 |
 | `quality / …` (common, custom, lint, typecheck, build) | `quality` | Yes                 |
@@ -188,8 +188,7 @@ and at least one report file, or the release fails completeness.
 ### Per-repo correctness for free
 
 Because the set is *derived*, a repo with a different real profile — a
-language CodeQL does not analyze (CodeQL not required), a non-Python stack, or a
-gate legitimately disabled —
+non-Python stack, or a gate legitimately disabled —
 demands evidence for exactly the gates it actually gates on. It cannot
 spuriously fail for a gate it never ran. Adding a future required gate
 automatically pulls it into the evidence set via the shared config; the
@@ -223,8 +222,8 @@ security SARIF are **not** per-version:
 | --------- | ------------------------------------------------------------------- |
 | `test`    | `coverage-<ver>.xml`, `junit-<ver>.xml`                             |
 | `audit`   | `pip-audit-<ver>.json`, `licenses-<ver>.json`                       |
-| `quality` | `quality-common.log`, `quality-custom.log`, `quality-build.log`, `quality-ruff-<ver>.json`, `quality-mypy-<ver>.xml` |
-| `security`| `python.sarif`, `trivy-results.sarif`, `semgrep-results.sarif`      |
+| `quality` | `quality-common.log`, `quality-custom.log`, `quality-build.log`, `quality-ruff-<ver>.json` |
+| `security`| `trivy-results.sarif`, `semgrep-results.sarif`                      |
 
 A Rust repository's gates write their reports at the workspace root under
 these names, before `ci-quality.yml`, `ci-test.yml` and `ci-audit.yml` stage
@@ -357,7 +356,7 @@ left out.
 
 Producers emit these files today: the check registry runs `pytest --cov …
 --cov-report=xml --junitxml=…`, `pip-audit` / license checks write `--output`
-JSON, and ruff / mypy write their machine-readable reports — each per Python
+JSON, and ruff writes its machine-readable report — each per Python
 version. The **empty-payload guard** enforces the prerequisite at harvest time:
 **no bundle is attached until its reports carry real data**, so a gate that
 emitted only an `evidence.json` envelope hard-fails rather than shipping an
@@ -414,10 +413,10 @@ v{version}-ci-evidence.tar.gz
    ├─ manifest.json          # top-level machine index (see below)
    ├─ checks.json            # raw check-runs snapshot (name, conclusion)
    ├─ gates/
-   │   ├─ security/          # python.sarif, trivy-results.sarif, semgrep-results.sarif, evidence.json
+   │   ├─ security/          # trivy-results.sarif, semgrep-results.sarif, evidence.json
    │   ├─ test/              # coverage-<ver>.xml, junit-<ver>.xml (per Python version), evidence.json
    │   ├─ audit/             # pip-audit-<ver>.json, licenses-<ver>.json (per Python version), evidence.json
-   │   ├─ quality/           # quality-common.log, quality-custom.log, quality-ruff-<ver>.json, quality-mypy-<ver>.xml (per Python version), evidence.json
+   │   ├─ quality/           # quality-common.log, quality-custom.log, quality-ruff-<ver>.json (per Python version), evidence.json
    │   └─ sbom/              # sbom.cdx.json (only when the release built a package SBOM)
    └─ README.md              # human orientation for the archive
 ```
@@ -426,7 +425,7 @@ v{version}-ci-evidence.tar.gz
 - `checks.json` is the **raw** check-run snapshot — distinct from the manifest's
   curated view — capturing each counted check's name and conclusion. Only the
   check runs of the selected CI run's own check suite (created by GitHub
-  Actions) and the `CodeQL`, `Semgrep OSS` and `Trivy` checks created by
+  Actions) and the `Semgrep OSS` and `Trivy` checks created by
   GitHub Advanced Security count; a check run of the same name from another
   App or workflow is left out.
 - `gates/sbom/` is present only when the release built a package SBOM. The
@@ -465,9 +464,9 @@ the provenance anchor, and a per-gate summary with per-file `sha256`:
     {
       "name": "security",
       "conclusion": "success",
-      "tools": [{ "name": "codeql", "version": "..." }],
+      "tools": [{ "name": "trivy", "version": "..." }, { "name": "semgrep", "version": "..." }],
       "metrics": { "findings_by_severity": { "critical": 0, "high": 0 } },
-      "files": [{ "path": "gates/security/python.sarif", "sha256": "..." }],
+      "files": [{ "path": "gates/security/trivy-results.sarif", "sha256": "..." }],
       "skipped": []
     },
     {
@@ -536,7 +535,7 @@ reads only what that earlier attempt produced:
 
 - **Workflow checks:** the conclusions come from that attempt's own jobs, not
   the commit's latest check runs.
-- **Scanner checks:** the `CodeQL`, `Semgrep OSS` and `Trivy` checks are the
+- **Scanner checks:** the `Semgrep OSS` and `Trivy` checks are the
   newest that started between the attempt's first job and the next attempt.
 - **Artifacts:** each gate's evidence is its per-attempt copy,
   `ci-evidence-<gate>-attempt-<n>`, where `<n>` is the attempt that ran the
@@ -573,7 +572,7 @@ gate file's `sha256` matches its `manifest.json` entry:
 tar -xzf v2.1.129-ci-evidence.tar.gz
 cd evidence
 # For each gate file listed in manifest.json:
-sha256sum gates/security/python.sarif
+sha256sum gates/security/trivy-results.sarif
 # compare against manifest.json → gates[].files[].sha256
 ```
 

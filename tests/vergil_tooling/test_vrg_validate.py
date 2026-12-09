@@ -11,6 +11,7 @@ import signal
 import subprocess
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, mock_open, patch
@@ -24,6 +25,7 @@ import yaml
 from vergil_tooling.bin import vrg_docs_patch_nav, vrg_docs_stage
 from vergil_tooling.bin.vrg_validate import (
     _CONAN_AUDIT_TOKEN_ENV,
+    PreparedCommand,
     ValidationError,
     _build_stages,
     _check_custom_validator,
@@ -36,6 +38,8 @@ from vergil_tooling.bin.vrg_validate import (
     _install_stage,
     _interpreter_version,
     _not_bootstrapped_stage,
+    _prepare_gate_command,
+    _prepare_transcribed,
     _probe_xdist,
     _python_test_stage,
     _python_version_test_stage,
@@ -61,7 +65,7 @@ from vergil_tooling.bin.vrg_validate import (
     check_rust_lockfile,
     main,
 )
-from vergil_tooling.lib import doc_sites, git, languages
+from vergil_tooling.lib import doc_sites, git, languages, ty_gate
 from vergil_tooling.lib.config import ConfigError, TestConfig
 from vergil_tooling.lib.container_cache import unbootstrapped_manifests
 from vergil_tooling.lib.docs import render_repositories_page
@@ -81,6 +85,7 @@ from vergil_tooling.lib.repo_init import (
     render_vergil_toml,
     step_scaffold_config_files,
 )
+from vergil_tooling.lib.ty_gate import ANN_RULES, ty_check_argv
 from vergil_tooling.lib.validate_record import RECORD_PATH, StageSkip, read_record
 
 _MOD = "vergil_tooling.bin.vrg_validate"
@@ -308,12 +313,19 @@ def _version(stdout: str = "ty 0.0.9\n", rc: int = 0) -> subprocess.CompletedPro
     return subprocess.CompletedProcess(["ty", "--version"], rc, stdout=stdout, stderr="")
 
 
+def _prepared(cmd: list[str], transcript: Transcript = _TY) -> PreparedCommand:
+    """Prepare *cmd* for *transcript*, which must not refuse it."""
+    prepared = _prepare_transcribed(cmd, transcript)
+    assert isinstance(prepared, PreparedCommand), prepared
+    return prepared
+
+
 def test_run_transcribed_records_version_command_output_and_status(tmp_path: Path) -> None:
     with (
         patch(_MOD + ".subprocess.run", return_value=_version()) as m_version,
         patch(_MOD + ".progress.run", side_effect=_fake_progress_run(["All checks passed!"], 0)),
     ):
-        assert _run_transcribed(["ty", "check", "src", "tests"], _TY, tmp_path) == 0
+        assert _run_transcribed(_prepared(["ty", "check", "src", "tests"]), _TY, tmp_path) == 0
     assert m_version.call_args.args[0] == ("ty", "--version")
     assert (tmp_path / "quality-ty.log").read_text() == (
         "# vrg-validate transcript: ty\n"
@@ -331,7 +343,7 @@ def test_run_transcribed_records_a_silent_command(tmp_path: Path) -> None:
         patch(_MOD + ".subprocess.run", return_value=_version()),
         patch(_MOD + ".progress.run", side_effect=_fake_progress_run([], 0)),
     ):
-        assert _run_transcribed(["ty", "check"], _TY, tmp_path) == 0
+        assert _run_transcribed(_prepared(["ty", "check"]), _TY, tmp_path) == 0
     assert (tmp_path / "quality-ty.log").read_text().endswith("$ ty check\nexit status: 0\n")
 
 
@@ -341,7 +353,7 @@ def test_run_transcribed_keeps_the_command_status(tmp_path: Path) -> None:
         patch(_MOD + ".subprocess.run", return_value=_version()),
         patch(_MOD + ".progress.run", side_effect=_fake_progress_run(["error[x]: bad"], 3)),
     ):
-        assert _run_transcribed(["ty", "check"], _TY, tmp_path) == 3
+        assert _run_transcribed(_prepared(["ty", "check"]), _TY, tmp_path) == 3
     text = (tmp_path / "quality-ty.log").read_text()
     assert "stale" not in text
     assert text.endswith("error[x]: bad\nexit status: 3\n")
@@ -354,7 +366,7 @@ def test_run_transcribed_fails_a_version_command_that_exits_non_zero(
         patch(_MOD + ".subprocess.run", return_value=_version(stdout="", rc=2)),
         patch(_MOD + ".progress.run", side_effect=_fake_progress_run(["ok"], 0)) as m_run,
     ):
-        assert _run_transcribed(["ty", "check"], _TY, tmp_path) == 1
+        assert _run_transcribed(_prepared(["ty", "check"]), _TY, tmp_path) == 1
     m_run.assert_called_once()
     assert "$ ty --version\nerror: exited 2\n" in (tmp_path / "quality-ty.log").read_text()
     out = capsys.readouterr().out
@@ -367,7 +379,7 @@ def test_run_transcribed_fails_a_version_command_that_cannot_run(tmp_path: Path)
         patch(_MOD + ".subprocess.run", side_effect=FileNotFoundError("no ty")),
         patch(_MOD + ".progress.run", side_effect=_fake_progress_run([], 0)),
     ):
-        assert _run_transcribed(["ty", "check"], _TY, tmp_path) == 1
+        assert _run_transcribed(_prepared(["ty", "check"]), _TY, tmp_path) == 1
     assert "error: could not run: no ty\n" in (tmp_path / "quality-ty.log").read_text()
 
 
@@ -378,7 +390,7 @@ def test_run_transcribed_keeps_a_failed_command_status_over_a_version_failure(
         patch(_MOD + ".subprocess.run", return_value=_version(rc=1)),
         patch(_MOD + ".progress.run", side_effect=_fake_progress_run([], 4)),
     ):
-        assert _run_transcribed(["ty", "check"], _TY, tmp_path) == 4
+        assert _run_transcribed(_prepared(["ty", "check"]), _TY, tmp_path) == 4
 
 
 def test_run_transcribed_fails_when_the_transcript_cannot_be_written(
@@ -389,7 +401,7 @@ def test_run_transcribed_fails_when_the_transcript_cannot_be_written(
         patch(_MOD + ".subprocess.run", return_value=_version()),
         patch(_MOD + ".progress.run") as m_run,
     ):
-        assert _run_transcribed(["ty", "check"], _TY, tmp_path) == 1
+        assert _run_transcribed(_prepared(["ty", "check"]), _TY, tmp_path) == 1
     m_run.assert_not_called()
     report = tmp_path / "quality-ty.log"
     assert f"could not write the ty transcript {report}" in capsys.readouterr().out
@@ -430,23 +442,173 @@ def test_run_transcribed_fails_when_a_transcript_write_fails(
         patch(_MOD + ".subprocess.run", return_value=_version()),
         patch(_MOD + ".progress.run", return_value=0) as m_run,
     ):
-        assert _run_transcribed(["ty", "check"], _TY, root) == 1
+        assert _run_transcribed(_prepared(["ty", "check"]), _TY, root) == 1
     assert m_run.called is ran
     assert "could not write the ty transcript" in capsys.readouterr().out
 
 
 def test_run_gate_command_transcribes_only_a_command_with_a_transcript(tmp_path: Path) -> None:
+    ty_cmd = PreparedCommand(cmd=["ty", "check"], probes=())
+    mypy_cmd = PreparedCommand(cmd=["mypy", "src/"], probes=())
     with (
         patch(_MOD + "._run_transcribed", return_value=0) as m_transcribed,
         patch(_MOD + ".progress.run", return_value=5) as m_run,
     ):
-        assert _run_gate_command("python", CheckKind.TYPECHECK, tmp_path, ["ty", "check"]) == 0
-        assert _run_gate_command("python", CheckKind.TYPECHECK, tmp_path, ["mypy", "src/"]) == 5
+        assert _run_gate_command("python", CheckKind.TYPECHECK, tmp_path, ty_cmd) == 0
+        assert _run_gate_command("python", CheckKind.TYPECHECK, tmp_path, mypy_cmd) == 5
     (call,) = m_transcribed.call_args_list
-    assert call.args[0] == ["ty", "check"]
+    assert call.args[0] is ty_cmd
     assert call.args[1].report == "quality-ty.log"
     assert call.args[2] == tmp_path
     m_run.assert_called_once_with(["mypy", "src/"], check=False)
+
+
+# -- The Python ty gate's preparation (vergil-project/.github#2084, Task 5) -------
+
+_PY_TY = languages.language_transcripts("python", CheckKind.TYPECHECK)[0]
+_TY_CMD = ["ty", "check", "--error-on-warning", "src", "tests"]
+
+
+def _ty_stage(tmp_path: Path, cmd: list[str]) -> Any:
+    """The python TYPECHECK stage running *cmd*, prepared and run as the gate does."""
+    return _command_stage(
+        "typecheck",
+        [cmd],
+        mode="fail_defer",
+        run_cmd=partial(_run_gate_command, "python", CheckKind.TYPECHECK, tmp_path),
+        prepare=partial(_prepare_gate_command, "python", CheckKind.TYPECHECK),
+    )
+
+
+def test_prepare_refuses_a_ty_below_the_minimum(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        patch(_MOD + ".subprocess.run", return_value=_version("ty 1.2.9\n")),
+        patch(_MOD + ".progress.run") as m_run,
+    ):
+        assert _prepare_transcribed(_TY_CMD, _PY_TY) == 1
+    m_run.assert_not_called()
+    assert "error: ty 1.2.9 is older than the minimum 1.3.0 the gate requires" in (
+        capsys.readouterr().out
+    )
+
+
+def test_python_typecheck_stage_does_not_run_a_ty_below_the_minimum(tmp_path: Path) -> None:
+    with (
+        patch(_MOD + ".subprocess.run", return_value=_version("ty 1.2.9\n")),
+        patch(_MOD + ".progress.run") as m_run,
+        pytest.raises(ValidationError, match="1 of 1 typecheck command"),
+    ):
+        _ty_stage(tmp_path, _TY_CMD).fn(None)
+    m_run.assert_not_called()
+
+
+def test_python_typecheck_stage_runs_the_command_at_the_minimum(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        patch(_MOD + ".subprocess.run", return_value=_version("ty 1.3.0 (abc 2026-11-30)\n")),
+        patch(_MOD + ".progress.run", side_effect=_fake_progress_run(["ok"], 0)) as m_run,
+    ):
+        _ty_stage(tmp_path, _TY_CMD).fn(None)
+    m_run.assert_called_once()
+    assert m_run.call_args.args[0] == ty_check_argv((1, 3, 0))
+
+
+def test_prepare_fails_an_unparseable_ty_version_and_prints_its_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        patch(_MOD + ".subprocess.run", return_value=_version("ruff 9.9.9\n")),
+        patch(_MOD + ".progress.run") as m_run,
+    ):
+        assert _prepare_transcribed(_TY_CMD, _PY_TY) == 1
+    m_run.assert_not_called()
+    assert "ruff 9.9.9" in capsys.readouterr().out
+
+
+def test_prepare_fails_a_ty_version_probe_that_does_not_run(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with (
+        patch(_MOD + ".subprocess.run", side_effect=FileNotFoundError("no ty")),
+        patch(_MOD + ".progress.run") as m_run,
+    ):
+        assert _prepare_transcribed(_TY_CMD, _PY_TY) == 1
+    m_run.assert_not_called()
+    assert "could not run: no ty" in capsys.readouterr().out
+
+
+def test_rename_in_effect_rebuilds_the_console_line_and_transcript_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        ty_gate,
+        "TY_RULE_RENAMES",
+        (((1, 3, 0), "unsound-yield", "unsound-yield-renamed"),),
+    )
+    with (
+        patch(_MOD + ".subprocess.run", return_value=_version("ty 1.3.0\n")) as m_version,
+        patch(_MOD + ".progress.run", side_effect=_fake_progress_run(["ok"], 0)) as m_run,
+    ):
+        _ty_stage(tmp_path, ty_check_argv(ty_gate.TY_MINIMUM_VERSION)).fn(None)
+    rebuilt = ty_check_argv((1, 3, 0))
+    assert "unsound-yield-renamed" in rebuilt
+    assert m_version.call_count == 1
+    assert m_version.call_args.args[0] == ("ty", "--version")
+    assert m_run.call_args.args[0] == rebuilt
+    out = capsys.readouterr().out
+    assert f"Running (typecheck): {' '.join(rebuilt)}" in out
+    assert f"$ {' '.join(rebuilt)}\n" in (tmp_path / "quality-ty.log").read_text()
+
+
+def test_command_stage_prints_the_prepared_command_and_skips_a_refused_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rebuilt = PreparedCommand(cmd=["ty", "check", "rebuilt"], probes=())
+    runner = MagicMock(return_value=0)
+    stage = _command_stage(
+        "typecheck",
+        [["ty", "check", "first"], ["ty", "check", "second"]],
+        mode="fail_defer",
+        run_cmd=runner,
+        prepare=lambda cmd: rebuilt if cmd[-1] == "first" else 1,
+    )
+    with pytest.raises(ValidationError, match="1 of 2 typecheck command"):
+        stage.fn(None)
+    out = capsys.readouterr().out
+    assert "Running (typecheck): ty check rebuilt\n" in out
+    assert "second" not in out
+    runner.assert_called_once_with(rebuilt)
+
+
+def test_command_stage_with_prepare_and_no_runner_runs_the_prepared_command() -> None:
+    prepared = PreparedCommand(cmd=["ty", "check", "built"], probes=())
+    with patch(_MOD + ".progress.run", return_value=0) as m_run:
+        stage = _command_stage(
+            "typecheck",
+            [["ty", "check"]],
+            mode="fail_defer",
+            prepare=lambda _cmd: prepared,
+        )
+        stage.fn(None)
+    m_run.assert_called_once_with(["ty", "check", "built"], check=False)
+
+
+def test_prepare_refuses_a_checked_transcript_with_no_version_command() -> None:
+    bare = Transcript("ty", "quality-ty.log", ("ty", "check"), (), min_version=(1, 3, 0))
+    with pytest.raises(ValueError, match="names no version command"):
+        _prepare_transcribed(_TY_CMD, bare)
+
+
+def test_transcript_without_build_cmd_runs_its_registry_command_unchanged() -> None:
+    plain = Transcript("ty", "quality-ty.log", ("ty", "check"), (("ty", "--version"),))
+    with patch(_MOD + ".subprocess.run", return_value=_version("ty 0.0.9\n")):
+        prepared = _prepared(_TY_CMD, plain)
+    assert prepared.cmd == _TY_CMD
+    assert prepared.probes[0].text == "ty 0.0.9\n"
+    assert prepared.probes[0].ok is True
 
 
 @pytest.mark.parametrize(
@@ -461,7 +623,7 @@ def test_gate_stage_writes_every_declared_transcript(
         patch(_MOD + "._bootstrap_state", return_value=([], [])),
         patch(_MOD + "._find_custom_validator", return_value=None),
         patch(_MOD + ".typescript_tools.run_pre_gate_checks", return_value=[]),
-        patch(_MOD + ".subprocess.run", return_value=_version(stdout="tool 1.0\n")),
+        patch(_MOD + ".subprocess.run", return_value=_version(stdout="ty 1.3.0\n")),
         patch(_MOD + ".progress.run", side_effect=_fake_progress_run(["ran"], 0)),
     ):
         stages = _build_stages(kind.value, language, tmp_path)
@@ -470,7 +632,7 @@ def test_gate_stage_writes_every_declared_transcript(
     for transcript in languages.language_transcripts(language, kind):
         text = (tmp_path / transcript.report).read_text()
         assert text.startswith(f"# vrg-validate transcript: {transcript.tool}\n")
-        assert "tool 1.0\n" in text
+        assert "ty 1.3.0\n" in text
         assert text.endswith("ran\nexit status: 0\n")
 
 
@@ -553,7 +715,7 @@ def test_check_lint_runs_install_then_lint(tmp_path: Path) -> None:
         result = main(["--check", "lint"])
     assert result == 0
     assert "uv sync --frozen --group dev" in calls
-    assert "ruff check src/ tests/" in calls
+    assert f"ruff check --extend-select {','.join(ANN_RULES)} src/ tests/" in calls
 
 
 def test_check_lint_no_commands_without_language(tmp_path: Path) -> None:

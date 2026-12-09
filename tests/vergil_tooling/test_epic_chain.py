@@ -306,7 +306,7 @@ def test_item_count_is_read_from_the_total(
     def counted(query: str, **variables: object) -> dict[str, object]:
         answer = real(query, **variables)
         if query == epics._CONTAINER_QUERY:
-            answer["node"]["subIssues"]["totalCount"] = 2  # type: ignore[index]
+            answer["node"]["subIssues"]["totalCount"] = 2
         return cast("dict[str, object]", answer)
 
     monkeypatch.setattr(github, "graphql", counted)
@@ -320,7 +320,7 @@ def test_partial_listing_raises(graph: FakeSubIssueGraph, monkeypatch: pytest.Mo
     def short(query: str, **variables: object) -> dict[str, object]:
         answer = real(query, **variables)
         if query == epics._CONTAINER_QUERY:
-            answer["node"]["subIssues"]["totalCount"] = 4  # type: ignore[index]
+            answer["node"]["subIssues"]["totalCount"] = 4
         return cast("dict[str, object]", answer)
 
     monkeypatch.setattr(github, "graphql", short)
@@ -335,7 +335,7 @@ def test_truncated_labels_raise(graph: FakeSubIssueGraph, monkeypatch: pytest.Mo
     def short(query: str, **variables: object) -> dict[str, object]:
         answer = real(query, **variables)
         if query == epics._CONTAINER_QUERY:
-            answer["node"]["subIssues"]["nodes"][0]["labels"]["totalCount"] = 101  # type: ignore[index]
+            answer["node"]["subIssues"]["nodes"][0]["labels"]["totalCount"] = 101
         return cast("dict[str, object]", answer)
 
     monkeypatch.setattr(github, "graphql", short)

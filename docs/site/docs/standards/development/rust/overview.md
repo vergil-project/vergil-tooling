@@ -153,9 +153,7 @@ rules):
 - `test / evidence`: the nextest run under cargo-llvm-cov at 100% line and
   region coverage, and the doctests
 - `audit / evidence`: `cargo deny` against the fleet policy
-- `security / trivy` and `security / semgrep`
-- `security / codeql`, and GitHub's own `CodeQL` and `Trivy` checks
-  (CodeQL analyzes Rust)
+- `security / trivy` and `security / semgrep`, and GitHub's own `Trivy` check
 - `version / version-bump`, `docs / docs` and
   `test / integration / <version>`, when `vergil.toml` turns them on
 

@@ -12,7 +12,7 @@ single source of truth.
 
 For C++, the TYPECHECK stage is the **warnings build**: a full compile under
 each compiler and version with the curated warning set promoted to errors. There
-is no separate type checker the way Python has mypy or Rust has `cargo check` —
+is no separate type checker the way Python has ty or Rust has `cargo check` —
 the compiler itself, run strict, is the type-and-soundness gate.
 
 The warning flags are threaded into the build as a single `CMAKE_CXX_FLAGS`
