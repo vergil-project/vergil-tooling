@@ -20234,13 +20234,16 @@
 <h1 id="python-type-hints">Python Type Hints<a class="headerlink" href="#python-type-hints" title="Permanent link">&para;</a></h1>
 <h2 id="rule">Rule<a class="headerlink" href="#rule" title="Permanent link">&para;</a></h2>
 <p>All public functions and methods must have complete type hints. Enforce this
-with static type checkers: mypy in strict mode and ty with default settings.</p>
+with ty, the sole static type checker, run at the strict level the vrg-validate
+gate sets (see the overview). A <code># type: ignore</code> comment does not suppress
+anything there; a genuine false positive is suppressed with <code>ty: ignore[&lt;rule&gt;]</code>
+and its reason.</p>
 <h2 id="rationale">Rationale<a class="headerlink" href="#rationale" title="Permanent link">&para;</a></h2>
 <p>Type hints are documentation, enable static analysis, and catch bugs during
 development.</p>
 <h2 id="type-checker-parity-protocol">Type checker parity protocol<a class="headerlink" href="#type-checker-parity-protocol" title="Permanent link">&para;</a></h2>
-<p>Both <code>mypy</code> and <code>ty</code> are hard CI gates. Failing either one blocks the pull
-request.</p>
+<p><code>ty</code> is the hard CI gate. Failing it blocks the pull request. <code>mypy</code> is no
+longer run.</p>
 <p>When the tools disagree, follow this protocol:</p>
 <ol>
 <li>Run both checkers locally with the canonical commands and capture the exact

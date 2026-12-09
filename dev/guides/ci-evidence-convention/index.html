@@ -20794,7 +20794,7 @@ security SARIF are <strong>not</strong> per-version:</p>
 </tr>
 <tr>
 <td><code>quality</code></td>
-<td><code>quality-common.log</code>, <code>quality-custom.log</code>, <code>quality-build.log</code>, <code>quality-ruff-&lt;ver&gt;.json</code>, <code>quality-mypy-&lt;ver&gt;.xml</code></td>
+<td><code>quality-common.log</code>, <code>quality-custom.log</code>, <code>quality-build.log</code>, <code>quality-ruff-&lt;ver&gt;.json</code></td>
 </tr>
 <tr>
 <td><code>security</code></td>
@@ -21035,7 +21035,7 @@ writes no transcripts, passes without them, with a notice naming each one
 left out.</p>
 <p>Producers emit these files today: the check registry runs <code>pytest --cov …
 --cov-report=xml --junitxml=…</code>, <code>pip-audit</code> / license checks write <code>--output</code>
-JSON, and ruff / mypy write their machine-readable reports — each per Python
+JSON, and ruff writes its machine-readable report — each per Python
 version. The <strong>empty-payload guard</strong> enforces the prerequisite at harvest time:
 <strong>no bundle is attached until its reports carry real data</strong>, so a gate that
 emitted only an <code>evidence.json</code> envelope hard-fails rather than shipping an
@@ -21086,7 +21086,7 @@ self-describing and verifiable:</p>
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>   │   ├─ security/          # trivy-results.sarif, semgrep-results.sarif, evidence.json
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>   │   ├─ test/              # coverage-&lt;ver&gt;.xml, junit-&lt;ver&gt;.xml (per Python version), evidence.json
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>   │   ├─ audit/             # pip-audit-&lt;ver&gt;.json, licenses-&lt;ver&gt;.json (per Python version), evidence.json
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>   │   ├─ quality/           # quality-common.log, quality-custom.log, quality-ruff-&lt;ver&gt;.json, quality-mypy-&lt;ver&gt;.xml (per Python version), evidence.json
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>   │   ├─ quality/           # quality-common.log, quality-custom.log, quality-ruff-&lt;ver&gt;.json (per Python version), evidence.json
 <a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>   │   └─ sbom/              # sbom.cdx.json (only when the release built a package SBOM)
 <a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>   └─ README.md              # human orientation for the archive
 </code></pre></div>
