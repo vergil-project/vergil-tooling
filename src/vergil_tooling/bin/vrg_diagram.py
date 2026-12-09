@@ -64,9 +64,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def _render(paths: list[str]) -> int:
     try:
-        sources = (
-            [Path(path) for path in paths] if paths else diagram.find_sources(git.repo_root())
-        )
+        sources = [Path(path) for path in paths] if paths else diagram.find_sources(git.repo_root())
     except subprocess.CalledProcessError as exc:
         print(f"ERROR: git failed (exit {exc.returncode}): {' '.join(exc.cmd)}", file=sys.stderr)
         return EXIT_PROBLEM

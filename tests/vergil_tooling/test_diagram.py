@@ -80,9 +80,7 @@ def test_render_names_missing_source(tmp_path: Path, fake_d2: Path) -> None:
         diagram.render(source)
 
 
-def test_render_reports_missing_d2(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_render_reports_missing_d2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "context.d2"
     source.write_text("a -> b\n")
     empty_bin = tmp_path / "emptybin"

@@ -50,6 +50,15 @@ def find_sources(root: Path) -> list[Path]:
     Tracked and untracked files both count (``git ls-files --cached --others
     --exclude-standard``), so a new source is found before its first commit.
     """
-    command = ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    command = [
+        "git",
+        "-C",
+        str(root),
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ]
     listing = subprocess.run(command, check=True, capture_output=True, text=True).stdout  # noqa: S603
     return sorted(root / name for name in listing.split("\0") if name.endswith(".d2"))
