@@ -16756,6 +16756,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-diagram" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-diagram
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-ci-resolve" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -17555,6 +17566,8 @@
       
         
       
+        
+      
     
     
     
@@ -18066,6 +18079,34 @@
     
   
     vrg-design-sources
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/diagram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vrg-diagram
   
 
     
@@ -21832,6 +21873,17 @@
     <span class="md-ellipsis">
       
         validate_common (internal)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-diagram" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-diagram
       
     </span>
   </a>
@@ -28009,6 +28061,47 @@ carries Ansible content.</p>
 <tr>
 <td>Status</td>
 <td>Active (called internally by <code>vrg-validate</code>)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-diagram">vrg-diagram<a class="headerlink" href="#vrg-diagram" title="Permanent link">&para;</a></h3>
+<p>Renders D2 diagram sources to SVG with the fleet's pinned D2 binary and its
+ELK layout engine (<code>--layout elk</code>). It writes each SVG beside its <code>.d2</code>
+source, as <code>&lt;name&gt;.svg</code>. With no <code>PATH</code>, it renders every <code>*.d2</code> the
+repository has, tracked or not yet committed, that git does not ignore. It
+is a thin wrapper: it checks nothing in the source. The full page is
+<a href="../dev/diagram/"><code>vrg-diagram</code></a>.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_diagram</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>render [PATH ...]</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>Inside a dev container (run it as <code>vrg-container-run -- vrg-diagram render</code>)</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>Renders every source it can and reports each failure on its own stderr line, naming the file</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 every source rendered, 1 a problem (a missing source, a source D2 cannot parse, a failed discovery, or no source to render), 2 usage error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
 </tr>
 </tbody>
 </table>
