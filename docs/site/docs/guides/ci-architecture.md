@@ -150,7 +150,7 @@ Triggers on `pull_request` events. Runs the full validation suite.
   The custom job's transcript is `quality-custom.log`, and
   `quality / evidence` needs the job, so a failing custom validator fails
   that gate
-- `security` (`ci-security.yml`): CodeQL, Trivy and Semgrep
+- `security` (`ci-security.yml`): Trivy and Semgrep
 - `test` (`ci-test.yml`): the language's test command across the full
   version matrix
 - `version` (`ci-version-bump.yml`): fails when the PR's version equals
@@ -221,10 +221,9 @@ instead.
 
 The security scanners live in the reusable workflow
 `vergil-project/vergil-actions/.github/workflows/ci-security.yml`. It
-runs three scanner jobs and one aggregate. Because the caller's job is
+runs two scanner jobs and one aggregate. Because the caller's job is
 named `security`, the checks report as:
 
-- `security / codeql`
 - `security / trivy`
 - `security / semgrep`
 - `security / evidence`
@@ -243,10 +242,6 @@ security:
     container-suffix: python
 ```
 
-CodeQL is skipped when `run-codeql` is `false` (set for languages
-CodeQL does not support; `vrg-github-repo-init` reads the same language
-set as the [CI gates](#ci-gates) ruleset, so a repo is never required to
-report a CodeQL check its CI skips).
 `container-suffix` is a deprecated no-op here, and the old
 standards-compliance job is gone: PR issue linkage is now checked by
 `vrg-submit-pr` when it builds the PR body.
@@ -513,11 +508,10 @@ require these checks. The list is computed from
 | `version / version-bump` | `[project].release-model` is not `none` |
 | `package / evidence` | `vergil.toml` has `[package]` |
 | `images / evidence` | `[ci].images` is on |
-| `security / codeql`, `CodeQL` | CodeQL supports the language (`python`, `go`, `rust`, `cpp` or `typescript`) |
 | `Trivy` | Always |
 | `test / integration / <version>` | `[ci].integration-tests` is on (one per resolved version). No CI job produces it yet, so the setting is refused (#2721) |
 
-The bare `CodeQL` and `Trivy` checks come from GitHub
+The bare `Trivy` check comes from GitHub
 code scanning (GitHub Advanced Security), not from a workflow job. Every
 repository is public, so code scanning is always available and those
 checks are always required. The bare `Semgrep OSS` check is not required:
