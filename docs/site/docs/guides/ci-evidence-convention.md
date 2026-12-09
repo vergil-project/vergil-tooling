@@ -95,7 +95,7 @@ artifact. It is the gate's self-description:
   "gate": "security",
   "tools": [{ "name": "trivy", "version": "..." }, { "name": "semgrep", "version": "..." }],
   "metrics": { "findings_by_severity": { "critical": 0, "high": 0 } },
-  "files": ["python.sarif", "trivy-results.sarif", "semgrep-results.sarif"]
+  "files": ["trivy-results.sarif", "semgrep-results.sarif"]
 }
 ```
 
@@ -223,7 +223,7 @@ security SARIF are **not** per-version:
 | `test`    | `coverage-<ver>.xml`, `junit-<ver>.xml`                             |
 | `audit`   | `pip-audit-<ver>.json`, `licenses-<ver>.json`                       |
 | `quality` | `quality-common.log`, `quality-custom.log`, `quality-build.log`, `quality-ruff-<ver>.json`, `quality-mypy-<ver>.xml` |
-| `security`| `python.sarif`, `trivy-results.sarif`, `semgrep-results.sarif`      |
+| `security`| `trivy-results.sarif`, `semgrep-results.sarif`                      |
 
 A Rust repository's gates write their reports at the workspace root under
 these names, before `ci-quality.yml`, `ci-test.yml` and `ci-audit.yml` stage
@@ -413,7 +413,7 @@ v{version}-ci-evidence.tar.gz
    ├─ manifest.json          # top-level machine index (see below)
    ├─ checks.json            # raw check-runs snapshot (name, conclusion)
    ├─ gates/
-   │   ├─ security/          # python.sarif, trivy-results.sarif, semgrep-results.sarif, evidence.json
+   │   ├─ security/          # trivy-results.sarif, semgrep-results.sarif, evidence.json
    │   ├─ test/              # coverage-<ver>.xml, junit-<ver>.xml (per Python version), evidence.json
    │   ├─ audit/             # pip-audit-<ver>.json, licenses-<ver>.json (per Python version), evidence.json
    │   ├─ quality/           # quality-common.log, quality-custom.log, quality-ruff-<ver>.json, quality-mypy-<ver>.xml (per Python version), evidence.json
@@ -466,7 +466,7 @@ the provenance anchor, and a per-gate summary with per-file `sha256`:
       "conclusion": "success",
       "tools": [{ "name": "trivy", "version": "..." }, { "name": "semgrep", "version": "..." }],
       "metrics": { "findings_by_severity": { "critical": 0, "high": 0 } },
-      "files": [{ "path": "gates/security/python.sarif", "sha256": "..." }],
+      "files": [{ "path": "gates/security/trivy-results.sarif", "sha256": "..." }],
       "skipped": []
     },
     {
@@ -572,7 +572,7 @@ gate file's `sha256` matches its `manifest.json` entry:
 tar -xzf v2.1.129-ci-evidence.tar.gz
 cd evidence
 # For each gate file listed in manifest.json:
-sha256sum gates/security/python.sarif
+sha256sum gates/security/trivy-results.sarif
 # compare against manifest.json → gates[].files[].sha256
 ```
 
