@@ -90,6 +90,7 @@ from vergil_tooling.lib import (
     typescript_tools,
 )
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.container import in_dev_container as _in_dev_container
 from vergil_tooling.lib.container_cache import language_sources, unbootstrapped_manifests
 from vergil_tooling.lib.docs import (
     HUB_OVERRIDES_DIR,
@@ -486,20 +487,6 @@ def _interpreter_version(interpreter: Path) -> str:
 def _default_test_version() -> str:
     """Return the Python version the plain test stage runs on (the container's)."""
     return _interpreter_version(_test_interpreter(None, "cannot read the test interpreter version"))
-
-
-def _in_dev_container() -> bool:
-    if Path("/.dockerenv").exists():
-        return True
-    try:
-        with Path("/proc/1/mountinfo").open() as f:
-            for line in f:
-                parts = line.split()
-                if len(parts) >= 5 and parts[4] == "/" and "overlay" in parts:
-                    return True
-    except OSError:
-        pass
-    return False
 
 
 def _run_common_checks(repo_root: Path) -> int:  # noqa: ARG001
