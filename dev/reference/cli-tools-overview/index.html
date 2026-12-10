@@ -28073,7 +28073,9 @@ Lima on the Mac or off-platform (cloud). Subcommands: <code>create</code>, <code
 <code>rebuild</code>, <code>list</code>, <code>volumes</code>, <code>session</code> (launch a Claude session in the
 VM, with exactly two verbs: <code>--label</code> creates a named session and <code>--resume</code>
 attaches to an existing one by its exact name) and <code>cp</code> (copy files between
-the host and a VM). <code>vrg-vm grow-disk</code>
+the host and a VM). <code>vrg-vm restart</code> stops the VM, then runs the same start pipeline as
+<code>vrg-vm start</code>, with the same arguments, stage summary and exit status.
+<code>vrg-vm grow-disk</code>
 grows a Lima VM's disk in place to its configured size and refuses a
 shrink (see <a href="../vm-spec/#growing-a-lima-disk-in-place">VM Spec</a>).
 <code>vrg-vm update</code> reinstalls

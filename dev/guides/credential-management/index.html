@@ -20887,8 +20887,9 @@ when it was generated.</p>
    keeps using the old key until one of those happens:</p>
 </li>
 <li>
-<p><strong>Lima:</strong> <code>vrg-vm restart --identity &lt;identity&gt;</code> stops and
-     starts the VM, then re-injects credentials. This ends any session
+<p><strong>Lima:</strong> <code>vrg-vm restart --identity &lt;identity&gt;</code> stops the VM,
+     then starts it through the same pipeline as <code>vrg-vm start</code>, which
+     re-injects credentials. This ends any session
      running in the VM, so do it between sessions.</p>
 </li>
 <li><strong>Off-platform:</strong> <code>vrg-vm rebuild --identity &lt;identity&gt;</code>.
