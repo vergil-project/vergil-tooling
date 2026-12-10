@@ -145,27 +145,20 @@ def main(argv: list[str] | None = None) -> int:
     _add_identity_args(p_start)
     _add_workspace_arg(p_start)
     _add_name_arg(p_start)
-    p_start.add_argument(
-        "--allow-stale-vm",
-        action="store_true",
-        help="Start even if the VM exceeds the staleness threshold",
-    )
-    p_start.add_argument(
-        "--timeout",
-        default="30m",
-        help="How long to wait for VM to reach running status (default: 30m)",
-    )
-    progress.add_progress_args(p_start, ())
+    _add_start_pipeline_args(p_start)
 
     p_stop = sub.add_parser("stop", help="Stop VM")
     _add_identity_args(p_stop)
     _add_workspace_arg(p_stop)
     _add_name_arg(p_stop)
 
-    p_restart = sub.add_parser("restart", help="Restart VM and re-inject credentials")
+    p_restart = sub.add_parser(
+        "restart", help="Stop the VM, then start it through the full start pipeline"
+    )
     _add_identity_args(p_restart)
     _add_workspace_arg(p_restart)
     _add_name_arg(p_restart)
+    _add_start_pipeline_args(p_restart)
 
     p_update = sub.add_parser(
         "update", help="Reinstall vergil-tooling and refresh plugins in a running box (in place)"
@@ -1518,7 +1511,23 @@ def _cmd_create(args: argparse.Namespace) -> int:
 
 
 def _cmd_start(args: argparse.Namespace) -> int:
-    target = _resolve_target(args, borrow_allowed=True)
+    return _start_pipeline("start", args)
+
+
+def _cmd_restart(args: argparse.Namespace) -> int:
+    return _start_pipeline("restart", args)
+
+
+def _start_pipeline(verb: str, args: argparse.Namespace) -> int:
+    """Run the start pipeline for ``start``, or for ``restart`` after a stop.
+
+    Both verbs run the same prechecks and the same ``_start_stages()``, so they
+    cannot drift apart. Every precheck runs before the VM is stopped: a refusal
+    never leaves a restart's VM stopped.
+    """
+    # restart stops the VM, a MANAGE action, so a borrower is refused as it was
+    # before; only start (a USE action) follows a borrow to the lender's VM.
+    target = _resolve_target(args, borrow_allowed=verb == "start")
     name = target.identity_name
 
     if target.spec.off_platform:
@@ -1527,7 +1536,7 @@ def _cmd_start(args: argparse.Namespace) -> int:
 
     # The copy-config stage copies the host settings.json (#3988): refuse a
     # missing or unusable one before the VM is started.
-    if not _require_host_settings("start"):
+    if not _require_host_settings(verb):
         return 1
 
     if _preflight_target(target) != 0:
@@ -1550,14 +1559,18 @@ def _cmd_start(args: argparse.Namespace) -> int:
                 f"ERROR: VM '{target.instance}' is {age:.0f} days old"
                 f" (threshold: {target.spec.stale_days} days).\n"
                 f"Rebuild with: vrg-vm rebuild {ref}\n"
-                f"Override with: vrg-vm start --allow-stale-vm {ref}",
+                f"Override with: vrg-vm {verb} --allow-stale-vm {ref}",
                 file=sys.stderr,
             )
             return 1
 
-    print(f"Starting VM '{target.instance}' (identity: {name})...")
+    if verb == "restart":
+        print(f"Restarting VM '{target.instance}' (identity: {name})...")
+        stop_vm(target.instance)
+    else:
+        print(f"Starting VM '{target.instance}' (identity: {name})...")
     state = _LifecycleState(target=target, timeout=args.timeout)
-    return _run_lifecycle("start", state, _start_stages(), args)
+    return _run_lifecycle(verb, state, _start_stages(), args)
 
 
 _EPHEMERAL_MSG = (
@@ -1599,26 +1612,6 @@ def _cmd_stop(args: argparse.Namespace) -> int:
     stop_vm(instance)
 
     print(f"VM '{instance}' stopped.")
-    return 0
-
-
-def _cmd_restart(args: argparse.Namespace) -> int:
-    if _reject_if_off_platform(args):
-        return 1
-    name, identity, config, instance = _resolve_instance(args)
-
-    print(f"Restarting VM '{instance}' (identity: {name})...")
-    stop_vm(instance)
-    start_vm(instance)
-
-    print("Injecting credentials...")
-    transport = LimaTransport(instance)
-    inject_credentials(transport, identity)
-    inject_trusted_authors(transport, config.trusted_authors)
-    _inject_shared_paths(transport, config)
-    _inject_forge_access(transport, identity, name)
-
-    print(f"VM '{instance}' is running.")
     return 0
 
 
@@ -3571,6 +3564,21 @@ def _cmd_cp(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+
+
+def _add_start_pipeline_args(parser: argparse.ArgumentParser) -> None:
+    """The arguments ``start`` and ``restart`` share: both run the start pipeline."""
+    parser.add_argument(
+        "--allow-stale-vm",
+        action="store_true",
+        help="Start even if the VM exceeds the staleness threshold",
+    )
+    parser.add_argument(
+        "--timeout",
+        default="30m",
+        help="How long to wait for VM to reach running status (default: 30m)",
+    )
+    progress.add_progress_args(parser, ())
 
 
 def _add_identity_args(parser: argparse.ArgumentParser) -> None:
