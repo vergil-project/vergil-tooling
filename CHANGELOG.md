@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.381] - 2026-12-10
+
+### Bug fixes
+
+- make vrg-vm restart run the start pipeline (#5847)
+
 ## [2.1.380] - 2026-12-09
 
 ### Chores
