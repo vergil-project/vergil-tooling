@@ -265,8 +265,9 @@ when it was generated.
    when the VM is created, started, restarted, or rebuilt. A running VM
    keeps using the old key until one of those happens:
 
-   - **Lima:** `vrg-vm restart --identity <identity>` stops and
-     starts the VM, then re-injects credentials. This ends any session
+   - **Lima:** `vrg-vm restart --identity <identity>` stops the VM,
+     then starts it through the same pipeline as `vrg-vm start`, which
+     re-injects credentials. This ends any session
      running in the VM, so do it between sessions.
    - **Off-platform:** `vrg-vm rebuild --identity <identity>`.
      Off-platform VMs do not support `restart`, so the rebuild destroys

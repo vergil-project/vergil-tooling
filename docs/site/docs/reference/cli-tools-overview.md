@@ -3948,7 +3948,9 @@ Lima on the Mac or off-platform (cloud). Subcommands: `create`, `start`,
 `rebuild`, `list`, `volumes`, `session` (launch a Claude session in the
 VM, with exactly two verbs: `--label` creates a named session and `--resume`
 attaches to an existing one by its exact name) and `cp` (copy files between
-the host and a VM). `vrg-vm grow-disk`
+the host and a VM). `vrg-vm restart` stops the VM, then runs the same start pipeline as
+`vrg-vm start`, with the same arguments, stage summary and exit status.
+`vrg-vm grow-disk`
 grows a Lima VM's disk in place to its configured size and refuses a
 shrink (see [VM Spec](vm-spec.md#growing-a-lima-disk-in-place)).
 `vrg-vm update` reinstalls
