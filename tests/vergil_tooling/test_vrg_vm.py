@@ -822,7 +822,9 @@ class TestRestart:
         # Guards against drift: restart must run exactly the stages start runs.
         start_calls: list[list[str]] = []
         restart_calls: list[list[str]] = []
-        with patch("vergil_tooling.lib.progress.run_pipeline", side_effect=_pipeline_spy(start_calls)):
+        with patch(
+            "vergil_tooling.lib.progress.run_pipeline", side_effect=_pipeline_spy(start_calls)
+        ):
             assert main(["start", "--config", str(config_file)]) == 0
         with patch(
             "vergil_tooling.lib.progress.run_pipeline", side_effect=_pipeline_spy(restart_calls)
@@ -1435,8 +1437,10 @@ class TestTrustedAuthorsDelivery:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         assert main(["restart", "--config", str(trusted_config_file)]) == 0
-        err = capsys.readouterr().err
-        assert "no top-level shared_root" in err
+        # The credentials stage runs inside the pipeline, which routes its prints
+        # through the progress renderer rather than the raw stderr.
+        captured = capsys.readouterr()
+        assert "no top-level shared_root" in captured.out + captured.err
         mock_shared.assert_called_once()
 
     @staticmethod
@@ -8147,8 +8151,8 @@ def test_restart_named_instance_targets_handle_lima(
     monkeypatch.setattr(vrg_vm, "stop_vm", lambda i: stopped.append(i))
     ran: list[tuple[str, str]] = []
 
-    def fake_run(verb: str, state: object, stages: object, args: object) -> int:
-        ran.append((verb, state.target.instance))  # type: ignore[attr-defined]
+    def fake_run(verb: str, state: Any, stages: Any, args: Any) -> int:
+        ran.append((verb, state.target.instance))
         return 0
 
     monkeypatch.setattr(vrg_vm, "_run_lifecycle", fake_run)
