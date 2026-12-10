@@ -12,11 +12,12 @@ import textwrap
 import time
 import types
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
+from vergil_tooling.bin import vrg_vm
 from vergil_tooling.bin.vrg_vm import (
     BorrowError,
     CopyPlanError,
@@ -53,7 +54,7 @@ from vergil_tooling.bin.vrg_vm import (
     resolve_borrow,
     warn_if_off_host,
 )
-from vergil_tooling.lib import identity_mode, vm_cloud, vm_memory
+from vergil_tooling.lib import identity_mode, progress, vm_cloud, vm_memory
 from vergil_tooling.lib.identity import Identity, IdentityConfig
 from vergil_tooling.lib.trusted_authors import OrgConfig, TrustedAuthors
 from vergil_tooling.lib.vm_backend import select_backend
@@ -727,12 +728,33 @@ class TestStop:
         mock_stop.assert_called_once_with("audit-agent")
 
 
+def _pipeline_spy(calls: list[list[str]], order: list[str] | None = None) -> Any:
+    """Wrap ``progress.run_pipeline``: record each run's stage names, then run for real.
+
+    ``order``, when given, also gets a ``"pipeline"`` entry per run, so a test can
+    place the pipeline relative to other calls.
+    """
+    real = progress.run_pipeline
+
+    def spy(ctx: Any, stages: Any, **kwargs: Any) -> int:
+        calls.append([s.name for s in stages])
+        if order is not None:
+            order.append("pipeline")
+        return real(ctx, stages, **kwargs)
+
+    return spy
+
+
 class TestRestart:
     @patch("vergil_tooling.bin.vrg_vm.inject_credentials")
     @patch("vergil_tooling.bin.vrg_vm.start_vm")
     @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
     def test_restart(
         self,
+        _status: MagicMock,
+        _age: MagicMock,
         mock_stop: MagicMock,
         mock_start: MagicMock,
         mock_inject: MagicMock,
@@ -740,9 +762,185 @@ class TestRestart:
     ) -> None:
         result = main(["restart", "--config", str(config_file)])
         assert result == 0
-        mock_stop.assert_called_once()
+        mock_stop.assert_called_once_with("vergil-agent")
         mock_start.assert_called_once()
         mock_inject.assert_called_once()
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_restart_runs_the_start_stages_after_stop(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        mock_stop: MagicMock,
+        mock_start: MagicMock,
+        config_file: Path,
+    ) -> None:
+        order: list[str] = []
+        mock_stop.side_effect = lambda _i: order.append("stop")
+        calls: list[list[str]] = []
+        with patch(
+            "vergil_tooling.lib.progress.run_pipeline", side_effect=_pipeline_spy(calls, order)
+        ):
+            assert main(["restart", "--config", str(config_file)]) == 0
+        assert order == ["stop", "pipeline"]
+        assert calls == [[s.name for s in vrg_vm._start_stages()]]
+        mock_start.assert_called_once()
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_restart_prints_restarting_line_not_starting(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        _stop: MagicMock,
+        _start: MagicMock,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["restart", "--config", str(config_file)]) == 0
+        out = capsys.readouterr().out
+        assert "Restarting VM 'vergil-agent' (identity: vergil)..." in out
+        assert "Starting VM" not in out
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_restart_and_start_run_the_same_stages(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        _stop: MagicMock,
+        _start: MagicMock,
+        config_file: Path,
+    ) -> None:
+        # Guards against drift: restart must run exactly the stages start runs.
+        start_calls: list[list[str]] = []
+        restart_calls: list[list[str]] = []
+        with patch("vergil_tooling.lib.progress.run_pipeline", side_effect=_pipeline_spy(start_calls)):
+            assert main(["start", "--config", str(config_file)]) == 0
+        with patch(
+            "vergil_tooling.lib.progress.run_pipeline", side_effect=_pipeline_spy(restart_calls)
+        ):
+            assert main(["restart", "--config", str(config_file)]) == 0
+        expected = [s.name for s in vrg_vm._start_stages()]
+        assert start_calls == [expected]
+        assert restart_calls == [expected]
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=9999.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_restart_refuses_stale_vm_before_stopping(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        mock_stop: MagicMock,
+        mock_start: MagicMock,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["restart", "--config", str(config_file)]) == 1
+        mock_stop.assert_not_called()
+        mock_start.assert_not_called()
+        err = capsys.readouterr().err
+        assert "vrg-vm restart --allow-stale-vm" in err
+        assert "vrg-vm start" not in err
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=9999.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_restart_honours_allow_stale_vm(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        mock_stop: MagicMock,
+        mock_start: MagicMock,
+        config_file: Path,
+    ) -> None:
+        result = main(["restart", "--config", str(config_file), "--allow-stale-vm"])
+        assert result == 0
+        mock_stop.assert_called_once_with("vergil-agent")
+        mock_start.assert_called_once()
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="")
+    def test_restart_missing_vm_does_not_stop(
+        self,
+        _status: MagicMock,
+        mock_stop: MagicMock,
+        mock_start: MagicMock,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["restart", "--config", str(config_file)]) == 1
+        mock_stop.assert_not_called()
+        mock_start.assert_not_called()
+        assert "does not exist" in capsys.readouterr().err
+
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_restart_host_settings_refusal_does_not_stop(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        mock_stop: MagicMock,
+        mock_start: MagicMock,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        with patch("vergil_tooling.bin.vrg_vm._require_host_settings", return_value=False):
+            assert main(["restart", "--config", str(config_file)]) == 1
+        mock_stop.assert_not_called()
+        mock_start.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("failing", "exit_code"),
+        [
+            ("vergil_tooling.bin.vrg_vm.update_tooling", 0),  # warn-mode stage
+            ("vergil_tooling.bin.vrg_vm.update_plugins", 1),  # fail-fast stage
+        ],
+    )
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_restart_exit_and_summary_match_start(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        _stop: MagicMock,
+        _start: MagicMock,
+        failing: str,
+        exit_code: int,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        def run(verb: str) -> tuple[int, str]:
+            with patch(failing, side_effect=RuntimeError("boom")):
+                rc = main([verb, "--config", str(config_file)])
+            captured = capsys.readouterr()
+            return rc, captured.out + captured.err
+
+        start_rc, start_out = run("start")
+        restart_rc, restart_out = run("restart")
+        assert start_rc == restart_rc == exit_code
+        # Only the verb may differ: the opening "Restarting VM" line and the
+        # "vrg-vm restart" pipeline label. Everything else, the summary included,
+        # must read the same as start's.
+        normalised = restart_out.replace("Restarting VM", "Starting VM").replace(
+            "vrg-vm restart", "vrg-vm start"
+        )
+        assert normalised == start_out
 
 
 _GIB = 1024**3
@@ -1174,8 +1372,12 @@ class TestTrustedAuthorsDelivery:
 
     @patch("vergil_tooling.bin.vrg_vm.start_vm")
     @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
     def test_shared_paths_injected_with_trusted_authors_on_restart(
         self,
+        _status: MagicMock,
+        _age: MagicMock,
         _stop: MagicMock,
         _start: MagicMock,
         mock_shared: MagicMock,
@@ -1220,8 +1422,12 @@ class TestTrustedAuthorsDelivery:
 
     @patch("vergil_tooling.bin.vrg_vm.start_vm")
     @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
     def test_missing_shared_root_warns_naming_the_setting(
         self,
+        _status: MagicMock,
+        _age: MagicMock,
         _stop: MagicMock,
         _start: MagicMock,
         mock_shared: MagicMock,
@@ -1315,8 +1521,12 @@ class TestTrustedAuthorsDelivery:
 
     @patch("vergil_tooling.bin.vrg_vm.start_vm")
     @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
     def test_restart_delivers_trusted_authors(
         self,
+        _status: MagicMock,
+        _age: MagicMock,
         _stop: MagicMock,
         _start: MagicMock,
         mock_trusted: MagicMock,
@@ -1514,8 +1724,12 @@ class TestForgeAccessDelivery:
 
     @patch("vergil_tooling.bin.vrg_vm.start_vm")
     @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
     def test_restart_delivers_forge_access(
         self,
+        _status: MagicMock,
+        _age: MagicMock,
         _stop: MagicMock,
         _start: MagicMock,
         forge: MagicMock,
@@ -7836,6 +8050,8 @@ def _restart_args(
         workspace=workspace,
         name=name,
         tag="",
+        timeout="30m",
+        allow_stale_vm=False,
         identity="vergil-user",
         config=None,
     )
@@ -7910,33 +8126,36 @@ def test_start_named_off_platform_still_rejected(
     assert "ephemeral" in capsys.readouterr().err.lower()
 
 
+class _FakeLimaTarget:
+    """A non-dedicated, Lima-backed target on a named instance (no spec drift gate)."""
+
+    def __init__(self, instance: str) -> None:
+        self.instance = instance
+        self.identity_name = "vergil-user"
+        self.spec = types.SimpleNamespace(off_platform=False, dedicated=False, stale_days=30)
+
+
 def test_restart_named_instance_targets_handle_lima(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """restart --name routes stop_vm/start_vm to the 4-segment Lima instance name."""
-    from vergil_tooling.bin import vrg_vm
-
-    monkeypatch.setattr(vrg_vm, "_reject_if_off_platform", lambda args: False)
-    monkeypatch.setattr(
-        vrg_vm,
-        "_resolve_instance",
-        lambda args: (
-            "vergil-user",
-            _FakeIdentity(),
-            _FakeConfig(),
-            "vergil-user.lmf.mq.cloud-x86",
-        ),
-    )
+    """restart --name stops and starts the 4-segment Lima instance name."""
+    instance = "vergil-user.lmf.mq.cloud-x86"
+    monkeypatch.setattr(vrg_vm, "_resolve_target", lambda args, **k: _FakeLimaTarget(instance))
+    monkeypatch.setattr(vrg_vm, "vm_status", lambda i: "Running")
+    monkeypatch.setattr(vrg_vm, "vm_age_days", lambda i: 1.0)
     stopped: list[str] = []
-    started: list[str] = []
     monkeypatch.setattr(vrg_vm, "stop_vm", lambda i: stopped.append(i))
-    monkeypatch.setattr(vrg_vm, "start_vm", lambda i: started.append(i))
-    # inject_credentials is already stubbed by the autouse _stub_guest_transport; a
-    # monkeypatch of it here would outlive that fixture's patch (#5465).
+    ran: list[tuple[str, str]] = []
+
+    def fake_run(verb: str, state: object, stages: object, args: object) -> int:
+        ran.append((verb, state.target.instance))  # type: ignore[attr-defined]
+        return 0
+
+    monkeypatch.setattr(vrg_vm, "_run_lifecycle", fake_run)
     args = _restart_args(workspace="lmf/mq", name="cloud-x86")
     assert vrg_vm._cmd_restart(args) == 0
-    assert stopped == ["vergil-user.lmf.mq.cloud-x86"]
-    assert started == ["vergil-user.lmf.mq.cloud-x86"]
+    assert stopped == [instance]
+    assert ran == [("restart", instance)]
 
 
 def test_restart_named_off_platform_still_rejected(
