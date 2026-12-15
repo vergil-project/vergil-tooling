@@ -1496,6 +1496,31 @@ its chain's head, with a line saying so.
 | Exit codes | 0 linked, 1 error |
 | Status | Active |
 
+### vrg-cutover
+
+The cutover tools for the move of an org from GitHub to the local Forgejo
+(epic vergil-project/.github#2172). `vrg-cutover capture` reads the org's
+sub-issue graph, its `Blocked-by:` lines and its native blocked-by links, and
+every imported item of authored text (issue and PR bodies, comments, reviews,
+review comments and release notes) written by an account outside the fleet's
+accounts. It lists every shape the migration cannot map (a body-only `Parent:`,
+a blocked-by edge on an epic or archive, a sub-issue under a plain issue, a
+cross-org link on an open issue, a `Blocked-by:` naming a PR, two issues that
+block each other) and every outside item by kind and author, never by text.
+With `--check` it writes nothing; without it, it writes the link graph file to
+`--out` once no problem remains. The fleet's accounts and their GitHub account
+types come from the `--accounts` TOML file, never from code. The org is a flag
+with no default.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_cutover` |
+| Args | `capture` with `--org` (required), `--accounts` (required), `--out` (required), `--check` |
+| Preconditions | GitHub App credentials for the org |
+| Failure mode | A bad accounts file, or a read that GitHub cannot answer whole, on stderr |
+| Exit codes | 0 no problem remains, 1 a problem remains or the read failed, 2 a usage error |
+| Status | Active |
+
 ### vrg-epic-parent
 
 Print a task's epic and the epic's kind, read through the epic's

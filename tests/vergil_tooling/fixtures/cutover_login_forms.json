@@ -1,0 +1,24 @@
+{
+  "id": "I_kwDOAAA",
+  "databaseId": 4000,
+  "number": 1,
+  "state": "OPEN",
+  "body": "an issue",
+  "author": {"login": "wphillipmoore", "__typename": "User"},
+  "labels": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}},
+  "parent": null,
+  "subIssues": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}},
+  "blockedBy": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}},
+  "comments": {
+    "nodes": [
+      {"databaseId": 5001, "author": {"login": "app/vergil-project-automation", "__typename": "Bot"}, "body": "text"},
+      {"databaseId": 5002, "author": {"login": "Vergil-Project-Automation", "__typename": "Bot"}, "body": "text"},
+      {"databaseId": 5003, "author": {"login": "dependabot[bot]", "__typename": "Bot"}, "body": "text"},
+      {"databaseId": 5004, "author": {"login": "dependabot", "__typename": "Bot"}, "body": "text"},
+      {"databaseId": 5005, "author": {"login": "WPhillipMoore", "__typename": "User"}, "body": "text"},
+      {"databaseId": 5006, "author": {"login": "wphillipmoore-vergil-user", "__typename": "User"}, "body": "text"},
+      {"databaseId": 5007, "author": {"login": "app/wphillipmoore", "__typename": "Bot"}, "body": "text"}
+    ],
+    "pageInfo": {"hasNextPage": false, "endCursor": null}
+  }
+}
