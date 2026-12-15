@@ -8,6 +8,14 @@ by kind and author, never by text. With ``--check`` it writes nothing; without
 it, it writes the link graph file to ``--out`` once no problem remains. Exits 0
 when no problem remains, 1 when any does or the read fails, 2 on a usage error.
 
+``vrg-cutover fold-advisories --org <org> --forge-org <forge-org> [--close]``
+writes each GitHub security advisory of the org onto the Forgejo issues it
+tracks (a comment and the ``security`` label), safe to run again. It lists the
+advisories it refused (an open one tracking nothing or an issue outside the
+org), listed apart and skipped as moved, by ID only, never by text. With
+``--close`` it closes each open advisory once all its issues carry it. Exits 1
+only when an advisory was refused or the run failed, 2 on a usage error.
+
 The org is always a flag with no default.
 """
 
@@ -20,15 +28,48 @@ from pathlib import Path
 
 from vergil_tooling.lib import github
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.cutover import advisories as advisories_lib
 from vergil_tooling.lib.cutover import capture as capture_lib
 from vergil_tooling.lib.cutover.accounts import AccountsError, load_accounts
 from vergil_tooling.lib.cutover.graph import write_graph
+from vergil_tooling.lib.forgejo.client import ForgejoError, forge_client
 
 
 @cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.command == "fold-advisories":
+        return _fold(args)
     return _capture(args)
+
+
+def _fold(args: argparse.Namespace) -> int:
+    try:
+        with github.target_org(args.org):
+            summary = advisories_lib.fold(
+                forge_client(), args.org, args.forge_org, close=args.close
+            )
+    except (ForgejoError, github.GitHubAPIError, RuntimeError, ValueError, TypeError) as exc:
+        print(f"vrg-cutover: {exc}", file=sys.stderr)
+        return 1
+    print(f"Written: {summary.written}")
+    print(f"Present: {summary.present}")
+    print(f"Closed: {summary.closed}")
+    for title, rows in (
+        ("Refused", summary.refused),
+        ("Listed apart", summary.listed_apart),
+        ("Skipped (moved)", summary.skipped_moved),
+    ):
+        print(f"{title}: {len(rows)}")
+        for row in rows:
+            print(f"  {row}")
+    if summary.refused:
+        print(
+            "vrg-cutover: advisories were refused; fix their tracking and run again.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 def _capture(args: argparse.Namespace) -> int:
@@ -77,6 +118,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     cap.add_argument("--out", required=True, help="Where to write the link graph file")
     cap.add_argument(
         "--check", action="store_true", help="List problems and outside items; write nothing"
+    )
+    fold = commands.add_parser(
+        "fold-advisories", help="Write an org's security advisories onto the Forgejo issues"
+    )
+    fold.add_argument("--org", required=True, help="The GitHub org whose advisories to fold")
+    fold.add_argument("--forge-org", required=True, help="The Forgejo org holding the issues")
+    fold.add_argument(
+        "--close", action="store_true", help="Close each open advisory once it is written"
     )
     return parser.parse_args(argv)
 

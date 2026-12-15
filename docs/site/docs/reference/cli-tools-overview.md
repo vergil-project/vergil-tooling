@@ -1512,13 +1512,25 @@ With `--check` it writes nothing; without it, it writes the link graph file to
 types come from the `--accounts` TOML file, never from code. The org is a flag
 with no default.
 
+`vrg-cutover fold-advisories` writes every GitHub security advisory of the org,
+in every state, onto the Forgejo issues it tracks: one comment whose first line
+is `<!-- advisory: <GHSA-id> -->` followed by the advisory's summary and
+description, and the `security` label. An issue that already carries the comment
+is left alone, so the command is safe to run again. The details are held in a
+private file outside git and deleted once written. A moved original is skipped;
+an open advisory that tracks nothing, or an issue outside the org, is refused
+and written nowhere; a closed one in that state is listed apart and its in-org
+issues are still written. It prints counts and lists advisory IDs, never text.
+With `--close` each open advisory whose every issue now carries its details is
+closed on GitHub.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_cutover` |
-| Args | `capture` with `--org` (required), `--accounts` (required), `--out` (required), `--check` |
-| Preconditions | GitHub App credentials for the org |
-| Failure mode | A bad accounts file, or a read that GitHub cannot answer whole, on stderr |
-| Exit codes | 0 no problem remains, 1 a problem remains or the read failed, 2 a usage error |
+| Args | `capture` with `--org` (required), `--accounts` (required), `--out` (required), `--check`; `fold-advisories` with `--org` (required), `--forge-org` (required), `--close` |
+| Preconditions | GitHub App credentials for the org; for `fold-advisories`, the machine's forge credential |
+| Failure mode | A bad accounts file, a missing forge credential, or a read or write that GitHub or the forge cannot answer whole, on stderr |
+| Exit codes | 0 no problem remains (`fold-advisories`: no advisory refused), 1 a problem remains, an advisory was refused or the run failed, 2 a usage error |
 | Status | Active |
 
 ### vrg-epic-parent
