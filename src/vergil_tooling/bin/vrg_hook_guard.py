@@ -75,6 +75,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -297,9 +298,13 @@ def _vrg_gh_invoked(command: str) -> bool:
         words = simple[_command_start(simple) :]
         if words and words[0] == "vrg-gh":
             return True
-        if len(words) > 2 and words[0] in ("bash", "sh") and words[1] == "-c":  # noqa: PLR2004
-            if _vrg_gh_invoked(words[2]):
-                return True
+        if (
+            len(words) > 2  # noqa: PLR2004
+            and words[0] in ("bash", "sh")
+            and words[1] == "-c"
+            and _vrg_gh_invoked(words[2])
+        ):
+            return True
     return False
 
 
@@ -327,9 +332,13 @@ def _forge_repo(repo_root: Path) -> bool:
 
 def _origin_url(repo_root: Path) -> str | None:
     """The URL of *repo_root*'s ``origin`` remote, or ``None`` when it has none."""
+    git = shutil.which("git")
+    if git is None:
+        msg = f"git could not run to read the origin of {repo_root} (git is not on PATH)"
+        raise _OriginError(msg)
     try:
         proc = subprocess.run(  # noqa: S603 - fixed argv, the origin key only
-            ["git", "-C", str(repo_root), "config", "--get", "remote.origin.url"],
+            [git, "-C", str(repo_root), "config", "--get", "remote.origin.url"],
             capture_output=True,
             text=True,
             check=False,

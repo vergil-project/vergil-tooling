@@ -1270,7 +1270,9 @@ def _deny_reason(command: str, cwd: Path) -> str | None:
 
 
 class TestForgeOrigin:
-    @pytest.mark.parametrize("command", ["gh pr list", "gh issue view 5", "cd {repo} && gh pr list"])
+    @pytest.mark.parametrize(
+        "command", ["gh pr list", "gh issue view 5", "cd {repo} && gh pr list"]
+    )
     def test_raw_gh_on_forge_names_forge_tools(
         self, forge_home: Path, tmp_path: Path, command: str
     ) -> None:
@@ -1298,7 +1300,9 @@ class TestForgeOrigin:
         assert "vrg-forge-issue" in reason
         assert "vrg-forge-pr" in reason
 
-    def test_quoted_vrg_gh_on_forge_is_not_a_command(self, forge_home: Path, tmp_path: Path) -> None:
+    def test_quoted_vrg_gh_on_forge_is_not_a_command(
+        self, forge_home: Path, tmp_path: Path
+    ) -> None:
         repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
         assert _deny_reason("echo 'vrg-gh issue list'", repo) is None
 
@@ -1316,7 +1320,9 @@ class TestForgeOrigin:
         "command",
         ["vrg-forge-issue view 5", "vrg-forge-pr list", "vrg-forge-pr view 7 --json title"],
     )
-    def test_vrg_forge_allowed_on_forge(self, forge_home: Path, tmp_path: Path, command: str) -> None:
+    def test_vrg_forge_allowed_on_forge(
+        self, forge_home: Path, tmp_path: Path, command: str
+    ) -> None:
         repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
         assert _deny_reason(command, repo) is None
 
@@ -1339,7 +1345,9 @@ class TestForgeOrigin:
         repo = _clone(tmp_path, _GITHUB_ORIGIN, {"forge": _FORGE_ORIGIN_REPO})
         assert _deny_reason("gh pr list", repo) == _GH_DENY_REASON
 
-    def test_forge_origin_with_github_remote_is_forge(self, forge_home: Path, tmp_path: Path) -> None:
+    def test_forge_origin_with_github_remote_is_forge(
+        self, forge_home: Path, tmp_path: Path
+    ) -> None:
         repo = _clone(tmp_path, _FORGE_ORIGIN_REPO, {"github": _GITHUB_ORIGIN})
         reason = _deny_reason("gh pr list", repo)
         assert reason is not None
@@ -1386,7 +1394,7 @@ class TestForgeOrigin:
         assert ("permissionDecision" in out) == (command == "git status")
 
     def test_origin_unreadable_by_git_fails_closed(self, forge_home: Path, tmp_path: Path) -> None:
-        # A ``.git`` file pointing at no gitdir: git fails (not "origin unset"), so origin is unreadable.
+        # A ``.git`` file naming no gitdir: git fails, which is not "origin unset".
         broken = tmp_path / "broken"
         broken.mkdir()
         (broken / "vergil.toml").write_text("")
@@ -1401,3 +1409,12 @@ class TestForgeOrigin:
         monkeypatch.setenv("PATH", str(tmp_path / "no-such-bin"))
         rc, out, err = _run_agent("gh pr list", repo)
         _assert_fail_closed(rc, out, err, "could not run")
+
+    def test_git_failing_to_start_fails_closed(self, forge_home: Path, tmp_path: Path) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        with patch(
+            "vergil_tooling.bin.vrg_hook_guard.subprocess.run",
+            side_effect=OSError("exec format error"),
+        ):
+            rc, out, err = _run_agent("gh pr list", repo)
+        _assert_fail_closed(rc, out, err, "exec format error")
