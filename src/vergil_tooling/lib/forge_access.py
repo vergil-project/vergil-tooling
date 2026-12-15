@@ -23,6 +23,27 @@ DEFAULT_FORGE_PORT = 3300
 
 ORIGIN_PATTERN = re.compile(r"^http://forge\.home\.arpa:([0-9]+)/$")
 
+# The file ``vrg-vm`` stamps into every agent VM it builds (``vm_guest``,
+# ``vm_cloud``) and the Mac never has. It is the one test for "am I in an
+# agent VM": every choice of forge credential between guest and host calls
+# :func:`in_guest`, and no caller writes a check of its own.
+GUEST_MARKER = Path("/etc/vergil/vm-spec.fingerprint")
+
+
+def in_guest() -> bool:
+    """Return whether this machine is an agent VM ``vrg-vm`` built (the marker exists)."""
+    return GUEST_MARKER.exists()
+
+
+def guest_token_path() -> Path:
+    """The agent's forge token in a guest, written by ``inject_forge_access``."""
+    return Path.home() / ".config" / "vergil" / "forge-token"
+
+
+def human_token_path() -> Path:
+    """The human's forge token on the host, made by the human and only read by the tooling."""
+    return Path.home() / ".config" / "vergil" / "forge-human-token"
+
 
 def services_hosts_path() -> Path:
     """The services host's hosts lines (``<address> <name>``)."""

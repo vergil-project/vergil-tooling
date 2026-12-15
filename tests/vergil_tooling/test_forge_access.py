@@ -70,3 +70,25 @@ def test_port_of_a_malformed_origin_is_refused(tmp_path: Path) -> None:
     origin.write_text("nonsense\n")
     with pytest.raises(SystemExit):
         forge_access.forge_port(origin)
+
+
+def test_in_guest_true_only_with_fingerprint_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "vm-spec.fingerprint"
+    monkeypatch.setattr(forge_access, "GUEST_MARKER", marker)
+    assert forge_access.in_guest() is False
+    marker.write_text("abc\n")
+    assert forge_access.in_guest() is True
+
+
+def test_guest_marker_is_the_file_vrg_vm_stamps() -> None:
+    assert Path("/etc/vergil/vm-spec.fingerprint") == forge_access.GUEST_MARKER
+
+
+def test_token_paths_are_under_the_vergil_config_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert forge_access.guest_token_path() == tmp_path / ".config/vergil/forge-token"
+    assert forge_access.human_token_path() == tmp_path / ".config/vergil/forge-human-token"

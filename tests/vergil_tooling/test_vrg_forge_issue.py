@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import io
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+
+from tests.vergil_tooling.forgejo_fake import OWNER, REPO, ForgeFake
+from vergil_tooling.bin import vrg_forge_issue
+from vergil_tooling.lib.epics import IssueRef
+from vergil_tooling.lib.forgejo import issues
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoClient
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+_SLUG = f"{OWNER}/{REPO}"
+
+
+def _ref(n: int) -> IssueRef:
+    return IssueRef(OWNER, REPO, n)
+
+
+@pytest.fixture()
+def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
+    with ForgeFake() as f:
+        monkeypatch.setattr(vrg_forge_issue, "forge_client", lambda: ForgejoClient(f.origin, "t"))
+        yield f
+
+
+def _run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    rc = vrg_forge_issue.main(argv)
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
+def _body(tmp_path: Path, text: str = "the body") -> str:
+    path = tmp_path / "body.md"
+    path.write_text(text)
+    return str(path)
+
+
+def test_read_shows_original_author(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.add_issue(
+        1, title="T", body="B", labels=("epic",), author="migrator", original_author="out"
+    )
+    fake.add_comment(1, "fleet words", author="agent")
+    fake.add_comment(1, "outside words", author="migrator", original_author="stranger")
+
+    rc, out, _ = _run(["read", f"{_SLUG}#1"], capsys)
+
+    assert rc == 0
+    assert "== org/repo#1 issue open: T" in out
+    assert "labels: epic" in out
+    assert "-- body by migrator (original author: out)\nB" in out
+    assert "by agent\nfleet words" in out
+    assert "by migrator (original author: stranger)\noutside words" in out
+    assert out.count("original author:") == 2  # shown only where one is set
+
+
+def test_read_a_pull_request_with_no_labels(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1, pull=True)
+    _, out, _ = _run(["read", f"{_SLUG}#1"], capsys)
+    assert "pull request open" in out
+    assert "labels: (none)" in out
+
+
+def test_read_json(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.add_issue(1, labels=("b", "a"), original_author="out")
+    fake.add_comment(1, "c", author="agent")
+
+    rc, out, _ = _run(["read", f"{_SLUG}#1", "--json"], capsys)
+
+    data = json.loads(out)
+    assert rc == 0
+    assert data["ref"] == f"{_SLUG}#1"
+    assert data["labels"] == ["a", "b"]
+    assert data["original_author"] == "out"
+    assert data["comments"] == [{"id": 1, "body": "c", "author": "agent", "original_author": None}]
+
+
+def test_create_with_epic_adds_membership(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    fake.add_issue(1, labels=("epic",))
+
+    rc, out, _ = _run(
+        ["create", "--repo", _SLUG, "--title", "T", "--body-file", _body(tmp_path),
+         "--label", "x", "--label", "y", "--epic", f"{_SLUG}#1"],
+        capsys,
+    )  # fmt: skip
+
+    new = _ref(100)
+    assert (rc, out.strip()) == (0, new.slug)
+    c = ForgejoClient(fake.origin, "t")
+    assert issues.dependencies(c, _ref(1)) == [new]  # the epic depends on the new issue
+    assert issues.dependencies(c, new) == []
+    assert issues.get_issue(c, new).labels == frozenset({"x", "y"})
+    assert issues.get_issue(c, new).body == "the body"
+
+
+def test_create_with_blocked_by_adds_ordering(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    fake.add_issue(1)
+    fake.add_issue(2)
+
+    rc, _, _ = _run(
+        ["create", "--repo", _SLUG, "--title", "T", "--body-file", _body(tmp_path),
+         "--blocked-by", f"{_SLUG}#1", "--blocked-by", f"{_SLUG}#2"],
+        capsys,
+    )  # fmt: skip
+
+    c = ForgejoClient(fake.origin, "t")
+    assert rc == 0
+    assert issues.dependencies(c, _ref(100)) == [_ref(1), _ref(2)]  # the new issue depends on them
+
+
+def test_create_reads_the_body_from_stdin(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("from stdin"))
+    rc, _, _ = _run(["create", "--repo", _SLUG, "--title", "T", "--body-file", "-"], capsys)
+    assert rc == 0
+    assert fake.issues[100]["body"] == "from stdin"
+
+
+def test_create_names_the_issue_when_a_later_step_fails(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    rc, out, err = _run(
+        ["create", "--repo", _SLUG, "--title", "T", "--body-file", _body(tmp_path),
+         "--epic", f"{_SLUG}#7"],
+        capsys,
+    )  # fmt: skip
+    assert rc == 1
+    assert out == ""
+    assert f"created {_SLUG}#100, not finished" in err
+
+
+def test_comment(fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    fake.add_issue(1)
+    rc, out, _ = _run(["comment", f"{_SLUG}#1", "--body-file", _body(tmp_path, "hi")], capsys)
+    assert (rc, out.strip()) == (0, "1")
+    assert fake.comments[1][0]["body"] == "hi"
+
+
+def test_label_add_and_remove(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.add_issue(1, labels=("keep",))
+    assert _run(["label", "add", f"{_SLUG}#1", "a", "b"], capsys)[0] == 0
+    assert _run(["label", "remove", f"{_SLUG}#1", "a", "keep"], capsys)[0] == 0
+    c = ForgejoClient(fake.origin, "t")
+    assert issues.get_issue(c, _ref(1)).labels == frozenset({"b"})
+
+
+def test_close_and_blocked_close(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.add_issue(1)
+    fake.add_issue(2)
+    fake.add_issue(3)
+    assert _run(["dep", "add", f"{_SLUG}#1", f"{_SLUG}#2"], capsys)[0] == 0
+
+    rc, _, err = _run(["close", f"{_SLUG}#1"], capsys)
+    assert rc == 1
+    assert "blocked by open issues: org/repo#2" in err
+    assert fake.issues[1]["state"] == "open"
+
+    assert _run(["close", f"{_SLUG}#3"], capsys)[0] == 0
+    assert fake.issues[3]["state"] == "closed"
+
+
+def test_dep_add_list_remove(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.add_issue(1)
+    fake.add_issue(2)
+    assert _run(["dep", "add", f"{_SLUG}#1", f"{_SLUG}#2"], capsys)[0] == 0
+
+    _, out, _ = _run(["dep", "list", f"{_SLUG}#1"], capsys)
+    assert out == "depends on:\n  org/repo#2\nblocks:\n"
+    _, out, _ = _run(["dep", "list", f"{_SLUG}#2"], capsys)
+    assert out == "depends on:\nblocks:\n  org/repo#1\n"
+
+    assert _run(["dep", "remove", f"{_SLUG}#1", f"{_SLUG}#2"], capsys)[0] == 0
+    assert fake.deps[1] == []
+
+
+def test_a_forge_error_exits_1_naming_the_path(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out, err = _run(["read", f"{_SLUG}#9"], capsys)
+    assert (rc, out) == (1, "")
+    assert "vrg-forge-issue:" in err
+    assert "/issues/9" in err
+    assert "404" in err
+
+
+def test_a_bad_ref_exits_1(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, _, err = _run(["read", "#1"], capsys)
+    assert rc == 1
+    assert "cannot resolve repo" in err
+
+
+def test_an_unreadable_body_file_exits_1(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    rc, _, err = _run(
+        ["create", "--repo", _SLUG, "--title", "T", "--body-file", str(tmp_path / "none")], capsys
+    )
+    assert rc == 1
+    assert "none" in err
+
+
+def test_a_missing_credential_exits_1_naming_the_path(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse() -> ForgejoClient:
+        raise ForgeCredentialError("the human forge token /h/forge-human-token holds no token")
+
+    monkeypatch.setattr(vrg_forge_issue, "forge_client", refuse)
+    rc, _, err = _run(["close", f"{_SLUG}#1"], capsys)
+    assert rc == 1
+    assert "/h/forge-human-token" in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["dep", "add", f"{_SLUG}#1"], ["dep", "list", f"{_SLUG}#1", f"{_SLUG}#2"]],
+)
+def test_dep_arguments_are_checked(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        vrg_forge_issue.parse_args(argv)
+    assert exc.value.code == 2
+    assert "dep add and remove take a blocker" in capsys.readouterr().err

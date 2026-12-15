@@ -4416,6 +4416,33 @@ Omit the main version for a first release.
 | Exit codes | 0 bumped, 1 not bumped, 2 empty head version |
 | Status | Active |
 
+### vrg-forge-issue
+
+Read and write issues on the local Forgejo forge (epic
+vergil-project/.github#2172): `read <owner>/<repo>#<N> [--json]` prints the
+body and comments, each under its author with `original author: <name>`
+whenever a migration recorded one (content attributed to the migration account
+`migrator` is migrated history of unknown authorship, never fleet-authored);
+`create --repo … --title … --body-file … [--label …]… [--epic <ref>]
+[--blocked-by <ref>]…`; `comment`; `label add|remove`; `close`; and
+`dep add|remove|list`. Links are Forgejo issue dependencies: `--epic` makes the
+epic depend on the new issue (membership) and `--blocked-by` makes the new
+issue depend on its blocker (ordering). The forge refuses a close while a
+blocker is open, and the command exits 1 naming the blockers. The credential is
+the machine's own: in an agent VM the agent's injected
+`~/.config/vergil/forge-token`, on the host the human's
+`~/.config/vergil/forge-human-token` (mode 0600). A missing token is an error
+naming its path; a guest never falls back to the host's credential.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_forge_issue` |
+| Args | `read`, `create`, `comment`, `label`, `close`, `dep` subcommands |
+| Preconditions | The forge origin file (`~/.config/vergil/services-forge-origin`) and a forge token for this machine |
+| Failure mode | The forge's error (status, method and path) or a credential error on stderr |
+| Exit codes | 0 success, 1 error |
+| Status | Active |
+
 ### vrg-freeze-refs
 
 Rewrite internal action references in workflow YAML to a release tag, then

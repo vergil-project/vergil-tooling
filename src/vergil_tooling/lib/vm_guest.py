@@ -260,6 +260,9 @@ def _inject_conan_token(transport: Transport, token_path: str) -> None:
 
 
 _FORGE_TOKEN_FILE = "~/.config/vergil/forge-token"  # noqa: S105 - a path, not a secret
+# The host's services-forge-origin, copied into the guest (the guest does not mount the host's
+# ~/.config) so the forge client there reads the same origin file it reads on the host.
+_FORGE_ORIGIN_FILE = "~/.config/vergil/services-forge-origin"
 _GUEST_HOSTS = "/etc/hosts"
 _HOSTS_BEGIN = "# vergil-services begin"
 _HOSTS_END = "# vergil-services end"
@@ -464,6 +467,14 @@ def _remove_forge_access(transport: Transport, origin_file: Path) -> list[str]:
     if token_gone.strip() == "removed":
         removed.append(f"token file {_FORGE_TOKEN_FILE}")
 
+    origin_gone = transport.run(
+        "bash",
+        "-c",
+        f'f={_FORGE_ORIGIN_FILE}; if [ -e "$f" ]; then rm -f -- "$f" && echo removed; fi',
+    ).stdout
+    if origin_gone.strip() == "removed":
+        removed.append(f"origin file {_FORGE_ORIGIN_FILE}")
+
     base, found = _hosts_without_block(transport.run("cat", _GUEST_HOSTS).stdout)
     if found:
         _write_guest_hosts(transport, base)
@@ -484,9 +495,13 @@ def inject_forge_access(
     For an identity whose stanza sets ``forge_token_path`` (a forge identity):
     replaces the services block of the guest's ``/etc/hosts`` with the lines of
     *hosts_file* (when it exists; each must be ``<address> <name>.home.arpa``),
-    writes the token to ``~/.config/vergil/forge-token`` (mode 0600), sets a git
-    credential helper scoped to the forge's origin, read from *origin_file*, and
-    gives ``fj`` the same token for that origin. Everything is validated on the
+    writes the token to ``~/.config/vergil/forge-token`` (mode 0600) and the
+    origin to ``~/.config/vergil/services-forge-origin`` (the forge client's
+    inputs in the guest), sets a git credential helper scoped to the forge's
+    origin, read from *origin_file*, and gives ``fj`` the same token for that
+    origin. The helper and ``fj``'s credential serve plain git and ``fj`` in the
+    guest; ``vrg-git`` and the marketplace clone carry their own per-call
+    credential and do not depend on them. Everything is validated on the
     host before anything is written to the guest; a token file that is not mode
     0600, or an origin file that does not hold exactly the forge's origin, exits
     1 naming the file.
@@ -524,6 +539,7 @@ def inject_forge_access(
     print("  Injecting the forge token...")
     transport.run("bash", "-c", "mkdir -p ~/.config/vergil")
     transport.pipe(atomic_write_cmd(_FORGE_TOKEN_FILE, 0o600), token + "\n")
+    transport.pipe(atomic_write_cmd(_FORGE_ORIGIN_FILE, 0o644), origin + "\n")
     _set_git_helper(transport, origin, identity.forge_username)
     _set_fj_credential(transport, origin, token)
 

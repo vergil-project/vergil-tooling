@@ -77,6 +77,7 @@ the dev-tree override venv.
 | [vrg-checkpoint](cli-tools-overview.md#vrg-checkpoint) | Keep a workflow's stage checklist in a tracking issue's body |
 | [vrg-epic-link](cli-tools-overview.md#vrg-epic-link) | Link a task under an epic as a native sub-issue |
 | [vrg-epic-parent](dev/epic-parent.md) | Print a task's epic (its chain's head) and the epic's kind |
+| [vrg-forge-issue](cli-tools-overview.md#vrg-forge-issue) | Read and write issues on the local Forgejo forge |
 | [vrg-design-sources](dev/design-sources.md) | Write a task's design sources (its epic's spec and plan, without the plan's Evolution log) for a review |
 | [vrg-epic-move](cli-tools-overview.md#vrg-epic-move) | Move a task under a different epic |
 | [vrg-epic-rollup](cli-tools-overview.md#vrg-epic-rollup) | Close a finite epic once all its tasks are closed |
