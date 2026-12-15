@@ -21221,6 +21221,23 @@ ignore-all <code>portForwards</code> rule after its repository's own <code>port_
 entries, so it forwards only what its repository lists and no
 automatic forward ever reaches the Mac. <code>vrg-vm</code> refuses a repository
 <code>port_forwards</code> entry on <code>FORGE_PORT</code>.</p>
+<p><strong>The guest limits its own gateway access.</strong> Since vergil-vm v2.1.61 every Lima
+agent VM loads an nftables table, <code>vergil_host_access</code>, that drops new TCP and
+UDP connections to the Lima gateway (<code>host.lima.internal</code>) except DNS (port
+53), DHCP (UDP 67), each declared <code>port_forwards</code> target port and the replies
+on Lima's own SSH connection. The forge's port is not among them, and the
+forge is reached at the address <code>forge.home.arpa</code> maps to in the VM's
+<code>/etc/hosts</code>, not through the gateway. A root user in the VM can remove the
+table, so it is defence in depth, not a boundary. See the vergil-vm
+<a href="https://github.com/vergil-project/vergil-vm/blob/develop/docs/site/docs/architecture/decisions/host-gateway-access.md">Host Gateway Access</a>
+record.</p>
+<p><strong>Using <code>fj</code>.</strong> The forge requires sign-in, so <code>fj</code> needs the agent credential:
+an anonymous call returns 403. The forge is plain HTTP, and <code>fj -H host:port</code>
+defaults to https, so name the scheme
+(<code>fj -H http://forge.home.arpa:&lt;FORGE_PORT&gt; ...</code>) or run <code>fj</code> inside a clone
+that has a forge remote. <code>fj</code> has no <code>--version</code> flag: use <code>fj version</code>. The
+<code>fj</code> client is installed only on arm64 Lima guests, and its template entry
+fails provisioning on any other architecture.</p>
 <div class="admonition warning">
 <p class="admonition-title">Rebuild every Lima VM once, and after any change of <code>FORGE_PORT</code></p>
 <p>The forward rule and the network are set when a VM is created, and
@@ -21249,6 +21266,7 @@ change to <code>FORGE_PORT</code> needs the same rebuild of every Lima VM.</p>
 <li>[ ] Only an identity that works on the local forge sets
       <code>forge_token_path</code> and <code>forge_username</code> (together), and its token
       file is mode <code>0600</code></li>
+<li>[ ] Every Lima VM was rebuilt after the release that added the forge network and forward rule</li>
 <li>[ ] The reserved <code>&lt;username&gt;-vergil-admin</code> App was <strong>not</strong> created</li>
 </ul>
 <p>Full end-to-end verification requires the agent VMs to be provisioned

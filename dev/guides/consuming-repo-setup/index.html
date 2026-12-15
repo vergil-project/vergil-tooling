@@ -21583,6 +21583,12 @@ switch a changed <code>ref</code> and checks nothing.</p>
 <li><strong>"raw git/gh blocked"</strong> — the Claude Code hook guard is working
   as intended. Use <code>vrg-commit</code> instead of raw <code>git commit</code>, and
   <code>vrg-git</code>/<code>vrg-gh</code> instead of raw <code>git</code>/<code>gh</code>.</li>
+<li><strong>A compound command refused in an agent VM</strong> — the guard checks the whole
+  command, not its first word, so a command with <code>;</code>, a pipe, <code>&amp;&amp;</code>, a variable
+  in a path or an <code>umask</code> prefix is refused even when every <code>git -C</code> target is
+  outside a Vergil-managed tree, and so is a <code>vrg-gh</code> call whose text contains
+  a raw <code>git</code> command. Run one plain command per call, or a single leading
+  <code>cd &lt;path&gt; &amp;&amp;</code> to a path outside every Vergil tree.</li>
 </ul>
 <p>For a broader troubleshooting index see
 <a href="../git-workflow/#troubleshooting">Git Workflow → Troubleshooting</a>.</p>

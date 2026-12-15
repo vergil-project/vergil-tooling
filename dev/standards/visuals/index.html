@@ -20498,13 +20498,17 @@ formats. It is not a check, and nothing verifies rendering on Forgejo.</p>
   <code>[markup] MERMAID_MAX_SOURCE_CHARACTERS</code>, which defaults to 5000. The admin
   sets it, and <code>-1</code> disables the check
   (<a href="https://forgejo.org/docs/latest/admin/config-cheat-sheet/">Forgejo configuration cheat sheet</a>).</li>
+<li>The fleet's Forgejo sets <code>MERMAID_MAX_SOURCE_CHARACTERS</code> to 100000, but the
+  Mermaid library has its own text-size limit (<code>maxTextSize</code>), so the page
+  renders only up to about 50000 characters whatever the setting says (observed
+  on the fleet's Forgejo, vergil-project/vergil-services#8).</li>
 <li>Forgejo renders SVG files as images, embeddable in markdown
   (<code>[ui.svg] ENABLE_RENDER</code>, default true, on the same page).</li>
 <li>Forgejo's v17 branch bundles Mermaid 11.17.2.</li>
 </ul>
-<p>Judgement: the fleet runs its own Forgejo, so the Mermaid size limit is a
-setting and not a constraint. If a large task graph exceeds it, the fleet's
-Forgejo configuration raises the limit.</p>
+<p>Judgement: the fleet raises Forgejo's setting, but the library's own limit of
+about 50000 characters still applies, so it is a constraint. If a large task
+graph nears it, split the picture or draw it in D2.</p>
 <h2 id="shared-d2-style">Shared D2 style<a class="headerlink" href="#shared-d2-style" title="Permanent link">&para;</a></h2>
 <p>Each D2 source copies this block in, one fill colour per layer of the fleet:
 host, VM, containers and forge. The colours are those of the
@@ -20542,9 +20546,9 @@ colours and class names as they are.</p>
   and commit the SVG with the source. No <code>vrg-validate</code> stage checks diagrams,
   so the author runs the render.
 - Mermaid needs no render step, and the markdown is the source. Keep a Mermaid
-  source small. A source nearing the 5000-character Forgejo default is a sign
-  to split the picture or draw it in D2 instead. This is judgement, not a
-  check.</p>
+  source small. A source nearing about 50000 characters (the fleet's practical
+  limit, see Forgejo-first design goal) is a sign to split the picture or draw
+  it in D2 instead. This is judgement, not a check.</p>
 <h2 id="templates">Templates<a class="headerlink" href="#templates" title="Permanent link">&para;</a></h2>
 <p>The <a href="../visuals-templates/context/">visual templates</a> are starter sources to
 copy:</p>
