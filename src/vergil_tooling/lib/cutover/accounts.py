@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from vergil_tooling.lib import trust
 
@@ -73,8 +73,9 @@ def load_accounts(path: Path) -> Accounts:
 def _entry(entry: object, path: Path) -> tuple[str, str]:
     if not isinstance(entry, dict):
         raise AccountsError(f"{path} has an [[account]] entry that is not a table")
-    login = entry.get("login")
-    account_type = entry.get("type")
+    fields = cast("dict[str, object]", entry)
+    login = fields.get("login")
+    account_type = fields.get("type")
     if not isinstance(login, str) or not login.strip():
         raise AccountsError(f"{path} has an [[account]] entry with no login")
     if bare_login(login) != login.lower():
