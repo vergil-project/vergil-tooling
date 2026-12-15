@@ -287,10 +287,15 @@ overridden with `VRG_OFF_PLATFORM_SSH_USER`.
 Each record is `"<port>|<host:port>"`. The vergil-vm template
 (vergil-project/vergil-vm#170) provisions a `systemd-socket-proxyd`
 relay per record: it binds `0.0.0.0:<port>` inside the VM and proxies
-to `<host:port>` — typically a nested libvirt guest. The `0.0.0.0` bind
-is auto-forwarded by Lima to the Mac's `localhost:<port>` with no extra
-config. The relay is boot-persistent; the build fails loudly if the
-port is already bound.
+to `<host:port>` — typically a nested libvirt guest. `vrg-vm` writes one
+Lima forward rule per record, forwarding that guest port to the same port on
+the Mac, and then an ignore-all rule after them, so a Lima VM forwards only
+what its repository lists and no automatic forward ever reaches the Mac. A
+record on the forge's port (`FORGE_PORT`) is refused, because only the
+services VM may hold it (see
+[Account Setup](../guides/account-setup.md#the-local-forge-forge_token_path-and-forge_username)).
+The relay is boot-persistent; the build fails loudly if the port is already
+bound.
 
 `vrg-vm` joins the accumulated records with `;` and passes them as
 `--set='.param.PORT_FORWARDS = "<records>"'` — the template splits on

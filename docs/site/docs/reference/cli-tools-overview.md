@@ -3967,6 +3967,20 @@ instead and flags it with a `DEV tooling` banner, and a plain
 `vrg-vm update` returns the VM to its release. See
 [VM Spec](vm-spec.md#vergil-tooling-inside-the-vm).
 
+For an identity that works on the local forge, `vrg-vm` also gives its Lima
+VMs the shared `user-v2` network, the services host's hosts lines, and the
+forge token, git credential helper and `fj` credential, set by
+`forge_token_path` and `forge_username`; an identity without them has any
+earlier forge access removed. Every Lima VM, forge account or not, forwards
+only its repository's `port_forwards` and never the forge's port. Every Lima
+VM must be rebuilt once after the release that added this, and after a later
+change of `FORGE_PORT`. See
+[Account Setup](../guides/account-setup.md#the-local-forge-forge_token_path-and-forge_username)
+and [The forge token](../guides/credential-management.md#the-forge-token).
+
+`vrg-vm list` is human-only and the VM holds no `identities.toml`, so an agent
+inside a VM has no way to tell which VM is the audit identity's.
+
 `vrg-vm list --sessions` lists the named Claude sessions across the identity
 VMs, one row per name: the name's newest session (a live one first, then the
 most recently active), its `STATE` (`active` is a session open now), its
