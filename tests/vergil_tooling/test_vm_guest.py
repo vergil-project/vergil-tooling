@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests.vergil_tooling.conftest import failing_command, shell_transport
-from vergil_tooling.lib import tooling_install, vm_guest, vm_packages
+from vergil_tooling.lib import forge_access, tooling_install, vm_guest, vm_packages
 from vergil_tooling.lib.atomic_write import atomic_write_cmd
 from vergil_tooling.lib.identity import Identity
 from vergil_tooling.lib.package import repo_setup
@@ -1934,6 +1934,7 @@ class _ForgeGuest:
             self._script(bin_dir / "grep", f"#!/bin/sh\nexit {grep_exit}\n")
         self.transport = shell_transport(self.home, bin_dir)
         self.token_file = self.home / ".config" / "vergil" / "forge-token"
+        self.origin_file = self.home / ".config" / "vergil" / "services-forge-origin"
         self.fj_log = self.home / "fj.log"
         self.keys_file = self.home / ".local" / "share" / "forgejo-cli" / "keys.json"
 
@@ -1962,6 +1963,7 @@ class _ForgeGuest:
         """Leave what an earlier forge run left: token, helper key, fj credential, hosts block."""
         self.token_file.parent.mkdir(parents=True)
         self.token_file.write_text("old\n")
+        self.origin_file.write_text(_ORIGIN + "\n")
         self.git("config", "--global", f"credential.{_ORIGIN}.helper", "!f() { :; }; f")
         self.git("config", "--global", "credential.https://github.com.helper", "store")
         self.keys_file.parent.mkdir(parents=True)
@@ -2164,6 +2166,30 @@ class TestInjectForgeAccess:
         assert exc.value.code == 1
         assert "is empty" in capsys.readouterr().err
 
+    def test_inject_forge_access_writes_origin_file(
+        self, forge_guest: _ForgeGuest, tmp_path: Path
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        # Exactly what the host's origin file holds, so read_forge_origin accepts it in the guest.
+        assert forge_guest.origin_file.read_text() == _ORIGIN + "\n"
+        assert forge_access.read_forge_origin(forge_guest.origin_file) == _ORIGIN
+
+    def test_helper_and_fj_credential_stay_beside_the_origin_file(
+        self, forge_guest: _ForgeGuest, tmp_path: Path
+    ) -> None:
+        identity, hosts, origin = _forge_inputs(tmp_path)
+
+        inject_forge_access(forge_guest.transport, identity, hosts, origin)
+
+        keys = forge_guest.git("config", "--global", "--name-only", "--list").splitlines()
+        assert keys == [f"credential.{_ORIGIN}.helper"]
+        assert (
+            "ARGS: auth add-token -H http://forge.home.arpa:3300" in forge_guest.fj_log.read_text()
+        )
+
     def test_helper_scoped_to_forge(self, forge_guest: _ForgeGuest, tmp_path: Path) -> None:
         identity, hosts, origin = _forge_inputs(tmp_path)
 
@@ -2283,6 +2309,8 @@ class TestInjectForgeAccess:
 
         out = capsys.readouterr().out
         assert "token file ~/.config/vergil/forge-token" in out
+        assert "origin file ~/.config/vergil/services-forge-origin" in out
+        assert not forge_guest.origin_file.exists()
         assert f"git credential helper credential.{_ORIGIN}.helper" in out
         assert "fj credential for forge.home.arpa:3300" in out
         assert "block '# vergil-services begin'" in out
