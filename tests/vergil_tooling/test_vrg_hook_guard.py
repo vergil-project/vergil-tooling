@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from vergil_tooling.bin.vrg_hook_guard import _find_vergil_toml, main
+from vergil_tooling.bin.vrg_hook_guard import _GH_DENY_REASON, _find_vergil_toml, main
 
 
 def _make_hook_input(command: str, cwd: str = "/repo") -> str:
@@ -1189,3 +1189,215 @@ class TestFindVergilToml:
         child = tmp_path / "some" / "deep" / "path"
         child.mkdir(parents=True)
         assert _find_vergil_toml(child) is None
+
+
+# -- forge origin (epic vergil-project/.github#2172, task 6) ------------------
+
+_FORGE_ORIGIN = "http://forge.home.arpa:3300/"
+_GITHUB_ORIGIN = "https://github.com/vergil-project/example.git"
+_FORGE_ORIGIN_REPO = _FORGE_ORIGIN + "vergil-project/example.git"
+
+
+@pytest.fixture(autouse=True)
+def guest_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """HOME at a tmp dir with services-hosts but no services-forge-origin.
+
+    The host's own forge origin file never leaks into the guard's tests.
+    """
+    home = tmp_path / "guest-home"
+    vergil_dir = home / ".config" / "vergil"
+    vergil_dir.mkdir(parents=True)
+    (vergil_dir / "services-hosts").write_text("")
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+@pytest.fixture
+def forge_home(guest_home: Path) -> Path:
+    """HOME with the forge origin recorded, as the services host leaves it."""
+    _write_forge_origin(guest_home, _FORGE_ORIGIN + "\n")
+    return guest_home
+
+
+def _write_forge_origin(home: Path, text: str) -> None:
+    (home / ".config" / "vergil" / "services-forge-origin").write_text(text)
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(  # noqa: S603 - fixed argv, test helper
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def _clone(tmp_path: Path, origin: str | None, extra: dict[str, str] | None = None) -> Path:
+    """A real Vergil repo whose ``origin`` is *origin* (none when ``None``)."""
+    repo = tmp_path / "work" / "repo"
+    repo.mkdir(parents=True)
+    (repo / "vergil.toml").write_text("[project]\n")
+    _git(repo, "init", "-q")
+    if origin is not None:
+        _git(repo, "remote", "add", "origin", origin)
+    for name, url in (extra or {}).items():
+        _git(repo, "remote", "add", name, url)
+    return repo
+
+
+def _run_agent(command: str, cwd: Path) -> tuple[int, str, str]:
+    """Run the guard on *command* from *cwd* as an agent, capturing stdout and stderr."""
+    out, err = StringIO(), StringIO()
+    with (
+        patch("sys.stdin", StringIO(_make_hook_input(command, cwd=str(cwd)))),
+        patch(
+            "vergil_tooling.bin.vrg_hook_guard.identity_mode.any_agent_signal",
+            return_value=True,
+        ),
+        patch("sys.stdout", out),
+        patch("sys.stderr", err),
+    ):
+        rc = main()
+    return rc, out.getvalue(), err.getvalue()
+
+
+def _deny_reason(command: str, cwd: Path) -> str | None:
+    """The deny reason for *command* run from *cwd* as an agent; ``None`` when allowed."""
+    rc, out, err = _run_agent(command, cwd)
+    assert (rc, err) == (0, "")
+    if not out:
+        return None
+    return _reason(out)
+
+
+class TestForgeOrigin:
+    @pytest.mark.parametrize("command", ["gh pr list", "gh issue view 5", "cd {repo} && gh pr list"])
+    def test_raw_gh_on_forge_names_forge_tools(
+        self, forge_home: Path, tmp_path: Path, command: str
+    ) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        reason = _deny_reason(command.format(repo=repo), repo)
+        assert reason is not None
+        assert "vrg-forge-issue" in reason
+        assert "vrg-forge-pr" in reason
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "vrg-gh issue list",
+            "vrg-gh pr view 7 --json title",
+            "vrg-gh api repos/o/r",
+            "true; vrg-gh pr list",
+            "bash -c 'vrg-gh issue list'",
+            'sh -c "vrg-gh pr list"',
+        ],
+    )
+    def test_vrg_gh_on_forge_refused(self, forge_home: Path, tmp_path: Path, command: str) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        reason = _deny_reason(command, repo)
+        assert reason is not None
+        assert "vrg-forge-issue" in reason
+        assert "vrg-forge-pr" in reason
+
+    def test_quoted_vrg_gh_on_forge_is_not_a_command(self, forge_home: Path, tmp_path: Path) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        assert _deny_reason("echo 'vrg-gh issue list'", repo) is None
+
+    @pytest.mark.parametrize("command", ["git status", "cd {repo} && git log"])
+    def test_raw_git_on_forge_still_refused(
+        self, forge_home: Path, tmp_path: Path, command: str
+    ) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        reason = _deny_reason(command.format(repo=repo), repo)
+        assert reason is not None
+        assert "vrg-git" in reason
+        assert "vrg-forge" not in reason
+
+    @pytest.mark.parametrize(
+        "command",
+        ["vrg-forge-issue view 5", "vrg-forge-pr list", "vrg-forge-pr view 7 --json title"],
+    )
+    def test_vrg_forge_allowed_on_forge(self, forge_home: Path, tmp_path: Path, command: str) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        assert _deny_reason(command, repo) is None
+
+    def test_github_origin_gh_unchanged(self, forge_home: Path, tmp_path: Path) -> None:
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        assert _deny_reason("gh pr list", repo) == _GH_DENY_REASON
+
+    def test_github_origin_vrg_gh_content_read_unchanged(
+        self, forge_home: Path, tmp_path: Path
+    ) -> None:
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        reason = _deny_reason("vrg-gh issue view 5 --comments", repo)
+        assert reason is not None
+        assert "vrg-issue-read" in reason
+        assert _deny_reason("vrg-gh pr list", repo) is None
+
+    def test_github_origin_with_forge_remote_is_not_forge(
+        self, forge_home: Path, tmp_path: Path
+    ) -> None:
+        repo = _clone(tmp_path, _GITHUB_ORIGIN, {"forge": _FORGE_ORIGIN_REPO})
+        assert _deny_reason("gh pr list", repo) == _GH_DENY_REASON
+
+    def test_forge_origin_with_github_remote_is_forge(self, forge_home: Path, tmp_path: Path) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO, {"github": _GITHUB_ORIGIN})
+        reason = _deny_reason("gh pr list", repo)
+        assert reason is not None
+        assert "vrg-forge-pr" in reason
+
+    def test_forge_file_but_no_origin_is_not_forge(self, forge_home: Path, tmp_path: Path) -> None:
+        repo = _clone(tmp_path, None)
+        assert _deny_reason("gh pr list", repo) == _GH_DENY_REASON
+
+    def test_guest_home_github_origin_unchanged(self, guest_home: Path, tmp_path: Path) -> None:
+        # A guest-shaped home: services-hosts present, no services-forge-origin.
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        assert _deny_reason("gh pr list", repo) == _GH_DENY_REASON
+        assert _deny_reason("vrg-forge-pr list", repo) is None
+
+    def test_no_forge_file_and_no_origin_unchanged(self, guest_home: Path, tmp_path: Path) -> None:
+        repo = _clone(tmp_path, None)
+        assert _deny_reason("gh pr list", repo) == _GH_DENY_REASON
+
+    def test_malformed_origin_file_fails_closed_on_gh(
+        self, guest_home: Path, tmp_path: Path
+    ) -> None:
+        _write_forge_origin(guest_home, "http://example.com/\n")
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        rc, out, err = _run_agent("gh pr list", repo)
+        _assert_fail_closed(rc, out, err, "services-forge-origin")
+
+    def test_malformed_origin_file_fails_closed_on_vrg_gh(
+        self, guest_home: Path, tmp_path: Path
+    ) -> None:
+        _write_forge_origin(guest_home, "")
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        rc, out, err = _run_agent("vrg-gh pr list", repo)
+        _assert_fail_closed(rc, out, err, "services-forge-origin")
+
+    @pytest.mark.parametrize("command", ["git status", "echo hi", "vrg-forge-pr list"])
+    def test_malformed_origin_file_not_consulted_without_gh(
+        self, guest_home: Path, tmp_path: Path, command: str
+    ) -> None:
+        _write_forge_origin(guest_home, "garbage\n")
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        rc, out, err = _run_agent(command, repo)
+        assert (rc, err) == (0, "")
+        assert ("permissionDecision" in out) == (command == "git status")
+
+    def test_origin_unreadable_by_git_fails_closed(self, forge_home: Path, tmp_path: Path) -> None:
+        # A ``.git`` file pointing at no gitdir: git fails (not "origin unset"), so origin is unreadable.
+        broken = tmp_path / "broken"
+        broken.mkdir()
+        (broken / "vergil.toml").write_text("")
+        (broken / ".git").write_text("gitdir: " + str(tmp_path / "no-such-gitdir") + "\n")
+        rc, out, err = _run_agent("gh pr list", broken)
+        _assert_fail_closed(rc, out, err, "could not read the origin")
+
+    def test_git_missing_fails_closed(
+        self, forge_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        monkeypatch.setenv("PATH", str(tmp_path / "no-such-bin"))
+        rc, out, err = _run_agent("gh pr list", repo)
+        _assert_fail_closed(rc, out, err, "could not run")
