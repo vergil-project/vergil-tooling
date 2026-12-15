@@ -72,7 +72,9 @@ capability is its GitHub App:
   authenticates as the App (App ID as the JWT `iss` claim), finds
   the App's installation on the target org, and mints a short-lived
   installation token on demand. There is no static token to leak or
-  rotate.
+  rotate. The one exception is the static forge token of an identity that
+  works on the local forge, which never touches GitHub: see
+  [The forge token](credential-management.md#the-forge-token).
 - **Capability is bounded by the App's permission shape.** What an
   agent can do is exactly what its App declares — nothing more. The
   permission shape *is* the security boundary.
