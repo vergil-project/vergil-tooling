@@ -205,7 +205,7 @@ def _dict(value: object) -> dict[str, object]:
 def _list(value: object) -> list[object]:
     if not isinstance(value, list):
         raise TypeError(f"{value!r} is not a list")
-    return value
+    return cast("list[object]", value)
 
 
 def _str(value: object) -> str:

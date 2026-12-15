@@ -179,7 +179,7 @@ class FakeOrg:
         assert name == "CutoverReleases", name
         return {"repository": {"releases": self._conn(repo["releases"], after)}}
 
-    def _more_comments(self, node_id: str, after: str) -> dict[str, object]:
+    def _more_comments(self, node_id: str, after: str | None) -> dict[str, object]:
         for repo in self.repos.values():
             for node in repo["issues"] + repo["pulls"]:
                 if node["id"] == node_id:

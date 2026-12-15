@@ -82,7 +82,7 @@ def _entry(entry: object, path: Path) -> tuple[str, str]:
             f"{path}: the login {login!r} must be bare, without app/ or [bot]; "
             "the account's type says what it is"
         )
-    if account_type not in ACCOUNT_TYPES:
+    if not isinstance(account_type, str) or account_type not in ACCOUNT_TYPES:
         raise AccountsError(
             f"{path}: the login {login!r} needs a type of User or Bot, not {account_type!r}"
         )
