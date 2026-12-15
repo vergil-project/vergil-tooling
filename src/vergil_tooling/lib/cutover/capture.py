@@ -1,0 +1,630 @@
+"""Capture: read an org's links and outside-authored content from GitHub (spec 7.2, 7.3).
+
+:func:`capture` reads every issue, pull request and release of an org through
+GraphQL and returns the :class:`~.graph.LinkGraph` of its relationships with the
+:class:`Problem` list of every shape the migration cannot map. Nothing is guessed:
+a response that is not shaped as expected, or a list the query cannot read whole,
+raises :class:`CaptureError`.
+
+The links are the org's sub-issues (membership: the epic depends on each task),
+its ``Blocked-by:`` body lines and its native blocked-by links (ordering: the
+blocked task depends on its blocker). A continuation epic's tasks belong to the
+chain's head. Every item the importer brings that holds authored text, and was
+written by an account that is not a fleet account, is listed as an
+:class:`~.graph.OutsideItem`, and a link read from an outside body is marked
+``outside``. An item whose text is empty holds no authored text and is not listed.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from vergil_tooling.lib import epic_chain, github
+from vergil_tooling.lib.cutover.accounts import Accounts, bare_login, is_fleet
+from vergil_tooling.lib.cutover.graph import (
+    Edge,
+    EdgeKind,
+    EdgeSource,
+    IssueFacts,
+    LinkGraph,
+    OutsideItem,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+type GraphQL = Callable[..., dict[str, object]]
+
+#: Every kind of problem Capture refuses to write a graph for.
+PROBLEM_KINDS = (
+    "blocked-by-names-pr",
+    "blocked-by-on-epic",
+    "body-only-parent",
+    "cross-org-open",
+    "reverse-edge",
+    "sub-issue-under-non-epic",
+)
+
+_EPIC_LABELS = frozenset({"epic", "archive"})
+_CONTINUATION_LABEL = "continuation"
+_GHOST = "ghost"
+
+# The body lines the tooling reads (lib/epics.py), as they are read there.
+_PARENT_RE = re.compile(
+    r"^\s*Parent:\s*([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#(\d+)\s*$", re.MULTILINE
+)
+_BLOCKED_BY_RE = re.compile(
+    r"^\s*Blocked-by:\s*([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#(\d+)\s*$", re.MULTILINE
+)
+
+_AUTHOR = "author { login __typename }"
+_ISSUE_REF = "number repository { name owner { login } }"
+_PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+_COMMENTS = f"comments(first: 100) {{ nodes {{ databaseId {_AUTHOR} body }} {_PAGE_INFO} }}"
+
+_REPOS_QUERY = f"""
+query CutoverRepos($org: String!, $after: String) {{
+  organization(login: $org) {{
+    repositories(first: 100, after: $after) {{ nodes {{ name }} {_PAGE_INFO} }}
+  }}
+}}
+"""
+
+_ISSUES_QUERY = f"""
+query CutoverIssues($org: String!, $repo: String!, $after: String) {{
+  repository(owner: $org, name: $repo) {{
+    issues(first: 25, after: $after) {{
+      nodes {{
+        id databaseId number state body {_AUTHOR}
+        labels(first: 100) {{ nodes {{ name }} {_PAGE_INFO} }}
+        parent {{ {_ISSUE_REF} }}
+        subIssues(first: 100) {{ nodes {{ {_ISSUE_REF} }} {_PAGE_INFO} }}
+        blockedBy(first: 100) {{ nodes {{ {_ISSUE_REF} }} {_PAGE_INFO} }}
+        {_COMMENTS}
+      }}
+      {_PAGE_INFO}
+    }}
+  }}
+}}
+"""
+
+_PULLS_QUERY = f"""
+query CutoverPulls($org: String!, $repo: String!, $after: String) {{
+  repository(owner: $org, name: $repo) {{
+    pullRequests(first: 10, after: $after) {{
+      nodes {{
+        id databaseId number body {_AUTHOR}
+        {_COMMENTS}
+        reviews(first: 100) {{
+          nodes {{
+            databaseId body {_AUTHOR}
+            comments(first: 100) {{ nodes {{ databaseId body {_AUTHOR} }} {_PAGE_INFO} }}
+          }}
+          {_PAGE_INFO}
+        }}
+      }}
+      {_PAGE_INFO}
+    }}
+  }}
+}}
+"""
+
+_RELEASES_QUERY = f"""
+query CutoverReleases($org: String!, $repo: String!, $after: String) {{
+  repository(owner: $org, name: $repo) {{
+    releases(first: 50, after: $after) {{
+      nodes {{ databaseId tagName description {_AUTHOR} }}
+      {_PAGE_INFO}
+    }}
+  }}
+}}
+"""
+
+_MORE_COMMENTS_QUERY = f"""
+query CutoverMoreComments($id: ID!, $after: String) {{
+  node(id: $id) {{
+    ... on Issue {{
+      comments(first: 100, after: $after) {{ nodes {{ databaseId {_AUTHOR} body }} {_PAGE_INFO} }}
+    }}
+    ... on PullRequest {{
+      comments(first: 100, after: $after) {{ nodes {{ databaseId {_AUTHOR} body }} {_PAGE_INFO} }}
+    }}
+  }}
+}}
+"""
+
+
+class CaptureError(RuntimeError):
+    """GitHub's answer could not be read whole, or an issue's chain cannot be resolved."""
+
+
+@dataclass(frozen=True)
+class Problem:
+    """A shape the migration cannot map: its ``kind`` (one of :data:`PROBLEM_KINDS`) and refs."""
+
+    kind: str
+    refs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CaptureResult:
+    """The graph Capture read, and every problem found in it."""
+
+    graph: LinkGraph
+    problems: list[Problem]
+
+
+@dataclass(frozen=True)
+class _Author:
+    login: str | None
+    typename: str | None
+
+
+@dataclass(frozen=True)
+class _Text:
+    item_id: int
+    author: _Author
+    text: str
+
+
+@dataclass(frozen=True)
+class _Ref:
+    owner: str
+    repo: str
+    number: int
+
+
+@dataclass(frozen=True)
+class _Issue:
+    repo: str
+    number: int
+    state: str
+    labels: tuple[str, ...]
+    body: _Text
+    parent: _Ref | None
+    subs: tuple[_Ref, ...]
+    blockers: tuple[_Ref, ...]
+    comments: tuple[_Text, ...]
+
+
+@dataclass(frozen=True)
+class _Pull:
+    repo: str
+    number: int
+    body: _Text
+    comments: tuple[_Text, ...]
+    reviews: tuple[_Text, ...]
+    review_comments: tuple[_Text, ...]
+
+
+@dataclass(frozen=True)
+class _Release:
+    repo: str
+    tag: str
+    note: _Text
+
+
+# --- reading GitHub ----------------------------------------------------------
+
+
+def _obj(value: object, what: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise CaptureError(f"{what} is missing or not an object")
+    return value
+
+
+def _str(node: dict[str, Any], key: str, what: str) -> str:
+    value = node.get(key)
+    if not isinstance(value, str):
+        raise CaptureError(f"{what} has no usable {key}")
+    return value
+
+
+def _int(node: dict[str, Any], key: str, what: str) -> int:
+    value = node.get(key)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise CaptureError(f"{what} has no usable {key}")
+    return value
+
+
+def _path(data: object, what: str, *keys: str) -> dict[str, Any]:
+    node = _obj(data, what)
+    for key in keys:
+        node = _obj(node.get(key), f"{what}: {key}")
+    return node
+
+
+def _page(conn: dict[str, Any], what: str) -> tuple[list[dict[str, Any]], str | None]:
+    """A connection's nodes, and the cursor of its next page (``None`` on the last)."""
+    nodes = conn.get("nodes")
+    if not isinstance(nodes, list):
+        raise CaptureError(f"{what} is not shaped as a connection")
+    info = _obj(conn.get("pageInfo"), f"{what}: pageInfo")
+    has_next = info.get("hasNextPage")
+    if not isinstance(has_next, bool):
+        raise CaptureError(f"{what} has no usable hasNextPage")
+    entries = [_obj(n, f"{what}: a node") for n in nodes]
+    return entries, (_str(info, "endCursor", what) if has_next else None)
+
+
+def _whole(node: dict[str, Any], key: str, what: str) -> list[dict[str, Any]]:
+    """The nodes of *node*'s *key* connection; a list longer than one read takes is refused."""
+    entries, more = _page(_obj(node.get(key), f"{what}: {key}"), f"{what}: {key}")
+    if more is not None:
+        raise CaptureError(f"{what} has more {key} than one read takes; it is not read in part")
+    return entries
+
+
+def _paged(
+    gql: GraphQL,
+    query: str,
+    connection: Callable[[object], dict[str, Any]],
+    what: str,
+    **variables: str,
+) -> Iterable[dict[str, Any]]:
+    after: str | None = None
+    while True:
+        args = dict(variables)
+        if after is not None:
+            args["after"] = after
+        entries, after = _page(connection(gql(query, **args)), what)
+        yield from entries
+        if after is None:
+            return
+
+
+def _author(node: dict[str, Any], what: str) -> _Author:
+    if "author" not in node:
+        raise CaptureError(f"{what} has no author")
+    actor = node["author"]
+    if actor is None:
+        return _Author(None, None)
+    fields = _obj(actor, f"{what}'s author")
+    return _Author(_str(fields, "login", what), _str(fields, "__typename", what))
+
+
+def _text(node: dict[str, Any], key: str, what: str) -> _Text:
+    """The authored text *key* of *node*, with its GitHub id and author."""
+    body = node.get(key)
+    if body is not None and not isinstance(body, str):
+        raise CaptureError(f"{what} has no usable {key}")
+    return _Text(_int(node, "databaseId", what), _author(node, what), body or "")
+
+
+def _ref(node: dict[str, Any], what: str) -> _Ref:
+    repo = _obj(node.get("repository"), f"{what}: repository")
+    owner = _obj(repo.get("owner"), f"{what}: owner")
+    return _Ref(_str(owner, "login", what), _str(repo, "name", what), _int(node, "number", what))
+
+
+def _comments(gql: GraphQL, node: dict[str, Any], what: str) -> tuple[_Text, ...]:
+    entries, after = _page(_obj(node.get("comments"), f"{what}: comments"), f"{what}: comments")
+    found = [_text(entry, "body", f"{what}'s comment") for entry in entries]
+    while after is not None:
+        more = _path(
+            gql(_MORE_COMMENTS_QUERY, id=_str(node, "id", what), after=after),
+            what,
+            "node",
+            "comments",
+        )
+        entries, after = _page(more, f"{what}: comments")
+        found += [_text(entry, "body", f"{what}'s comment") for entry in entries]
+    return tuple(found)
+
+
+def _read_issue(gql: GraphQL, repo: str, node: dict[str, Any]) -> _Issue:
+    number = _int(node, "number", f"an issue of {repo}")
+    what = f"{repo}#{number}"
+    state = _str(node, "state", what)
+    parent = node.get("parent")
+    return _Issue(
+        repo=repo,
+        number=number,
+        state=state,
+        labels=tuple(_str(n, "name", what) for n in _whole(node, "labels", what)),
+        body=_text(node, "body", what),
+        parent=None if parent is None else _ref(_obj(parent, f"{what}'s parent"), what),
+        subs=tuple(_ref(n, what) for n in _whole(node, "subIssues", what)),
+        blockers=tuple(_ref(n, what) for n in _whole(node, "blockedBy", what)),
+        comments=_comments(gql, node, what),
+    )
+
+
+def _read_pull(gql: GraphQL, repo: str, node: dict[str, Any]) -> _Pull:
+    number = _int(node, "number", f"a pull request of {repo}")
+    what = f"{repo}#{number}"
+    reviews = _whole(node, "reviews", what)
+    review_comments: list[_Text] = []
+    for review in reviews:
+        review_comments += [
+            _text(c, "body", f"{what}'s review comment") for c in _whole(review, "comments", what)
+        ]
+    return _Pull(
+        repo=repo,
+        number=number,
+        body=_text(node, "body", what),
+        comments=_comments(gql, node, what),
+        reviews=tuple(_text(r, "body", f"{what}'s review") for r in reviews),
+        review_comments=tuple(review_comments),
+    )
+
+
+def _read_release(repo: str, node: dict[str, Any]) -> _Release:
+    tag = _str(node, "tagName", f"a release of {repo}")
+    return _Release(repo, tag, _text(node, "description", f"{repo}@{tag}"))
+
+
+def _read_repo(
+    gql: GraphQL, org: str, repo: str
+) -> tuple[list[_Issue], list[_Pull], list[_Release]]:
+    def under(key: str) -> Callable[[object], dict[str, Any]]:
+        return lambda data: _path(data, f"{repo}", "repository", key)
+
+    issues = _paged(gql, _ISSUES_QUERY, under("issues"), f"{repo}'s issues", org=org, repo=repo)
+    pulls = _paged(
+        gql, _PULLS_QUERY, under("pullRequests"), f"{repo}'s pull requests", org=org, repo=repo
+    )
+    releases = _paged(
+        gql, _RELEASES_QUERY, under("releases"), f"{repo}'s releases", org=org, repo=repo
+    )
+    return (
+        [_read_issue(gql, repo, n) for n in issues],
+        [_read_pull(gql, repo, n) for n in pulls],
+        [_read_release(repo, n) for n in releases],
+    )
+
+
+def _repos(gql: GraphQL, org: str) -> list[str]:
+    nodes = _paged(
+        gql,
+        _REPOS_QUERY,
+        lambda data: _path(data, f"the org {org}", "organization", "repositories"),
+        f"the repos of {org}",
+        org=org,
+    )
+    return sorted(_str(n, "name", f"a repo of {org}") for n in nodes)
+
+
+# --- building the graph ------------------------------------------------------
+
+
+def _name(org: str, ref: _Ref) -> str:
+    local = ref.owner.lower() == org.lower()
+    return f"{ref.repo}#{ref.number}" if local else f"{ref.owner}/{ref.repo}#{ref.number}"
+
+
+def _local(ref: str) -> bool:
+    return "/" not in ref
+
+
+def _is_outside(author: _Author, accounts: Accounts) -> bool:
+    if author.login is None:
+        return True
+    return not is_fleet(author.login, author.typename, accounts)
+
+
+def _author_name(author: _Author) -> str:
+    return _GHOST if author.login is None else bare_login(author.login)
+
+
+def _outside_items(
+    accounts: Accounts,
+    issues: list[_Issue],
+    pulls: list[_Pull],
+    releases: list[_Release],
+) -> list[OutsideItem]:
+    found: list[OutsideItem] = []
+
+    def consider(kind: str, ref: str, item: _Text) -> None:
+        if item.text.strip() and _is_outside(item.author, accounts):
+            found.append(OutsideItem(kind, ref, item.item_id, _author_name(item.author)))
+
+    for issue in issues:
+        ref = f"{issue.repo}#{issue.number}"
+        consider("issue-body", ref, issue.body)
+        for comment in issue.comments:
+            consider("comment", ref, comment)
+    for pull in pulls:
+        ref = f"{pull.repo}#{pull.number}"
+        consider("pr-body", ref, pull.body)
+        for kind, texts in (
+            ("comment", pull.comments),
+            ("review", pull.reviews),
+            ("review-comment", pull.review_comments),
+        ):
+            for text in texts:
+                consider(kind, ref, text)
+    for release in releases:
+        consider("release-note", f"{release.repo}@{release.tag}", release.note)
+    return sorted(set(found), key=lambda i: (i.kind, i.ref, i.item_id, i.author))
+
+
+def _heads(org: str, by_ref: dict[str, _Issue]) -> dict[str, str]:
+    """Each continuation's chain head: up the native parents, else its ``Continues:`` line."""
+    continuations = {r for r, i in by_ref.items() if _CONTINUATION_LABEL in i.labels}
+    heads: dict[str, str] = {}
+    for start in sorted(continuations):
+        seen = [start]
+        current = start
+        while current in continuations:
+            issue = by_ref[current]
+            if issue.parent is not None:
+                current = _name(org, issue.parent)
+            else:
+                named = epic_chain.parse_continues(issue.body.text)
+                if named is None:
+                    raise CaptureError(
+                        f"{current} is a continuation with no native parent and no Continues: line"
+                    )
+                current = _name(org, _Ref(named.owner, named.repo, named.number))
+            if current in seen:
+                raise CaptureError(f"the chain of {start} loops through {current}")
+            seen.append(current)
+        if current not in by_ref:
+            raise CaptureError(f"the chain of {start} ends at {current}, which is not an issue")
+        heads[start] = current
+    return heads
+
+
+def _lines(pattern: re.Pattern[str], body: str, org: str) -> list[str]:
+    return [
+        _name(org, _Ref(m.group(1), m.group(2), int(m.group(3)))) for m in pattern.finditer(body)
+    ]
+
+
+class _Builder:
+    def __init__(
+        self, org: str, accounts: Accounts, issues: list[_Issue], pulls: list[_Pull]
+    ) -> None:
+        self.org = org
+        self.accounts = accounts
+        self.by_ref = {f"{i.repo}#{i.number}": i for i in issues}
+        self.pull_refs = {f"{p.repo}#{p.number}" for p in pulls}
+        self.heads = _heads(org, self.by_ref)
+        self.edges: dict[tuple[str, str, str, str], Edge] = {}
+        self.problems: set[Problem] = set()
+
+    def problem(self, kind: str, *refs: str) -> None:
+        self.problems.add(Problem(kind, tuple(sorted(set(refs)))))
+
+    def add(
+        self,
+        kind: EdgeKind,
+        dependent: str,
+        blocker: str,
+        source: EdgeSource,
+        *,
+        outside: bool = False,
+    ) -> None:
+        replay = _local(dependent) and _local(blocker)
+        if not replay:
+            for end in (dependent, blocker):
+                if _local(end) and self.by_ref[end].state == "OPEN":
+                    self.problem("cross-org-open", dependent, blocker)
+        self.edges[(dependent, blocker, kind, source)] = Edge(
+            kind, dependent, blocker, source, replay=replay, outside=outside
+        )
+
+    def labels(self, ref: str) -> frozenset[str]:
+        return frozenset(self.by_ref[ref].labels)
+
+    def read(self) -> None:
+        for ref, issue in sorted(self.by_ref.items()):
+            self.sub_issues(ref, issue)
+            self.native_parent(ref, issue)
+            self.body_links(ref, issue)
+            for blocker in issue.blockers:
+                self.ordering(ref, _name(self.org, blocker), "native-blocked-by")
+
+    def sub_issues(self, ref: str, issue: _Issue) -> None:
+        under_epic = bool(_EPIC_LABELS & set(issue.labels))
+        for sub in issue.subs:
+            child = _name(self.org, sub)
+            if child in self.heads:
+                continue  # a continuation is recorded in continuations, not as a task
+            if not under_epic:
+                self.problem("sub-issue-under-non-epic", ref, child)
+            self.add("membership", self.heads.get(ref, ref), child, "sub-issue")
+
+    def native_parent(self, ref: str, issue: _Issue) -> None:
+        """A parent in another org lists this issue only on its own side, so it is read here."""
+        if issue.parent is None or ref in self.heads:
+            return
+        parent = _name(self.org, issue.parent)
+        if not _local(parent):
+            self.add("membership", parent, ref, "sub-issue")
+
+    def body_links(self, ref: str, issue: _Issue) -> None:
+        body = issue.body.text
+        outside = _is_outside(issue.body.author, self.accounts)
+        for blocker in _lines(_BLOCKED_BY_RE, body, self.org):
+            if blocker in self.pull_refs:
+                self.problem("blocked-by-names-pr", ref, blocker)
+            self.ordering(ref, blocker, "blocked-by-line", outside=outside)
+        parents = _lines(_PARENT_RE, body, self.org)
+        native = None if issue.parent is None else _name(self.org, issue.parent)
+        accepted = {native, self.heads.get(native or "", native)}
+        for parent in parents:
+            if parent not in accepted:
+                self.problem("body-only-parent", ref, parent)
+
+    def ordering(
+        self, dependent: str, blocker: str, source: EdgeSource, *, outside: bool = False
+    ) -> None:
+        if self.labels(dependent) & _EPIC_LABELS:
+            self.problem("blocked-by-on-epic", dependent, blocker)
+        self.add("ordering", dependent, blocker, source, outside=outside)
+
+    def reversed_pairs(self) -> None:
+        pairs = {(e.dependent, e.blocker) for e in self.edges.values() if e.replay}
+        for dependent, blocker in pairs:
+            if dependent == blocker or (blocker, dependent) in pairs:
+                self.problem("reverse-edge", dependent, blocker)
+
+    def facts(self) -> dict[str, IssueFacts]:
+        wanted: set[str] = set()
+        for edge in self.edges.values():
+            wanted |= {edge.dependent, edge.blocker}
+        for continuation, head in self.heads.items():
+            wanted |= {continuation, head}
+        return {
+            ref: IssueFacts(self.by_ref[ref].state, tuple(sorted(self.by_ref[ref].labels)))
+            for ref in sorted(wanted)
+            if ref in self.by_ref
+        }
+
+
+def _build(
+    org: str,
+    accounts: Accounts,
+    issues: list[_Issue],
+    pulls: list[_Pull],
+    releases: list[_Release],
+    captured_at: str,
+) -> CaptureResult:
+    builder = _Builder(org, accounts, issues, pulls)
+    builder.read()
+    builder.reversed_pairs()
+    graph = LinkGraph(
+        org=org,
+        captured_at=captured_at,
+        issues=builder.facts(),
+        edges=sorted(
+            builder.edges.values(), key=lambda e: (e.dependent, e.blocker, e.kind, e.source)
+        ),
+        continuations=dict(sorted(builder.heads.items())),
+        outside_items=_outside_items(accounts, issues, pulls, releases),
+    )
+    problems = sorted(builder.problems, key=lambda p: (p.kind, p.refs))
+    return CaptureResult(graph, problems)
+
+
+def capture(
+    org: str,
+    accounts: Accounts,
+    *,
+    graphql: GraphQL | None = None,
+    captured_at: str | None = None,
+) -> CaptureResult:
+    """Read *org* from GitHub: its link graph, and every problem that blocks writing it.
+
+    *graphql* defaults to the GitHub client's; *captured_at* to now, in UTC.
+
+    Raises:
+        CaptureError: GitHub's answer is not shaped as expected, or holds a list
+            longer than one read takes.
+    """
+    gql: GraphQL = graphql or github.graphql
+    issues: list[_Issue] = []
+    pulls: list[_Pull] = []
+    releases: list[_Release] = []
+    for repo in _repos(gql, org):
+        found = _read_repo(gql, org, repo)
+        issues += found[0]
+        pulls += found[1]
+        releases += found[2]
+    stamp = captured_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _build(org, accounts, issues, pulls, releases, stamp)

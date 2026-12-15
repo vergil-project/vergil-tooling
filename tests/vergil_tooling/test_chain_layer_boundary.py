@@ -22,6 +22,13 @@ _SRC = Path(__file__).resolve().parents[2] / "src" / "vergil_tooling"
 # The chain layer: the only modules that may touch the raw sub-issue layer.
 _CHAIN_LAYER = frozenset({Path("lib/epics.py"), Path("lib/epic_chain.py")})
 
+# Read-only exceptions: modules that may *select* the raw sub-issue layer (never write
+# it). The cutover's Capture reads every issue's raw sub-issues, parent and blockers in
+# bulk and maps continuations to their head itself, as plan task 8 of epic
+# vergil-project/.github#2172 directs ("bulk GraphQL over each repo's issues with
+# `subIssues`"); the chain-aware readers walk one epic at a time.
+_RAW_READERS = frozenset({Path("lib/cutover/capture.py")})
+
 # The raw writers, public and private.
 _RAW_WRITERS = frozenset(
     {
@@ -72,6 +79,7 @@ def test_no_raw_subissue_access_outside_chain_layer() -> None:
         for path in files
         if path.relative_to(_SRC) not in _CHAIN_LAYER
         for line, what in _violations(path.read_text(encoding="utf-8"))
+        if not (path.relative_to(_SRC) in _RAW_READERS and what.startswith("raw selection"))
     ]
     assert not failures, (
         "raw sub-issue access outside lib/epics.py and lib/epic_chain.py; "
@@ -82,7 +90,7 @@ def test_no_raw_subissue_access_outside_chain_layer() -> None:
 
 def test_chain_layer_modules_exist() -> None:
     # A rename of either module would silently widen the scan's exemption.
-    for module in _CHAIN_LAYER:
+    for module in _CHAIN_LAYER | _RAW_READERS:
         assert (_SRC / module).is_file(), module
 
 
