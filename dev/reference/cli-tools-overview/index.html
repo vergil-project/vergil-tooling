@@ -16251,6 +16251,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-cutover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-cutover
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-parent" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -21724,6 +21735,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-cutover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-cutover
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-parent" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -24726,6 +24748,54 @@ its chain's head, with a line saying so.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 linked, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-cutover">vrg-cutover<a class="headerlink" href="#vrg-cutover" title="Permanent link">&para;</a></h3>
+<p>The cutover tools for the move of an org from GitHub to the local Forgejo
+(epic vergil-project/.github#2172). <code>vrg-cutover capture</code> reads the org's
+sub-issue graph, its <code>Blocked-by:</code> lines and its native blocked-by links, and
+every imported item of authored text (issue and PR bodies, comments, reviews,
+review comments and release notes) written by an account outside the fleet's
+accounts. It lists every shape the migration cannot map (a body-only <code>Parent:</code>,
+a blocked-by edge on an epic or archive, a sub-issue under a plain issue, a
+cross-org link on an open issue, a <code>Blocked-by:</code> naming a PR, two issues that
+block each other) and every outside item by kind and author, never by text.
+With <code>--check</code> it writes nothing; without it, it writes the link graph file to
+<code>--out</code> once no problem remains. The fleet's accounts and their GitHub account
+types come from the <code>--accounts</code> TOML file, never from code. The org is a flag
+with no default.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_cutover</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>capture</code> with <code>--org</code> (required), <code>--accounts</code> (required), <code>--out</code> (required), <code>--check</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>GitHub App credentials for the org</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A bad accounts file, or a read that GitHub cannot answer whole, on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 no problem remains, 1 a problem remains or the read failed, 2 a usage error</td>
 </tr>
 <tr>
 <td>Status</td>
