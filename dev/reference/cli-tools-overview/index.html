@@ -16956,6 +16956,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-forge-issue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-forge-issue
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-freeze-refs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -22411,6 +22422,17 @@
     <span class="md-ellipsis">
       
         vrg-version-divergence
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-forge-issue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-forge-issue
       
     </span>
   </a>
@@ -28951,6 +28973,56 @@ Omit the main version for a first release.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 bumped, 1 not bumped, 2 empty head version</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-forge-issue">vrg-forge-issue<a class="headerlink" href="#vrg-forge-issue" title="Permanent link">&para;</a></h3>
+<p>Read and write issues on the local Forgejo forge (epic
+vergil-project/.github#2172): <code>read &lt;owner&gt;/&lt;repo&gt;#&lt;N&gt; [--json]</code> prints the
+body and comments, each under its author with <code>original author: &lt;name&gt;</code>
+whenever a migration recorded one (content attributed to the migration account
+<code>migrator</code> is migrated history of unknown authorship, never fleet-authored);
+<code>create --repo … --title … --body-file … [--label …]… [--epic &lt;ref&gt;]
+[--blocked-by &lt;ref&gt;]…</code>; <code>comment</code>; <code>label add|remove</code>; <code>close</code>; and
+<code>dep add|remove|list</code>. Links are Forgejo issue dependencies: <code>--epic</code> makes the
+epic depend on the new issue (membership) and <code>--blocked-by</code> makes the new
+issue depend on its blocker (ordering). The forge refuses a close while a
+blocker is open, and the command exits 1 naming the blockers. The credential is
+the machine's own: in an agent VM the agent's injected
+<code>~/.config/vergil/forge-token</code>, on the host the human's
+<code>~/.config/vergil/forge-human-token</code> (mode 0600). A missing token is an error
+naming its path; a guest never falls back to the host's credential.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_forge_issue</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>read</code>, <code>create</code>, <code>comment</code>, <code>label</code>, <code>close</code>, <code>dep</code> subcommands</td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>The forge origin file (<code>~/.config/vergil/services-forge-origin</code>) and a forge token for this machine</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>The forge's error (status, method and path) or a credential error on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 success, 1 error</td>
 </tr>
 <tr>
 <td>Status</td>
