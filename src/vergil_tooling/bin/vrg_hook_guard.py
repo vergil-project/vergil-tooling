@@ -45,6 +45,19 @@ Human mode is unchanged: the check applies only when an agent identity signal
 is present (:func:`identity_mode.any_agent_signal`, which a
 ``VRG_IDENTITY_MODE=human`` value cannot override).
 
+A forge clone (epic vergil-project/.github#2172) is a repo whose ``origin``
+URL starts with the local forge's origin, the one
+``~/.config/vergil/services-forge-origin`` records. ``origin`` is read with
+``git config`` from the repo root (the parent of the ``vergil.toml`` found),
+so a worktree reads its own; a ``github`` or other remote never counts. In a
+forge clone the guard refuses ``gh``, and ``vrg-gh`` at command position
+(including inside ``bash -c``), naming ``vrg-forge-issue`` and
+``vrg-forge-pr`` as the replacements. Raw ``git`` is refused as before and
+``vrg-forge-*`` is allowed. A GitHub origin, or no forge origin file (which
+reads nothing and means no forge), behaves exactly as before. A malformed
+forge origin file, or an origin ``git`` cannot read, fails closed, but only
+when a ``gh`` or ``vrg-gh`` invocation is found.
+
 Gated on managed-repo detection: no-op in repos without
 ``vergil.toml``.
 
@@ -57,14 +70,19 @@ than let through unchecked.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
 from vergil_tooling.lib import identity_mode
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.forge_access import read_forge_origin, services_forge_origin_path
 
 # Canonical command-position anchor (spec section 2.2): the tool name
 # matches only at line start or after a command separator, applied per
@@ -134,6 +152,15 @@ _GH_DENY_REASON = (
     "go through the vrg-gh wrapper."
 )
 
+_FORGE_DENY_REASON = (
+    "Raw gh and vrg-gh are blocked in this repo: its origin is the local forge, "
+    "which the GitHub tools do not reach. Use vrg-forge-issue for issues and "
+    "vrg-forge-pr for pull requests instead."
+)
+
+# ``git config --get`` exits 1 when the key is not set, and any other non-zero
+# exit is a failure to read it.
+_GIT_KEY_UNSET = 1
 
 _CONTENT_READ_REMEDY = (
     "Agents read issue and PR content only through vrg-issue-read, which "
@@ -199,6 +226,10 @@ class _MalformedInputError(Exception):
     """The hook input cannot be checked; the message names the problem."""
 
 
+class _OriginError(Exception):
+    """The forge origin cannot be checked; the message names the problem."""
+
+
 @cli_main
 def main() -> int:
     try:
@@ -210,7 +241,8 @@ def main() -> int:
             return 0
         return _fail_closed(str(exc))
 
-    if _find_vergil_toml(_scope_dir(data)) is None:
+    toml = _find_vergil_toml(_scope_dir(data))
+    if toml is None:
         return 0
 
     if _is_other_tool(data):
@@ -231,7 +263,16 @@ def main() -> int:
         _deny(_GIT_DENY_REASON)
         return 0
 
-    if _RAW_GH_RE.search(stripped) or any(hit.tool == "gh" for hit in hits):
+    gh_found = bool(_RAW_GH_RE.search(stripped)) or any(hit.tool == "gh" for hit in hits)
+    if gh_found or _vrg_gh_invoked(command):
+        try:
+            forge = _forge_repo(toml.parent)
+        except _OriginError as exc:
+            return _fail_closed(str(exc))
+        if forge:
+            _deny(_FORGE_DENY_REASON)
+            return 0
+    if gh_found:
         _deny(_GH_DENY_REASON)
         return 0
 
@@ -248,6 +289,60 @@ def main() -> int:
         if agent:
             _deny(f"{form} reads raw issue or PR content. {_CONTENT_READ_REMEDY}")
     return 0
+
+
+def _vrg_gh_invoked(command: str) -> bool:
+    """True when *command* runs ``vrg-gh`` at command position, or in a nested ``bash -c``."""
+    for simple in _simple_commands(command):
+        words = simple[_command_start(simple) :]
+        if words and words[0] == "vrg-gh":
+            return True
+        if len(words) > 2 and words[0] in ("bash", "sh") and words[1] == "-c":  # noqa: PLR2004
+            if _vrg_gh_invoked(words[2]):
+                return True
+    return False
+
+
+def _forge_repo(repo_root: Path) -> bool:
+    """True when the ``origin`` of *repo_root* is the local forge.
+
+    A missing forge origin file means no forge is configured, so nothing is
+    read and the answer is False. A malformed file, or an origin that git cannot
+    read, raises :class:`_OriginError`. Only ``origin`` counts.
+    """
+    origin_file = services_forge_origin_path()
+    if not os.path.lexists(origin_file):
+        return False
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(captured):
+            forge = read_forge_origin(origin_file)
+    except SystemExit as exc:
+        detail = captured.getvalue().strip().removeprefix("ERROR: ")
+        msg = f"the forge origin file could not be used ({detail})"
+        raise _OriginError(msg) from exc
+    url = _origin_url(repo_root)
+    return url is not None and url.startswith(forge)
+
+
+def _origin_url(repo_root: Path) -> str | None:
+    """The URL of *repo_root*'s ``origin`` remote, or ``None`` when it has none."""
+    try:
+        proc = subprocess.run(  # noqa: S603 - fixed argv, the origin key only
+            ["git", "-C", str(repo_root), "config", "--get", "remote.origin.url"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        msg = f"git could not run to read the origin of {repo_root} ({exc})"
+        raise _OriginError(msg) from exc
+    if proc.returncode == _GIT_KEY_UNSET:
+        return None
+    if proc.returncode != 0:
+        msg = f"git could not read the origin of {repo_root} ({proc.stderr.strip()})"
+        raise _OriginError(msg)
+    return proc.stdout.strip()
 
 
 def _content_read(command: str) -> str | None:
