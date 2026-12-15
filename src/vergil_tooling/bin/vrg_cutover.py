@@ -16,6 +16,15 @@ org), listed apart and skipped as moved, by ID only, never by text. With
 ``--close`` it closes each open advisory once all its issues carry it. Exits 1
 only when an advisory was refused or the run failed, 2 on a usage error.
 
+``vrg-cutover replay --graph <file> --forge-org <org> --accounts <file>
+[--decisions <file>]`` writes the graph's links onto the forge's issues, then
+closes each continuation epic. It refuses, writing nothing, while an issue the
+graph names is missing on the forge, and is safe to run again. ``vrg-cutover
+verify`` (the same flags, and ``--after-capture`` for the trial) compares the
+forge with the graph, prints each difference, and exits 1 if there is any. A
+replay exits 0 when it wrote or found every link, 1 when it refused or the
+forge failed.
+
 The org is always a flag with no default.
 """
 
@@ -25,14 +34,28 @@ import argparse
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import github
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.cutover import advisories as advisories_lib
 from vergil_tooling.lib.cutover import capture as capture_lib
 from vergil_tooling.lib.cutover.accounts import AccountsError, load_accounts
-from vergil_tooling.lib.cutover.graph import write_graph
-from vergil_tooling.lib.forgejo.client import ForgejoError, forge_client
+from vergil_tooling.lib.cutover.graph import GraphFileError, read_graph, write_graph
+from vergil_tooling.lib.cutover.replay import (
+    DecisionsError,
+    ReplayError,
+    read_decisions,
+    replay,
+)
+from vergil_tooling.lib.cutover.verify import Difference, verify
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
+
+if TYPE_CHECKING:
+    from vergil_tooling.lib.cutover.accounts import Accounts
+    from vergil_tooling.lib.cutover.graph import LinkGraph
+    from vergil_tooling.lib.cutover.replay import KeptPairs
+    from vergil_tooling.lib.forgejo.client import ForgejoClient
 
 
 @cli_main
@@ -40,7 +63,61 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "fold-advisories":
         return _fold(args)
-    return _capture(args)
+    if args.command == "capture":
+        return _capture(args)
+    return _on_forge(args)
+
+
+def _on_forge(args: argparse.Namespace) -> int:
+    """Run ``replay`` or ``verify``: read the inputs, then act on the forge."""
+    try:
+        accounts = load_accounts(Path(args.accounts))
+        graph = read_graph(Path(args.graph))
+        kept = read_decisions(None if args.decisions is None else Path(args.decisions))
+        client = forge_client()
+        if args.command == "replay":
+            return _replay(client, graph, args.forge_org, kept)
+        return _verify(client, graph, args, kept, accounts)
+    except (
+        AccountsError,
+        GraphFileError,
+        DecisionsError,
+        ReplayError,
+        ForgejoError,
+        ForgeCredentialError,
+    ) as exc:
+        print(f"vrg-cutover: {exc}", file=sys.stderr)
+        return 1
+
+
+def _replay(client: ForgejoClient, graph: LinkGraph, forge_org: str, kept: KeptPairs) -> int:
+    summary = replay(client, graph, forge_org, kept)
+    print(f"Written: {summary.written}")
+    print(f"Already present: {summary.present}")
+    print(f"Outside edges skipped: {summary.skipped_outside}")
+    print(f"Continuations closed: {summary.closed_continuations}")
+    return 0
+
+
+def _verify(
+    client: ForgejoClient,
+    graph: LinkGraph,
+    args: argparse.Namespace,
+    kept: KeptPairs,
+    accounts: Accounts,
+) -> int:
+    report = verify(client, graph, args.forge_org, kept, accounts, after_capture=args.after_capture)
+    print(f"Differences: {len(report.differences)}")
+    _list(report.differences)
+    if args.after_capture:
+        print(f"After capture (not differences): {len(report.listed_apart)}")
+        _list(report.listed_apart)
+    return 1 if report.differences else 0
+
+
+def _list(rows: list[Difference]) -> None:
+    for row in rows:
+        print(f"  {row.kind} {row.ref}: {row.detail}")
 
 
 def _fold(args: argparse.Namespace) -> int:
@@ -127,6 +204,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     fold.add_argument(
         "--close", action="store_true", help="Close each open advisory once it is written"
     )
+    for name, text in (
+        ("replay", "Write the graph's links onto the forge's issues"),
+        ("verify", "Compare the forge with the graph and list outside authors"),
+    ):
+        sub = commands.add_parser(name, help=text)
+        sub.add_argument("--graph", required=True, help="The link graph file Capture wrote")
+        sub.add_argument(
+            "--forge-org", required=True, help="The forge org holding the repos (no default)"
+        )
+        sub.add_argument(
+            "--accounts", required=True, help="TOML file listing the fleet's accounts and types"
+        )
+        sub.add_argument(
+            "--decisions", help="TOML file of the human's decisions on outside content (kept pairs)"
+        )
+        if name == "verify":
+            sub.add_argument(
+                "--after-capture",
+                action="store_true",
+                help="Trial only: list outside items made after the capture apart",
+            )
     return parser.parse_args(argv)
 
 

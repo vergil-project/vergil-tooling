@@ -57,6 +57,7 @@ class ForgeFake:
         original_author: str = "",
         pull: bool = False,
         repo: str = REPO,
+        created_at: str = "",
     ) -> None:
         for name in labels:
             self.labels.setdefault(name, len(self.labels) + 1)
@@ -68,11 +69,20 @@ class ForgeFake:
             "labels": [{"name": n, "id": self.labels[n]} for n in labels],
             "user": {"login": author},
             "original_author": original_author,
+            "created_at": created_at,
             "pull_request": {"merged": False} if pull else None,
             "repository": {"name": repo, "owner": OWNER, "full_name": f"{OWNER}/{repo}"},
         }
 
-    def add_comment(self, number: int, body: str, *, author: str, original_author: str = "") -> int:
+    def add_comment(  # noqa: PLR0913
+        self,
+        number: int,
+        body: str,
+        *,
+        author: str,
+        original_author: str = "",
+        created_at: str = "",
+    ) -> int:
         comment_id = self._next_comment
         self._next_comment += 1
         self.comments.setdefault(number, []).append(
@@ -81,6 +91,7 @@ class ForgeFake:
                 "body": body,
                 "user": {"login": author},
                 "original_author": original_author,
+                "created_at": created_at,
             }
         )
         return comment_id
