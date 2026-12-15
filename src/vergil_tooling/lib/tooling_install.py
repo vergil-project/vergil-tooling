@@ -51,15 +51,19 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from vergil_tooling.lib import git, retry
+from vergil_tooling.lib import forge_access, forge_git, git, retry
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 GIT_URL = "https://github.com/vergil-project/vergil-tooling"
+# The forge's copy of vergil-tooling, under the forge origin (epic
+# vergil-project/.github#2172, spec §7.4).
+FORGE_REPO = "vergil-project/vergil-tooling"
 
 _LINE = re.compile(r"v(\d+)\.(\d+)")
 _EXACT = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
@@ -83,6 +87,42 @@ _EXPORT = (
     "uv export --no-config --frozen --no-dev --no-emit-project --no-hashes "
     "--format requirements-txt"
 )
+
+
+@dataclass(frozen=True)
+class Source:
+    """Where a vergil-tooling ref is resolved and fetched: a git URL and its credential.
+
+    :data:`GITHUB` is the default, as every install has always run. A forge
+    source (:func:`forge_source`) carries the forge's *origin*, and every git
+    command it runs gets the machine's forge credential through
+    :func:`vergil_tooling.lib.forge_git.auth_env`: the guest's token in an
+    agent VM, and on the host nothing, so the human's own credential helper
+    answers.
+    """
+
+    url: str
+    origin: str | None = None
+
+    def env(self, base: Mapping[str, str]) -> dict[str, str]:
+        """*base* with this source's git credential added (a forge source only)."""
+        if self.origin is None:
+            return dict(base)
+        return forge_git.auth_env(base, self.origin)
+
+
+GITHUB = Source(GIT_URL)
+
+
+def forge_source() -> Source:
+    """The forge's vergil-tooling: ``<forge origin>vergil-project/vergil-tooling.git``.
+
+    The origin is the one recorded in ``~/.config/vergil/services-forge-origin``
+    (on the host by the services host, in a guest by ``vrg-vm``); a missing or
+    malformed file exits 1 naming it.
+    """
+    origin = forge_access.read_forge_origin(forge_access.services_forge_origin_path())
+    return Source(f"{origin}{FORGE_REPO}.git", origin)
 
 
 def classify_ref(ref: str) -> Literal["line", "exact", "dev"]:
@@ -113,14 +153,19 @@ class ResolvedRef:
     sha: str | None
 
 
-def git_ls_remote(url: str, pattern: str) -> str:
-    """``git ls-remote --tags <url> <pattern>``'s output; raises on any failure."""
+def git_ls_remote(url: str, pattern: str, *, env: Mapping[str, str] | None = None) -> str:
+    """``git ls-remote --tags <url> <pattern>``'s output; raises on any failure.
+
+    *env* is the environment git runs in (a forge source's credential), or the
+    caller's own when ``None``.
+    """
     try:
         result = subprocess.run(  # noqa: S603
             ("git", "ls-remote", "--tags", url, pattern),  # noqa: S607
             capture_output=True,
             text=True,
             check=False,
+            env=env,
         )
     except OSError as exc:
         msg = f"git ls-remote {url} {pattern} could not run: {exc}"
@@ -155,7 +200,7 @@ def _tag_shas(listing: str) -> dict[str, str]:
     return {name: peeled.get(name, sha) for name, sha in direct.items()}
 
 
-def resolve(ref: str, *, ls_remote: Callable[[str, str], str]) -> ResolvedRef:
+def resolve(ref: str, *, ls_remote: Callable[[str, str], str], url: str = GIT_URL) -> ResolvedRef:
     """Resolve *ref* to one tag and commit SHA with a single *ls_remote* call.
 
     A line ``vX.Y`` follows its rolling tag: the one listing of
@@ -175,33 +220,37 @@ def resolve(ref: str, *, ls_remote: Callable[[str, str], str]) -> ResolvedRef:
     kind = classify_ref(ref)
     if kind == "dev":
         return ResolvedRef(ref=ref, kind="dev", tag=None, sha=None)
-    tag, sha = _resolve_release(ref, kind, ls_remote=ls_remote)
+    tag, sha = _resolve_release(ref, kind, ls_remote=ls_remote, url=url)
     return ResolvedRef(ref=ref, kind=kind, tag=tag, sha=sha)
 
 
 def _resolve_release(
-    ref: str, kind: Literal["line", "exact"], *, ls_remote: Callable[[str, str], str]
+    ref: str,
+    kind: Literal["line", "exact"],
+    *,
+    ls_remote: Callable[[str, str], str],
+    url: str = GIT_URL,
 ) -> tuple[str, str]:
     """:func:`resolve` of a release *ref*: its exact ``vX.Y.Z`` tag and commit SHA."""
     try:
-        listing = ls_remote(GIT_URL, f"refs/tags/{ref}*")
+        listing = ls_remote(url, f"refs/tags/{ref}*")
     except (ToolingInstallError, OSError, subprocess.SubprocessError) as exc:
-        msg = f"could not list the tags of {GIT_URL} to resolve {ref}: {exc}"
+        msg = f"could not list the tags of {url} to resolve {ref}: {exc}"
         raise ToolingInstallError(msg) from exc
     tags = _tag_shas(listing)
     if ref not in tags:
         detail = f": the line tag {ref} does not exist" if kind == "line" else ""
-        msg = f"no release tag for {ref} at {GIT_URL}{detail}"
+        msg = f"no release tag for {ref} at {url}{detail}"
         raise ToolingInstallError(msg)
-    tag = ref if kind == "exact" else _release_on_line(ref, tags)
+    tag = ref if kind == "exact" else _release_on_line(ref, tags, url)
     sha = tags[tag]
     if not _SHA.fullmatch(sha):
-        msg = f"tag {tag} at {GIT_URL} lists {sha!r}, not a commit SHA"
+        msg = f"tag {tag} at {url} lists {sha!r}, not a commit SHA"
         raise ToolingInstallError(msg)
     return tag, sha
 
 
-def _release_on_line(line: str, tags: Mapping[str, str]) -> str:
+def _release_on_line(line: str, tags: Mapping[str, str], url: str = GIT_URL) -> str:
     """The one ``vX.Y.Z`` tag in *tags* on the commit the *line* tag peels to."""
     commit = tags[line]
     on_line = re.compile(re.escape(line) + r"\.\d+")
@@ -209,7 +258,7 @@ def _release_on_line(line: str, tags: Mapping[str, str]) -> str:
     if len(releases) != 1:
         found = f"several ({', '.join(releases)})" if releases else "none"
         msg = (
-            f"the line tag {line} at {GIT_URL} names commit {commit}, which carries "
+            f"the line tag {line} at {url} names commit {commit}, which carries "
             f"{found} of the {line}.Z release tags, not exactly one"
         )
         raise ToolingInstallError(msg)
@@ -370,6 +419,71 @@ def install_lines(
     return [*lines, *_released_lines(resolved.tag)]
 
 
+_FORGE_ORIGIN_FILE = "$HOME/.config/vergil/services-forge-origin"
+_FORGE_REF = re.compile(r"[A-Za-z0-9._/-]+")
+
+
+def check_forge_ref(ref: str) -> None:
+    """Raise unless *ref* is a plain git ref name to read from the forge.
+
+    :func:`check_ref_name`'s rules (never an option, a URL or a refspec), and only
+    letters, digits, ``.``, ``_``, ``-`` and ``/``, so the ref is safe in a URL, a
+    query and a double-quoted shell word. ``vrg-vm --from-forge`` and the guest's
+    dev install both take only such a ref.
+    """
+    check_ref_name(ref)
+    if not _FORGE_REF.fullmatch(ref):
+        msg = f"{ref!r} is not a plain ref name (letters, digits, '.', '_', '-' and '/' only)"
+        raise ToolingInstallError(msg)
+
+
+def forge_dev_install_lines(
+    ref: str,
+    *,
+    python_dir_env: str | None,
+    tool_dir: str | None,
+    bin_dir: str | None,
+) -> list[str]:
+    """The shell lines installing the forge's vergil-tooling at *ref* inside an agent VM.
+
+    The install is unconstrained and forced (``--reinstall``), as a dev ref from
+    GitHub is. The lines read the forge origin from the guest's
+    ``~/.config/vergil/services-forge-origin`` and the guest's token from
+    ``~/.config/vergil/forge-token`` when they run (each missing, empty or
+    malformed file exits 1 naming it), so the script holds no origin and no
+    token, and the token reaches git only as a ``GIT_CONFIG_*`` header in this
+    one process's environment. Nothing falls back to the host's credential.
+
+    *ref* must be a plain ref name made of letters, digits, ``.``, ``_``, ``-`` and
+    ``/``, so it is safe inside the double-quoted install spec; anything else
+    raises :class:`ToolingInstallError`. *python_dir_env*, *tool_dir* and *bin_dir*
+    are as for :func:`install_lines`.
+    """
+    check_forge_ref(ref)
+    origin_file = _shell_path(_FORGE_ORIGIN_FILE)
+    pattern = shlex.quote(r"^http://forge\.home\.arpa:[0-9]+/$")
+    unreadable = shlex.quote("vergil-tooling: the forge origin file %s is missing or unreadable\n")
+    malformed = shlex.quote(
+        "vergil-tooling: the forge origin file %s must hold exactly one line, "
+        "http://forge.home.arpa:<port>/\n"
+    )
+    spec = f"{_PACKAGE} @ git+${{vt_origin}}{FORGE_REPO}.git@{ref}"
+    return [
+        *_environment_lines(python_dir_env, tool_dir, bin_dir),
+        f"vt_origin_file={origin_file}",
+        f'[ -r "$vt_origin_file" ] || {{ printf {unreadable} "$vt_origin_file" >&2; exit 1; }}',
+        'vt_origin="$(cat "$vt_origin_file")"',
+        f"vt_origin_re={pattern}",
+        '[[ "$vt_origin" =~ $vt_origin_re ]] || '
+        f'{{ printf {malformed} "$vt_origin_file" >&2; exit 1; }}',
+        *forge_git.guest_auth_lines("${vt_origin}"),
+        f"uv tool install --force --reinstall --no-config --python {_PYTHON} "
+        f'--managed-python "{spec}" '
+        f"|| {_fail(f'uv tool install of forge ref {ref} failed')}",
+        _say(f"vergil-tooling: installed forge ref {ref} (unconstrained)"),
+    ]
+
+
 def check_lines(bin_dir: str) -> list[str]:
     """Shell lines checking ``vrg-whoami`` resolves to *bin_dir* and runs.
 
@@ -419,7 +533,7 @@ _DEL = 0x7F
 _SPACE = 0x20
 
 
-def check_ref_name(ref: str) -> None:
+def check_ref_name(ref: str, url: str = GIT_URL) -> None:
     """Raise unless *ref* is a plain git ref name, never an option, URL or refspec.
 
     It refuses anything starting with ``-`` (so it can never be read as an
@@ -446,15 +560,21 @@ def check_ref_name(ref: str) -> None:
         or ref == "@"
     )
     if bad:
-        msg = f"{ref!r} is not a git ref name (a branch, tag or commit SHA of {GIT_URL})"
+        msg = f"{ref!r} is not a git ref name (a branch, tag or commit SHA of {url})"
         raise ToolingInstallError(msg)
     if ref.startswith("refs/") and not ref.startswith(_REF_NAMESPACES):
         msg = f"{ref!r} is neither a branch (refs/heads/) nor a tag (refs/tags/)"
         raise ToolingInstallError(msg)
 
 
-def git_ls_refs(url: str, patterns: tuple[str, ...]) -> str:
-    """``git ls-remote <url> <patterns…>``'s output; raises on any failure."""
+def git_ls_refs(
+    url: str, patterns: tuple[str, ...], *, env: Mapping[str, str] | None = None
+) -> str:
+    """``git ls-remote <url> <patterns…>``'s output; raises on any failure.
+
+    *env* is the environment git runs in (a forge source's credential), or the
+    caller's own when ``None``.
+    """
     shown = " ".join(patterns)
     try:
         result = subprocess.run(  # noqa: S603
@@ -462,6 +582,7 @@ def git_ls_refs(url: str, patterns: tuple[str, ...]) -> str:
             capture_output=True,
             text=True,
             check=False,
+            env=env,
         )
     except OSError as exc:
         msg = f"git ls-remote {url} {shown} could not run: {exc}"
@@ -475,15 +596,21 @@ def git_ls_refs(url: str, patterns: tuple[str, ...]) -> str:
     return result.stdout
 
 
-def git_reachable(url: str, sha: str) -> bool:
+def git_reachable(url: str, sha: str, *, env: Mapping[str, str] | None = None) -> bool:
     """Whether commit *sha* is reachable from a branch or tag of *url*; raises on failure.
 
     In a temporary bare repository it fetches the commit history only
     (``--filter=tree:0``) of every branch and tag of *url*, nothing else, and
     lists every commit those refs reach. With lazy fetching off, a commit no
-    branch or tag reaches is never fetched, so it is never listed.
+    branch or tag reaches is never fetched, so it is never listed. *env* is the
+    environment git runs in (a forge source's credential), or the caller's own
+    when ``None``.
     """
-    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
+    env = {
+        **(os.environ if env is None else env),
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
     with tempfile.TemporaryDirectory(prefix="vrg-tooling-reach-") as tmp:
         repo = str(Path(tmp) / "refs.git")
         _run_step(("git", "init", "-q", "--bare", repo), env=env, what="creating a git repository")
@@ -522,16 +649,17 @@ def _ref_shas(listing: str) -> dict[str, str]:
 def _resolve_any(
     ref: str,
     *,
+    url: str,
     ls_refs: Callable[[str, tuple[str, ...]], str],
     reachable: Callable[[str, str], bool],
 ) -> _Target:
     """The commit a non-release *ref* names: a full SHA as itself, else its branch or tag.
 
     A 40-character SHA names its commit, which must be reachable from a
-    branch or tag of :data:`GIT_URL` (one *reachable* call): any other SHA
+    branch or tag of *url* (one *reachable* call): any other SHA
     is refused, naming the URL and the SHA. Any other ref is
     looked up with one *ls_refs* call among the branches and tags of
-    :data:`GIT_URL` (never its pull-request or other refs): it must name
+    *url* (never its pull-request or other refs): it must name
     exactly one, else the resolution fails, naming the URL and the ref. Each
     tag name is also asked for as ``<tag>^{}``: ``ls-remote`` lists an
     annotated tag's peeled commit only under that pattern, and the commit,
@@ -539,13 +667,13 @@ def _resolve_any(
     """
     if _SHA.fullmatch(ref):
         try:
-            reached = reachable(GIT_URL, ref)
+            reached = reachable(url, ref)
         except (ToolingInstallError, OSError, subprocess.SubprocessError) as exc:
-            msg = f"could not check that commit {ref} is on a branch or tag of {GIT_URL}: {exc}"
+            msg = f"could not check that commit {ref} is on a branch or tag of {url}: {exc}"
             raise ToolingInstallError(msg) from exc
         if not reached:
             msg = (
-                f"commit {ref} is not reachable from any branch or tag of {GIT_URL}; "
+                f"commit {ref} is not reachable from any branch or tag of {url}; "
                 "only a commit of vergil-tooling's own history installs"
             )
             raise ToolingInstallError(msg)
@@ -557,53 +685,51 @@ def _resolve_any(
         for pattern in ((name, f"{name}^{{}}") if name.startswith("refs/tags/") else (name,))
     )
     try:
-        listing = ls_refs(GIT_URL, patterns)
+        listing = ls_refs(url, patterns)
     except (ToolingInstallError, OSError, subprocess.SubprocessError) as exc:
-        msg = f"could not list the refs of {GIT_URL} to resolve {ref}: {exc}"
+        msg = f"could not list the refs of {url} to resolve {ref}: {exc}"
         raise ToolingInstallError(msg) from exc
     refs = _ref_shas(listing)
     found = [name for name in names if name in refs]
     if not found:
-        msg = (
-            f"no branch or tag {ref} at {GIT_URL} (a commit is named by its full 40-character SHA)"
-        )
+        msg = f"no branch or tag {ref} at {url} (a commit is named by its full 40-character SHA)"
         raise ToolingInstallError(msg)
     if len(found) > 1:
-        msg = f"{ref} is both a branch and a tag at {GIT_URL}; name one: {' or '.join(found)}"
+        msg = f"{ref} is both a branch and a tag at {url}; name one: {' or '.join(found)}"
         raise ToolingInstallError(msg)
     name = found[0]
     sha = refs[name]
     if not _SHA.fullmatch(sha):
-        msg = f"{name} at {GIT_URL} lists {sha!r}, not a commit SHA"
+        msg = f"{name} at {url} lists {sha!r}, not a commit SHA"
         raise ToolingInstallError(msg)
     kind = "branch" if name.startswith("refs/heads/") else "tag"
     label = f"{kind} {name.removeprefix('refs/heads/').removeprefix('refs/tags/')}"
     return _Target(ref, label, sha, sha, f"{label} names")
 
 
-def _target(
+def _target(  # noqa: PLR0913
     ref: str,
     *,
-    ls_remote: Callable[[str, str], str] | None,
-    ls_refs: Callable[[str, tuple[str, ...]], str] | None,
-    reachable: Callable[[str, str], bool] | None,
+    url: str,
+    ls_remote: Callable[[str, str], str],
+    ls_refs: Callable[[str, tuple[str, ...]], str],
+    reachable: Callable[[str, str], bool],
 ) -> _Target:
     """What :func:`install_ref` fetches for *ref*, resolved (but not fetched) here."""
     kind = classify_ref(ref)
     if kind == "dev":
-        check_ref_name(ref)
-        return _resolve_any(
-            ref, ls_refs=ls_refs or git_ls_refs, reachable=reachable or git_reachable
-        )
+        check_ref_name(ref, url)
+        return _resolve_any(ref, url=url, ls_refs=ls_refs, reachable=reachable)
     if kind == "line":
-        tag, sha = _resolve_release(ref, kind, ls_remote=ls_remote or git_ls_remote)
+        tag, sha = _resolve_release(ref, kind, ls_remote=ls_remote, url=url)
         return _Target(tag, f"tag {tag}", f"refs/tags/{tag}", sha, "line's tag names")
     return _Target(ref, f"tag {ref}", f"refs/tags/{ref}", None, "")
 
 
-def install_ref(
+def install_ref(  # noqa: PLR0913
     ref: str,
     *,
+    source: Source = GITHUB,
     environ: Mapping[str, str] | None = None,
     ls_remote: Callable[[str, str], str] | None = None,
     ls_refs: Callable[[str, tuple[str, ...]], str] | None = None,
@@ -611,8 +737,11 @@ def install_ref(
 ) -> Installed:
     """Install the commit *ref* names with uv here, locked to that commit's ``uv.lock``.
 
-    *ref* is a git ref of :data:`GIT_URL`, and only of it
-    (vergil-tooling#4841):
+    *ref* is a git ref of *source*'s repository (:data:`GITHUB`'s
+    :data:`GIT_URL` by default; ``--from-forge`` passes :func:`forge_source`),
+    and only of it (vergil-tooling#4841). Every git and uv command runs in the
+    environment *source* gives (:meth:`Source.env`): the forge's credential for
+    the forge, and nothing added for GitHub.
 
     - a line ``vX.Y`` is first resolved with :func:`resolve`'s release
       resolution (one *ls_remote* call, default :func:`git_ls_remote`) to the
@@ -652,18 +781,28 @@ def install_ref(
     The running ``vrg-tooling-install`` is itself an installed vergil-tooling,
     which the install replaces: nothing is imported after it.
     """
-    target = _target(ref, ls_remote=ls_remote, ls_refs=ls_refs, reachable=reachable)
+    url = source.url
+    base = os.environ if environ is None else environ
+    env = source.env({key: value for key, value in base.items() if key not in _UV_VARS})
+    if source.origin is None:
+        ls_remote = ls_remote or git_ls_remote
+        ls_refs = ls_refs or git_ls_refs
+        reachable = reachable or git_reachable
+    else:
+        # A forge source: every listing runs in the environment that holds its credential.
+        ls_remote = ls_remote or partial(git_ls_remote, env=env)
+        ls_refs = ls_refs or partial(git_ls_refs, env=env)
+        reachable = reachable or partial(git_reachable, env=env)
+    target = _target(ref, url=url, ls_remote=ls_remote, ls_refs=ls_refs, reachable=reachable)
     name, label = target.ref, target.label
-    source = os.environ if environ is None else environ
-    env = {key: value for key, value in source.items() if key not in _UV_VARS}
     with tempfile.TemporaryDirectory(prefix="vrg-tooling-install-") as tmp:
         src = Path(tmp) / "src"
         constraints = Path(tmp) / "constraints.txt"
         _run_step(("git", "init", "-q", str(src)), env=env, what="creating a git repository")
         _run_fetch(
-            ("git", "-C", str(src), "fetch", "-q", "--depth", "1", GIT_URL, target.fetch),
+            ("git", "-C", str(src), "fetch", "-q", "--depth", "1", url, target.fetch),
             env=env,
-            what=f"fetching {label} from {GIT_URL}",
+            what=f"fetching {label} from {url}",
         )
         _run_step(
             ("git", "-C", str(src), "checkout", "-q", "FETCH_HEAD"),
@@ -676,11 +815,11 @@ def install_ref(
             what=f"reading the commit of {label}",
         ).strip()
         if not _SHA.fullmatch(sha):
-            msg = f"{label} from {GIT_URL} checked out as {sha!r}, not a commit SHA"
+            msg = f"{label} from {url} checked out as {sha!r}, not a commit SHA"
             raise ToolingInstallError(msg)
         if target.expected_sha is not None and sha != target.expected_sha:
             msg = (
-                f"{label} from {GIT_URL} checked out as commit {sha}, not the commit "
+                f"{label} from {url} checked out as commit {sha}, not the commit "
                 f"{target.expected_sha} the {target.source}"
             )
             raise ToolingInstallError(msg)
@@ -691,7 +830,7 @@ def install_ref(
             what=f"exporting the uv.lock of {name} (commit {sha})",
         )
         _check_constraints(constraints, tag=name, sha=sha)
-        spec = f"{_PACKAGE} @ git+{GIT_URL}@{sha}"
+        spec = f"{_PACKAGE} @ git+{url}@{sha}"
         argv = (
             *("uv", "tool", "install", "--force", "--no-config"),
             *("--python", _PYTHON, "--managed-python", "-c", str(constraints), spec),

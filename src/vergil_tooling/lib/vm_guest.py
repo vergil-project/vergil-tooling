@@ -561,14 +561,19 @@ def get_tooling_version(transport: Transport) -> str | None:
     return None
 
 
-def _install(transport: Transport, tag: str) -> None:
+def _install(transport: Transport, tag: str, *, from_forge: bool = False) -> None:
     """Install vergil-tooling for *tag* with uv, then remove the vergil packages.
 
-    A release installs its resolved commit, a dev ref its git ref. The packages,
-    the vergil apt source, key and pin an old packaged install left are removed
-    only after the uv install has passed its check (both installs raise first).
+    A release installs its resolved commit, a dev ref its git ref. With
+    *from_forge*, *tag* is a ref of the forge's vergil-tooling, installed inside
+    the guest with the guest's forge token (:func:`vm_packages.dev_install`). The
+    packages, the vergil apt source, key and pin an old packaged install left are
+    removed only after the uv install has passed its check (every install raises
+    first).
     """
-    if vm_packages.classify_ref(tag) == "dev":
+    if from_forge:
+        vm_packages.dev_install(transport, tag, from_forge=True)
+    elif vm_packages.classify_ref(tag) == "dev":
         vm_packages.dev_install(transport, tag)
     else:
         vm_packages.released_install(transport, tag)
@@ -668,20 +673,34 @@ def check_tooling(transport: Transport) -> None:
         raise
 
 
-def install_tooling(transport: Transport, tag: str) -> None:
+def install_tooling(transport: Transport, tag: str, *, from_forge: str | None = None) -> None:
     """Install vergil-tooling inside the VM, put it on the login PATH, and record the tag.
+
+    With *from_forge* (a ref of the forge's vergil-tooling) the install is that
+    ref from the forge, run inside the guest; the tag recorded is still *tag*, the
+    release, so a later plain ``vrg-vm update`` returns to it.
 
     The bare check is the caller's, on a fresh session: ``vrg-vm create`` runs it
     after its ``cycle-ssh`` stage (Lima) or after closing its connection (cloud),
     never over the session opened before provisioning.
     """
-    print(f"  Installing vergil-tooling ({tag})...")
-    _install(transport, tag)
+    if from_forge:
+        print(f"  Installing vergil-tooling from the forge ({from_forge})...")
+        _install(transport, from_forge, from_forge=True)
+    else:
+        print(f"  Installing vergil-tooling ({tag})...")
+        _install(transport, tag)
     ensure_login_path(transport)
     _write_tag_file(transport, tag)
 
 
-def update_tooling(transport: Transport, tag: str | None = None, *, fallback_tag: str = "") -> None:
+def update_tooling(
+    transport: Transport,
+    tag: str | None = None,
+    *,
+    fallback_tag: str = "",
+    from_forge: str | None = None,
+) -> None:
     """Reinstall or upgrade vergil-tooling inside the VM.
 
     Uses *tag* if given, otherwise reads the tag from the marker file
@@ -693,18 +712,31 @@ def update_tooling(transport: Transport, tag: str | None = None, *, fallback_tag
     persisted (identity) version — which, for a release version, installs
     that release over any dev install and clears its dev-ref marker.
 
+    *from_forge*, a ref of the forge's vergil-tooling, is such an override too:
+    the install is that ref from the forge, run inside the guest with the
+    guest's forge token, and nothing is persisted. It replaces *tag*, so giving
+    both raises :class:`ValueError`.
+
     It then puts ``~/.local/bin`` on the guest's login PATH, reconnecting when
     that changed it, and runs the bare check (#4742).
     """
-    explicit = tag is not None
-    if tag is None:
+    if from_forge and tag is not None:
+        msg = "an update takes a tag or a forge ref, not both"
+        raise ValueError(msg)
+    explicit = tag is not None or bool(from_forge)
+    if from_forge:
+        tag = from_forge
+    elif tag is None:
         result = transport.run("bash", "-c", f"cat {_TOOLING_TAG_FILE} 2>/dev/null || true")
         tag = result.stdout.strip() or fallback_tag
     if not tag:
         print("ERROR: no tooling tag found — run 'vrg-vm create' first", file=sys.stderr)
         raise SystemExit(1)
-    print(f"  Updating vergil-tooling ({tag})...")
-    _install(transport, tag)
+    if from_forge:
+        print(f"  Updating vergil-tooling from the forge ({tag})...")
+    else:
+        print(f"  Updating vergil-tooling ({tag})...")
+    _install(transport, tag, from_forge=bool(from_forge))
     if ensure_login_path(transport):
         # The open connection still has the old PATH: reconnect, so the check
         # runs on a session that reads the new one.
@@ -881,7 +913,7 @@ def update_plugins(transport: Transport) -> None:
     """
     print("  Refreshing Claude plugins...")
     settings = _read_guest_settings(transport)
-    failures = claude_marketplace.refresh(transport.run, settings, _PLUGIN_PATH_EXPORT)
+    failures = claude_marketplace.refresh(transport.run, settings, _PLUGIN_PATH_EXPORT, guest=True)
     if failures:
         msg = f"plugin refresh failed: {', '.join(failures)}"
         print(f"ERROR: {msg}", file=sys.stderr)

@@ -111,6 +111,17 @@ class ForgejoClient:
                 return rows
             page += 1
 
+    def request_bytes(self, path: str, *, ok: tuple[int, ...] = (200,)) -> bytes:
+        """``GET`` ``/api/v1<path>`` and return the body undecoded (a raw file or an archive).
+
+        A status outside *ok* raises :class:`ForgejoError`, with no retry, and a
+        redirect is never followed, as for :meth:`request`.
+        """
+        if not path.startswith("/"):
+            raise ValueError(f"forge path {path!r} must start with '/'")
+        _, raw = self._exchange("GET", path, path, None, ok)
+        return raw
+
     def _send(  # noqa: PLR0913
         self,
         method: str,
@@ -119,6 +130,22 @@ class ForgejoClient:
         body: object | None,
         ok: tuple[int, ...],
     ) -> object:
+        status, raw = self._exchange(method, path, shown, body, ok)
+        if not raw:
+            return None
+        try:
+            return jsonlib.loads(raw)
+        except ValueError as exc:
+            raise ForgejoError(status, method, shown, "the response is not JSON") from exc
+
+    def _exchange(  # noqa: PLR0913
+        self,
+        method: str,
+        path: str,
+        shown: str,
+        body: object | None,
+        ok: tuple[int, ...],
+    ) -> tuple[int, bytes]:
         data = None if body is None else jsonlib.dumps(body).encode()
         req = urllib.request.Request(  # noqa: S310 - the origin is checked to be http(s)
             f"{self._origin}{API_PREFIX}{path}",
@@ -139,12 +166,7 @@ class ForgejoClient:
             raise ForgejoError(0, method, shown, f"request failed: {exc}") from exc
         if status not in ok:
             raise ForgejoError(status, method, shown, _message(raw))
-        if not raw:
-            return None
-        try:
-            return jsonlib.loads(raw)
-        except ValueError as exc:
-            raise ForgejoError(status, method, shown, "the response is not JSON") from exc
+        return int(status), bytes(raw)
 
 
 def _message(raw: bytes) -> str:
@@ -175,20 +197,27 @@ def _read_token(path: Path, who: str) -> str:
     return text
 
 
+def machine_token() -> str:
+    """Return this machine's own forge token: the agent's in a guest, else the human's.
+
+    In a guest (:func:`forge_access.in_guest`) it is the agent's
+    ``~/.config/vergil/forge-token``; on the host it is the human's
+    ``~/.config/vergil/forge-human-token``. Raises :class:`ForgeCredentialError`
+    naming the token path when it is missing, not mode 0600 or empty; the other
+    path is never read, and no identity's ``forge_token_path`` is ever opened.
+    """
+    if forge_access.in_guest():
+        return _read_token(forge_access.guest_token_path(), "guest")
+    return _read_token(forge_access.human_token_path(), "human")
+
+
 def forge_client() -> ForgejoClient:
     """Return a client for the machine's forge, with this machine's own credential.
 
-    In a guest (:func:`forge_access.in_guest`) the token is the agent's
-    ``~/.config/vergil/forge-token``; on the host it is the human's
-    ``~/.config/vergil/forge-human-token``. The origin is the services host's
+    The token is :func:`machine_token`. The origin is the services host's
     ``services-forge-origin`` file, which ``inject_forge_access`` also writes
-    into every guest. Raises :class:`ForgeCredentialError` naming the token
-    path when it is missing, not mode 0600 or empty; the other path is never
-    read.
+    into every guest.
     """
-    if forge_access.in_guest():
-        token = _read_token(forge_access.guest_token_path(), "guest")
-    else:
-        token = _read_token(forge_access.human_token_path(), "human")
+    token = machine_token()
     origin = forge_access.read_forge_origin(forge_access.services_forge_origin_path())
     return ForgejoClient(origin, token)

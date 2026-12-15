@@ -82,6 +82,21 @@ def test_in_guest_true_only_with_fingerprint_file(
     assert forge_access.in_guest() is True
 
 
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("http://forge.home.arpa:3300/vergil-project/x.git", "http://forge.home.arpa:3300/"),
+        ("http://forge.home.arpa:3443/", "http://forge.home.arpa:3443/"),
+        ("https://forge.home.arpa:3300/x.git", None),
+        ("http://forge.home.arpa/x.git", None),
+        ("https://github.com/o/r.git", None),
+        ("", None),
+    ],
+)
+def test_origin_of_a_url_is_its_forge_origin_or_none(url: str, origin: str | None) -> None:
+    assert forge_access.origin_of(url) == origin
+
+
 def test_guest_marker_is_the_file_vrg_vm_stamps() -> None:
     assert Path("/etc/vergil/vm-spec.fingerprint") == forge_access.GUEST_MARKER
 

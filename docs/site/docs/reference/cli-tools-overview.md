@@ -4004,6 +4004,15 @@ instead and flags it with a `DEV tooling` banner, and a plain
 `vrg-vm update` returns the VM to its release. See
 [VM Spec](vm-spec.md#vergil-tooling-inside-the-vm).
 
+`create`, `rebuild` and `update` take `--from-forge <ref>`: the VM's vergil-tooling
+dev install is that ref of the forge's vergil-tooling, run inside the guest with the
+guest's forge token and origin file, and `create` and `rebuild` also read vergil-vm's
+Lima template (and, for an off-platform box, its module archive) from the forge's API
+at the same ref, with the human's forge credential. Without it the source is GitHub at
+the release tag. On `update` it replaces `--tag`, is refused with `--all`, and an
+off-platform box cannot take it, since a box cannot reach the forge. See
+[From the forge](../getting-started.md#from-the-forge).
+
 For an identity that works on the local forge, `vrg-vm` also gives its Lima
 VMs the shared `user-v2` network, the services host's hosts lines, and the
 forge token, git credential helper and `fj` credential, set by
@@ -4117,11 +4126,21 @@ always vergil-tooling's. A ref that does not resolve fails at the
 resolution. The workflows and scripts that call it keep passing release
 tags, so the next normal install replaces a hand install.
 
+With `--from-forge` the ref is resolved and fetched from the forge's
+vergil-tooling (`<forge origin>vergil-project/vergil-tooling.git`, the origin in
+`~/.config/vergil/services-forge-origin`) instead of GitHub, and installed the
+same way. Every git and uv command runs with the machine's forge credential: on
+the Mac nothing is added, so the human's own git credential helper answers; in
+an agent VM the guest token (`~/.config/vergil/forge-token`) is passed as an
+`http.<origin>.extraHeader` in the command's environment. A missing guest token
+is an error naming its path, never a fallback to the Mac's credential. See
+[From the forge](../getting-started.md#from-the-forge).
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_tooling_install` |
-| Args | `ref`: `vX.Y` (a release line), `vX.Y.Z` (an exact release tag), or any other branch, tag or full commit SHA of vergil-tooling |
-| Preconditions | `git` and `uv` on PATH; network access to github.com |
+| Args | `ref`: `vX.Y` (a release line), `vX.Y.Z` (an exact release tag), or any other branch, tag or full commit SHA of vergil-tooling; `--from-forge` reads it from the forge |
+| Preconditions | `git` and `uv` on PATH; network access to github.com (or, with `--from-forge`, to the forge) |
 | Failure mode | Names the failed step (ref check, resolution, fetch, checkout, lock export, constraints check or install) and its error output on stderr; the temporary directory is removed either way |
 | Exit codes | 0 installed; 1 a step failed, the ref did not resolve, or the argument is not a ref name; 2 usage error |
 | Status | Active |
