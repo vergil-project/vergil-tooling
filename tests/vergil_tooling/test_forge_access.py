@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -107,3 +108,124 @@ def test_token_paths_are_under_the_vergil_config_directory(
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     assert forge_access.guest_token_path() == tmp_path / ".config/vergil/forge-token"
     assert forge_access.human_token_path() == tmp_path / ".config/vergil/forge-human-token"
+
+
+# -- forge_origin_for / forge_remote / forge_repo (epic #2172, task 5) ---------
+
+_FORGE = "http://forge.home.arpa:3300/"
+
+
+def _repo(path: Path, **remotes: str) -> Path:
+    path.mkdir()
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    for name, url in remotes.items():
+        subprocess.run(["git", "-C", str(path), "remote", "add", name, url], check=True)
+    return path
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "gitconfig").write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    home = tmp_path / "home"
+    (home / ".config" / "vergil").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    return home
+
+
+def _write_origin(home: Path, text: str = _FORGE + "\n") -> None:
+    (home / ".config" / "vergil" / "services-forge-origin").write_text(text)
+
+
+def test_forge_remote_true_for_a_forge_origin(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    repo = _repo(tmp_path / "r", origin=f"{_FORGE}org/repo.git")
+    assert forge_access.forge_remote(repo) is True
+    assert forge_access.forge_origin_for(repo) == _FORGE
+
+
+def test_forge_remote_false_for_a_github_origin(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    repo = _repo(tmp_path / "r", origin="https://github.com/org/repo.git")
+    assert forge_access.forge_remote(repo) is False
+    assert forge_access.forge_origin_for(repo) is None
+
+
+def test_github_remote_named_github_is_ignored(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    repo = _repo(
+        tmp_path / "r", origin=f"{_FORGE}org/repo.git", github="https://github.com/org/repo.git"
+    )
+    assert forge_access.forge_remote(repo) is True
+
+
+def test_only_origin_counts(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    repo = _repo(
+        tmp_path / "r", origin="https://github.com/org/repo.git", forge=f"{_FORGE}org/repo.git"
+    )
+    assert forge_access.forge_remote(repo) is False
+
+
+def test_missing_origin_file_is_not_forge_remote(home: Path, tmp_path: Path) -> None:
+    repo = _repo(tmp_path / "r", origin=f"{_FORGE}org/repo.git")
+    assert forge_access.forge_remote(repo) is False
+    assert forge_access.configured_forge_origin() is None
+
+
+def test_malformed_origin_file_still_exits_one(
+    home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_origin(home, "nonsense\n")
+    repo = _repo(tmp_path / "r", origin=f"{_FORGE}org/repo.git")
+    with pytest.raises(SystemExit) as exc:
+        forge_access.forge_remote(repo)
+    assert exc.value.code == 1
+    assert "services-forge-origin" in capsys.readouterr().err
+
+
+def test_repo_without_origin_is_not_forge_remote(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    assert forge_access.forge_remote(_repo(tmp_path / "r")) is False
+
+
+def test_directory_outside_any_repo_is_not_forge_remote(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert forge_access.forge_remote(plain) is False
+
+
+def test_other_git_failure_is_raised(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_origin(home)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **_k: subprocess.CompletedProcess(a, 1, stdout="", stderr="boom"),
+    )
+    with pytest.raises(subprocess.CalledProcessError):
+        forge_access.forge_remote(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("url", "repo"),
+    [
+        (f"{_FORGE}org/repo.git", "org/repo"),
+        (f"{_FORGE}org/repo", "org/repo"),
+        (f"{_FORGE}org/repo/", "org/repo"),
+        (f"{_FORGE}org/re.po-x_1.git", "org/re.po-x_1"),
+        (f"{_FORGE}org", None),
+        (f"{_FORGE}org/repo/extra", None),
+        (f"{_FORGE}org/../repo", None),
+        (f"{_FORGE}org/repo?x=1", None),
+        (f"{_FORGE}.git", None),
+        ("http://forge.home.arpa:33001/org/repo", None),
+        ("https://github.com/org/repo.git", None),
+        ("/some/path/org/repo", None),
+    ],
+)
+def test_forge_repo_names_the_owner_and_repo_or_none(url: str, repo: str | None) -> None:
+    assert forge_access.forge_repo(url, _FORGE) == repo
