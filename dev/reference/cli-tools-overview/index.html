@@ -24769,6 +24769,17 @@ With <code>--check</code> it writes nothing; without it, it writes the link grap
 <code>--out</code> once no problem remains. The fleet's accounts and their GitHub account
 types come from the <code>--accounts</code> TOML file, never from code. The org is a flag
 with no default.</p>
+<p><code>vrg-cutover fold-advisories</code> writes every GitHub security advisory of the org,
+in every state, onto the Forgejo issues it tracks: one comment whose first line
+is <code>&lt;!-- advisory: &lt;GHSA-id&gt; --&gt;</code> followed by the advisory's summary and
+description, and the <code>security</code> label. An issue that already carries the comment
+is left alone, so the command is safe to run again. The details are held in a
+private file outside git and deleted once written. A moved original is skipped;
+an open advisory that tracks nothing, or an issue outside the org, is refused
+and written nowhere; a closed one in that state is listed apart and its in-org
+issues are still written. It prints counts and lists advisory IDs, never text.
+With <code>--close</code> each open advisory whose every issue now carries its details is
+closed on GitHub.</p>
 <table>
 <thead>
 <tr>
@@ -24783,19 +24794,19 @@ with no default.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>capture</code> with <code>--org</code> (required), <code>--accounts</code> (required), <code>--out</code> (required), <code>--check</code></td>
+<td><code>capture</code> with <code>--org</code> (required), <code>--accounts</code> (required), <code>--out</code> (required), <code>--check</code>; <code>fold-advisories</code> with <code>--org</code> (required), <code>--forge-org</code> (required), <code>--close</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>GitHub App credentials for the org</td>
+<td>GitHub App credentials for the org; for <code>fold-advisories</code>, the machine's forge credential</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>A bad accounts file, or a read that GitHub cannot answer whole, on stderr</td>
+<td>A bad accounts file, a missing forge credential, or a read or write that GitHub or the forge cannot answer whole, on stderr</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 no problem remains, 1 a problem remains or the read failed, 2 a usage error</td>
+<td>0 no problem remains (<code>fold-advisories</code>: no advisory refused), 1 a problem remains, an advisory was refused or the run failed, 2 a usage error</td>
 </tr>
 <tr>
 <td>Status</td>
