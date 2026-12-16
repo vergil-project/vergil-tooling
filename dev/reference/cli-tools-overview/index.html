@@ -24780,6 +24780,24 @@ and written nowhere; a closed one in that state is listed apart and its in-org
 issues are still written. It prints counts and lists advisory IDs, never text.
 With <code>--close</code> each open advisory whose every issue now carries its details is
 closed on GitHub.</p>
+<p><code>vrg-cutover replay</code> writes the graph's links onto the forge as issue
+dependencies and closes each continuation epic with a pointer to its head. It
+first checks that every issue the links and continuations name exists on the
+forge, and refuses, writing nothing, naming each one that does not. Run again,
+it leaves a link already there alone, so a run that stopped partway is finished
+by running it again. It writes no link read from outside content unless the
+human has kept the item in the <code>--decisions</code> file
+(<code>keep = [{ ref = "&lt;repo&gt;#&lt;N&gt;", author = "&lt;login&gt;" }]</code>). <code>vrg-cutover verify</code>
+compares the forge with the graph and prints each difference (a missing issue,
+a missing or extra dependency, an edge whose kind does not match the
+dependent's labels, a continuation not closed, and an issue or PR body or
+comment whose original author is outside the fleet and not kept), never any
+text, and exits 1 if there is one. A name that matches a fleet account is still
+outside when the graph lists an outside item of that ref and author, as when a
+GitHub User is named like a fleet App. <code>--after-capture</code>, for the trial only,
+lists an outside item dated after the capture apart instead of counting it.
+<code>--forge-org</code> names the forge org that holds the graph's repos, which differs
+from the graph's org in the trial.</p>
 <table>
 <thead>
 <tr>
@@ -24794,19 +24812,19 @@ closed on GitHub.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>capture</code> with <code>--org</code> (required), <code>--accounts</code> (required), <code>--out</code> (required), <code>--check</code>; <code>fold-advisories</code> with <code>--org</code> (required), <code>--forge-org</code> (required), <code>--close</code></td>
+<td><code>capture</code> with <code>--org</code> (required), <code>--accounts</code> (required), <code>--out</code> (required), <code>--check</code>; <code>replay</code> and <code>verify</code> with <code>--graph</code>, <code>--forge-org</code>, <code>--accounts</code> (all required) and <code>--decisions</code>; <code>verify</code> also <code>--after-capture</code>; <code>fold-advisories</code> with <code>--org</code> (required), <code>--forge-org</code> (required), <code>--close</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>GitHub App credentials for the org; for <code>fold-advisories</code>, the machine's forge credential</td>
+<td><code>capture</code>: GitHub App credentials for the org; <code>replay</code>, <code>verify</code> and <code>fold-advisories</code>: the machine's forge credential</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>A bad accounts file, a missing forge credential, or a read or write that GitHub or the forge cannot answer whole, on stderr</td>
+<td>A bad accounts, graph or decisions file, a missing forge credential, a read or write that GitHub or the forge cannot answer whole, or a graph issue missing on the forge, on stderr</td>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 no problem remains (<code>fold-advisories</code>: no advisory refused), 1 a problem remains, an advisory was refused or the run failed, 2 a usage error</td>
+<td>0 no problem remains (<code>verify</code>: no difference; <code>fold-advisories</code>: no advisory refused), 1 a problem, difference or refused advisory remains or the run failed, 2 a usage error</td>
 </tr>
 <tr>
 <td>Status</td>
