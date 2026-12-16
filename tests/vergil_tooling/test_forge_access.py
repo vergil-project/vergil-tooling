@@ -229,3 +229,35 @@ def test_other_git_failure_is_raised(
 )
 def test_forge_repo_names_the_owner_and_repo_or_none(url: str, repo: str | None) -> None:
     assert forge_access.forge_repo(url, _FORGE) == repo
+
+
+# -- forge_remote(strict=True): a git failure is not "no origin" (issue #5889) --
+
+
+def test_strict_directory_outside_any_repo_raises(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        forge_access.forge_remote(plain, strict=True)
+    assert exc.value.returncode == 128
+
+
+def test_strict_broken_gitdir_raises(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / ".git").write_text("gitdir: " + str(tmp_path / "no-such-gitdir") + "\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        forge_access.forge_remote(broken, strict=True)
+
+
+def test_strict_repo_without_origin_is_not_forge_remote(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    assert forge_access.forge_remote(_repo(tmp_path / "r"), strict=True) is False
+
+
+def test_strict_forge_origin_is_forge_remote(home: Path, tmp_path: Path) -> None:
+    _write_origin(home)
+    repo = _repo(tmp_path / "r", origin=f"{_FORGE}org/repo.git")
+    assert forge_access.forge_remote(repo, strict=True) is True

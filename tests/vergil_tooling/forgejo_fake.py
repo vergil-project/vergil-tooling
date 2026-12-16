@@ -154,12 +154,16 @@ class ForgeFake:
     def _route(self, method: str, raw_path: str, payload: Any) -> tuple[int, Any]:  # noqa: C901, PLR0911, PLR0912
         path, _, query = raw_path.partition("?")
         params = dict(p.split("=") for p in query.split("&") if p)
-        base = f"/api/v1/repos/{OWNER}/{REPO}"
+        found = re.match(rf"/api/v1/repos/{OWNER}/([^/]+)/", path)
+        repo = found.group(1) if found else REPO
+        base = f"/api/v1/repos/{OWNER}/{repo}"
         if path == f"{base}/issues" and method == "POST":
             number = self._next_number
             self._next_number += 1
-            self.add_issue(number, title=payload["title"], body=payload["body"])
+            self.add_issue(number, title=payload["title"], body=payload["body"], repo=repo)
             return 201, self.issues[number]
+        if path == f"{base}/issues" and method == "GET":
+            return 200, self._page(self._listed(repo, params), params)
         if path == f"{base}/pulls" and method == "POST":
             number = self._next_number
             self._next_number += 1
@@ -178,7 +182,7 @@ class ForgeFake:
             return 404, {"message": "not found"}
         number, sub, tail = int(m.group(1)), m.group(2), m.group(3)
         issue = self.issues.get(number)
-        if issue is None:
+        if issue is None or issue["repository"]["name"] != repo:
             return 404, {"message": "issue does not exist"}
         if sub is None and method == "GET":
             return 200, issue
@@ -208,6 +212,17 @@ class ForgeFake:
             rows = [self.issues[n] for n, ds in self.deps.items() if number in ds]
             return 200, self._page(rows, params)
         return 404, {"message": "not found"}
+
+    def _listed(self, repo: str, params: dict[str, str]) -> list[dict[str, Any]]:
+        """The issues of *repo* a list read asks for, by its ``state`` and ``type``."""
+        state, kind = params.get("state", "open"), params.get("type", "")
+        return [
+            row
+            for row in self.issues.values()
+            if row["repository"]["name"] == repo
+            and state in ("all", row["state"])
+            and kind in ("", "pulls" if row["pull_request"] else "issues")
+        ]
 
     def _deps(self, method: str, number: int, payload: Any) -> tuple[int, Any]:
         if method == "GET":
