@@ -28224,6 +28224,14 @@ package an older VM still carries;
 instead and flags it with a <code>DEV tooling</code> banner, and a plain
 <code>vrg-vm update</code> returns the VM to its release. See
 <a href="../vm-spec/#vergil-tooling-inside-the-vm">VM Spec</a>.</p>
+<p><code>create</code>, <code>rebuild</code> and <code>update</code> take <code>--from-forge &lt;ref&gt;</code>: the VM's vergil-tooling
+dev install is that ref of the forge's vergil-tooling, run inside the guest with the
+guest's forge token and origin file, and <code>create</code> and <code>rebuild</code> also read vergil-vm's
+Lima template (and, for an off-platform box, its module archive) from the forge's API
+at the same ref, with the human's forge credential. Without it the source is GitHub at
+the release tag. On <code>update</code> it replaces <code>--tag</code>, is refused with <code>--all</code>, and an
+off-platform box cannot take it, since a box cannot reach the forge. See
+<a href="../../getting-started/#from-the-forge">From the forge</a>.</p>
 <p>For an identity that works on the local forge, <code>vrg-vm</code> also gives its Lima
 VMs the shared <code>user-v2</code> network, the services host's hosts lines, and the
 forge token, git credential helper and <code>fj</code> credential, set by
@@ -28402,6 +28410,15 @@ ref-name rules refuse is rejected before any network call, and the remote is
 always vergil-tooling's. A ref that does not resolve fails at the
 resolution. The workflows and scripts that call it keep passing release
 tags, so the next normal install replaces a hand install.</p>
+<p>With <code>--from-forge</code> the ref is resolved and fetched from the forge's
+vergil-tooling (<code>&lt;forge origin&gt;vergil-project/vergil-tooling.git</code>, the origin in
+<code>~/.config/vergil/services-forge-origin</code>) instead of GitHub, and installed the
+same way. Every git and uv command runs with the machine's forge credential: on
+the Mac nothing is added, so the human's own git credential helper answers; in
+an agent VM the guest token (<code>~/.config/vergil/forge-token</code>) is passed as an
+<code>http.&lt;origin&gt;.extraHeader</code> in the command's environment. A missing guest token
+is an error naming its path, never a fallback to the Mac's credential. See
+<a href="../../getting-started/#from-the-forge">From the forge</a>.</p>
 <table>
 <thead>
 <tr>
@@ -28416,11 +28433,11 @@ tags, so the next normal install replaces a hand install.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>ref</code>: <code>vX.Y</code> (a release line), <code>vX.Y.Z</code> (an exact release tag), or any other branch, tag or full commit SHA of vergil-tooling</td>
+<td><code>ref</code>: <code>vX.Y</code> (a release line), <code>vX.Y.Z</code> (an exact release tag), or any other branch, tag or full commit SHA of vergil-tooling; <code>--from-forge</code> reads it from the forge</td>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td><code>git</code> and <code>uv</code> on PATH; network access to github.com</td>
+<td><code>git</code> and <code>uv</code> on PATH; network access to github.com (or, with <code>--from-forge</code>, to the forge)</td>
 </tr>
 <tr>
 <td>Failure mode</td>
