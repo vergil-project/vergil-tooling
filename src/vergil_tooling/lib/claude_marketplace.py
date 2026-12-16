@@ -54,6 +54,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vergil_tooling.lib import forge_access, forge_git
+
 # The shape of ``Transport.run(*argv)``: run a command, raise on a nonzero exit.
 type Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -79,6 +81,15 @@ class Declared:
 
     name: str
     repo: str
+    ref: str | None
+
+
+@dataclass(frozen=True)
+class DeclaredGit:
+    """One ``git`` marketplace (a URL, such as the forge's) in ``extraKnownMarketplaces``."""
+
+    name: str
+    url: str
     ref: str | None
 
 
@@ -249,6 +260,56 @@ def declared_marketplaces(settings: dict[str, Any]) -> list[Declared]:
             continue
         declared.append(Declared(name, src["repo"], src["ref"]))
     return declared
+
+
+def declared_git_marketplaces(settings: dict[str, Any]) -> list[DeclaredGit]:
+    """Return the ``git`` marketplaces ``extraKnownMarketplaces`` declares.
+
+    A ``git`` source has a ``url`` and may have a ``ref``; the vergil marketplace
+    is declared this way at ``<forge origin>vergil-project/vergil-claude-plugin.git``
+    (epic vergil-project/.github#2172, task 7). Claude Code's ``marketplace list
+    --json`` reports such a registration as ``source: "git"`` with its ``url`` and
+    ``ref`` (recorded on Claude Code 2.1.341), so :func:`verify` can check both.
+    An empty ``ref`` reads as no ref, as it does for the add.
+
+    Raises:
+        MarketplaceError: ``extraKnownMarketplaces`` has the wrong shape, or a
+            ``git`` source has no ``url``.
+    """
+    declared: list[DeclaredGit] = []
+    for name, src in _declared_sources(settings):
+        if src.get("source") != "git":
+            continue
+        if not src.get("url"):
+            msg = f"settings.json extraKnownMarketplaces.{name}.source is a git source with no url"
+            raise MarketplaceError(msg)
+        declared.append(DeclaredGit(name, src["url"], src["ref"]))
+    return declared
+
+
+def _guest_forge_auth(settings: dict[str, Any]) -> str:
+    """The shell prefix giving a guest's ``claude`` the forge token, or ``""`` for none.
+
+    Claude Code clones a ``git`` marketplace with the git in its environment, so
+    the guest token's extra header is passed as ``GIT_CONFIG_*`` variables the
+    shell exports for that one command alone (:func:`forge_git.guest_auth_lines`):
+    no token is written to any git config or settings file. Only a declared ``git``
+    source on the forge's origin needs it; any other declaration gets no prefix.
+    """
+    origins = {
+        origin
+        for declared in declared_git_marketplaces(settings)
+        if (origin := forge_access.origin_of(declared.url)) is not None
+    }
+    if not origins:
+        return ""
+    if len(origins) > 1:
+        msg = "settings.json declares git marketplaces on more than one forge origin: " + ", ".join(
+            sorted(origins)
+        )
+        raise MarketplaceError(msg)
+    (origin,) = origins
+    return " && ".join(forge_git.guest_auth_lines(origin))
 
 
 def _enabled_plugin_ids(settings: dict[str, Any]) -> set[str]:
@@ -441,12 +502,21 @@ def registered_marketplaces(run: Run, prefix: str) -> dict[str, tuple[str | None
     Read from ``claude plugin marketplace list --json``, whose entries carry
     ``name``, ``repo`` and ``ref`` (the shape recorded by
     vergil-project/vergil-tooling#3850). A missing ``repo`` or ``ref`` reads
-    as ``None``.
+    as ``None``; a ``git`` source has no ``repo`` (it reports a ``url``, which
+    :func:`verify` reads).
 
     Raises:
         MarketplaceError: the output is not a JSON list of objects that each
             carry a string ``name``.
     """
+    return {
+        name: (entry.get("repo"), entry.get("ref"))
+        for name, entry in _registered_entries(run, prefix).items()
+    }
+
+
+def _registered_entries(run: Run, prefix: str) -> dict[str, dict[str, Any]]:
+    """Return each registered marketplace's whole ``list --json`` entry, by name."""
     result = _run_reported(run, prefix, "claude plugin marketplace list --json")
     try:
         data = json.loads(result.stdout)
@@ -456,12 +526,12 @@ def registered_marketplaces(run: Run, prefix: str) -> dict[str, tuple[str | None
     if not isinstance(data, list):
         msg = f"claude plugin marketplace list --json printed {type(data).__name__}, not a list"
         raise MarketplaceError(msg)
-    registered: dict[str, tuple[str | None, str | None]] = {}
+    registered: dict[str, dict[str, Any]] = {}
     for entry in data:
         if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
             msg = f"claude plugin marketplace list --json has an entry without a name: {entry!r}"
             raise MarketplaceError(msg)
-        registered[entry["name"]] = (entry.get("repo"), entry.get("ref"))
+        registered[entry["name"]] = entry
     return registered
 
 
@@ -469,20 +539,28 @@ def _describe(repo: str | None, ref: str | None) -> str:
     return f"repo {repo or '(none)'} ref {ref or '(none)'}"
 
 
-def verify(run: Run, settings: dict[str, Any], prefix: str) -> list[str]:
-    """Check each declared GitHub marketplace is registered at its declared repo and ref.
+def _describe_git(url: str | None, ref: str | None) -> str:
+    return f"git url {url or '(none)'} ref {ref or '(none)'}"
 
-    Returns one ``marketplace:<name>`` label per declared marketplace that is
-    not registered, or whose registered repo or ref differs from the declared
-    one. A registration with no ``ref`` differs from a declared ref.
+
+def verify(run: Run, settings: dict[str, Any], prefix: str) -> list[str]:
+    """Check each declared GitHub or ``git`` marketplace is registered as declared.
+
+    A ``github`` declaration is checked at its repo and ref. A ``git`` declaration
+    (the vergil marketplace at the forge) is checked at its ``url`` and ``ref``,
+    and must be registered as a ``git`` source: a name registered as a GitHub
+    repo is a mismatch. Returns one ``marketplace:<name>`` label per declared
+    marketplace that is not registered, or whose registration differs from the
+    declared one. A registration with no ``ref`` differs from a declared ref.
 
     Raises:
         MarketplaceError: ``marketplace list --json`` is malformed.
     """
     declared = declared_marketplaces(settings)
-    if not declared:
+    declared_git = declared_git_marketplaces(settings)
+    if not declared and not declared_git:
         return []
-    registered = registered_marketplaces(run, prefix)
+    registered = _registered_entries(run, prefix)
     failures: list[str] = []
     for want in declared:
         label = f"marketplace:{want.name}"
@@ -490,11 +568,35 @@ def verify(run: Run, settings: dict[str, Any], prefix: str) -> list[str]:
             print(f"ERROR: {label} is declared but not registered", file=sys.stderr)
             failures.append(label)
             continue
-        repo, ref = registered[want.name]
+        entry = registered[want.name]
+        repo, ref = entry.get("repo"), entry.get("ref")
         if (repo, ref) != (want.repo, want.ref):
             print(
                 f"ERROR: {label} is registered at {_describe(repo, ref)}, "
                 f"but settings.json declares {_describe(want.repo, want.ref)}",
+                file=sys.stderr,
+            )
+            failures.append(label)
+    for want_git in declared_git:
+        label = f"marketplace:{want_git.name}"
+        if want_git.name not in registered:
+            print(f"ERROR: {label} is declared but not registered", file=sys.stderr)
+            failures.append(label)
+            continue
+        entry = registered[want_git.name]
+        url, ref = entry.get("url"), entry.get("ref")
+        for field, value in (("url", url), ("ref", ref)):
+            if value is not None and not isinstance(value, str):
+                msg = (
+                    f"claude plugin marketplace list --json entry {want_git.name!r} has a "
+                    f"{field} that is not a string: {value!r}"
+                )
+                raise MarketplaceError(msg)
+        if entry.get("source") != "git" or (url, ref) != (want_git.url, want_git.ref):
+            print(
+                f"ERROR: {label} is registered at "
+                f"{_describe_git(url, ref)} (source {entry.get('source') or '(none)'}), "
+                f"but settings.json declares {_describe_git(want_git.url, want_git.ref)}",
                 file=sys.stderr,
             )
             failures.append(label)
@@ -642,7 +744,7 @@ def update_installed_plugins(run: Run, settings: dict[str, Any], prefix: str) ->
     return failures
 
 
-def refresh(run: Run, settings: dict[str, Any], prefix: str) -> list[str]:
+def refresh(run: Run, settings: dict[str, Any], prefix: str, *, guest: bool = False) -> list[str]:
     """Re-add and update each declared marketplace, update the installs, then verify.
 
     The re-add at the declared ref is what switches a registered marketplace
@@ -652,7 +754,15 @@ def refresh(run: Run, settings: dict[str, Any], prefix: str) -> list[str]:
     (vergil-project/vergil-tooling#3879). A failed add or update is labelled
     ``marketplace:<name>``. Returns every failure label, the verification's
     included; an empty list means the refresh succeeded and every declared
-    GitHub marketplace is registered at its declared repo and ref.
+    GitHub or ``git`` marketplace is registered at its declared source and ref.
+
+    A ``git`` marketplace on the forge (epic vergil-project/.github#2172, task 7)
+    is cloned by Claude Code with the machine's forge credential. *guest* says
+    *run* runs inside an agent VM: then each ``claude`` command is run with the
+    guest token's extra header in its own environment (``GIT_CONFIG_*``,
+    exported for that command alone, the token read from its file when it runs).
+    On the host (*guest* false) nothing is added, so the human's own credential
+    helper answers. No token is written to any git config or settings file.
 
     Raises:
         MarketplaceError: the settings are misshapen or enable a plugin from
@@ -669,6 +779,9 @@ def refresh(run: Run, settings: dict[str, Any], prefix: str) -> list[str]:
     """
     failures: list[str] = []
     adds = _marketplace_adds(settings)
+    auth = _guest_forge_auth(settings) if guest else ""
+    if auth:
+        prefix = f"{prefix} && {auth}" if prefix else auth
     for name, source in adds:
         print(f"    registering marketplace {source}...")
         try:

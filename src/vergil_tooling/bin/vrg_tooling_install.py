@@ -19,6 +19,14 @@ starting with ``-`` is refused. It is a convenience for a hand install: every
 workflow and script keeps passing a release, so the next normal install
 replaces it.
 
+``--from-forge`` (epic vergil-project/.github#2172, task 7) resolves and fetches
+the ref from the forge's vergil-tooling,
+``<forge origin>vergil-project/vergil-tooling.git``, with the machine's forge
+credential (the human's own credential helper on the Mac, the guest token in an
+agent VM), and installs it the same way. GitHub holds only released states after
+the cutover, so this is how a change that exists only on the forge is installed
+by hand.
+
 vergil-tooling's own release runs it on the Mac, through ``vergil.toml``'s
 ``[publish].install``, with the just-released version, and any other
 host runs it to move to a new release. It is the installed vergil-tooling
@@ -32,18 +40,26 @@ import argparse
 import sys
 
 from vergil_tooling.lib.cli import cli_main
-from vergil_tooling.lib.tooling_install import ToolingInstallError, install_ref
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError
+from vergil_tooling.lib.tooling_install import (
+    GITHUB,
+    ToolingInstallError,
+    forge_source,
+    install_ref,
+)
 
 
 @cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        installed = install_ref(args.ref)
-    except ToolingInstallError as exc:
+        source = forge_source() if args.from_forge else GITHUB
+        installed = install_ref(args.ref, source=source)
+    except (ToolingInstallError, ForgeCredentialError) as exc:
         print(f"vrg-tooling-install: {exc}", file=sys.stderr)
         return 1
-    print(f"vrg-tooling-install: installed {installed.ref} (commit {installed.sha})")
+    origin = " from the forge" if args.from_forge else ""
+    print(f"vrg-tooling-install: installed {installed.ref} (commit {installed.sha}){origin}")
     return 0
 
 
@@ -56,6 +72,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
             "line vX.Y installs the release its rolling tag vX.Y names; any "
             "other ref (a branch, a tag or a full commit SHA) installs the "
             "commit it names on the vergil-tooling remote."
+        ),
+    )
+    parser.add_argument(
+        "--from-forge",
+        action="store_true",
+        help=(
+            "resolve and fetch the ref from the forge's vergil-tooling "
+            "(<forge origin>vergil-project/vergil-tooling.git, the origin in "
+            "~/.config/vergil/services-forge-origin) instead of GitHub, with the "
+            "machine's forge credential: the human's own on the Mac (its git "
+            "credential helper), the guest token in an agent VM. Installs as today"
         ),
     )
     parser.add_argument(

@@ -101,8 +101,13 @@ def _print_log(stderr: str) -> None:
             print(f"  {line}")
 
 
-def _uv_tool_install(transport: Transport, resolved: tooling_install.ResolvedRef) -> None:
+def _uv_tool_install(
+    transport: Transport, resolved: tooling_install.ResolvedRef | list[str]
+) -> None:
     """Run *resolved*'s install lines inside the VM, self-healing a poisoned uv cache.
+
+    *resolved* is a resolved ref, whose lines :func:`tooling_install.install_lines`
+    renders, or the rendered lines themselves (the forge's dev install).
 
     A corrupt cache entry — e.g. a zero-byte wheel ``METADATA`` left behind by
     an unclean VM stop — makes ``uv tool install`` fail with "wheel is invalid".
@@ -116,9 +121,14 @@ def _uv_tool_install(transport: Transport, resolved: tooling_install.ResolvedRef
     and the ``vrg-*`` executables orphan in ``~/.local/bin``. Only ``--force``
     replaces existing entry points, so the retry recovers fully.
     """
-    script = _script(
-        tooling_install.install_lines(resolved, python_dir_env=None, tool_dir=None, bin_dir=None)
+    lines = (
+        resolved
+        if isinstance(resolved, list)
+        else tooling_install.install_lines(
+            resolved, python_dir_env=None, tool_dir=None, bin_dir=None
+        )
     )
+    script = _script(lines)
     try:
         result = transport.run("bash", "-c", script)
     except subprocess.CalledProcessError:
@@ -153,15 +163,35 @@ def released_install(transport: Transport, ref: str) -> None:
     transport.run("bash", "-c", f"rm -f {_DEV_REF_FILE}")
 
 
-def dev_install(transport: Transport, ref: str) -> None:
-    """Explicitly install vergil-tooling from git ``ref`` with uv, check it, record the ref."""
-    if classify_ref(ref) != "dev":
-        msg = f"{ref!r} is a release version; it installs as a release"
-        raise ValueError(msg)
-    _uv_tool_install(transport, _resolve(ref))
+def dev_install(transport: Transport, ref: str, *, from_forge: bool = False) -> None:
+    """Explicitly install vergil-tooling from git ``ref`` with uv, check it, record the ref.
+
+    With *from_forge* the install is of the forge's vergil-tooling at *ref*, run
+    inside the guest with the guest's forge token and origin file (epic
+    vergil-project/.github#2172, task 7): the way a fix-forward change that exists
+    only on the forge reaches the VMs where agents run it. Any plain ref name
+    installs this way, a release tag included, always unconstrained; the marker
+    then reads ``forge:<ref>``. A ref that is not a plain ref name raises
+    :class:`ValueError` before anything runs.
+    """
+    if from_forge:
+        try:
+            lines = tooling_install.forge_dev_install_lines(
+                ref, python_dir_env=None, tool_dir=None, bin_dir=None
+            )
+        except tooling_install.ToolingInstallError as exc:
+            raise ValueError(str(exc)) from exc
+        _uv_tool_install(transport, lines)
+        marker = f"forge:{ref}"
+    else:
+        if classify_ref(ref) != "dev":
+            msg = f"{ref!r} is a release version; it installs as a release"
+            raise ValueError(msg)
+        _uv_tool_install(transport, _resolve(ref))
+        marker = ref
     _check(transport)
     transport.run("bash", "-c", f"mkdir -p $(dirname {_DEV_REF_FILE})")
-    transport.pipe(atomic_write_cmd(_DEV_REF_FILE, 0o644), f"{ref}\n")
+    transport.pipe(atomic_write_cmd(_DEV_REF_FILE, 0o644), f"{marker}\n")
 
 
 def dev_ref(transport: Transport) -> str | None:

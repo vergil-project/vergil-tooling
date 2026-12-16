@@ -89,6 +89,58 @@ to set up the apt or dnf repository. Check the downloaded signing key
 against the pinned primary fingerprint
 `B3A1D804DC03AB036566A4E367861822166ECABE`.
 
+### From the forge
+
+After the move to the local forge (epic
+[vergil-project/.github#2172](https://github.com/vergil-project/.github/issues/2172)),
+GitHub holds only released states. A change that exists only on the forge, such as a
+fix to `vrg-git`, the hook guard or a `vrg-forge-*` tool, is installed by hand from the
+forge. Each path below reads the forge's origin from
+`~/.config/vergil/services-forge-origin` and authenticates with the machine's own
+forge credential: on the Mac, the human's (git uses the credential helper the human set
+up for the forge origin, and the forge API reads the token in
+`~/.config/vergil/forge-human-token`, mode `0600`); in an agent VM, the agent's guest
+token in `~/.config/vergil/forge-token`. A VM never falls back to the Mac's credential:
+a missing guest token is an error naming its path. No token is written to any git
+config or settings file.
+
+- **Tooling on the Mac.** `vrg-tooling-install --from-forge <ref>` resolves and fetches a
+  branch, tag or commit of the forge's `vergil-project/vergil-tooling` and installs it
+  as `vrg-tooling-install <ref>` does for GitHub, locked to that commit's `uv.lock`.
+- **Tooling in an agent VM.** `vrg-vm update --from-forge <ref>` installs that ref of the
+  forge's vergil-tooling inside the running VM, with the guest's token and origin file
+  that `vrg-vm` injected. Like `--tag`, it is a temporary override: a plain
+  `vrg-vm update` returns the VM to its release. `vrg-vm create --from-forge <ref>` and
+  `vrg-vm rebuild --from-forge <ref>` install the same way when they build the VM.
+  Off-platform boxes cannot reach the forge, so `update --from-forge` refuses them.
+- **VM templates.** `vrg-vm create --from-forge <ref>` and `rebuild --from-forge <ref>`
+  read `templates/agent.yaml` of the forge's `vergil-project/vergil-vm` at `<ref>` (and,
+  for an off-platform box, its OpenTofu module archive) from the forge's API, with the
+  human's token. Without `--from-forge` both come from GitHub at the release tag.
+- **The plugin.** Declare the vergil marketplace as a `git` source in
+  `~/.claude/settings.json`, with the ref to follow, instead of the `github` source:
+
+  ```json
+  "extraKnownMarketplaces": {
+    "vergil-marketplace": {
+      "source": {
+        "source": "git",
+        "url": "http://forge.home.arpa:<port>/vergil-project/vergil-claude-plugin.git",
+        "ref": "develop"
+      }
+    }
+  }
+  ```
+
+  `vrg-host plugins` and every VM refresh (`vrg-vm update`, `start`, `rebuild`) then add,
+  update and verify it like any other marketplace, so the next refresh never reverts it.
+  Claude Code's clone authenticates through `GIT_CONFIG_*` environment variables that
+  the refresh sets for its own calls only: the guest token's header in a VM, and nothing
+  on the Mac. Verification checks the `git` source by its `url` and `ref`, which is what
+  `claude plugin marketplace list --json` reports for it (`"source": "git"`, with no
+  `repo`, recorded on Claude Code 2.1.341); a name registered at another URL or ref is a
+  reported failure. A plugin installed any other way is reverted by the next refresh.
+
 ## 2. Create or adopt the repository
 
 `vrg-github-repo-init` builds a managed repository that conforms from

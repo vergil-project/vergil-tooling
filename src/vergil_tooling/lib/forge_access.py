@@ -22,6 +22,7 @@ from pathlib import Path
 DEFAULT_FORGE_PORT = 3300
 
 ORIGIN_PATTERN = re.compile(r"^http://forge\.home\.arpa:([0-9]+)/$")
+_URL_ORIGIN = re.compile(r"^(http://forge\.home\.arpa:[0-9]+/)")
 
 # The file ``vrg-vm`` stamps into every agent VM it builds (``vm_guest``,
 # ``vm_cloud``) and the Mac never has. It is the one test for "am I in an
@@ -33,6 +34,17 @@ GUEST_MARKER = Path("/etc/vergil/vm-spec.fingerprint")
 def in_guest() -> bool:
     """Return whether this machine is an agent VM ``vrg-vm`` built (the marker exists)."""
     return GUEST_MARKER.exists()
+
+
+def origin_of(url: str) -> str | None:
+    """Return the forge origin *url* starts with, else ``None``.
+
+    The origin is ``http://forge.home.arpa:<port>/``. This is the test for "is this
+    a URL on the forge" that needs no origin file: a declared marketplace URL is
+    judged by its own text.
+    """
+    match = _URL_ORIGIN.match(url)
+    return str(match.group(1)) if match else None
 
 
 def guest_token_path() -> Path:

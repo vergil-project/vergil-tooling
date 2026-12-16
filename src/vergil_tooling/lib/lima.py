@@ -14,7 +14,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from vergil_tooling.lib import forge_access, progress
+from vergil_tooling.lib import forge_access, forge_fetch, progress
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError
 from vergil_tooling.lib.vm_cloud import provision_params
 
 _TEMPLATE_URL = (
@@ -172,20 +173,43 @@ def edit_disk(instance: str, size_gib: int) -> None:
 
 
 _TAG_PATTERN = re.compile(r"^v\d+\.\d+(\.\d+)?$")
+_FORGE_TEMPLATE_PATH = "templates/agent.yaml"
 
 
-def fetch_template(tag: str) -> Path:
-    """Download ``agent.yaml`` from vergil-vm at *tag*. Returns temp file path."""
-    if not _TAG_PATTERN.fullmatch(tag):
-        print(f"ERROR: invalid template tag '{tag}' (expected vN.N or vN.N.N)", file=sys.stderr)
-        raise SystemExit(1)
-    url = _TEMPLATE_URL.format(tag=tag)
+def _fetch_template_from_forge(ref: str) -> bytes:
+    """``templates/agent.yaml`` of the forge's vergil-vm at *ref*; exits 1 on any failure."""
     try:
-        with urllib.request.urlopen(url) as resp:  # noqa: S310
-            content = resp.read()
-    except urllib.error.URLError as exc:
-        print(f"ERROR: failed to fetch template from {url}: {exc}", file=sys.stderr)
+        return forge_fetch.fetch_file(forge_fetch.VM_REPO, _FORGE_TEMPLATE_PATH, ref)
+    except (forge_fetch.ForgeFetchError, ForgeCredentialError) as exc:
+        print(
+            f"ERROR: failed to fetch {_FORGE_TEMPLATE_PATH} of {forge_fetch.VM_REPO} "
+            f"at {ref!r} from the forge: {exc}",
+            file=sys.stderr,
+        )
         raise SystemExit(1) from exc
+
+
+def fetch_template(tag: str, *, from_forge: str | None = None) -> Path:
+    """Download ``agent.yaml`` from vergil-vm at *tag*. Returns temp file path.
+
+    With *from_forge*, a ref of the forge's vergil-vm, the file is read from the
+    forge's API at that ref with the human's forge credential instead (*tag* is
+    then unused): GitHub holds only released states after the cutover (epic
+    vergil-project/.github#2172, task 7). A failure exits 1 naming the request.
+    """
+    if from_forge is not None:
+        content = _fetch_template_from_forge(from_forge)
+    else:
+        if not _TAG_PATTERN.fullmatch(tag):
+            print(f"ERROR: invalid template tag '{tag}' (expected vN.N or vN.N.N)", file=sys.stderr)
+            raise SystemExit(1)
+        url = _TEMPLATE_URL.format(tag=tag)
+        try:
+            with urllib.request.urlopen(url) as resp:  # noqa: S310
+                content = resp.read()
+        except urllib.error.URLError as exc:
+            print(f"ERROR: failed to fetch template from {url}: {exc}", file=sys.stderr)
+            raise SystemExit(1) from exc
 
     tmp = tempfile.NamedTemporaryFile(  # noqa: SIM115
         suffix=".yaml", prefix="vergil-vm-", delete=False
