@@ -26678,7 +26678,9 @@ no edit by anyone, count. An item is settled:</p>
 <li>else by a <code>Human ruling: &lt;ID&gt; &lt;word&gt;: &lt;direction&gt;. &lt;time&gt;</code> line on its ID
   (<code>human</code>), where <code>&lt;word&gt;</code> is one of the five item words <code>fix</code>, <code>accept</code>,
   <code>decline</code>, <code>dismiss</code> or <code>file</code>;</li>
-<li>else by a <code>Recorded: &lt;ID&gt;</code> line (<code>recorded</code>).</li>
+<li>else by a <code>Recorded: &lt;ID&gt;</code> line (<code>recorded</code>), where <code>&lt;ID&gt;</code> is an <code>N0.&lt;i&gt;</code> ID.
+  A <code>Recorded: N0.S&lt;i&gt;</code> line for a security item (<code>S</code> then a positive integer,
+  no leading zero) is recognised and settles no non-review item.</li>
 </ul>
 <p>A <code>Human ruling:</code> line on an ID that no record names settles nothing. When an ID
 has more than one item-word ruling line, the command is refused, naming the ID
@@ -26692,8 +26694,8 @@ batch stop, and the security counts line
 <code>Human ruling: security: &lt;k&gt; findings: &lt;k&gt; fix, &lt;k&gt; record, &lt;k&gt; reject. &lt;time&gt;</code>.
 A line that starts <code>Human ruling:</code> and matches no form is <strong>malformed</strong>: it is
 reported on stderr with its comment's ID, counted nowhere, and both <code>status</code> and
-<code>tally</code> exit 1. A line that starts <code>Recorded:</code> and does not match <code>Recorded: &lt;ID&gt;</code>
-is malformed in the same way, and is never ignored.</p>
+<code>tally</code> exit 1. A line that starts <code>Recorded:</code> and does not match <code>Recorded: &lt;ID&gt;</code> (an <code>N0.&lt;i&gt;</code> or
+<code>N0.S&lt;i&gt;</code> ID) is malformed in the same way, and is never ignored.</p>
 <p><strong>Legacy comments.</strong> A comment posted before this release has an <code>Awaiting a
 ruling</code> first line and no <code>non-review-items</code> record. Neither command reads its
 prose. <code>status</code> exits 1, naming the comment's ID as a legacy-format comment; the
