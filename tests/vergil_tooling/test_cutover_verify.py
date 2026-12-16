@@ -8,6 +8,7 @@ from tests.vergil_tooling.cutover_graph import ACCOUNTS, FORGE_ORG, client, edge
 from tests.vergil_tooling.forgejo_fake import ForgeFake
 from vergil_tooling.lib.cutover.graph import LinkGraph, OutsideItem
 from vergil_tooling.lib.cutover.verify import Difference, VerifyReport, verify
+from vergil_tooling.lib.forgejo.client import ForgejoError
 
 NONE: frozenset[tuple[str, str]] = frozenset()
 LATER = "2026-12-10T08:00:00Z"
@@ -20,8 +21,11 @@ def _run(
     kept: frozenset[tuple[str, str]] = NONE,
     *,
     after_capture: bool = False,
+    repos: tuple[str, ...] = ("repo",),
 ) -> VerifyReport:
-    return verify(client(fake.origin), g, FORGE_ORG, kept, ACCOUNTS, after_capture=after_capture)
+    return verify(
+        client(fake.origin), g, FORGE_ORG, kept, ACCOUNTS, repos=repos, after_capture=after_capture
+    )
 
 
 def _kinds(report: VerifyReport) -> list[tuple[str, str]]:
@@ -281,3 +285,77 @@ def test_forge_org_remaps_refs() -> None:
         report = _run(fake, g)
         assert report.differences == []
         assert all(r[1].startswith("/api/v1/repos/org/repo/") for r in fake.requests)
+
+
+def test_an_outside_comment_on_an_issue_with_no_links_is_a_difference() -> None:
+    with _forge(1) as fake:
+        fake.add_issue(7)  # the graph names no ref of it
+        fake.add_comment(7, "x", author="migrator", original_author="mallory")
+        report = _run(fake, graph())
+    assert report.differences == [Difference("outside-author", "repo#7", "comment by mallory")]
+
+
+def test_a_closed_issue_and_a_pull_request_with_no_links_are_walked() -> None:
+    with _forge(1) as fake:
+        fake.add_issue(7, state="closed", body="x", original_author="mallory")
+        fake.add_issue(8, pull=True, body="y", original_author="trudy")
+        fake.add_issue(9, pull=True, state="closed")
+        fake.add_comment(9, "z", author="migrator", original_author="eve")
+        report = _run(fake, graph())
+    assert [(d.ref, d.detail) for d in report.differences] == [
+        ("repo#7", "issue-body by mallory"),
+        ("repo#8", "pr-body by trudy"),
+        ("repo#9", "comment by eve"),
+    ]
+
+
+def test_a_kept_pair_covers_an_outside_item_on_an_issue_with_no_links() -> None:
+    with _forge(1) as fake:
+        fake.add_issue(7)
+        fake.add_comment(7, "x", author="migrator", original_author="mallory")
+        kept = frozenset({("repo#7", "mallory")})
+        report = _run(fake, graph(), kept)
+        assert _run(fake, graph(), frozenset({("repo#8", "mallory")})).differences
+    assert report == VerifyReport([], [])
+
+
+def test_an_item_with_no_original_author_on_an_unlinked_issue_is_skipped() -> None:
+    with _forge(1) as fake:
+        fake.add_issue(7, body="x", author="somebody")
+        fake.add_comment(7, "y", author="somebody")
+        assert _run(fake, graph()) == VerifyReport([], [])
+
+
+def test_every_repo_of_the_set_is_walked_and_no_other() -> None:
+    with _forge(1) as fake:
+        fake.add_issue(2, repo="other")
+        fake.add_comment(2, "x", author="migrator", original_author="mallory")
+        fake.add_issue(3, repo="elsewhere", body="y", original_author="trudy")
+        both = _run(fake, graph(), repos=("repo", "other"))
+        only = _run(fake, graph(), repos=("repo",))
+        assert not [r for r in fake.requests if "/repos/org/elsewhere" in r[1]]
+    assert both.differences == [Difference("outside-author", "other#2", "comment by mallory")]
+    assert only.differences == []
+
+
+def test_every_page_of_issues_is_read() -> None:
+    with ForgeFake() as fake:
+        for n in range(1, 53):
+            fake.add_issue(n, body="x", original_author="mallory")
+        report = _run(fake, graph())
+    assert len(report.differences) == 52
+
+
+def test_a_failed_page_read_fails_verify_naming_the_repo() -> None:
+    with _forge(1) as fake:
+        fake.add_issue(2, repo="other")
+        fake.force("GET", "/api/v1/repos/org/other/issues", 500, {"message": "down"})
+        with pytest.raises(ForgejoError, match="repos/org/other/issues"):
+            _run(fake, graph(), repos=("repo", "other"))
+
+
+def test_a_failed_comment_read_fails_verify_naming_the_issue() -> None:
+    with _forge(1) as fake:
+        fake.force("GET", "/api/v1/repos/org/repo/issues/1/comments", 500, {"message": "down"})
+        with pytest.raises(ForgejoError, match="repo/issues/1/comments"):
+            _run(fake, graph())

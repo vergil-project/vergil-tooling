@@ -72,6 +72,41 @@ def test_list_comments_shows_both_authors() -> None:
     ]
 
 
+def test_list_issues_reads_every_issue_and_pull_of_a_repo_open_or_closed() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, original_author="outsider")
+        fake.add_issue(2, state="closed", labels=("epic",))
+        fake.add_issue(3, pull=True, body="B", created_at="2026-12-10T08:00:00Z")
+        fake.add_issue(4, repo="other")
+        got = issues.list_issues(_c(fake), f"{OWNER}/{REPO}")
+        paths = [r[1].split("?")[0] for r in fake.calls("GET")]
+        assert paths == [f"/api/v1/repos/{OWNER}/{REPO}/issues"]
+    assert [(i.ref, i.state, i.is_pull) for i in got] == [
+        (_ref(1), "open", False),
+        (_ref(2), "closed", False),
+        (_ref(3), "open", True),
+    ]
+    assert got[0].original_author == "outsider"
+    assert got[1].labels == frozenset({"epic"})
+    assert (got[2].body, got[2].created_at) == ("B", "2026-12-10T08:00:00Z")
+
+
+def test_list_issues_reads_every_page() -> None:
+    with ForgeFake() as fake:
+        for n in range(1, 52):
+            fake.add_issue(n)
+        got = issues.list_issues(_c(fake), f"{OWNER}/{REPO}")
+    assert [i.ref.number for i in got] == list(range(1, 52))
+
+
+def test_list_issues_raises_a_failed_page_naming_the_repo() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.force("GET", f"/api/v1/repos/{OWNER}/{REPO}/issues", 500, {"message": "down"})
+        with pytest.raises(ForgejoError, match=f"{OWNER}/{REPO}/issues"):
+            issues.list_issues(_c(fake), f"{OWNER}/{REPO}")
+
+
 def test_create_issue_with_labels_by_name() -> None:
     with ForgeFake() as fake:
         ref = issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["bug", "x"])

@@ -54,6 +54,7 @@ def argv(command: str, files: tuple[Path, Path], *extra: str) -> list[str]:
         "org",
         "--accounts",
         str(accounts),
+        *("--repo", "repo") * (command == "verify"),
         *extra,
     ]
 
@@ -200,3 +201,42 @@ def test_a_missing_credential_ends_the_run(
     monkeypatch.setattr(vrg_cutover, "forge_client", refuse)
     assert vrg_cutover.main(argv(command, files)) == 1
     assert "/x is unreadable" in capsys.readouterr().err
+
+
+def test_verify_requires_a_repo_and_replay_takes_none(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    given = argv("verify", files)
+    at = given.index("--repo")
+    del given[at : at + 2]
+    with pytest.raises(SystemExit) as exc:
+        vrg_cutover.main(given)
+    assert exc.value.code == 2
+    assert "--repo" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exc:
+        vrg_cutover.main(argv("replay", files, "--repo", "repo"))
+    assert exc.value.code == 2
+
+
+def test_verify_walks_every_repo_given_and_reports_an_unlinked_outside_item(
+    forge: ForgeFake, files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    vrg_cutover.main(argv("replay", files))
+    forge.add_issue(7, repo="other")
+    forge.add_comment(7, "secret text", author="migrator", original_author="trudy")
+    capsys.readouterr()
+    assert vrg_cutover.main(argv("verify", files)) == 0
+    assert vrg_cutover.main(argv("verify", files, "--repo", "other")) == 1
+    shown = capsys.readouterr().out
+    assert "outside-author other#7: comment by trudy" in shown
+    assert "secret text" not in shown
+
+
+def test_a_failed_listing_ends_verify_naming_the_repo(
+    forge: ForgeFake, files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge.force("GET", "/api/v1/repos/org/other/issues", 500, {"message": "down"})
+    assert vrg_cutover.main(argv("verify", files, "--repo", "other")) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-cutover:")
+    assert "repos/org/other/issues" in err

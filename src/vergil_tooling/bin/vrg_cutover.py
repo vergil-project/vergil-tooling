@@ -20,8 +20,10 @@ only when an advisory was refused or the run failed, 2 on a usage error.
 [--decisions <file>]`` writes the graph's links onto the forge's issues, then
 closes each continuation epic. It refuses, writing nothing, while an issue the
 graph names is missing on the forge, and is safe to run again. ``vrg-cutover
-verify`` (the same flags, and ``--after-capture`` for the trial) compares the
-forge with the graph, prints each difference, and exits 1 if there is any. A
+verify`` (the same flags, one ``--repo <name>`` for each repo of the fixed set,
+and ``--after-capture`` for the trial) compares the forge with the graph, walks
+every issue and PR of those repos for outside authors, prints each difference,
+and exits 1 if there is any. A
 replay exits 0 when it wrote or found every link, 1 when it refused or the
 forge failed.
 
@@ -106,7 +108,15 @@ def _verify(
     kept: KeptPairs,
     accounts: Accounts,
 ) -> int:
-    report = verify(client, graph, args.forge_org, kept, accounts, after_capture=args.after_capture)
+    report = verify(
+        client,
+        graph,
+        args.forge_org,
+        kept,
+        accounts,
+        repos=args.repo,
+        after_capture=args.after_capture,
+    )
     print(f"Differences: {len(report.differences)}")
     _list(report.differences)
     if args.after_capture:
@@ -220,6 +230,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "--decisions", help="TOML file of the human's decisions on outside content (kept pairs)"
         )
         if name == "verify":
+            sub.add_argument(
+                "--repo",
+                action="append",
+                required=True,
+                help="A repo of the fixed set in the forge org to walk for outside authors; repeat",
+            )
             sub.add_argument(
                 "--after-capture",
                 action="store_true",
