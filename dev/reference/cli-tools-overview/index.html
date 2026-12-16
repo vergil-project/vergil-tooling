@@ -16978,6 +16978,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-forge-pr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-forge-pr
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-freeze-refs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -22462,6 +22473,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-forge-pr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-forge-pr
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-freeze-refs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -22765,7 +22787,14 @@ It protects origin, not the local checkout: <code>reset</code>,
 <code>clean</code>, a pathspec <code>checkout</code> and <code>rebase -i --autosquash</code> run only on a
 branch that is neither protected nor frozen, and fail closed when the
 PR-workflow state cannot be read. Remote operations run with the GitHub App installation
-token for the resolved identity (see <a href="#vrg-whoami"><code>vrg-whoami</code></a>). It is not
+token for the resolved identity (see <a href="#vrg-whoami"><code>vrg-whoami</code></a>). In a
+clone whose <code>origin</code> is on the local Forgejo forge (the origin recorded in
+<code>~/.config/vergil/services-forge-origin</code>), no GitHub token is looked up and
+the same push guards apply, with the open-PR lookup made on the forge: in an
+agent VM git is given the agent's <code>~/.config/vergil/forge-token</code> as a per-call
+<code>http.&lt;forge origin&gt;.extraHeader</code> (a missing token is an error naming its
+path); on the host <code>vrg-git</code> adds no header and git uses the human's own
+credential helper for the forge origin. It is not
 a drop-in replacement for <code>git</code>; <code>vrg-git --help</code> lists the full policy.</p>
 <p>The global <code>-C &lt;path&gt;</code> option (repeatable, as in git) changes directory
 before any check runs, so every check, and the org of the identity token,
@@ -29127,6 +29156,50 @@ naming its path; a guest never falls back to the host's credential.</p>
 <tr>
 <td>Args</td>
 <td><code>read</code>, <code>create</code>, <code>comment</code>, <code>label</code>, <code>close</code>, <code>dep</code> subcommands</td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>The forge origin file (<code>~/.config/vergil/services-forge-origin</code>) and a forge token for this machine</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>The forge's error (status, method and path) or a credential error on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 success, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-forge-pr">vrg-forge-pr<a class="headerlink" href="#vrg-forge-pr" title="Permanent link">&para;</a></h3>
+<p>Open a pull request on the local Forgejo forge (epic
+vergil-project/.github#2172): <code>create --repo &lt;owner&gt;/&lt;repo&gt; --head &lt;branch&gt;
+[--base develop] --title … --body-file &lt;file|-&gt;</code> prints the new PR's URL. It
+never enables auto-merge and has no flag for it: until the forge has a required
+check the human merges each PR by hand. The credential is the machine's own, as
+for <code>vrg-forge-issue</code>: in an agent VM the agent's injected
+<code>~/.config/vergil/forge-token</code>, on the host the human's
+<code>~/.config/vergil/forge-human-token</code> (mode 0600). A missing token is an error
+naming its path; a guest never falls back to the host's credential.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_forge_pr</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>create</code> subcommand: <code>--repo</code>, <code>--head</code>, <code>--base</code>, <code>--title</code>, <code>--body-file</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
