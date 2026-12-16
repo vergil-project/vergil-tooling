@@ -46,17 +46,18 @@ is present (:func:`identity_mode.any_agent_signal`, which a
 ``VRG_IDENTITY_MODE=human`` value cannot override).
 
 A forge clone (epic vergil-project/.github#2172) is a repo whose ``origin``
-URL starts with the local forge's origin, the one
-``~/.config/vergil/services-forge-origin`` records. ``origin`` is read with
-``git config`` from the repo root (the parent of the ``vergil.toml`` found),
-so a worktree reads its own; a ``github`` or other remote never counts. In a
-forge clone the guard refuses ``gh``, and ``vrg-gh`` at command position
-(including inside ``bash -c``), naming ``vrg-forge-issue`` and
-``vrg-forge-pr`` as the replacements. Raw ``git`` is refused as before and
-``vrg-forge-*`` is allowed. A GitHub origin, or no forge origin file (which
-reads nothing and means no forge), behaves exactly as before. A malformed
-forge origin file, or an origin ``git`` cannot read, fails closed, but only
-when a ``gh`` or ``vrg-gh`` invocation is found.
+is on the local forge, as :func:`vergil_tooling.lib.forge_access.forge_remote`
+decides: the one rule ``vrg-git`` also applies, asked here with
+``strict=True``. The origin is read with ``git remote get-url origin`` from
+the repo root (the parent of the ``vergil.toml`` found), so a worktree reads
+its own; a ``github`` or other remote never counts. In a forge clone the guard
+refuses ``gh``, and ``vrg-gh`` at command position (including inside
+``bash -c``), naming ``vrg-forge-issue`` and ``vrg-forge-pr`` as the
+replacements. Raw ``git`` is refused as before and ``vrg-forge-*`` is allowed.
+A GitHub origin, or no forge origin file (which reads nothing and means no
+forge), behaves exactly as before. A malformed forge origin file, or an origin
+``git`` cannot read (including a directory that is no repository), fails
+closed, but only when a ``gh`` or ``vrg-gh`` invocation is found.
 
 Gated on managed-repo detection: no-op in repos without
 ``vergil.toml``.
@@ -73,17 +74,14 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
-from vergil_tooling.lib import identity_mode
+from vergil_tooling.lib import forge_access, identity_mode
 from vergil_tooling.lib.cli import cli_main
-from vergil_tooling.lib.forge_access import read_forge_origin, services_forge_origin_path
 
 # Canonical command-position anchor (spec section 2.2): the tool name
 # matches only at line start or after a command separator, applied per
@@ -158,10 +156,6 @@ _FORGE_DENY_REASON = (
     "which the GitHub tools do not reach. Use vrg-forge-issue for issues and "
     "vrg-forge-pr for pull requests instead."
 )
-
-# ``git config --get`` exits 1 when the key is not set, and any other non-zero
-# exit is a failure to read it.
-_GIT_KEY_UNSET = 1
 
 _CONTENT_READ_REMEDY = (
     "Agents read issue and PR content only through vrg-issue-read, which "
@@ -311,47 +305,26 @@ def _vrg_gh_invoked(command: str) -> bool:
 def _forge_repo(repo_root: Path) -> bool:
     """True when the ``origin`` of *repo_root* is the local forge.
 
-    A missing forge origin file means no forge is configured, so nothing is
-    read and the answer is False. A malformed file, or an origin that git cannot
-    read, raises :class:`_OriginError`. Only ``origin`` counts.
+    The answer is the shared rule, :func:`forge_access.forge_remote` with
+    ``strict=True``, so the guard and ``vrg-git`` cannot disagree. Where that
+    rule cannot be read (a malformed forge origin file, a git that fails or
+    cannot run) it raises :class:`_OriginError`, which the caller fails closed on.
     """
-    origin_file = services_forge_origin_path()
-    if not os.path.lexists(origin_file):
-        return False
     captured = io.StringIO()
     try:
         with contextlib.redirect_stderr(captured):
-            forge = read_forge_origin(origin_file)
+            return forge_access.forge_remote(repo_root, strict=True)
     except SystemExit as exc:
         detail = captured.getvalue().strip().removeprefix("ERROR: ")
         msg = f"the forge origin file could not be used ({detail})"
         raise _OriginError(msg) from exc
-    url = _origin_url(repo_root)
-    return url is not None and url.startswith(forge)
-
-
-def _origin_url(repo_root: Path) -> str | None:
-    """The URL of *repo_root*'s ``origin`` remote, or ``None`` when it has none."""
-    git = shutil.which("git")
-    if git is None:
-        msg = f"git could not run to read the origin of {repo_root} (git is not on PATH)"
-        raise _OriginError(msg)
-    try:
-        proc = subprocess.run(  # noqa: S603 - fixed argv, the origin key only
-            [git, "-C", str(repo_root), "config", "--get", "remote.origin.url"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip() or f"exit status {exc.returncode}"
+        msg = f"git could not read the origin of {repo_root} ({detail})"
+        raise _OriginError(msg) from exc
     except OSError as exc:
         msg = f"git could not run to read the origin of {repo_root} ({exc})"
         raise _OriginError(msg) from exc
-    if proc.returncode == _GIT_KEY_UNSET:
-        return None
-    if proc.returncode != 0:
-        msg = f"git could not read the origin of {repo_root} ({proc.stderr.strip()})"
-        raise _OriginError(msg)
-    return proc.stdout.strip()
 
 
 def _content_read(command: str) -> str | None:

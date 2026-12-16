@@ -436,3 +436,22 @@ def test_forge_origin_that_names_no_repository_refuses_a_push(
     assert main(["push", "origin", "feature/1-a"]) == 1
     assert "forge repository" in capsys.readouterr().err
     assert host.net.runs == []
+
+
+# -- _forge_target asks the shared forge rule (issue #5889) -------------------
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_forge_target_returns_the_shared_rule_for_the_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: bool
+) -> None:
+    calls: list[Path] = []
+
+    def remote(repo_root: Path, **_kwargs: object) -> bool:
+        calls.append(repo_root)
+        return answer
+
+    monkeypatch.setattr(forge_access, "forge_remote", remote)
+    monkeypatch.chdir(tmp_path)
+    assert vrg_git._forge_target("push", []) is answer
+    assert calls == [Path.cwd()]
