@@ -24851,7 +24851,11 @@ compares the forge with the graph and prints each difference (a missing issue,
 a missing or extra dependency, an edge whose kind does not match the
 dependent's labels, a continuation not closed, and an issue or PR body or
 comment whose original author is outside the fleet and not kept), never any
-text, and exits 1 if there is one. A name that matches a fleet account is still
+text, and exits 1 if there is one. The author check walks every issue and PR,
+with their comments, of each repo named by <code>--repo</code> (one for each repo of the
+fixed set; nothing lists the org's repos), whether or not the graph names it, so
+an outside item on an issue with no link is reported. A failed page read ends
+the run naming the repo and never reads as clean. A name that matches a fleet account is still
 outside when the graph lists an outside item of that ref and author, as when a
 GitHub User is named like a fleet App. <code>--after-capture</code>, for the trial only,
 lists an outside item dated after the capture apart instead of counting it.
@@ -24871,7 +24875,7 @@ from the graph's org in the trial.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>capture</code> with <code>--org</code> (required), <code>--accounts</code> (required), <code>--out</code> (required), <code>--check</code>; <code>replay</code> and <code>verify</code> with <code>--graph</code>, <code>--forge-org</code>, <code>--accounts</code> (all required) and <code>--decisions</code>; <code>verify</code> also <code>--after-capture</code>; <code>fold-advisories</code> with <code>--org</code> (required), <code>--forge-org</code> (required), <code>--close</code></td>
+<td><code>capture</code> with <code>--org</code> (required), <code>--accounts</code> (required), <code>--out</code> (required), <code>--check</code>; <code>replay</code> and <code>verify</code> with <code>--graph</code>, <code>--forge-org</code>, <code>--accounts</code> (all required) and <code>--decisions</code>; <code>verify</code> also <code>--repo</code> (required, repeated) and <code>--after-capture</code>; <code>fold-advisories</code> with <code>--org</code> (required), <code>--forge-org</code> (required), <code>--close</code></td>
 </tr>
 <tr>
 <td>Preconditions</td>
