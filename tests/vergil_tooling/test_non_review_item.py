@@ -248,6 +248,17 @@ def test_next_id_takes_the_highest_of_several(
     assert (code, out) == (0, "N0.11\n")
 
 
+def test_next_id_ignores_a_recorded_security_line(
+    issue: FakeIssue, capsys: pytest.CaptureFixture[str]
+) -> None:
+    issue.comments = [
+        comment(41, AGENT, f"{HEADING}\n\n- N0.2: a finding"),
+        comment(42, AGENT, "Recorded: N0.S3"),
+    ]
+    code, out, _err = run(capsys, "next-id", "--issue", "o/r#7")
+    assert (code, out) == (0, "N0.3\n")
+
+
 def test_next_id_counts_settled_comments(
     issue: FakeIssue, capsys: pytest.CaptureFixture[str]
 ) -> None:

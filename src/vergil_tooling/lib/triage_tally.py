@@ -74,7 +74,7 @@ _SECURITY_FORM = re.compile(r"Human ruling: N0\.S[1-9][0-9]* (record|reject): .+
 _COUNTS_FORM = re.compile(
     r"Human ruling: security: [0-9]+ findings: [0-9]+ fix, [0-9]+ record, [0-9]+ reject\. \S.*"
 )
-_RECORDED = re.compile(r"Recorded: (?P<id>N0\.[1-9][0-9]*)")
+_RECORDED = re.compile(r"Recorded: (?P<id>N0\.(?:S[1-9][0-9]*|[1-9][0-9]*))")
 
 _RULING_PREFIX = "Human ruling:"
 _RECORDED_PREFIX = "Recorded:"
@@ -262,7 +262,11 @@ def malformed_problem(comment_id: int, line: str) -> str:
 
 
 def _states(scan: _Scan) -> list[ItemState]:
-    """Each item's state: a tier A or B entry settles it, else a human ruling, else Recorded."""
+    """Each item's state: a tier A or B entry settles it, else a human ruling, else Recorded.
+
+    A ``Recorded: N0.S<i>`` line names a security item, which is never in *scan.items*,
+    so it settles no item here.
+    """
     states: list[ItemState] = []
     for item in scan.items:
         by: By | None
