@@ -1562,6 +1562,8 @@
       
         
       
+        
+      
     
     
     
@@ -1614,6 +1616,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.382/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.382
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20840,10 +20870,12 @@ tokens" above. Its handling:</p>
   makes the identity's next start or session delete the token file, the
   credential helper, the <code>fj</code> credential and the hosts block from its
   VMs. The token stays valid on the forge until it is revoked there,
-  with the services host's <code>revoke-agent-token</code> command.</li>
+  with the services host's <code>bin/services revoke-agent-token</code> command
+  (vergil-services).</li>
 <li><strong>Rotated at the forge</strong>, with the services host's
-  <code>rotate-agent-token</code> command. Once <code>forge_token_path</code> holds the new
-  token, each VM picks it up at its next start or session.</li>
+  <code>bin/services rotate-agent-token</code> command (vergil-services), which also
+  works when no token file exists yet. Once <code>forge_token_path</code> holds the
+  new token, each VM picks it up at its next start or session.</li>
 </ul>
 <h2 id="security-model">Security model<a class="headerlink" href="#security-model" title="Permanent link">&para;</a></h2>
 <p>Credential security does not rest on token scope. Defense in depth,

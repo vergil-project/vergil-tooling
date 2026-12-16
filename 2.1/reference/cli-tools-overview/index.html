@@ -1562,6 +1562,8 @@
       
         
       
+        
+      
     
     
     
@@ -1614,6 +1616,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.382/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.382
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -16251,6 +16281,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-cutover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-cutover
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-parent" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -16949,6 +16990,28 @@
     <span class="md-ellipsis">
       
         vrg-version-divergence
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-forge-issue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-forge-issue
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-forge-pr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-forge-pr
       
     </span>
   </a>
@@ -21713,6 +21776,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-cutover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-cutover
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-epic-parent" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -22418,6 +22492,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#vrg-forge-issue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-forge-issue
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vrg-forge-pr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        vrg-forge-pr
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#vrg-freeze-refs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -22721,7 +22817,14 @@ It protects origin, not the local checkout: <code>reset</code>,
 <code>clean</code>, a pathspec <code>checkout</code> and <code>rebase -i --autosquash</code> run only on a
 branch that is neither protected nor frozen, and fail closed when the
 PR-workflow state cannot be read. Remote operations run with the GitHub App installation
-token for the resolved identity (see <a href="#vrg-whoami"><code>vrg-whoami</code></a>). It is not
+token for the resolved identity (see <a href="#vrg-whoami"><code>vrg-whoami</code></a>). In a
+clone whose <code>origin</code> is on the local Forgejo forge (the origin recorded in
+<code>~/.config/vergil/services-forge-origin</code>), no GitHub token is looked up and
+the same push guards apply, with the open-PR lookup made on the forge: in an
+agent VM git is given the agent's <code>~/.config/vergil/forge-token</code> as a per-call
+<code>http.&lt;forge origin&gt;.extraHeader</code> (a missing token is an error naming its
+path); on the host <code>vrg-git</code> adds no header and git uses the human's own
+credential helper for the forge origin. It is not
 a drop-in replacement for <code>git</code>; <code>vrg-git --help</code> lists the full policy.</p>
 <p>The global <code>-C &lt;path&gt;</code> option (repeatable, as in git) changes directory
 before any check runs, so every check, and the org of the identity token,
@@ -24704,6 +24807,83 @@ its chain's head, with a line saying so.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 linked, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-cutover">vrg-cutover<a class="headerlink" href="#vrg-cutover" title="Permanent link">&para;</a></h3>
+<p>The cutover tools for the move of an org from GitHub to the local Forgejo
+(epic vergil-project/.github#2172). <code>vrg-cutover capture</code> reads the org's
+sub-issue graph, its <code>Blocked-by:</code> lines and its native blocked-by links, and
+every imported item of authored text (issue and PR bodies, comments, reviews,
+review comments and release notes) written by an account outside the fleet's
+accounts. It lists every shape the migration cannot map (a body-only <code>Parent:</code>,
+a blocked-by edge on an epic or archive, a sub-issue under a plain issue, a
+cross-org link on an open issue, a <code>Blocked-by:</code> naming a PR, two issues that
+block each other) and every outside item by kind and author, never by text.
+With <code>--check</code> it writes nothing; without it, it writes the link graph file to
+<code>--out</code> once no problem remains. The fleet's accounts and their GitHub account
+types come from the <code>--accounts</code> TOML file, never from code. The org is a flag
+with no default.</p>
+<p><code>vrg-cutover fold-advisories</code> writes every GitHub security advisory of the org,
+in every state, onto the Forgejo issues it tracks: one comment whose first line
+is <code>&lt;!-- advisory: &lt;GHSA-id&gt; --&gt;</code> followed by the advisory's summary and
+description, and the <code>security</code> label. An issue that already carries the comment
+is left alone, so the command is safe to run again. The details are held in a
+private file outside git and deleted once written. A moved original is skipped;
+an open advisory that tracks nothing, or an issue outside the org, is refused
+and written nowhere; a closed one in that state is listed apart and its in-org
+issues are still written. It prints counts and lists advisory IDs, never text.
+With <code>--close</code> each open advisory whose every issue now carries its details is
+closed on GitHub.</p>
+<p><code>vrg-cutover replay</code> writes the graph's links onto the forge as issue
+dependencies and closes each continuation epic with a pointer to its head. It
+first checks that every issue the links and continuations name exists on the
+forge, and refuses, writing nothing, naming each one that does not. Run again,
+it leaves a link already there alone, so a run that stopped partway is finished
+by running it again. It writes no link read from outside content unless the
+human has kept the item in the <code>--decisions</code> file
+(<code>keep = [{ ref = "&lt;repo&gt;#&lt;N&gt;", author = "&lt;login&gt;" }]</code>). <code>vrg-cutover verify</code>
+compares the forge with the graph and prints each difference (a missing issue,
+a missing or extra dependency, an edge whose kind does not match the
+dependent's labels, a continuation not closed, and an issue or PR body or
+comment whose original author is outside the fleet and not kept), never any
+text, and exits 1 if there is one. A name that matches a fleet account is still
+outside when the graph lists an outside item of that ref and author, as when a
+GitHub User is named like a fleet App. <code>--after-capture</code>, for the trial only,
+lists an outside item dated after the capture apart instead of counting it.
+<code>--forge-org</code> names the forge org that holds the graph's repos, which differs
+from the graph's org in the trial.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_cutover</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>capture</code> with <code>--org</code> (required), <code>--accounts</code> (required), <code>--out</code> (required), <code>--check</code>; <code>replay</code> and <code>verify</code> with <code>--graph</code>, <code>--forge-org</code>, <code>--accounts</code> (all required) and <code>--decisions</code>; <code>verify</code> also <code>--after-capture</code>; <code>fold-advisories</code> with <code>--org</code> (required), <code>--forge-org</code> (required), <code>--close</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td><code>capture</code>: GitHub App credentials for the org; <code>replay</code>, <code>verify</code> and <code>fold-advisories</code>: the machine's forge credential</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>A bad accounts, graph or decisions file, a missing forge credential, a read or write that GitHub or the forge cannot answer whole, or a graph issue missing on the forge, on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 no problem remains (<code>verify</code>: no difference; <code>fold-advisories</code>: no advisory refused), 1 a problem, difference or refused advisory remains or the run failed, 2 a usage error</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -28121,6 +28301,26 @@ package an older VM still carries;
 instead and flags it with a <code>DEV tooling</code> banner, and a plain
 <code>vrg-vm update</code> returns the VM to its release. See
 <a href="../vm-spec/#vergil-tooling-inside-the-vm">VM Spec</a>.</p>
+<p><code>create</code>, <code>rebuild</code> and <code>update</code> take <code>--from-forge &lt;ref&gt;</code>: the VM's vergil-tooling
+dev install is that ref of the forge's vergil-tooling, run inside the guest with the
+guest's forge token and origin file, and <code>create</code> and <code>rebuild</code> also read vergil-vm's
+Lima template (and, for an off-platform box, its module archive) from the forge's API
+at the same ref, with the human's forge credential. Without it the source is GitHub at
+the release tag. On <code>update</code> it replaces <code>--tag</code>, is refused with <code>--all</code>, and an
+off-platform box cannot take it, since a box cannot reach the forge. See
+<a href="../../getting-started/#from-the-forge">From the forge</a>.</p>
+<p>For an identity that works on the local forge, <code>vrg-vm</code> also gives its Lima
+VMs the shared <code>user-v2</code> network, the services host's hosts lines, and the
+forge token, git credential helper and <code>fj</code> credential, set by
+<code>forge_token_path</code> and <code>forge_username</code>; an identity without them has any
+earlier forge access removed. Every Lima VM, forge account or not, forwards
+only its repository's <code>port_forwards</code> and never the forge's port. Every Lima
+VM must be rebuilt once after the release that added this, and after a later
+change of <code>FORGE_PORT</code>. See
+<a href="../../guides/account-setup/#the-local-forge-forge_token_path-and-forge_username">Account Setup</a>
+and <a href="../../guides/credential-management/#the-forge-token">The forge token</a>.</p>
+<p><code>vrg-vm list</code> is human-only and the VM holds no <code>identities.toml</code>, so an agent
+inside a VM has no way to tell which VM is the audit identity's.</p>
 <p><code>vrg-vm list --sessions</code> lists the named Claude sessions across the identity
 VMs, one row per name: the name's newest session (a live one first, then the
 most recently active), its <code>STATE</code> (<code>active</code> is a session open now), its
@@ -28287,6 +28487,15 @@ ref-name rules refuse is rejected before any network call, and the remote is
 always vergil-tooling's. A ref that does not resolve fails at the
 resolution. The workflows and scripts that call it keep passing release
 tags, so the next normal install replaces a hand install.</p>
+<p>With <code>--from-forge</code> the ref is resolved and fetched from the forge's
+vergil-tooling (<code>&lt;forge origin&gt;vergil-project/vergil-tooling.git</code>, the origin in
+<code>~/.config/vergil/services-forge-origin</code>) instead of GitHub, and installed the
+same way. Every git and uv command runs with the machine's forge credential: on
+the Mac nothing is added, so the human's own git credential helper answers; in
+an agent VM the guest token (<code>~/.config/vergil/forge-token</code>) is passed as an
+<code>http.&lt;origin&gt;.extraHeader</code> in the command's environment. A missing guest token
+is an error naming its path, never a fallback to the Mac's credential. See
+<a href="../../getting-started/#from-the-forge">From the forge</a>.</p>
 <table>
 <thead>
 <tr>
@@ -28301,11 +28510,11 @@ tags, so the next normal install replaces a hand install.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>ref</code>: <code>vX.Y</code> (a release line), <code>vX.Y.Z</code> (an exact release tag), or any other branch, tag or full commit SHA of vergil-tooling</td>
+<td><code>ref</code>: <code>vX.Y</code> (a release line), <code>vX.Y.Z</code> (an exact release tag), or any other branch, tag or full commit SHA of vergil-tooling; <code>--from-forge</code> reads it from the forge</td>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td><code>git</code> and <code>uv</code> on PATH; network access to github.com</td>
+<td><code>git</code> and <code>uv</code> on PATH; network access to github.com (or, with <code>--from-forge</code>, to the forge)</td>
 </tr>
 <tr>
 <td>Failure mode</td>
@@ -28939,6 +29148,100 @@ Omit the main version for a first release.</p>
 <tr>
 <td>Exit codes</td>
 <td>0 bumped, 1 not bumped, 2 empty head version</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-forge-issue">vrg-forge-issue<a class="headerlink" href="#vrg-forge-issue" title="Permanent link">&para;</a></h3>
+<p>Read and write issues on the local Forgejo forge (epic
+vergil-project/.github#2172): <code>read &lt;owner&gt;/&lt;repo&gt;#&lt;N&gt; [--json]</code> prints the
+body and comments, each under its author with <code>original author: &lt;name&gt;</code>
+whenever a migration recorded one (content attributed to the migration account
+<code>migrator</code> is migrated history of unknown authorship, never fleet-authored);
+<code>create --repo … --title … --body-file … [--label …]… [--epic &lt;ref&gt;]
+[--blocked-by &lt;ref&gt;]…</code>; <code>comment</code>; <code>label add|remove</code>; <code>close</code>; and
+<code>dep add|remove|list</code>. Links are Forgejo issue dependencies: <code>--epic</code> makes the
+epic depend on the new issue (membership) and <code>--blocked-by</code> makes the new
+issue depend on its blocker (ordering). The forge refuses a close while a
+blocker is open, and the command exits 1 naming the blockers. The credential is
+the machine's own: in an agent VM the agent's injected
+<code>~/.config/vergil/forge-token</code>, on the host the human's
+<code>~/.config/vergil/forge-human-token</code> (mode 0600). A missing token is an error
+naming its path; a guest never falls back to the host's credential.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_forge_issue</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>read</code>, <code>create</code>, <code>comment</code>, <code>label</code>, <code>close</code>, <code>dep</code> subcommands</td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>The forge origin file (<code>~/.config/vergil/services-forge-origin</code>) and a forge token for this machine</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>The forge's error (status, method and path) or a credential error on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 success, 1 error</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Active</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vrg-forge-pr">vrg-forge-pr<a class="headerlink" href="#vrg-forge-pr" title="Permanent link">&para;</a></h3>
+<p>Open a pull request on the local Forgejo forge (epic
+vergil-project/.github#2172): <code>create --repo &lt;owner&gt;/&lt;repo&gt; --head &lt;branch&gt;
+[--base develop] --title … --body-file &lt;file|-&gt;</code> prints the new PR's URL. It
+never enables auto-merge and has no flag for it: until the forge has a required
+check the human merges each PR by hand. The credential is the machine's own, as
+for <code>vrg-forge-issue</code>: in an agent VM the agent's injected
+<code>~/.config/vergil/forge-token</code>, on the host the human's
+<code>~/.config/vergil/forge-human-token</code> (mode 0600). A missing token is an error
+naming its path; a guest never falls back to the host's credential.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><code>vergil_tooling.bin.vrg_forge_pr</code></td>
+</tr>
+<tr>
+<td>Args</td>
+<td><code>create</code> subcommand: <code>--repo</code>, <code>--head</code>, <code>--base</code>, <code>--title</code>, <code>--body-file</code></td>
+</tr>
+<tr>
+<td>Preconditions</td>
+<td>The forge origin file (<code>~/.config/vergil/services-forge-origin</code>) and a forge token for this machine</td>
+</tr>
+<tr>
+<td>Failure mode</td>
+<td>The forge's error (status, method and path) or a credential error on stderr</td>
+</tr>
+<tr>
+<td>Exit codes</td>
+<td>0 success, 1 error</td>
 </tr>
 <tr>
 <td>Status</td>

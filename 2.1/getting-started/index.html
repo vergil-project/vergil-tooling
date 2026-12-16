@@ -1562,6 +1562,8 @@
       
         
       
+        
+      
     
     
     
@@ -1614,6 +1616,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/v2.1.382/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.382
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -15801,6 +15831,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="1. Install vergil-tooling on the host">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-the-forge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From the forge
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -20235,6 +20282,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="1. Install vergil-tooling on the host">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-the-forge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From the forge
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -20360,6 +20424,54 @@ package. To use the package, follow the
 to set up the apt or dnf repository. Check the downloaded signing key
 against the pinned primary fingerprint
 <code>B3A1D804DC03AB036566A4E367861822166ECABE</code>.</p>
+<h3 id="from-the-forge">From the forge<a class="headerlink" href="#from-the-forge" title="Permanent link">&para;</a></h3>
+<p>After the move to the local forge (epic
+<a href="https://github.com/vergil-project/.github/issues/2172">vergil-project/.github#2172</a>),
+GitHub holds only released states. A change that exists only on the forge, such as a
+fix to <code>vrg-git</code>, the hook guard or a <code>vrg-forge-*</code> tool, is installed by hand from the
+forge. Each path below reads the forge's origin from
+<code>~/.config/vergil/services-forge-origin</code> and authenticates with the machine's own
+forge credential: on the Mac, the human's (git uses the credential helper the human set
+up for the forge origin, and the forge API reads the token in
+<code>~/.config/vergil/forge-human-token</code>, mode <code>0600</code>); in an agent VM, the agent's guest
+token in <code>~/.config/vergil/forge-token</code>. A VM never falls back to the Mac's credential:
+a missing guest token is an error naming its path. No token is written to any git
+config or settings file.</p>
+<ul>
+<li><strong>Tooling on the Mac.</strong> <code>vrg-tooling-install --from-forge &lt;ref&gt;</code> resolves and fetches a
+  branch, tag or commit of the forge's <code>vergil-project/vergil-tooling</code> and installs it
+  as <code>vrg-tooling-install &lt;ref&gt;</code> does for GitHub, locked to that commit's <code>uv.lock</code>.</li>
+<li><strong>Tooling in an agent VM.</strong> <code>vrg-vm update --from-forge &lt;ref&gt;</code> installs that ref of the
+  forge's vergil-tooling inside the running VM, with the guest's token and origin file
+  that <code>vrg-vm</code> injected. Like <code>--tag</code>, it is a temporary override: a plain
+  <code>vrg-vm update</code> returns the VM to its release. <code>vrg-vm create --from-forge &lt;ref&gt;</code> and
+  <code>vrg-vm rebuild --from-forge &lt;ref&gt;</code> install the same way when they build the VM.
+  Off-platform boxes cannot reach the forge, so <code>update --from-forge</code> refuses them.</li>
+<li><strong>VM templates.</strong> <code>vrg-vm create --from-forge &lt;ref&gt;</code> and <code>rebuild --from-forge &lt;ref&gt;</code>
+  read <code>templates/agent.yaml</code> of the forge's <code>vergil-project/vergil-vm</code> at <code>&lt;ref&gt;</code> (and,
+  for an off-platform box, its OpenTofu module archive) from the forge's API, with the
+  human's token. Without <code>--from-forge</code> both come from GitHub at the release tag.</li>
+<li><strong>The plugin.</strong> Declare the vergil marketplace as a <code>git</code> source in
+  <code>~/.claude/settings.json</code>, with the ref to follow, instead of the <code>github</code> source:</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">"extraKnownMarketplaces"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"vergil-marketplace"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">      </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"git"</span><span class="p">,</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">      </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"http://forge.home.arpa:&lt;port&gt;/vergil-project/vergil-claude-plugin.git"</span><span class="p">,</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">      </span><span class="nt">"ref"</span><span class="p">:</span><span class="w"> </span><span class="s2">"develop"</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="p">}</span>
+</code></pre></div>
+<p><code>vrg-host plugins</code> and every VM refresh (<code>vrg-vm update</code>, <code>start</code>, <code>rebuild</code>) then add,
+  update and verify it like any other marketplace, so the next refresh never reverts it.
+  Claude Code's clone authenticates through <code>GIT_CONFIG_*</code> environment variables that
+  the refresh sets for its own calls only: the guest token's header in a VM, and nothing
+  on the Mac. Verification checks the <code>git</code> source by its <code>url</code> and <code>ref</code>, which is what
+  <code>claude plugin marketplace list --json</code> reports for it (<code>"source": "git"</code>, with no
+  <code>repo</code>, recorded on Claude Code 2.1.341); a name registered at another URL or ref is a
+  reported failure. A plugin installed any other way is reverted by the next refresh.</p>
 <h2 id="2-create-or-adopt-the-repository">2. Create or adopt the repository<a class="headerlink" href="#2-create-or-adopt-the-repository" title="Permanent link">&para;</a></h2>
 <p><code>vrg-github-repo-init</code> builds a managed repository that conforms from
 its first commit. Run it in a human shell: it uses your <code>gh</code>
@@ -20368,8 +20480,8 @@ refuses to run under an agent identity.</p>
 <p><strong>A new repository.</strong> Run it from inside the directory named after
 the GitHub org (or any subdirectory of it), or name the clone's
 parent directory with <code>--target-dir</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">cd</span><span class="w"> </span>~/dev/projects/&lt;org&gt;
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>vrg-github-repo-init<span class="w"> </span>&lt;org&gt;/&lt;name&gt;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nb">cd</span><span class="w"> </span>~/dev/projects/&lt;org&gt;
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>vrg-github-repo-init<span class="w"> </span>&lt;org&gt;/&lt;name&gt;
 </code></pre></div>
 <p>The wizard prompts for the project description, repository type,
 primary language, branching model, versioning scheme, release model
@@ -20378,7 +20490,7 @@ and the other <code>vergil.toml</code> values. Every prompt has a matching flag;
 required flag is missing (see <code>vrg-github-repo-init --help</code>).</p>
 <p><strong>An existing repository.</strong> From the root of its clone, on a feature
 branch:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>vrg-github-repo-init<span class="w"> </span>--adopt
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>vrg-github-repo-init<span class="w"> </span>--adopt
 </code></pre></div>
 <p>Adopt overwrites every Vergil-managed file to its canonical state —
 <code>vergil.toml</code>, <code>CLAUDE.md</code>, <code>.claude/settings.json</code>,
@@ -20435,18 +20547,18 @@ which lives in your user settings (see
 <code>attribution</code> block is what keeps Claude Code from adding an AI
 co-author trailer to commits and PRs; AI co-author attribution is not
 used (#3200):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">"attribution"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"commit"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"pr"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nt">"attribution"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"commit"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">"pr"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="p">}</span>
 </code></pre></div>
 <h2 id="3-verify">3. Verify<a class="headerlink" href="#3-verify" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Full validation, inside the dev container</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>vrg-container-run<span class="w"> </span>--<span class="w"> </span>vrg-validate
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1"># Config audit: vergil.toml, CLAUDE.md, .claude/, .gitignore, workflows,</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1"># and the GitHub settings (exit 0 compliant, 1 drift, 2 could not complete)</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>vrg-github-repo-config<span class="w"> </span>audit
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># Full validation, inside the dev container</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>vrg-container-run<span class="w"> </span>--<span class="w"> </span>vrg-validate
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Config audit: vergil.toml, CLAUDE.md, .claude/, .gitignore, workflows,</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1"># and the GitHub settings (exit 0 compliant, 1 drift, 2 could not complete)</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>vrg-github-repo-config<span class="w"> </span>audit
 </code></pre></div>
 <p><code>vrg-validate</code> includes the
 <a href="../reference/lint/repo-profile/">repo-profile check</a>, which checks
