@@ -1413,8 +1413,71 @@ class TestForgeOrigin:
     def test_git_failing_to_start_fails_closed(self, forge_home: Path, tmp_path: Path) -> None:
         repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
         with patch(
-            "vergil_tooling.bin.vrg_hook_guard.subprocess.run",
+            "vergil_tooling.lib.forge_access.subprocess.run",
             side_effect=OSError("exec format error"),
         ):
             rc, out, err = _run_agent("gh pr list", repo)
         _assert_fail_closed(rc, out, err, "exec format error")
+
+
+# -- the guard asks the shared forge rule (issue #5889) -----------------------
+
+_FORGE_REMOTE = "vergil_tooling.lib.forge_access.forge_remote"
+
+
+class TestGuardUsesSharedForgeRule:
+    def test_forge_remote_true_names_forge_tools(self, guest_home: Path, tmp_path: Path) -> None:
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        with patch(_FORGE_REMOTE, return_value=True) as stub:
+            rc, out, err = _run_agent("gh pr list", repo)
+        assert (rc, err) == (0, "")
+        assert "vrg-forge-pr" in _reason(out)
+        stub.assert_called_once()
+        assert Path(stub.call_args.args[0]).resolve() == repo.resolve()
+        assert stub.call_args.kwargs == {"strict": True}
+
+    def test_forge_remote_false_gives_github_deny(self, forge_home: Path, tmp_path: Path) -> None:
+        repo = _clone(tmp_path, _FORGE_ORIGIN_REPO)
+        with patch(_FORGE_REMOTE, return_value=False) as stub:
+            assert _deny_reason("gh pr list", repo) == _GH_DENY_REASON
+        stub.assert_called_once()
+        assert stub.call_args.kwargs == {"strict": True}
+
+    @pytest.mark.parametrize(
+        ("error", "problem"),
+        [
+            (OSError("exec format error"), "exec format error"),
+            (subprocess.CalledProcessError(128, ["git"]), "exit status 128"),
+        ],
+    )
+    def test_forge_remote_failure_fails_closed(
+        self, guest_home: Path, tmp_path: Path, error: Exception, problem: str
+    ) -> None:
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        with patch(_FORGE_REMOTE, side_effect=error):
+            rc, out, err = _run_agent("gh pr list", repo)
+        _assert_fail_closed(rc, out, err, problem)
+
+    def test_forge_remote_exit_fails_closed_naming_the_origin_file(
+        self, guest_home: Path, tmp_path: Path
+    ) -> None:
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        origin_file = guest_home / ".config" / "vergil" / "services-forge-origin"
+
+        def malformed(*_args: object, **_kwargs: object) -> bool:
+            print(f"ERROR: forge origin file {origin_file} must hold one line", file=sys.stderr)
+            raise SystemExit(1)
+
+        with patch(_FORGE_REMOTE, side_effect=malformed):
+            rc, out, err = _run_agent("vrg-gh pr list", repo)
+        _assert_fail_closed(rc, out, err, "services-forge-origin")
+
+    @pytest.mark.parametrize("command", ["git status", "echo hi", "vrg-forge-pr list"])
+    def test_forge_remote_not_consulted_without_gh(
+        self, guest_home: Path, tmp_path: Path, command: str
+    ) -> None:
+        repo = _clone(tmp_path, _GITHUB_ORIGIN)
+        with patch(_FORGE_REMOTE, side_effect=OSError("must not run")) as stub:
+            rc, _out, err = _run_agent(command, repo)
+        assert (rc, err) == (0, "")
+        stub.assert_not_called()

@@ -106,17 +106,28 @@ def configured_forge_origin() -> str | None:
     return read_forge_origin(origin_file)
 
 
-# The ``git remote get-url`` exits that mean "this directory has no ``origin``":
-# 2 when the remote is not configured, 128 when the directory is no repository.
-_NO_ORIGIN_EXITS = (2, 128)
+# The ``git remote get-url`` exit for "this repository has no ``origin``".
+_NO_ORIGIN_EXIT = 2
+# The ``git remote get-url`` exit for "this directory is no repository" (or a
+# broken gitdir). The lenient reading takes it as "no origin"; ``strict`` does not.
+_NOT_A_REPO_EXIT = 128
 
 
-def forge_origin_for(repo_root: Path) -> str | None:
+def forge_origin_for(repo_root: Path, *, strict: bool = False) -> str | None:
     """The forge's origin when *repo_root*'s ``origin`` is on the forge, else ``None``.
 
     Only ``origin`` counts: a ``github`` remote beside a forge ``origin`` is
-    ignored. No forge configured on this machine, no ``origin``, or an origin
-    elsewhere is ``None``; a malformed origin file still exits 1.
+    ignored. The origin is read with ``git remote get-url origin``, so an
+    ``url.<base>.insteadOf`` rewrite counts. No forge configured on this
+    machine, no ``origin`` remote, or an origin elsewhere is ``None``; a
+    malformed origin file still exits 1.
+
+    *strict* is for a caller that must fail closed where it cannot read the
+    origin (the hook guard). Then a git exit 128, meaning the directory is no
+    repository or its gitdir is broken, is a failure rather than "no origin":
+    it raises :class:`subprocess.CalledProcessError`. Without *strict* it is
+    ``None``, as ``vrg-git`` has always read it. An unconfigured ``origin`` is
+    ``None`` in both modes.
     """
     forge = configured_forge_origin()
     if forge is None:
@@ -127,7 +138,8 @@ def forge_origin_for(repo_root: Path) -> str | None:
         text=True,
         check=False,
     )
-    if result.returncode in _NO_ORIGIN_EXITS:
+    no_origin_exits = (_NO_ORIGIN_EXIT,) if strict else (_NO_ORIGIN_EXIT, _NOT_A_REPO_EXIT)
+    if result.returncode in no_origin_exits:
         return None
     if result.returncode != 0:
         raise subprocess.CalledProcessError(
@@ -136,9 +148,13 @@ def forge_origin_for(repo_root: Path) -> str | None:
     return forge if result.stdout.strip().startswith(forge) else None
 
 
-def forge_remote(repo_root: Path) -> bool:
-    """Whether *repo_root*'s ``origin`` is on the local forge (see :func:`forge_origin_for`)."""
-    return forge_origin_for(repo_root) is not None
+def forge_remote(repo_root: Path, *, strict: bool = False) -> bool:
+    """Whether *repo_root*'s ``origin`` is on the local forge (see :func:`forge_origin_for`).
+
+    This is the one forge-remote rule: ``vrg-git`` and the hook guard both ask it.
+    *strict* passes through to :func:`forge_origin_for`.
+    """
+    return forge_origin_for(repo_root, strict=strict) is not None
 
 
 _REPO_SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
