@@ -26,6 +26,7 @@ class ForgeFake:
         self.labels: dict[str, int] = {}
         self.deps: dict[int, list[int]] = {}
         self.requests: list[tuple[str, str, str, Any]] = []
+        self.pulls: dict[int, dict[str, Any]] = {}
         self.forced: dict[tuple[str, str], tuple[int, Any]] = {}
         self.redirect_to = ""  # where a forced 3xx points
         self._next_number = 100
@@ -72,6 +73,18 @@ class ForgeFake:
             "created_at": created_at,
             "pull_request": {"merged": False} if pull else None,
             "repository": {"name": repo, "owner": OWNER, "full_name": f"{OWNER}/{repo}"},
+        }
+
+    def add_pull(
+        self, number: int, *, head: str, base: str = "develop", state: str = "open"
+    ) -> None:
+        self.pulls[number] = {
+            "number": number,
+            "state": state,
+            "title": "t",
+            "html_url": f"{self.origin}{OWNER}/{REPO}/pulls/{number}",
+            "head": {"ref": head},
+            "base": {"ref": base},
         }
 
     def add_comment(  # noqa: PLR0913
@@ -147,6 +160,16 @@ class ForgeFake:
             self._next_number += 1
             self.add_issue(number, title=payload["title"], body=payload["body"])
             return 201, self.issues[number]
+        if path == f"{base}/pulls" and method == "POST":
+            number = self._next_number
+            self._next_number += 1
+            self.add_pull(number, head=payload["head"], base=payload["base"])
+            self.pulls[number]["title"] = payload["title"]
+            self.pulls[number]["body"] = payload["body"]
+            return 201, self.pulls[number]
+        if path == f"{base}/pulls" and method == "GET":
+            rows = [p for p in self.pulls.values() if p["state"] == params.get("state", "open")]
+            return 200, self._page(rows, params)
         if path == f"{base}/labels" and method == "GET":
             rows = [{"id": i, "name": n} for n, i in self.labels.items()]
             return 200, self._page(rows, params)

@@ -20,10 +20,12 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-from vergil_tooling.lib import branch_names, epics, github, pr_path, retry, trust
+from vergil_tooling.lib import branch_names, epics, forge_access, github, pr_path, retry, trust
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.forgejo import pulls
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
 from vergil_tooling.lib.git import (
     LOCK_RACE_RETRIES,
     _git_auth_env,
@@ -395,13 +397,11 @@ def _run(argv: list[str]) -> int:
 
     env = None
     if subcmd in _REMOTE_SUBCOMMANDS:
-        # clone runs outside any repo, so get_installation_token's default
-        # org-from-remote detection finds nothing — derive the org from the
-        # clone URL argument instead. (#1785)
-        org = _org_from_clone_url(argv[1:]) if subcmd == "clone" else None
-        token = github.get_installation_token(org)
-        if token is not None:
-            env = _git_auth_env(token)
+        try:
+            env = _remote_env(subcmd, argv[1:])
+        except ForgeCredentialError as exc:
+            print(f"vrg-git: {exc}", file=sys.stderr)
+            return 1
 
     if subcmd == "rebase":
         env = _noninteractive_rebase_env(env)
@@ -428,6 +428,36 @@ def _run(argv: list[str]) -> int:
 
     result = subprocess.run(["git", *argv], check=False, env=env)  # noqa: S603, S607
     return result.returncode
+
+
+def _forge_target(subcmd: str, args: list[str]) -> bool:
+    """Whether the remote command *subcmd* *args* talks to the local forge.
+
+    ``clone`` runs outside any repo, so it is judged by its URL argument; every
+    other remote command by the ``origin`` of the repo it runs in. No forge
+    configured on this machine means never (epic vergil-project/.github#2172).
+    """
+    if subcmd == "clone":
+        forge = forge_access.configured_forge_origin()
+        return forge is not None and any(arg.startswith(forge) for arg in args)
+    return forge_access.forge_remote(Path.cwd())
+
+
+def _remote_env(subcmd: str, args: list[str]) -> dict[str, str] | None:
+    """The environment that authenticates the remote command *subcmd* *args*, or None.
+
+    A forge remote gets the forge environment and no GitHub token lookup at
+    all, so no GitHub org is looked for or required. Raises
+    :class:`ForgeCredentialError` when a guest's forge token is unusable.
+    """
+    if _forge_target(subcmd, args):
+        return _git_auth_env(None, forge=True)
+    # clone runs outside any repo, so get_installation_token's default
+    # org-from-remote detection finds nothing — derive the org from the
+    # clone URL argument instead. (#1785)
+    org = _org_from_clone_url(args) if subcmd == "clone" else None
+    token = github.get_installation_token(org)
+    return _git_auth_env(token) if token is not None else None
 
 
 def _check_symbolic_ref_read(args: list[str]) -> str | None:
@@ -1183,8 +1213,11 @@ def _fetch_worktree_start(args: list[str]) -> int:
     if start is None or not start.startswith("origin/"):
         return 0
     branch = start.removeprefix("origin/")
-    token = github.get_installation_token()
-    env = _git_auth_env(token) if token is not None else None
+    try:
+        env = _remote_env("fetch", [])
+    except ForgeCredentialError as exc:
+        print(f"vrg-git: worktree add is refused: {exc}", file=sys.stderr)
+        return 1
     result = _run_network_with_retry(["fetch", "origin", branch], env)
     if result.returncode == 0:
         return 0
@@ -1809,8 +1842,17 @@ def _bare_push_destination(repository: str | None) -> tuple[str, str] | str:
     return resolved
 
 
+def _forge_clone_origin(origin_url: str) -> str | None:
+    """The forge's origin when *origin_url* (a clone's ``origin``) is on the forge, else None."""
+    forge = forge_access.configured_forge_origin()
+    return forge if forge is not None and origin_url.startswith(forge) else None
+
+
 def _push_target_refusal(remote: str | None) -> str | None:
-    """Refuse a push that may go anywhere but origin's GitHub repository.
+    """Refuse a push that may go anywhere but origin's GitHub (or forge) repository.
+
+    For a forge ``origin`` the repository is the forge's ``owner/repo`` and
+    every push URL must name that same one.
 
     The open-PR lookup reads origin's repository, so the push is judged
     only when it goes there. Its repository must be a configured remote,
@@ -1827,8 +1869,23 @@ def _push_target_refusal(remote: str | None) -> str | None:
             f"vrg-git: the push to {remote} is refused: name a configured remote (origin), "
             "not a URL or path, so vrg-git can judge where it goes."
         )
-    origin = github.github_remote_repo(_git_read("remote", "get-url", "origin"))
+    origin_url = _git_read("remote", "get-url", "origin")
     urls = _git_read("remote", "get-url", "--push", "--all", remote).splitlines()
+    forge = _forge_clone_origin(origin_url)
+    if forge is not None:
+        forge_origin = forge_access.forge_repo(origin_url, forge)
+        if (
+            forge_origin is None
+            or not urls
+            or any(forge_access.forge_repo(u, forge) != forge_origin for u in urls)
+        ):
+            return (
+                f"vrg-git: the push to {remote} is refused: it does not push only to origin's "
+                "forge repository, so vrg-git cannot tell whether its destination is an open "
+                "PR's branch."
+            )
+        return None
+    origin = github.github_remote_repo(origin_url)
     if origin is None or not urls or any(github.github_remote_repo(u) != origin for u in urls):
         return (
             f"vrg-git: the push to {remote} is refused: it does not push only to origin's "
@@ -1883,6 +1940,36 @@ def _open_pr_refusal(branches: set[str]) -> str | None:
     return None
 
 
+def _forge_open_pr_refusal(branches: set[str], repo: str) -> str | None:
+    """Refuse when any of *branches* is the head of an open PR into ``develop`` on the forge.
+
+    The lookup goes through the forge client and fails closed: a lookup that
+    fails, or a branch with several open PRs, refuses the push.
+    """
+    try:
+        found = pulls.open_pulls(forge_client(), repo, base="develop")
+    except (ForgejoError, ForgeCredentialError, TypeError, ValueError) as exc:
+        return (
+            "vrg-git: the push is refused: it cannot be told whether the branch is the "
+            f"branch of an open PR into develop ({exc}). Fix the cause and push again."
+        )
+    for branch in sorted(branches):
+        matching = [pr for pr in found if pr.head == branch]
+        if len(matching) > 1:
+            numbers = ", ".join(f"#{pr.number}" for pr in matching)
+            return (
+                f"vrg-git: the push is refused: {branch} has {len(matching)} open PRs into "
+                f"develop ({numbers})."
+            )
+        if matching:
+            return (
+                f"vrg-git: a push to {branch} is refused: it is the branch of an open PR "
+                f"into develop ({matching[0].url}). vrg-git does not push to an open PR's "
+                "branch on the forge."
+            )
+    return None
+
+
 def _check_push_destinations(args: list[str]) -> str | None:
     """Refuse a push to a release-lock ref or to an open develop PR's branch (spec §5.4).
 
@@ -1928,12 +2015,18 @@ def _check_open_pr_push(spec: _PushArgs) -> str | None:
         if not branches:
             return None
         elsewhere = _push_target_refusal(remote)
+        origin_url = _git_read("remote", "get-url", "origin")
+        forge = _forge_clone_origin(origin_url)
     except (subprocess.CalledProcessError, OSError) as exc:
         return (
             f"vrg-git: the push is refused: its destination could not be read ({error_text(exc)})."
         )
     if elsewhere is not None:
         return elsewhere
+    if forge is not None:
+        # The push-target check above refused unless origin names one forge repository.
+        repo = cast("str", forge_access.forge_repo(origin_url, forge))
+        return _forge_open_pr_refusal(branches, repo)
     return _open_pr_refusal(branches)
 
 

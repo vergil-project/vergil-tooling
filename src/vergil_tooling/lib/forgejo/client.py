@@ -79,6 +79,11 @@ class ForgejoClient:
     def __repr__(self) -> str:
         return f"ForgejoClient({self._origin!r})"
 
+    @property
+    def origin(self) -> str:
+        """The forge's origin, without a trailing slash."""
+        return self._origin
+
     def request(
         self,
         method: str,

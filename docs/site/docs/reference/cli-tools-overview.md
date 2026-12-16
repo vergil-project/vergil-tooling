@@ -96,7 +96,14 @@ It protects origin, not the local checkout: `reset`,
 `clean`, a pathspec `checkout` and `rebase -i --autosquash` run only on a
 branch that is neither protected nor frozen, and fail closed when the
 PR-workflow state cannot be read. Remote operations run with the GitHub App installation
-token for the resolved identity (see [`vrg-whoami`](#vrg-whoami)). It is not
+token for the resolved identity (see [`vrg-whoami`](#vrg-whoami)). In a
+clone whose `origin` is on the local Forgejo forge (the origin recorded in
+`~/.config/vergil/services-forge-origin`), no GitHub token is looked up and
+the same push guards apply, with the open-PR lookup made on the forge: in an
+agent VM git is given the agent's `~/.config/vergil/forge-token` as a per-call
+`http.<forge origin>.extraHeader` (a missing token is an error naming its
+path); on the host `vrg-git` adds no header and git uses the human's own
+credential helper for the forge origin. It is not
 a drop-in replacement for `git`; `vrg-git --help` lists the full policy.
 
 The global `-C <path>` option (repeatable, as in git) changes directory
@@ -4513,6 +4520,27 @@ naming its path; a guest never falls back to the host's credential.
 |---|---|
 | Source | `vergil_tooling.bin.vrg_forge_issue` |
 | Args | `read`, `create`, `comment`, `label`, `close`, `dep` subcommands |
+| Preconditions | The forge origin file (`~/.config/vergil/services-forge-origin`) and a forge token for this machine |
+| Failure mode | The forge's error (status, method and path) or a credential error on stderr |
+| Exit codes | 0 success, 1 error |
+| Status | Active |
+
+### vrg-forge-pr
+
+Open a pull request on the local Forgejo forge (epic
+vergil-project/.github#2172): `create --repo <owner>/<repo> --head <branch>
+[--base develop] --title … --body-file <file|->` prints the new PR's URL. It
+never enables auto-merge and has no flag for it: until the forge has a required
+check the human merges each PR by hand. The credential is the machine's own, as
+for `vrg-forge-issue`: in an agent VM the agent's injected
+`~/.config/vergil/forge-token`, on the host the human's
+`~/.config/vergil/forge-human-token` (mode 0600). A missing token is an error
+naming its path; a guest never falls back to the host's credential.
+
+| Attribute | Value |
+|---|---|
+| Source | `vergil_tooling.bin.vrg_forge_pr` |
+| Args | `create` subcommand: `--repo`, `--head`, `--base`, `--title`, `--body-file` |
 | Preconditions | The forge origin file (`~/.config/vergil/services-forge-origin`) and a forge token for this machine |
 | Failure mode | The forge's error (status, method and path) or a credential error on stderr |
 | Exit codes | 0 success, 1 error |

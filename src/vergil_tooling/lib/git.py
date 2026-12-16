@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import github, progress, retry
+from vergil_tooling.lib import forge_access, forge_git, github, progress, retry
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -157,8 +157,29 @@ def _retry_network[T](subcommand: str, run_once: Callable[[], T]) -> T:
             time.sleep(delay)
 
 
-def _git_auth_env(token: str) -> dict[str, str]:
-    """Return env dict that authenticates HTTPS git to GitHub."""
+def _git_auth_env(token: str | None, *, forge: bool = False) -> dict[str, str]:
+    """Return env dict that authenticates HTTPS git, to GitHub or to the local forge.
+
+    For GitHub (the default) *token* is the installation token. For a forge
+    ``origin`` (*forge*; epic vergil-project/.github#2172) no GitHub token is
+    sent, and:
+
+    - in an agent VM (:func:`forge_access.in_guest`) git is given the agent's
+      guest token as an ``http.<forge origin>.extraHeader`` (HTTP basic auth),
+      the pattern used for GitHub; nothing is written to any git config, and no
+      credential helper is needed. A missing, unsafe or empty guest token raises
+      :class:`ForgeCredentialError` naming its path, never falling back to the
+      host's credential;
+    - on the host no header is added: git authenticates with the human's own
+      credential helper for the forge origin. This never resolves an identity or
+      reads an identity's ``forge_token_path``.
+    """
+    if forge:
+        if token is not None:
+            raise ValueError("a forge origin gets no GitHub token")
+        return _forge_auth_env()
+    if token is None:
+        raise ValueError("the GitHub git environment needs a token")
     credentials = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     return {
         **os.environ,
@@ -169,6 +190,12 @@ def _git_auth_env(token: str) -> dict[str, str]:
         "GIT_CONFIG_KEY_0": "http.https://github.com/.extraHeader",
         "GIT_CONFIG_VALUE_0": f"Authorization: Basic {credentials}",
     }
+
+
+def _forge_auth_env() -> dict[str, str]:
+    """The environment for git against the local forge (see :func:`_git_auth_env`)."""
+    origin = forge_access.read_forge_origin(forge_access.services_forge_origin_path())
+    return forge_git.auth_env(os.environ, origin)
 
 
 def _split_repo(args: tuple[str, ...]) -> tuple[str | None, str]:
