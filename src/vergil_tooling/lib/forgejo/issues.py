@@ -23,8 +23,10 @@ class ForgeIssue:
     """An issue or pull request as the forge reports it.
 
     ``author`` is the account the forge holds the text under; ``original_author``
-    is the GitHub author a migration recorded (``None`` when none was). Content
-    attributed to the migration account is history of unknown authorship.
+    is the GitHub author a migration recorded (``None`` when none was), and
+    ``created_at`` is the creation time the forge reports, the original GitHub
+    time for a migrated item (``""`` when it reports none). Content attributed to the
+    migration account is history of unknown authorship.
     """
 
     ref: IssueRef
@@ -35,6 +37,7 @@ class ForgeIssue:
     author: str
     original_author: str | None
     is_pull: bool
+    created_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,7 @@ class ForgeComment:
     body: str
     author: str
     original_author: str | None
+    created_at: str = ""
 
 
 def _path(ref: IssueRef, tail: str = "") -> str:
@@ -86,6 +90,7 @@ def get_issue(c: ForgejoClient, ref: IssueRef) -> ForgeIssue:
         author=row["user"]["login"],
         original_author=row.get("original_author") or None,
         is_pull=row.get("pull_request") is not None,
+        created_at=row.get("created_at") or "",
     )
 
 
@@ -98,6 +103,7 @@ def list_comments(c: ForgejoClient, ref: IssueRef) -> list[ForgeComment]:
             body=row["body"] or "",
             author=row["user"]["login"],
             original_author=row.get("original_author") or None,
+            created_at=row.get("created_at") or "",
         )
         for row in rows
     ]

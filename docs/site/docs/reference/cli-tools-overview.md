@@ -1524,13 +1524,32 @@ issues are still written. It prints counts and lists advisory IDs, never text.
 With `--close` each open advisory whose every issue now carries its details is
 closed on GitHub.
 
+`vrg-cutover replay` writes the graph's links onto the forge as issue
+dependencies and closes each continuation epic with a pointer to its head. It
+first checks that every issue the links and continuations name exists on the
+forge, and refuses, writing nothing, naming each one that does not. Run again,
+it leaves a link already there alone, so a run that stopped partway is finished
+by running it again. It writes no link read from outside content unless the
+human has kept the item in the `--decisions` file
+(`keep = [{ ref = "<repo>#<N>", author = "<login>" }]`). `vrg-cutover verify`
+compares the forge with the graph and prints each difference (a missing issue,
+a missing or extra dependency, an edge whose kind does not match the
+dependent's labels, a continuation not closed, and an issue or PR body or
+comment whose original author is outside the fleet and not kept), never any
+text, and exits 1 if there is one. A name that matches a fleet account is still
+outside when the graph lists an outside item of that ref and author, as when a
+GitHub User is named like a fleet App. `--after-capture`, for the trial only,
+lists an outside item dated after the capture apart instead of counting it.
+`--forge-org` names the forge org that holds the graph's repos, which differs
+from the graph's org in the trial.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_cutover` |
-| Args | `capture` with `--org` (required), `--accounts` (required), `--out` (required), `--check`; `fold-advisories` with `--org` (required), `--forge-org` (required), `--close` |
-| Preconditions | GitHub App credentials for the org; for `fold-advisories`, the machine's forge credential |
-| Failure mode | A bad accounts file, a missing forge credential, or a read or write that GitHub or the forge cannot answer whole, on stderr |
-| Exit codes | 0 no problem remains (`fold-advisories`: no advisory refused), 1 a problem remains, an advisory was refused or the run failed, 2 a usage error |
+| Args | `capture` with `--org` (required), `--accounts` (required), `--out` (required), `--check`; `replay` and `verify` with `--graph`, `--forge-org`, `--accounts` (all required) and `--decisions`; `verify` also `--after-capture`; `fold-advisories` with `--org` (required), `--forge-org` (required), `--close` |
+| Preconditions | `capture`: GitHub App credentials for the org; `replay`, `verify` and `fold-advisories`: the machine's forge credential |
+| Failure mode | A bad accounts, graph or decisions file, a missing forge credential, a read or write that GitHub or the forge cannot answer whole, or a graph issue missing on the forge, on stderr |
+| Exit codes | 0 no problem remains (`verify`: no difference; `fold-advisories`: no advisory refused), 1 a problem, difference or refused advisory remains or the run failed, 2 a usage error |
 | Status | Active |
 
 ### vrg-epic-parent
