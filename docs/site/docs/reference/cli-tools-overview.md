@@ -1543,7 +1543,11 @@ compares the forge with the graph and prints each difference (a missing issue,
 a missing or extra dependency, an edge whose kind does not match the
 dependent's labels, a continuation not closed, and an issue or PR body or
 comment whose original author is outside the fleet and not kept), never any
-text, and exits 1 if there is one. A name that matches a fleet account is still
+text, and exits 1 if there is one. The author check walks every issue and PR,
+with their comments, of each repo named by `--repo` (one for each repo of the
+fixed set; nothing lists the org's repos), whether or not the graph names it, so
+an outside item on an issue with no link is reported. A failed page read ends
+the run naming the repo and never reads as clean. A name that matches a fleet account is still
 outside when the graph lists an outside item of that ref and author, as when a
 GitHub User is named like a fleet App. `--after-capture`, for the trial only,
 lists an outside item dated after the capture apart instead of counting it.
@@ -1553,7 +1557,7 @@ from the graph's org in the trial.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_cutover` |
-| Args | `capture` with `--org` (required), `--accounts` (required), `--out` (required), `--check`; `replay` and `verify` with `--graph`, `--forge-org`, `--accounts` (all required) and `--decisions`; `verify` also `--after-capture`; `fold-advisories` with `--org` (required), `--forge-org` (required), `--close` |
+| Args | `capture` with `--org` (required), `--accounts` (required), `--out` (required), `--check`; `replay` and `verify` with `--graph`, `--forge-org`, `--accounts` (all required) and `--decisions`; `verify` also `--repo` (required, repeated) and `--after-capture`; `fold-advisories` with `--org` (required), `--forge-org` (required), `--close` |
 | Preconditions | `capture`: GitHub App credentials for the org; `replay`, `verify` and `fold-advisories`: the machine's forge credential |
 | Failure mode | A bad accounts, graph or decisions file, a missing forge credential, a read or write that GitHub or the forge cannot answer whole, or a graph issue missing on the forge, on stderr |
 | Exit codes | 0 no problem remains (`verify`: no difference; `fold-advisories`: no advisory refused), 1 a problem, difference or refused advisory remains or the run failed, 2 a usage error |

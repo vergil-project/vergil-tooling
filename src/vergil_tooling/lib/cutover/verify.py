@@ -21,9 +21,11 @@ empty or only whitespace is not counted.
 
 Only issue and PR bodies and comments are checked here, the kinds whose original
 author the API gives; reviews, review comments and release notes rest on the
-cleanup before the freeze, which Capture's list confirms. Verify reads the issues
-the graph names (those in its links, continuations and outside items), so an
-issue the graph does not name is not read.
+cleanup before the freeze, which Capture's list confirms. The author check walks
+every issue and pull request of every repo in the fixed repo set, with their
+comments, whether or not the graph names them, so an outside item on an issue
+with no link is seen; a failed page read raises, naming the repo, and never
+reads as clean. The link checks read only the issues the graph names.
 """
 
 from __future__ import annotations
@@ -38,13 +40,13 @@ from vergil_tooling.lib.forgejo import issues
 from vergil_tooling.lib.forgejo.client import ForgejoError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from vergil_tooling.lib.cutover.accounts import Accounts
     from vergil_tooling.lib.cutover.graph import Edge, LinkGraph
     from vergil_tooling.lib.cutover.replay import KeptPairs
     from vergil_tooling.lib.forgejo.client import ForgejoClient
 
-#: The imported kinds whose original author the forge's API gives.
-_CHECKED_KINDS = frozenset({"issue-body", "pr-body", "comment"})
 _MEMBERSHIP_LABELS = frozenset({"epic", "archive"})
 
 
@@ -91,16 +93,21 @@ def verify(  # noqa: PLR0913
     kept: KeptPairs,
     accounts: Accounts,
     *,
+    repos: Sequence[str],
     after_capture: bool = False,
 ) -> VerifyReport:
     """Every difference between the forge and *g*, sorted.
+
+    The author check walks every issue and pull request, with their comments, of
+    each repo in *repos* (names in *forge_org*: the fixed repo set, since nothing
+    lists the org's repos), whether or not the graph names them.
 
     With *after_capture* (the trial only, when GitHub is not frozen), an outside
     item the forge dates after ``g.captured_at`` is listed apart, not counted.
 
     Raises:
         ForgejoError: the forge answered a read with anything but the issue's
-            absence.
+            absence, or failed a page of a repo's listing (its path names the repo).
     """
     forge = _Forge(c, forge_org)
     edges, _ = decided_edges(g, kept)
@@ -109,10 +116,9 @@ def verify(  # noqa: PLR0913
     differences += _continuation_differences(forge, g)
     judge = _Judge(g, kept, accounts, after_capture=after_capture)
     apart: list[Difference] = []
-    for name in sorted(_authored_names(g)):
-        found = forge.issue(name)
-        if found is not None:
-            _judge_issue(c, judge, name, found, differences, apart)
+    for repo in repos:
+        for found in issues.list_issues(c, f"{forge_org}/{repo}"):
+            _judge_issue(c, judge, graph_name(found.ref, forge_org), found, differences, apart)
     return VerifyReport(sorted(differences, key=_order), sorted(apart, key=_order))
 
 
@@ -125,11 +131,6 @@ def _named(g: LinkGraph, edges: list[Edge]) -> set[str]:
     names = {e.dependent for e in g.edges if e.replay} | {e.blocker for e in g.edges if e.replay}
     names |= set(g.continuations) | set(g.continuations.values()) | set(g.issues)
     return names | {e.dependent for e in edges}
-
-
-def _authored_names(g: LinkGraph) -> set[str]:
-    names = _named(g, [])
-    return names | {i.ref for i in g.outside_items if i.kind in _CHECKED_KINDS}
 
 
 def _missing_issues(forge: _Forge, names: set[str]) -> list[Difference]:

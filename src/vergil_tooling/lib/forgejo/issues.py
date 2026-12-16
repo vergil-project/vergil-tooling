@@ -78,9 +78,7 @@ def _ref_of(row: dict[str, Any]) -> IssueRef:
     return IssueRef(owner, name, int(row["number"]))
 
 
-def get_issue(c: ForgejoClient, ref: IssueRef) -> ForgeIssue:
-    """Read one issue or pull request."""
-    row = _dict(c.request("GET", _path(ref)), ref.slug)
+def _issue_of(row: dict[str, Any], ref: IssueRef) -> ForgeIssue:
     return ForgeIssue(
         ref=ref,
         title=row["title"],
@@ -92,6 +90,22 @@ def get_issue(c: ForgejoClient, ref: IssueRef) -> ForgeIssue:
         is_pull=row.get("pull_request") is not None,
         created_at=row.get("created_at") or "",
     )
+
+
+def get_issue(c: ForgejoClient, ref: IssueRef) -> ForgeIssue:
+    """Read one issue or pull request."""
+    return _issue_of(_dict(c.request("GET", _path(ref)), ref.slug), ref)
+
+
+def list_issues(c: ForgejoClient, repo: str) -> list[ForgeIssue]:
+    """Read every issue and every pull request of *repo* (``owner/repo``), open or closed.
+
+    Every page is read; a failure on any page is raised as the client raises it
+    (a :class:`ForgejoError` whose path names the repo), never swallowed.
+    """
+    owner, name = _split_repo(repo)
+    rows = _rows(c.request("GET", f"/repos/{owner}/{name}/issues?state=all", paged=True), repo)
+    return [_issue_of(row, IssueRef(owner, name, int(row["number"]))) for row in rows]
 
 
 def list_comments(c: ForgejoClient, ref: IssueRef) -> list[ForgeComment]:
