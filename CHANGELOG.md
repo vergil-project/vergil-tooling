@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.383] - 2026-12-16
+
+### Chores
+
+- uv lock --upgrade
+
+### Features
+
+- verify walks every issue and PR of the fixed repo set (#5890) (#5893)
+
+### Refactoring
+
+- share one forge-remote rule between the hook guard and vrg-git (#5889) (#5894)
+
 ## [2.1.382] - 2026-12-16
 
 ### Chores
