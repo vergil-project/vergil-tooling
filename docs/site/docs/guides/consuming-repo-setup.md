@@ -811,6 +811,12 @@ switch a changed `ref` and checks nothing.
 - **"raw git/gh blocked"** — the Claude Code hook guard is working
   as intended. Use `vrg-commit` instead of raw `git commit`, and
   `vrg-git`/`vrg-gh` instead of raw `git`/`gh`.
+- **A compound command refused in an agent VM** — the guard checks the whole
+  command, not its first word, so a command with `;`, a pipe, `&&`, a variable
+  in a path or an `umask` prefix is refused even when every `git -C` target is
+  outside a Vergil-managed tree, and so is a `vrg-gh` call whose text contains
+  a raw `git` command. Run one plain command per call, or a single leading
+  `cd <path> &&` to a path outside every Vergil tree.
 
 For a broader troubleshooting index see
 [Git Workflow → Troubleshooting](git-workflow.md#troubleshooting).

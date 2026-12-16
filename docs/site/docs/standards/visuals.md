@@ -108,13 +108,17 @@ Data:
   `[markup] MERMAID_MAX_SOURCE_CHARACTERS`, which defaults to 5000. The admin
   sets it, and `-1` disables the check
   ([Forgejo configuration cheat sheet](https://forgejo.org/docs/latest/admin/config-cheat-sheet/)).
+- The fleet's Forgejo sets `MERMAID_MAX_SOURCE_CHARACTERS` to 100000, but the
+  Mermaid library has its own text-size limit (`maxTextSize`), so the page
+  renders only up to about 50000 characters whatever the setting says (observed
+  on the fleet's Forgejo, vergil-project/vergil-services#8).
 - Forgejo renders SVG files as images, embeddable in markdown
   (`[ui.svg] ENABLE_RENDER`, default true, on the same page).
 - Forgejo's v17 branch bundles Mermaid 11.17.2.
 
-Judgement: the fleet runs its own Forgejo, so the Mermaid size limit is a
-setting and not a constraint. If a large task graph exceeds it, the fleet's
-Forgejo configuration raises the limit.
+Judgement: the fleet raises Forgejo's setting, but the library's own limit of
+about 50000 characters still applies, so it is a constraint. If a large task
+graph nears it, split the picture or draw it in D2.
 
 ## Shared D2 style
 
@@ -159,9 +163,9 @@ classes: {
   and commit the SVG with the source. No `vrg-validate` stage checks diagrams,
   so the author runs the render.
 - Mermaid needs no render step, and the markdown is the source. Keep a Mermaid
-  source small. A source nearing the 5000-character Forgejo default is a sign
-  to split the picture or draw it in D2 instead. This is judgement, not a
-  check.
+  source small. A source nearing about 50000 characters (the fleet's practical
+  limit, see Forgejo-first design goal) is a sign to split the picture or draw
+  it in D2 instead. This is judgement, not a check.
 
 ## Templates
 

@@ -35,6 +35,7 @@ from vergil_tooling.lib import (
     forge_access,
     identity_mode,
     progress,
+    tooling_install,
     vm_cloud,
     vm_memory,
     vm_packages,
@@ -131,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     p_create.add_argument(
         "--tag", default="", help="VM template version tag (default: vergil version from config)"
     )
+    _add_from_forge_arg(p_create, template=True)
     p_create.add_argument(
         "--verbose",
         action="store_true",
@@ -169,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     p_update.add_argument(
         "--tag", default="", help="Override version tag (default: tag from initial install)"
     )
+    _add_from_forge_arg(p_update, template=False)
     p_update.add_argument(
         "--all",
         action="store_true",
@@ -257,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rebuild.add_argument(
         "--tag", default="", help="VM template version tag (default: vergil version from config)"
     )
+    _add_from_forge_arg(p_rebuild, template=True)
     p_rebuild.add_argument(
         "--timeout",
         default="30m",
@@ -436,6 +440,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    refusal = _from_forge_refusal(args)
+    if refusal:
+        print(f"ERROR: {refusal}", file=sys.stderr)
+        return 2
+
     dispatch = {
         "create": _cmd_create,
         "start": _cmd_start,
@@ -456,6 +465,52 @@ def main(argv: list[str] | None = None) -> int:
     except (BorrowError, CopyPlanError, SpecError, NotImplementedError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+
+
+def _add_from_forge_arg(parser: argparse.ArgumentParser, *, template: bool) -> None:
+    """The ``--from-forge <ref>`` argument of ``create``, ``rebuild`` and ``update``.
+
+    Epic vergil-project/.github#2172, task 7: GitHub holds only released states
+    after the cutover, so a fix-forward change reaches the VMs from the forge.
+    """
+    reads = (
+        "vergil-vm's Lima template and OpenTofu module archive, and the guest's "
+        "vergil-tooling dev install, "
+        if template
+        else "the guest's vergil-tooling dev install "
+    )
+    parser.add_argument(
+        "--from-forge",
+        metavar="REF",
+        default=None,
+        help=(
+            f"Read {reads}from the forge at this ref (a branch, tag or commit name), "
+            "with the human's forge credential on the host and the guest's token in the "
+            "VM. Without it the source is GitHub at the release tag. Off-platform boxes "
+            "cannot reach the forge: for them only the module archive is read from it."
+        ),
+    )
+
+
+def _from_forge_refusal(args: argparse.Namespace) -> str | None:
+    """Why ``--from-forge`` cannot be used as given, or ``None``; it needs no VM to say so."""
+    ref = getattr(args, "from_forge", None)
+    if ref is None:
+        return None
+    try:
+        tooling_install.check_forge_ref(ref)
+    except tooling_install.ToolingInstallError as exc:
+        return f"--from-forge: {exc}"
+    if args.command != "update":
+        return None
+    if getattr(args, "tag", ""):
+        return "--from-forge replaces --tag on an update; give one of them"
+    if getattr(args, "all", False):
+        return (
+            "--from-forge cannot be combined with --all: it installs from the forge "
+            "into one VM, and a box with no forge account or an off-platform box cannot"
+        )
+    return None
 
 
 def _resolve(args: argparse.Namespace) -> tuple[str, Identity, IdentityConfig]:
@@ -899,6 +954,8 @@ class _LifecycleState:
     vergil_version: str = ""
     timeout: str = "30m"
     template: Path | None = None
+    # ``--from-forge <ref>``: the forge ref the template and the guest's dev install read.
+    from_forge: str | None = None
 
 
 def _log_root() -> Path:
@@ -923,6 +980,10 @@ def _st_destroy(state: _LifecycleState) -> None:
 
 
 def _st_fetch_template(state: _LifecycleState) -> None:
+    if state.from_forge:
+        print(f"Fetching template from the forge ({state.from_forge})...")
+        state.template = fetch_template(state.tag, from_forge=state.from_forge)
+        return
     print(f"Fetching template ({state.tag})...")
     state.template = fetch_template(state.tag)
 
@@ -1005,7 +1066,10 @@ def _st_credentials(state: _LifecycleState) -> None:
 
 def _st_install_tooling(state: _LifecycleState) -> None:
     transport = state.target.backend.transport(state.target.instance)
-    install_tooling(transport, state.vergil_version)
+    if state.from_forge:
+        install_tooling(transport, state.vergil_version, from_forge=state.from_forge)
+    else:
+        install_tooling(transport, state.vergil_version)
     _report_dev_tooling(transport)
 
 
@@ -1216,6 +1280,8 @@ class _CloudState:
     vergil_version: str = ""
     verbose: bool = False
     modules_root: Path | None = None
+    # ``--from-forge <ref>``: read the module archive from the forge (a box cannot reach it).
+    from_forge: str | None = None
     zone: str = ""
     volume_id: str = ""
     host: str = ""
@@ -1245,9 +1311,19 @@ def _require_transport(state: _CloudState) -> Transport:
     return state.transport
 
 
+def _fetch_modules(tag: str, from_forge: str | None) -> Path:
+    """The OpenTofu modules root: GitHub's archive at *tag*, or the forge's at *from_forge*."""
+    if from_forge:
+        return vm_cloud.fetch_modules(tag, from_forge=from_forge)
+    return vm_cloud.fetch_modules(tag)
+
+
 def _cs_fetch_modules(state: _CloudState) -> None:
-    print(f"Fetching OpenTofu modules ({state.tag})...")
-    state.modules_root = vm_cloud.fetch_modules(state.tag)
+    if state.from_forge:
+        print(f"Fetching OpenTofu modules from the forge ({state.from_forge})...")
+    else:
+        print(f"Fetching OpenTofu modules ({state.tag})...")
+    state.modules_root = _fetch_modules(state.tag, state.from_forge)
     # Before any apply: a spec field the resolved module tag predates fails here, loudly,
     # rather than being silently ignored by tofu (#3056).
     vm_cloud.require_module_support(state.modules_root, state.backend.spec, state.tag)
@@ -1450,8 +1526,9 @@ def _cloud_create(
     vergil_version = resolve_vergil_version(config, identity)
     tag = args.tag if getattr(args, "tag", "") else resolve_vm_tag(config, identity)
 
+    from_forge = getattr(args, "from_forge", None)
     if destroy_first:
-        modules_root = vm_cloud.fetch_modules(tag)
+        modules_root = _fetch_modules(tag, from_forge)
         try:
             # Check module compatibility BEFORE the destroy half, so an incompatible tag
             # never tears down a working box it then cannot recreate (#3056).
@@ -1473,6 +1550,7 @@ def _cloud_create(
         tag=tag,
         vergil_version=vergil_version,
         verbose=_resolve_vm_verbose(args),
+        from_forge=from_forge,
     )
     return _run_cloud_lifecycle(verb, state, _cloud_create_stages(), args)
 
@@ -1506,7 +1584,12 @@ def _cmd_create(args: argparse.Namespace) -> int:
         return 1
 
     print(f"Creating VM '{target.instance}' for identity '{name}'...")
-    state = _LifecycleState(target=target, tag=tag, vergil_version=vergil_version)
+    state = _LifecycleState(
+        target=target,
+        tag=tag,
+        vergil_version=vergil_version,
+        from_forge=getattr(args, "from_forge", None),
+    )
     return _run_lifecycle("create", state, _create_stages(), args)
 
 
@@ -1822,8 +1905,12 @@ def _update_over_transport(
     forge: tuple[str, Identity] | None = None,
     prune: bool = True,
     prune_roots: list[str] | None = None,
+    from_forge: str | None = None,
 ) -> None:
     """Update tooling and plugins in one running box, printing the version transition.
+
+    With *from_forge* the tooling is installed from that ref of the forge, inside
+    the box, instead of from *tag* (task 7 of epic vergil-project/.github#2172).
 
     Transport-generic core shared by the Lima and off-platform update paths
     (#1812): an off-platform box updates in place over its IAP transport exactly
@@ -1850,7 +1937,10 @@ def _update_over_transport(
     print(f"Updating vergil-tooling in {label}...")
 
     before = get_tooling_version(transport)
-    update_tooling(transport, tag, fallback_tag=fallback)
+    if from_forge:
+        update_tooling(transport, tag, fallback_tag=fallback, from_forge=from_forge)
+    else:
+        update_tooling(transport, tag, fallback_tag=fallback)
     after = get_tooling_version(transport)
 
     if before and after:
@@ -1883,6 +1973,7 @@ def _update_instance(
     config: IdentityConfig,
     identity: Identity,
     prune: bool,
+    from_forge: str | None = None,
 ) -> None:
     """Update tooling and plugins in one running Lima VM over its limactl transport.
 
@@ -1900,6 +1991,7 @@ def _update_instance(
         forge=(name, identity),
         prune=prune,
         prune_roots=[config.projects_dir],
+        from_forge=from_forge,
     )
 
 
@@ -1912,6 +2004,12 @@ def _cmd_update_off_platform(target: Target, args: argparse.Namespace) -> int:
     Rebuild (``vrg-vm rebuild``) stays reserved for what genuinely needs a fresh
     image (a new base image or changed provision scripts), not a tooling bump.
     """
+    if getattr(args, "from_forge", None):
+        print(
+            "ERROR: --from-forge cannot update an off-platform box: it cannot reach the forge",
+            file=sys.stderr,
+        )
+        return 1
     backend = _cloud_backend(target)
     status = backend.status()
     if status != "Running":
@@ -2001,6 +2099,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
 
     tag = args.tag if args.tag else None
     fallback = resolve_vergil_version(config, identity)
+    from_forge = getattr(args, "from_forge", None)
     try:
         _update_instance(
             instance,
@@ -2010,6 +2109,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
             config=config,
             identity=identity,
             prune=args.prune,
+            from_forge=from_forge,
         )
     except subprocess.CalledProcessError as exc:
         reason = f"exit status {exc.returncode}"
@@ -2359,7 +2459,11 @@ def _cmd_rebuild(args: argparse.Namespace) -> int:
 
     print(f"Rebuilding VM '{target.instance}' (identity: {name})...")
     state = _LifecycleState(
-        target=target, tag=tag, vergil_version=vergil_version, timeout=args.timeout
+        target=target,
+        tag=tag,
+        vergil_version=vergil_version,
+        timeout=args.timeout,
+        from_forge=getattr(args, "from_forge", None),
     )
     return _run_lifecycle("rebuild", state, _rebuild_stages(), args)
 

@@ -522,6 +522,25 @@ entries, so it forwards only what its repository lists and no
 automatic forward ever reaches the Mac. `vrg-vm` refuses a repository
 `port_forwards` entry on `FORGE_PORT`.
 
+**The guest limits its own gateway access.** Since vergil-vm v2.1.61 every Lima
+agent VM loads an nftables table, `vergil_host_access`, that drops new TCP and
+UDP connections to the Lima gateway (`host.lima.internal`) except DNS (port
+53), DHCP (UDP 67), each declared `port_forwards` target port and the replies
+on Lima's own SSH connection. The forge's port is not among them, and the
+forge is reached at the address `forge.home.arpa` maps to in the VM's
+`/etc/hosts`, not through the gateway. A root user in the VM can remove the
+table, so it is defence in depth, not a boundary. See the vergil-vm
+[Host Gateway Access](https://github.com/vergil-project/vergil-vm/blob/develop/docs/site/docs/architecture/decisions/host-gateway-access.md)
+record.
+
+**Using `fj`.** The forge requires sign-in, so `fj` needs the agent credential:
+an anonymous call returns 403. The forge is plain HTTP, and `fj -H host:port`
+defaults to https, so name the scheme
+(`fj -H http://forge.home.arpa:<FORGE_PORT> ...`) or run `fj` inside a clone
+that has a forge remote. `fj` has no `--version` flag: use `fj version`. The
+`fj` client is installed only on arm64 Lima guests, and its template entry
+fails provisioning on any other architecture.
+
 !!! warning "Rebuild every Lima VM once, and after any change of `FORGE_PORT`"
     The forward rule and the network are set when a VM is created, and
     nothing checks a VM's stored rule at run time. After the release
@@ -550,6 +569,7 @@ After both Apps are registered, installed, and configured:
 - [ ] Only an identity that works on the local forge sets
       `forge_token_path` and `forge_username` (together), and its token
       file is mode `0600`
+- [ ] Every Lima VM was rebuilt after the release that added the forge network and forward rule
 - [ ] The reserved `<username>-vergil-admin` App was **not** created
 
 Full end-to-end verification requires the agent VMs to be provisioned

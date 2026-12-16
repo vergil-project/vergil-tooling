@@ -186,10 +186,12 @@ tokens" above. Its handling:
   makes the identity's next start or session delete the token file, the
   credential helper, the `fj` credential and the hosts block from its
   VMs. The token stays valid on the forge until it is revoked there,
-  with the services host's `revoke-agent-token` command.
+  with the services host's `bin/services revoke-agent-token` command
+  (vergil-services).
 - **Rotated at the forge**, with the services host's
-  `rotate-agent-token` command. Once `forge_token_path` holds the new
-  token, each VM picks it up at its next start or session.
+  `bin/services rotate-agent-token` command (vergil-services), which also
+  works when no token file exists yet. Once `forge_token_path` holds the
+  new token, each VM picks it up at its next start or session.
 
 ## Security model
 

@@ -1,0 +1,228 @@
+"""A recorded-response fake of the Forgejo v1 API, served over real local HTTP.
+
+Only the endpoints ``lib.forgejo`` uses. State is in memory; every request is
+recorded in ``requests`` as ``(method, path, authorization, json_body)`` so a
+test can assert what was sent, what was not, and how many times.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
+
+OWNER = "org"
+REPO = "repo"
+
+
+class ForgeFake:
+    """An HTTP server holding a few issues, comments, labels and dependencies."""
+
+    def __init__(self) -> None:
+        self.issues: dict[int, dict[str, Any]] = {}
+        self.comments: dict[int, list[dict[str, Any]]] = {}
+        self.labels: dict[str, int] = {}
+        self.deps: dict[int, list[int]] = {}
+        self.requests: list[tuple[str, str, str, Any]] = []
+        self.pulls: dict[int, dict[str, Any]] = {}
+        self.forced: dict[tuple[str, str], tuple[int, Any]] = {}
+        self.redirect_to = ""  # where a forced 3xx points
+        self._next_number = 100
+        self._next_comment = 1
+        self._server = HTTPServer(("127.0.0.1", 0), self._handler())
+        self.origin = f"http://127.0.0.1:{self._server.server_port}/"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+
+    def __enter__(self) -> ForgeFake:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+    # -- model -------------------------------------------------------------
+
+    def add_issue(
+        self,
+        number: int,
+        *,
+        title: str = "t",
+        body: str = "",
+        state: str = "open",
+        labels: tuple[str, ...] = (),
+        author: str = "agent",
+        original_author: str = "",
+        pull: bool = False,
+        repo: str = REPO,
+        created_at: str = "",
+    ) -> None:
+        for name in labels:
+            self.labels.setdefault(name, len(self.labels) + 1)
+        self.issues[number] = {
+            "number": number,
+            "title": title,
+            "body": body,
+            "state": state,
+            "labels": [{"name": n, "id": self.labels[n]} for n in labels],
+            "user": {"login": author},
+            "original_author": original_author,
+            "created_at": created_at,
+            "pull_request": {"merged": False} if pull else None,
+            "repository": {"name": repo, "owner": OWNER, "full_name": f"{OWNER}/{repo}"},
+        }
+
+    def add_pull(
+        self, number: int, *, head: str, base: str = "develop", state: str = "open"
+    ) -> None:
+        self.pulls[number] = {
+            "number": number,
+            "state": state,
+            "title": "t",
+            "html_url": f"{self.origin}{OWNER}/{REPO}/pulls/{number}",
+            "head": {"ref": head},
+            "base": {"ref": base},
+        }
+
+    def add_comment(  # noqa: PLR0913
+        self,
+        number: int,
+        body: str,
+        *,
+        author: str,
+        original_author: str = "",
+        created_at: str = "",
+    ) -> int:
+        comment_id = self._next_comment
+        self._next_comment += 1
+        self.comments.setdefault(number, []).append(
+            {
+                "id": comment_id,
+                "body": body,
+                "user": {"login": author},
+                "original_author": original_author,
+                "created_at": created_at,
+            }
+        )
+        return comment_id
+
+    def force(self, method: str, path: str, status: int, body: Any = None) -> None:
+        """Answer *method* *path* with *status* and *body*, whatever the model says."""
+        self.forced[(method, path)] = (status, body)
+
+    def calls(self, method: str | None = None) -> list[tuple[str, str, str, Any]]:
+        return [r for r in self.requests if method is None or r[0] == method]
+
+    # -- http --------------------------------------------------------------
+
+    def _handler(self) -> type[BaseHTTPRequestHandler]:
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002, ARG002
+                return
+
+            def _go(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                payload = json.loads(raw) if raw else None
+                path = self.path
+                fake.requests.append(
+                    (self.command, path, self.headers.get("Authorization", ""), payload)
+                )
+                forced = fake.forced.get((self.command, path.split("?")[0]))
+                status, out = forced if forced else fake._route(self.command, path, payload)
+                if isinstance(out, bytes):  # a raw body, for a response that is not JSON
+                    data = out
+                else:
+                    data = b"" if out is None else json.dumps(out).encode()
+                self.send_response(status)
+                if 300 <= status < 400:  # noqa: PLR2004
+                    self.send_header("Location", fake.redirect_to)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PATCH = do_DELETE = _go  # noqa: N815
+
+        return Handler
+
+    def _route(self, method: str, raw_path: str, payload: Any) -> tuple[int, Any]:  # noqa: C901, PLR0911, PLR0912
+        path, _, query = raw_path.partition("?")
+        params = dict(p.split("=") for p in query.split("&") if p)
+        base = f"/api/v1/repos/{OWNER}/{REPO}"
+        if path == f"{base}/issues" and method == "POST":
+            number = self._next_number
+            self._next_number += 1
+            self.add_issue(number, title=payload["title"], body=payload["body"])
+            return 201, self.issues[number]
+        if path == f"{base}/pulls" and method == "POST":
+            number = self._next_number
+            self._next_number += 1
+            self.add_pull(number, head=payload["head"], base=payload["base"])
+            self.pulls[number]["title"] = payload["title"]
+            self.pulls[number]["body"] = payload["body"]
+            return 201, self.pulls[number]
+        if path == f"{base}/pulls" and method == "GET":
+            rows = [p for p in self.pulls.values() if p["state"] == params.get("state", "open")]
+            return 200, self._page(rows, params)
+        if path == f"{base}/labels" and method == "GET":
+            rows = [{"id": i, "name": n} for n, i in self.labels.items()]
+            return 200, self._page(rows, params)
+        m = re.fullmatch(rf"{re.escape(base)}/issues/(\d+)(?:/(\w+)(?:/(.+))?)?", path)
+        if m is None:
+            return 404, {"message": "not found"}
+        number, sub, tail = int(m.group(1)), m.group(2), m.group(3)
+        issue = self.issues.get(number)
+        if issue is None:
+            return 404, {"message": "issue does not exist"}
+        if sub is None and method == "GET":
+            return 200, issue
+        if sub is None and method == "PATCH":
+            blockers = [d for d in self.deps.get(number, []) if self.issues[d]["state"] == "open"]
+            if payload["state"] == "closed" and blockers:
+                return 412, {"message": "blocked by open dependencies"}
+            issue["state"] = payload["state"]
+            return 201, issue
+        if sub == "comments" and method == "GET":
+            return 200, self._page(self.comments.get(number, []), params)
+        if sub == "comments" and method == "POST":
+            comment_id = self.add_comment(number, payload["body"], author="agent")
+            return 201, {"id": comment_id}
+        if sub == "labels" and method == "POST":
+            for name in payload["labels"]:
+                self.labels.setdefault(name, len(self.labels) + 1)
+                if all(x["name"] != name for x in issue["labels"]):
+                    issue["labels"].append({"name": name, "id": self.labels[name]})
+            return 200, issue["labels"]
+        if sub == "labels" and method == "DELETE" and tail is not None:
+            issue["labels"] = [x for x in issue["labels"] if x["id"] != int(tail)]
+            return 204, None
+        if sub == "dependencies":
+            return self._deps(method, number, payload)
+        if sub == "blocks" and method == "GET":
+            rows = [self.issues[n] for n, ds in self.deps.items() if number in ds]
+            return 200, self._page(rows, params)
+        return 404, {"message": "not found"}
+
+    def _deps(self, method: str, number: int, payload: Any) -> tuple[int, Any]:
+        if method == "GET":
+            return 200, [self.issues[d] for d in self.deps.get(number, [])]
+        target = int(payload["index"])
+        if method == "POST":
+            self.deps.setdefault(number, []).append(target)
+            return 201, self.issues[number]
+        self.deps[number].remove(target)
+        return 201, self.issues[number]
+
+    @staticmethod
+    def _page(rows: list[Any], params: dict[str, str]) -> list[Any]:
+        if "page" not in params:
+            return rows
+        limit = int(params["limit"])
+        start = (int(params["page"]) - 1) * limit
+        return rows[start : start + limit]

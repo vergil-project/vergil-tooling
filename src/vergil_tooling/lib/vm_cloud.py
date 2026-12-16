@@ -22,7 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from vergil_tooling.lib import progress
+from vergil_tooling.lib import forge_fetch, progress
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError
 from vergil_tooling.lib.vm_provider import (
     FALLBACK_SHAPES,  # noqa: F401 — re-exported; tests import from vm_cloud
     NESTED_VIRT_FAMILIES,  # noqa: F401 — re-exported; tests import from vm_cloud
@@ -76,26 +77,44 @@ _MODULES_URL = "https://github.com/vergil-project/vergil-vm/archive/refs/tags/{t
 _TAG_RE = re.compile(r"^v\d+\.\d+(\.\d+)?$")
 
 
-def fetch_modules(tag: str) -> Path:
+def fetch_modules(tag: str, *, from_forge: str | None = None) -> Path:
     """Download the vergil-vm OpenTofu modules at *tag* and return their modules root.
 
     Fetches GitHub's source archive for the tag. The archive roots at
     ``vergil-vm-<ref>/`` (GitHub strips the leading ``v``), so the modules live under
     ``vergil-vm-<ref>/opentofu/modules`` — found via a single-segment glob rather than
     a fixed root.
+
+    With *from_forge*, a ref of the forge's vergil-vm, the archive is that ref's
+    ``.tar.gz`` from the forge's API, read with the human's forge credential
+    (epic vergil-project/.github#2172, task 7); *tag* is then unused. The forge's
+    archive roots at one directory too, so the same glob finds the modules.
     """
-    if not _TAG_RE.fullmatch(tag):
+    if from_forge is None and not _TAG_RE.fullmatch(tag):
         print(f"ERROR: invalid module tag '{tag}' (expected vN.N or vN.N.N)", file=sys.stderr)
         raise SystemExit(1)
-    url = _MODULES_URL.format(tag=tag)
+    url = (
+        f"the forge's archive of {forge_fetch.VM_REPO} at {from_forge!r}"
+        if from_forge is not None
+        else _MODULES_URL.format(tag=tag)
+    )
     tmp = Path(tempfile.mkdtemp(prefix="vergil-modules-"))
     archive = tmp / "modules.tar.gz"
     try:
-        with urllib.request.urlopen(url) as resp:  # noqa: S310
-            archive.write_bytes(resp.read())
+        if from_forge is not None:
+            archive.write_bytes(forge_fetch.fetch_archive(forge_fetch.VM_REPO, from_forge))
+        else:
+            with urllib.request.urlopen(url) as resp:  # noqa: S310
+                archive.write_bytes(resp.read())
         with tarfile.open(archive) as tar:
             tar.extractall(tmp, filter="data")  # noqa: S202
-    except (urllib.error.URLError, tarfile.TarError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        tarfile.TarError,
+        OSError,
+        forge_fetch.ForgeFetchError,
+        ForgeCredentialError,
+    ) as exc:
         print(f"ERROR: failed to fetch modules from {url}: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     matches = sorted(tmp.glob("*/opentofu/modules"))

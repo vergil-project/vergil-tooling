@@ -8764,3 +8764,174 @@ class TestHostSettingsRequired:
         settings = tmp_path / ".claude" / "settings.json"
         assert f"{settings} is required" in err
         assert "vrg-vm start copies it into the VM" in err
+
+
+class TestFromForge:
+    """``--from-forge <ref>`` (epic vergil-project/.github#2172, task 7).
+
+    On create, rebuild and update it names the forge ref the VM template, the module
+    archive and the guest's dev install are read from; without it nothing changes.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _mock_update_plugins(self) -> Iterator[MagicMock | AsyncMock]:
+        with patch("vergil_tooling.bin.vrg_vm.update_plugins") as m:
+            yield m
+
+    @pytest.mark.parametrize("command", ["create", "rebuild", "update"])
+    def test_the_flag_is_accepted_by_the_vm_commands(
+        self, command: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit) as exc:
+            main([command, "--help"])
+        assert exc.value.code == 0
+        assert "--from-forge" in capsys.readouterr().out
+
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.create_vm")
+    @patch("vergil_tooling.bin.vrg_vm.fetch_template")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="")
+    def test_create_reads_the_template_and_installs_tooling_from_the_forge(
+        self,
+        _status: MagicMock,
+        mock_fetch: MagicMock,
+        _create: MagicMock,
+        _start: MagicMock,
+        _stop: MagicMock,
+        config_file: Path,
+        tmp_path: Path,
+    ) -> None:
+        template = tmp_path / "template.yaml"
+        template.write_text("cpus: 4")
+        mock_fetch.return_value = template
+        with patch("vergil_tooling.bin.vrg_vm.install_tooling") as mock_install:
+            assert main(["create", "--from-forge", "develop", "--config", str(config_file)]) == 0
+        mock_fetch.assert_called_once_with("v2.0", from_forge="develop")
+        mock_install.assert_called_once_with(ANY, "v2.0", from_forge="develop")
+
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.create_vm")
+    @patch("vergil_tooling.bin.vrg_vm.fetch_template")
+    @patch("vergil_tooling.bin.vrg_vm.delete_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_rebuild_reads_the_template_and_installs_tooling_from_the_forge(
+        self,
+        _status: MagicMock,
+        _delete: MagicMock,
+        mock_fetch: MagicMock,
+        _create: MagicMock,
+        _start: MagicMock,
+        _stop: MagicMock,
+        config_file: Path,
+        tmp_path: Path,
+    ) -> None:
+        template = tmp_path / "template.yaml"
+        template.write_text("cpus: 4")
+        mock_fetch.return_value = template
+        with patch("vergil_tooling.bin.vrg_vm.install_tooling") as mock_install:
+            assert main(["rebuild", "--from-forge", "develop", "--config", str(config_file)]) == 0
+        mock_fetch.assert_called_once_with("v2.0", from_forge="develop")
+        mock_install.assert_called_once_with(ANY, "v2.0", from_forge="develop")
+
+    @patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None)
+    @patch("vergil_tooling.bin.vrg_vm.update_tooling")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_update_installs_tooling_from_the_forge(
+        self, _status: MagicMock, mock_update: MagicMock, _ver: MagicMock, config_file: Path
+    ) -> None:
+        assert main(["update", "--from-forge", "develop", "--config", str(config_file)]) == 0
+        mock_update.assert_called_once_with(ANY, None, fallback_tag="v2.0", from_forge="develop")
+        _assert_transport(mock_update, "vergil-agent")
+
+    @patch("vergil_tooling.bin.vrg_vm.get_tooling_version", return_value=None)
+    @patch("vergil_tooling.bin.vrg_vm.update_tooling")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_update_from_the_forge_refuses_a_tag_too(
+        self,
+        _status: MagicMock,
+        mock_update: MagicMock,
+        _ver: MagicMock,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        args = ["update", "--from-forge", "develop", "--tag", "v2.1", "--config", str(config_file)]
+        assert main(args) == 2
+        assert "--tag" in capsys.readouterr().err
+        mock_update.assert_not_called()
+
+    @patch("vergil_tooling.bin.vrg_vm.list_vms")
+    def test_update_all_refuses_from_forge_before_touching_any_vm(
+        self, mock_list: MagicMock, config_file: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        args = ["update", "--all", "--from-forge", "develop", "--config", str(config_file)]
+        assert main(args) == 2
+        assert "--all" in capsys.readouterr().err
+        mock_list.assert_not_called()
+
+    @patch("vergil_tooling.bin.vrg_vm.update_tooling")
+    def test_an_off_platform_box_cannot_update_from_the_forge(
+        self, mock_update: MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        target = MagicMock()
+        args = argparse.Namespace(tag="", prune=False, from_forge="develop")
+        assert _cmd_update_off_platform(target, args) == 1
+        assert "cannot reach the forge" in capsys.readouterr().err
+        mock_update.assert_not_called()
+
+    def test_cloud_create_reads_the_module_archive_from_the_forge(
+        self, _cloud_repo: Path, tmp_path: Path
+    ) -> None:
+        with _CloudPatches(tmp_path / "state") as m:
+            result = main(
+                [
+                    "create",
+                    "lmf/cloud",
+                    "--from-forge",
+                    "develop",
+                    "--config",
+                    str(_cloud_repo),
+                    "--output-format",
+                    "plain",
+                ]
+            )
+        assert result == 0
+        m["fetch_modules"].assert_called_once_with("v2.0", from_forge="develop")
+
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.create_vm")
+    @patch("vergil_tooling.bin.vrg_vm.fetch_template")
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="")
+    def test_without_the_flag_nothing_changes(
+        self,
+        _status: MagicMock,
+        mock_fetch: MagicMock,
+        _create: MagicMock,
+        _start: MagicMock,
+        _stop: MagicMock,
+        config_file: Path,
+        tmp_path: Path,
+    ) -> None:
+        template = tmp_path / "template.yaml"
+        template.write_text("cpus: 4")
+        mock_fetch.return_value = template
+        with patch("vergil_tooling.bin.vrg_vm.install_tooling") as mock_install:
+            assert main(["create", "--config", str(config_file)]) == 0
+        mock_fetch.assert_called_once_with("v2.0")
+        mock_install.assert_called_once_with(ANY, "v2.0")
+
+    @pytest.mark.parametrize("ref", ["-x", "a b", "x:y"])
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="")
+    def test_a_ref_that_is_not_a_ref_name_is_refused_before_anything_runs(
+        self,
+        _status: MagicMock,
+        ref: str,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        with patch("vergil_tooling.bin.vrg_vm.fetch_template") as mock_fetch:
+            assert main(["create", f"--from-forge={ref}", "--config", str(config_file)]) == 2
+        assert "ref" in capsys.readouterr().err
+        mock_fetch.assert_not_called()

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.vergil_tooling.forge_machine import ORIGIN, Machine
 from tests.vergil_tooling.tooling_install_stubs import STUB_SHA, stub_bin
 from vergil_tooling.bin import vrg_tooling_install
 from vergil_tooling.lib import tooling_install
@@ -596,3 +597,64 @@ def test_main_reports_the_exact_tag_a_line_installs(
     assert vrg_tooling_install.main(["v2.1"]) == 0
     out = capsys.readouterr().out
     assert f"vrg-tooling-install: installed {_TAG} (commit {STUB_SHA})" in out
+
+
+# -- --from-forge (epic vergil-project/.github#2172, task 7) ------------------------------------
+
+
+def test_main_from_forge_installs_a_branch_of_the_forge(
+    stubs: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Machine(tmp_path, monkeypatch, guest=False)
+    monkeypatch.setenv("STUB_LS_REMOTE", f"{STUB_SHA}\trefs/heads/develop\n")
+    url = f"{ORIGIN}vergil-project/vergil-tooling.git"
+
+    assert vrg_tooling_install.main(["--from-forge", "develop"]) == 0
+
+    out = capsys.readouterr().out
+    assert f"vrg-tooling-install: installed develop (commit {STUB_SHA}) from the forge" in out
+    calls = _calls(stubs, "git")
+    assert any(call[0] == "ls-remote" and url in call for call in calls)
+    assert not any(GIT_URL in call for call in calls)
+    (install,) = [c for c in _calls(stubs, "uv") if c[:2] == ["tool", "install"]]
+    assert f"vergil-tooling @ git+{url}@{STUB_SHA}" in install
+
+
+def test_main_from_forge_refuses_a_dash_ref(
+    stubs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Machine(tmp_path, monkeypatch, guest=False)
+
+    assert vrg_tooling_install.main(["--from-forge", "--", "-x"]) == 1
+    assert _calls(stubs, "git") == []
+
+
+def test_main_from_forge_without_an_origin_file_exits(
+    stubs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Machine(tmp_path, monkeypatch, guest=False, origin=None)
+
+    with pytest.raises(SystemExit) as exc:
+        vrg_tooling_install.main(["--from-forge", "develop"])
+
+    assert exc.value.code == 1
+    assert _calls(stubs, "git") == []
+
+
+def test_main_without_from_forge_installs_from_github_as_before(
+    stubs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STUB_LS_REMOTE", f"{STUB_SHA}\trefs/heads/develop\n")
+
+    assert vrg_tooling_install.main(["develop"]) == 0
+
+    assert all("forge.home.arpa" not in " ".join(call) for call in _calls(stubs, "git"))
+
+
+def test_the_help_names_from_forge(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        vrg_tooling_install.main(["--help"])
+    assert "--from-forge" in capsys.readouterr().out
