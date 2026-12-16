@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.382] - 2026-12-16
+
+### Chores
+
+- uv lock --upgrade
+
+### Documentation
+
+- reflect the local forge epic in the site docs (#5864)
+
+### Features
+
+- pick the forge from a repo's origin (#5880)
+- add the Forgejo client, vrg-forge-issue and the guest/host forge credential choice (#5881)
+- add vrg-cutover capture and the link graph file (#5882)
+- add vrg-cutover fold-advisories (#5872) (#5883)
+- install tooling, the plugin and VM templates from the forge by hand (#5886)
+- add vrg-cutover replay and verify (#5885)
+- vrg-git against a forge remote, and vrg-forge-pr create (#5884)
+
 ## [2.1.381] - 2026-12-10
 
 ### Bug fixes
