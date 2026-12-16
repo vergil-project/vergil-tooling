@@ -29,6 +29,7 @@ def org(monkeypatch: pytest.MonkeyPatch) -> FakeOrg:
     fake = FakeOrg()
     monkeypatch.setattr(github, "graphql", fake)
     monkeypatch.setattr(github, "target_org", _target_org)
+    monkeypatch.setattr(github, "read_json_paginated", _rest_listing(fake))
     return fake
 
 
@@ -36,6 +37,16 @@ def _target_org(_org: str | None) -> Any:
     from contextlib import nullcontext
 
     return nullcontext()
+
+
+def _rest_listing(fake: FakeOrg) -> Any:
+    """The REST release listing of ``repos/<org>/<repo>/releases``, answered by *fake*."""
+
+    def paginated(endpoint: str, key: str | None = None, *, jq: str | None = None) -> list[object]:
+        repo = endpoint.split("/")[2]
+        return list(fake.rest_releases("org", repo))
+
+    return paginated
 
 
 def argv(accounts: Path, out: Path, *extra: str) -> list[str]:

@@ -13,12 +13,17 @@ chain's head. Every item the importer brings that holds authored text, and was
 written by an account that is not a fleet account, is listed as an
 :class:`~.graph.OutsideItem`, and a link read from an outside body is marked
 ``outside``. An item whose text is empty holds no authored text and is not listed.
+
+GraphQL types ``Release.author`` as ``User``, so a release written by a bot reads
+as a ``User`` there. A release's author keeps the login GraphQL gives, but its
+account type comes from the REST release listing, which tells a bot from a user.
+Every other item keeps GraphQL's author as it is.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +42,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 type GraphQL = Callable[..., dict[str, object]]
+#: A repo's REST release listing, each release as ``{"id": int, "author": {...} | None}``.
+type RestReleases = Callable[[str, str], list[dict[str, Any]]]
 
 #: Every kind of problem Capture refuses to write a graph for.
 PROBLEM_KINDS = (
@@ -122,6 +129,13 @@ query CutoverReleases($org: String!, $repo: String!, $after: String) {{
   }}
 }}
 """
+
+# The REST release listing, projected to the fields Capture reads: each release's id
+# (the GraphQL databaseId) and its author's login and account type.
+_REST_RELEASES_JQ = (
+    "[.[] | {id, author: (if .author == null then null"
+    " else {login: .author.login, type: .author.type} end)}]"
+)
 
 _MORE_COMMENTS_QUERY = f"""
 query CutoverMoreComments($id: ID!, $after: String) {{
@@ -352,13 +366,53 @@ def _read_pull(gql: GraphQL, repo: str, node: dict[str, Any]) -> _Pull:
     )
 
 
-def _read_release(repo: str, node: dict[str, Any]) -> _Release:
+def _rest_releases_by_id(repo: str, releases: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """The REST releases of *repo*, keyed by their ids (the GraphQL ``databaseId``)."""
+    by_id: dict[int, dict[str, Any]] = {}
+    for release in releases:
+        by_id[_int(release, "id", f"a REST release of {repo}")] = release
+    return by_id
+
+
+def _release_author(
+    graphql: _Author, item_id: int, rest: dict[int, dict[str, Any]], what: str
+) -> _Author:
+    """A release's author: GraphQL's login with the account type REST records for the release.
+
+    A release whose author GraphQL reports as null keeps that ghost author. Any
+    disagreement between the two reads, or a REST type that is not a string, is refused.
+    """
+    if graphql.login is None:
+        return graphql
+    release = rest.get(item_id)
+    if release is None:
+        raise CaptureError(f"{what} has no REST release with id {item_id}")
+    actor = release.get("author")
+    if not isinstance(actor, dict):
+        raise CaptureError(
+            f"{what}'s REST release has no author, but GraphQL names {graphql.login!r}"
+        )
+    rest_login = actor.get("login")
+    if not isinstance(rest_login, str) or bare_login(rest_login) != bare_login(graphql.login):
+        raise CaptureError(
+            f"{what}: REST names {rest_login!r} as the author, GraphQL names {graphql.login!r}"
+        )
+    rest_type = actor.get("type")
+    if not isinstance(rest_type, str):
+        raise CaptureError(f"{what}'s REST author {graphql.login!r} has no usable type")
+    return _Author(graphql.login, rest_type)
+
+
+def _read_release(repo: str, node: dict[str, Any], rest: dict[int, dict[str, Any]]) -> _Release:
     tag = _str(node, "tagName", f"a release of {repo}")
-    return _Release(repo, tag, _text(node, "description", f"{repo}@{tag}"))
+    what = f"{repo}@{tag}"
+    note = _text(node, "description", what)
+    author = _release_author(note.author, note.item_id, rest, what)
+    return _Release(repo, tag, replace(note, author=author))
 
 
 def _read_repo(
-    gql: GraphQL, org: str, repo: str
+    gql: GraphQL, rest_releases: RestReleases, org: str, repo: str
 ) -> tuple[list[_Issue], list[_Pull], list[_Release]]:
     def under(key: str) -> Callable[[object], dict[str, Any]]:
         return lambda data: _path(data, f"{repo}", "repository", key)
@@ -370,10 +424,11 @@ def _read_repo(
     releases = _paged(
         gql, _RELEASES_QUERY, under("releases"), f"{repo}'s releases", org=org, repo=repo
     )
+    rest = _rest_releases_by_id(repo, rest_releases(org, repo))
     return (
         [_read_issue(gql, repo, n) for n in issues],
         [_read_pull(gql, repo, n) for n in pulls],
-        [_read_release(repo, n) for n in releases],
+        [_read_release(repo, n, rest) for n in releases],
     )
 
 
@@ -602,27 +657,39 @@ def _build(
     return CaptureResult(graph, problems)
 
 
+def _rest_releases(org: str, repo: str) -> list[dict[str, Any]]:
+    """The REST release listing of *org*/*repo*: each release's id and author, login and type."""
+    return github.json_objects(
+        github.read_json_paginated(f"repos/{org}/{repo}/releases", jq=_REST_RELEASES_JQ)
+    )
+
+
 def capture(
     org: str,
     accounts: Accounts,
     *,
     graphql: GraphQL | None = None,
+    rest_releases: RestReleases | None = None,
     captured_at: str | None = None,
 ) -> CaptureResult:
     """Read *org* from GitHub: its link graph, and every problem that blocks writing it.
 
-    *graphql* defaults to the GitHub client's; *captured_at* to now, in UTC.
+    *graphql* defaults to the GitHub client's; *rest_releases*, which reads a repo's
+    REST release listing for the account types of release authors, to the GitHub
+    client's; *captured_at* to now, in UTC.
 
     Raises:
-        CaptureError: GitHub's answer is not shaped as expected, or holds a list
-            longer than one read takes.
+        CaptureError: GitHub's answer is not shaped as expected, holds a list
+            longer than one read takes, or its GraphQL and REST reads of a release
+            disagree.
     """
     gql: GraphQL = graphql or github.graphql
+    read_rest: RestReleases = rest_releases or _rest_releases
     issues: list[_Issue] = []
     pulls: list[_Pull] = []
     releases: list[_Release] = []
     for repo in _repos(gql, org):
-        found = _read_repo(gql, org, repo)
+        found = _read_repo(gql, read_rest, org, repo)
         issues += found[0]
         pulls += found[1]
         releases += found[2]
