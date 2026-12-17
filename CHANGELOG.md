@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.385] - 2026-12-17
+
+### Bug fixes
+
+- make the provision-monitor heartbeat coverage deterministic (#5910)
+
+### Chores
+
+- uv lock --upgrade
+
+### Features
+
+- make Capture resumable across GraphQL rate limits (#5912)
+
 ## [2.1.384] - 2026-12-17
 
 ### Bug fixes
