@@ -22,6 +22,9 @@ Every other item keeps GraphQL's author as it is.
 
 from __future__ import annotations
 
+import dataclasses
+import functools
+import logging
 import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -29,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from vergil_tooling.lib import epic_chain, github
 from vergil_tooling.lib.cutover.accounts import Accounts, bare_login, is_fleet
+from vergil_tooling.lib.cutover.checkpoint import Checkpoint, CheckpointError
 from vergil_tooling.lib.cutover.graph import (
     Edge,
     EdgeKind,
@@ -39,7 +43,9 @@ from vergil_tooling.lib.cutover.graph import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
+
+log = logging.getLogger(__name__)
 
 type GraphQL = Callable[..., dict[str, object]]
 #: A repo's REST release listing, each release as ``{"id": int, "author": {...} | None}``.
@@ -105,10 +111,10 @@ query CutoverPulls($org: String!, $repo: String!, $after: String) {{
       nodes {{
         id databaseId number body {_AUTHOR}
         {_COMMENTS}
-        reviews(first: 100) {{
+        reviews(first: 10) {{
           nodes {{
-            databaseId body {_AUTHOR}
-            comments(first: 100) {{ nodes {{ databaseId body {_AUTHOR} }} {_PAGE_INFO} }}
+            id databaseId body {_AUTHOR}
+            comments(first: 10) {{ nodes {{ databaseId body {_AUTHOR} }} {_PAGE_INFO} }}
           }}
           {_PAGE_INFO}
         }}
@@ -144,6 +150,34 @@ query CutoverMoreComments($id: ID!, $after: String) {{
       comments(first: 100, after: $after) {{ nodes {{ databaseId {_AUTHOR} body }} {_PAGE_INFO} }}
     }}
     ... on PullRequest {{
+      comments(first: 100, after: $after) {{ nodes {{ databaseId {_AUTHOR} body }} {_PAGE_INFO} }}
+    }}
+  }}
+}}
+"""
+
+# A PR's reviews past the first page, each with its first page of comments.
+_MORE_REVIEWS_QUERY = f"""
+query CutoverMoreReviews($id: ID!, $after: String) {{
+  node(id: $id) {{
+    ... on PullRequest {{
+      reviews(first: 10, after: $after) {{
+        nodes {{
+          id databaseId body {_AUTHOR}
+          comments(first: 10) {{ nodes {{ databaseId body {_AUTHOR} }} {_PAGE_INFO} }}
+        }}
+        {_PAGE_INFO}
+      }}
+    }}
+  }}
+}}
+"""
+
+# A review's comments past its first page.
+_MORE_REVIEW_COMMENTS_QUERY = f"""
+query CutoverMoreReviewComments($id: ID!, $after: String) {{
+  node(id: $id) {{
+    ... on PullRequestReview {{
       comments(first: 100, after: $after) {{ nodes {{ databaseId {_AUTHOR} body }} {_PAGE_INFO} }}
     }}
   }}
@@ -272,22 +306,116 @@ def _whole(node: dict[str, Any], key: str, what: str) -> list[dict[str, Any]]:
     return entries
 
 
-def _paged(
+def _read_all[T](
+    cp: Checkpoint | None,
+    key: str,
     gql: GraphQL,
     query: str,
     connection: Callable[[object], dict[str, Any]],
     what: str,
+    parse: Callable[[dict[str, Any]], T],
+    encode: Callable[[T], Any],
+    decode: Callable[[Any], T],
     **variables: str,
-) -> Iterable[dict[str, Any]]:
+) -> list[T]:
+    """Every item of one paged connection, resumed from *cp*'s section *key* if it has one.
+
+    Each page is parsed as it is read, and its items and the next cursor are recorded
+    in *cp* before the next page is asked for, so a cut-short read resumes at the
+    first page it did not finish. A section saved as done is returned without a read.
+    """
+    found: list[T] = []
     after: str | None = None
+    saved = None if cp is None else cp.section(key)
+    if cp is not None and saved is not None:
+        try:
+            found = [decode(item) for item in saved["items"]]
+        except (KeyError, TypeError, ValueError) as exc:
+            msg = f"{cp.path} holds an unreadable {key}; delete it to start again"
+            raise CheckpointError(msg) from exc
+        if saved["done"]:
+            return found
+        after = saved["after"]
     while True:
         args = dict(variables)
         if after is not None:
             args["after"] = after
         entries, after = _page(connection(gql(query, **args)), what)
-        yield from entries
+        page = [parse(entry) for entry in entries]
+        found += page
+        if cp is not None:
+            cp.record(key, [encode(item) for item in page], after, done=after is None)
         if after is None:
-            return
+            return found
+
+
+def _want[V](value: object, kind: type[V]) -> V:
+    """*value*, checked to be a *kind*; a bool is not an int here."""
+    if isinstance(value, bool) or not isinstance(value, kind):
+        msg = f"{value!r} is not a {kind.__name__}"
+        raise TypeError(msg)
+    return value
+
+
+def _items(value: object) -> list[Any]:
+    if not isinstance(value, list):
+        msg = f"{value!r} is not a list"
+        raise TypeError(msg)
+    return value
+
+
+def _author_from(raw: Any) -> _Author:
+    login, typename = raw["login"], raw["typename"]
+    return _Author(
+        None if login is None else _want(login, str),
+        None if typename is None else _want(typename, str),
+    )
+
+
+def _text_from(raw: Any) -> _Text:
+    return _Text(_want(raw["item_id"], int), _author_from(raw["author"]), _want(raw["text"], str))
+
+
+def _ref_from(raw: Any) -> _Ref:
+    return _Ref(_want(raw["owner"], str), _want(raw["repo"], str), _want(raw["number"], int))
+
+
+def _issue_from(raw: Any) -> _Issue:
+    parent = raw["parent"]
+    return _Issue(
+        repo=_want(raw["repo"], str),
+        number=_want(raw["number"], int),
+        state=_want(raw["state"], str),
+        labels=tuple(_want(n, str) for n in _items(raw["labels"])),
+        body=_text_from(raw["body"]),
+        parent=None if parent is None else _ref_from(parent),
+        subs=tuple(_ref_from(r) for r in _items(raw["subs"])),
+        blockers=tuple(_ref_from(r) for r in _items(raw["blockers"])),
+        comments=tuple(_text_from(t) for t in _items(raw["comments"])),
+    )
+
+
+def _pull_from(raw: Any) -> _Pull:
+    return _Pull(
+        repo=_want(raw["repo"], str),
+        number=_want(raw["number"], int),
+        body=_text_from(raw["body"]),
+        comments=tuple(_text_from(t) for t in _items(raw["comments"])),
+        reviews=tuple(_text_from(t) for t in _items(raw["reviews"])),
+        review_comments=tuple(_text_from(t) for t in _items(raw["review_comments"])),
+    )
+
+
+def _release_from(raw: Any) -> _Release:
+    return _Release(_want(raw["repo"], str), _want(raw["tag"], str), _text_from(raw["note"]))
+
+
+def _name_from(raw: Any) -> str:
+    return _want(raw, str)
+
+
+def _identity[V](value: V) -> V:
+    return value
 
 
 def _author(node: dict[str, Any], what: str) -> _Author:
@@ -314,19 +442,27 @@ def _ref(node: dict[str, Any], what: str) -> _Ref:
     return _Ref(_str(owner, "login", what), _str(repo, "name", what), _int(node, "number", what))
 
 
-def _comments(gql: GraphQL, node: dict[str, Any], what: str) -> tuple[_Text, ...]:
-    entries, after = _page(_obj(node.get("comments"), f"{what}: comments"), f"{what}: comments")
-    found = [_text(entry, "body", f"{what}'s comment") for entry in entries]
+def _rest_of(
+    gql: GraphQL, node: dict[str, Any], key: str, what: str, query: str
+) -> list[dict[str, Any]]:
+    """The nodes of *node*'s *key* connection: its first page, then each further page.
+
+    A further page is asked for with *query*, by the node's GitHub id, which is read
+    only when a further page is needed.
+    """
+    entries, after = _page(_obj(node.get(key), f"{what}: {key}"), f"{what}: {key}")
     while after is not None:
-        more = _path(
-            gql(_MORE_COMMENTS_QUERY, id=_str(node, "id", what), after=after),
-            what,
-            "node",
-            "comments",
-        )
-        entries, after = _page(more, f"{what}: comments")
-        found += [_text(entry, "body", f"{what}'s comment") for entry in entries]
-    return tuple(found)
+        more = _path(gql(query, id=_str(node, "id", what), after=after), what, "node", key)
+        page, after = _page(more, f"{what}: {key}")
+        entries += page
+    return entries
+
+
+def _comments(gql: GraphQL, node: dict[str, Any], what: str) -> tuple[_Text, ...]:
+    return tuple(
+        _text(entry, "body", f"{what}'s comment")
+        for entry in _rest_of(gql, node, "comments", what, _MORE_COMMENTS_QUERY)
+    )
 
 
 def _read_issue(gql: GraphQL, repo: str, node: dict[str, Any]) -> _Issue:
@@ -350,11 +486,12 @@ def _read_issue(gql: GraphQL, repo: str, node: dict[str, Any]) -> _Issue:
 def _read_pull(gql: GraphQL, repo: str, node: dict[str, Any]) -> _Pull:
     number = _int(node, "number", f"a pull request of {repo}")
     what = f"{repo}#{number}"
-    reviews = _whole(node, "reviews", what)
+    reviews = _rest_of(gql, node, "reviews", what, _MORE_REVIEWS_QUERY)
     review_comments: list[_Text] = []
     for review in reviews:
         review_comments += [
-            _text(c, "body", f"{what}'s review comment") for c in _whole(review, "comments", what)
+            _text(c, "body", f"{what}'s review comment")
+            for c in _rest_of(gql, review, "comments", what, _MORE_REVIEW_COMMENTS_QUERY)
         ]
     return _Pull(
         repo=repo,
@@ -375,16 +512,17 @@ def _rest_releases_by_id(repo: str, releases: list[dict[str, Any]]) -> dict[int,
 
 
 def _release_author(
-    graphql: _Author, item_id: int, rest: dict[int, dict[str, Any]], what: str
+    graphql: _Author, item_id: int, rest: Callable[[], dict[int, dict[str, Any]]], what: str
 ) -> _Author:
     """A release's author: GraphQL's login with the account type REST records for the release.
 
-    A release whose author GraphQL reports as null keeps that ghost author. Any
-    disagreement between the two reads, or a REST type that is not a string, is refused.
+    A release whose author GraphQL reports as null keeps that ghost author, and
+    the REST listing is read only for a release with an author. Any disagreement
+    between the two reads, or a REST type that is not a string, is refused.
     """
     if graphql.login is None:
         return graphql
-    release = rest.get(item_id)
+    release = rest().get(item_id)
     if release is None:
         raise CaptureError(f"{what} has no REST release with id {item_id}")
     actor = release.get("author")
@@ -403,7 +541,9 @@ def _release_author(
     return _Author(graphql.login, rest_type)
 
 
-def _read_release(repo: str, node: dict[str, Any], rest: dict[int, dict[str, Any]]) -> _Release:
+def _read_release(
+    repo: str, node: dict[str, Any], rest: Callable[[], dict[int, dict[str, Any]]]
+) -> _Release:
     tag = _str(node, "tagName", f"a release of {repo}")
     what = f"{repo}@{tag}"
     note = _text(node, "description", what)
@@ -412,35 +552,76 @@ def _read_release(repo: str, node: dict[str, Any], rest: dict[int, dict[str, Any
 
 
 def _read_repo(
-    gql: GraphQL, rest_releases: RestReleases, org: str, repo: str
+    gql: GraphQL,
+    rest_releases: RestReleases,
+    org: str,
+    repo: str,
+    cp: Checkpoint | None,
 ) -> tuple[list[_Issue], list[_Pull], list[_Release]]:
     def under(key: str) -> Callable[[object], dict[str, Any]]:
         return lambda data: _path(data, f"{repo}", "repository", key)
 
-    issues = _paged(gql, _ISSUES_QUERY, under("issues"), f"{repo}'s issues", org=org, repo=repo)
-    pulls = _paged(
-        gql, _PULLS_QUERY, under("pullRequests"), f"{repo}'s pull requests", org=org, repo=repo
+    # The REST listing is read the first time a release with an author needs it, then kept.
+    @functools.cache
+    def rest() -> dict[int, dict[str, Any]]:
+        return _rest_releases_by_id(repo, rest_releases(org, repo))
+
+    issues = _read_all(
+        cp,
+        f"{repo}/issues",
+        gql,
+        _ISSUES_QUERY,
+        under("issues"),
+        f"{repo}'s issues",
+        lambda node: _read_issue(gql, repo, node),
+        dataclasses.asdict,
+        _issue_from,
+        org=org,
+        repo=repo,
     )
-    releases = _paged(
-        gql, _RELEASES_QUERY, under("releases"), f"{repo}'s releases", org=org, repo=repo
+    pulls = _read_all(
+        cp,
+        f"{repo}/pulls",
+        gql,
+        _PULLS_QUERY,
+        under("pullRequests"),
+        f"{repo}'s pull requests",
+        lambda node: _read_pull(gql, repo, node),
+        dataclasses.asdict,
+        _pull_from,
+        org=org,
+        repo=repo,
     )
-    rest = _rest_releases_by_id(repo, rest_releases(org, repo))
-    return (
-        [_read_issue(gql, repo, n) for n in issues],
-        [_read_pull(gql, repo, n) for n in pulls],
-        [_read_release(repo, n, rest) for n in releases],
+    releases = _read_all(
+        cp,
+        f"{repo}/releases",
+        gql,
+        _RELEASES_QUERY,
+        under("releases"),
+        f"{repo}'s releases",
+        lambda node: _read_release(repo, node, rest),
+        dataclasses.asdict,
+        _release_from,
+        org=org,
+        repo=repo,
     )
+    return issues, pulls, releases
 
 
-def _repos(gql: GraphQL, org: str) -> list[str]:
-    nodes = _paged(
+def _repos(gql: GraphQL, org: str, cp: Checkpoint | None) -> list[str]:
+    names = _read_all(
+        cp,
+        "repos",
         gql,
         _REPOS_QUERY,
         lambda data: _path(data, f"the org {org}", "organization", "repositories"),
         f"the repos of {org}",
+        lambda node: _str(node, "name", f"a repo of {org}"),
+        _identity,
+        _name_from,
         org=org,
     )
-    return sorted(_str(n, "name", f"a repo of {org}") for n in nodes)
+    return sorted(names)
 
 
 # --- building the graph ------------------------------------------------------
@@ -671,27 +852,35 @@ def capture(
     graphql: GraphQL | None = None,
     rest_releases: RestReleases | None = None,
     captured_at: str | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> CaptureResult:
     """Read *org* from GitHub: its link graph, and every problem that blocks writing it.
 
     *graphql* defaults to the GitHub client's; *rest_releases*, which reads a repo's
     REST release listing for the account types of release authors, to the GitHub
-    client's; *captured_at* to now, in UTC.
+    client's; *captured_at* to now, in UTC. With a *checkpoint* the read is resumed
+    from what it saved and saves each page as it is read; once the read is finished
+    the checkpoint is discarded.
 
     Raises:
         CaptureError: GitHub's answer is not shaped as expected, holds a list
             longer than one read takes, or its GraphQL and REST reads of a release
             disagree.
+        CheckpointError: the checkpoint holds an item this version cannot read.
     """
     gql: GraphQL = graphql or github.graphql
     read_rest: RestReleases = rest_releases or _rest_releases
+    if checkpoint is not None and checkpoint.resumed:
+        log.info("resuming from %s", checkpoint.path)
     issues: list[_Issue] = []
     pulls: list[_Pull] = []
     releases: list[_Release] = []
-    for repo in _repos(gql, org):
-        found = _read_repo(gql, read_rest, org, repo)
+    for repo in _repos(gql, org, checkpoint):
+        found = _read_repo(gql, read_rest, org, repo, checkpoint)
         issues += found[0]
         pulls += found[1]
         releases += found[2]
     stamp = captured_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if checkpoint is not None:
+        checkpoint.discard()
     return _build(org, accounts, issues, pulls, releases, stamp)

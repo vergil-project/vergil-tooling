@@ -1363,6 +1363,45 @@ def _graphql_body(stdout: str) -> str:
     return checked
 
 
+_RATE_LIMIT_HEADERS = ("x-ratelimit-remaining", "x-ratelimit-used", "x-ratelimit-reset")
+
+
+def _reset_text(raw: str) -> str:
+    """*raw* as an ISO UTC time when it is an epoch the platform can show, else as it was given."""
+    if re.fullmatch(r"[0-9]+", raw) is None:
+        return raw
+    try:
+        return _iso_utc(int(raw))
+    except OverflowError, OSError, ValueError:
+        return raw
+
+
+def _log_rate_limit(stdout: str) -> None:
+    """Log the GraphQL budget that a ``gh api graphql -i`` answer reports in its headers (#5911).
+
+    The header block is everything before the first blank line, its status line
+    skipped, and header names match whatever their case. The remaining count, the
+    used count and the reset time are logged at info level, the reset as an ISO UTC
+    time when it is an epoch. An answer reporting none of the three says so. Nothing
+    here raises, and the answer's body is left to :func:`_graphql_body`.
+    """
+    head = re.split(r"\r?\n\r?\n", stdout, maxsplit=1)[0]
+    found: dict[str, str] = {}
+    for line in head.splitlines()[1:]:
+        name, sep, value = line.partition(":")
+        if sep and name.strip().lower() in _RATE_LIMIT_HEADERS:
+            found[name.strip().lower()] = value.strip()
+    if len(found) != len(_RATE_LIMIT_HEADERS):
+        log.info("GraphQL rate limit: not reported in the response headers")
+        return
+    log.info(
+        "GraphQL rate limit: %s remaining, %s used, resets at %s",
+        found["x-ratelimit-remaining"],
+        found["x-ratelimit-used"],
+        _reset_text(found["x-ratelimit-reset"]),
+    )
+
+
 def graphql(query: str, **variables: object) -> dict[str, object]:
     """Run a GraphQL query/mutation via ``gh api graphql`` and return ``data``.
 
@@ -1380,7 +1419,9 @@ def graphql(query: str, **variables: object) -> dict[str, object]:
     args = ["api", "graphql", "-i", "-f", f"query={query}"]
     for name, value in variables.items():
         args += ["-f" if isinstance(value, str) else "-F", f"{name}={value}"]
-    payload = json.loads(_graphql_body(_wait_out_rate_limit(lambda: read_output(*args))))
+    stdout = _wait_out_rate_limit(lambda: read_output(*args))
+    _log_rate_limit(stdout)
+    payload = json.loads(_graphql_body(stdout))
     if isinstance(payload, dict) and payload.get("errors"):
         raise RuntimeError(f"GraphQL errors: {payload['errors']}")
     data = payload.get("data") if isinstance(payload, dict) else None

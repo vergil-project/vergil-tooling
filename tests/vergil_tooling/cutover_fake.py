@@ -102,6 +102,7 @@ class FakeOrg:
                 "comments": self._comments(comments or [], 500_001 + number * 1000),
                 "reviews": [
                     {
+                        "id": f"RV_{repo}_{number}_{i}",
                         "databaseId": 600_000 + number * 1000 + i,
                         "author": author(a),
                         "body": text,
@@ -183,14 +184,16 @@ class FakeOrg:
             "comments": self._comment_conn(issue["comments"], None),
         }
 
+    def _review_node(self, review: dict[str, Any]) -> dict[str, Any]:
+        """A review with its first page of comments, as the pull request query reads it."""
+        return {**review, "comments": self._conn(review["comments"], None)}
+
     def _pull_node(self, pull: dict[str, Any]) -> dict[str, Any]:
-        reviews = [
-            {**r, "comments": self._whole(r["comments"], "reviewComments")} for r in pull["reviews"]
-        ]
+        reviews = [self._review_node(r) for r in pull["reviews"]]
         return {
             **{k: pull[k] for k in ("id", "databaseId", "number", "body", "author")},
             "comments": self._comment_conn(pull["comments"], None),
-            "reviews": self._whole(reviews, "reviews"),
+            "reviews": self._conn(reviews, None),
         }
 
     def __call__(self, query: str, **variables: Any) -> dict[str, object]:
@@ -202,6 +205,10 @@ class FakeOrg:
             return {"organization": {"repositories": self._conn(repos, after)}}
         if name == "CutoverMoreComments":
             return self._more_comments(variables["id"], after)
+        if name == "CutoverMoreReviews":
+            return self._more_reviews(variables["id"], after)
+        if name == "CutoverMoreReviewComments":
+            return self._more_review_comments(variables["id"], after)
         repo = self.repos[variables["repo"]]
         if name == "CutoverIssues":
             nodes = [self._issue_node(i) for i in repo["issues"]]
@@ -217,4 +224,21 @@ class FakeOrg:
             for node in repo["issues"] + repo["pulls"]:
                 if node["id"] == node_id:
                     return {"node": {"comments": self._conn(node["comments"], after)}}
+        return {"node": None}
+
+    def _pulls(self) -> list[dict[str, Any]]:
+        return [pull for repo in self.repos.values() for pull in repo["pulls"]]
+
+    def _more_reviews(self, node_id: str, after: str | None) -> dict[str, object]:
+        for pull in self._pulls():
+            if pull["id"] == node_id:
+                reviews = [self._review_node(r) for r in pull["reviews"]]
+                return {"node": {"reviews": self._conn(reviews, after)}}
+        return {"node": None}
+
+    def _more_review_comments(self, node_id: str, after: str | None) -> dict[str, object]:
+        for pull in self._pulls():
+            for review in pull["reviews"]:
+                if review["id"] == node_id:
+                    return {"node": {"comments": self._conn(review["comments"], after)}}
         return {"node": None}
