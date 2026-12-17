@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.384] - 2026-12-17
+
+### Bug fixes
+
+- accept the doctrine's N0.S<i> ID in the Recorded line (#5901)
+- read a release author's account type from REST in Capture (#5902) (#5904)
+
+### CI
+
+- add the placeholder required check for the Forgejo cutover (#5899)
+
+### Chores
+
+- uv lock --upgrade
+
 ## [2.1.383] - 2026-12-16
 
 ### Chores
