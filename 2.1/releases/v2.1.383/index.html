@@ -11,7 +11,7 @@
       
       
       
-        <link rel="prev" href="../">
+        <link rel="prev" href="../v2.1.384/">
       
       
         <link rel="next" href="../v2.1.382/">
@@ -1573,6 +1573,8 @@
       
         
       
+        
+      
     
     
     
@@ -1628,6 +1630,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../v2.1.384/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.384
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20328,6 +20358,7 @@
 <li><strong>share one forge-remote rule between the hook guard and vrg-git (#5889) (#5894)</strong>
   The hook guard read the origin with git config remote.origin.url and kept its own copy of the forge test. It now calls forge_access.forge_remote(strict=True), the rule vrg-git uses, read with git remote get-url origin (so url.insteadOf rewrites count). forge_origin_for and forge_remote take strict: a git exit 128 (not a repository, broken gitdir) raises instead of reading as no origin, so the guard still fails closed where it cannot read the origin. The guard's failures map to the same fail-closed messages as before.</li>
 </ul>
+<p><strong>CI Evidence:</strong> All gates passed — full audit bundle available. <a href="https://github.com/vergil-project/vergil-tooling/releases/download/v2.1.383/v2.1.383-ci-evidence.tar.gz">Download →</a></p>
 
 
 
