@@ -24888,6 +24888,13 @@ With <code>--check</code> it writes nothing; without it, it writes the link grap
 <code>--out</code> once no problem remains. The fleet's accounts and their GitHub account
 types come from the <code>--accounts</code> TOML file, never from code. The org is a flag
 with no default.</p>
+<p>A read keeps its progress in a state file, <code>--state</code> (default: <code>--out</code> with
+<code>.state</code> appended), saved after each page it reads. A read cut short, by the
+GraphQL rate limit say, resumes when the same command is run again with the
+same arguments, and a finished read removes the state file; <code>--check</code> does the
+same. A state file written for another org, accounts file or tool version is
+refused, not reused: delete it, or name another with <code>--state</code>. The GraphQL
+rate-limit budget of each page is logged at info level on stderr.</p>
 <p><code>vrg-cutover fold-advisories</code> writes every GitHub security advisory of the org,
 in every state, onto the Forgejo issues it tracks: one comment whose first line
 is <code>&lt;!-- advisory: &lt;GHSA-id&gt; --&gt;</code> followed by the advisory's summary and
