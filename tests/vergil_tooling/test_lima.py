@@ -917,28 +917,73 @@ class TestHeartbeat:
         assert _heartbeat(3.0, "soon", None) == "[elapsed] 3.0s"
 
 
-class TestProvisionMonitor:
-    def test_tails_and_emits_heartbeat(self, tmp_path: Path) -> None:
-        import threading
-        import time as _time
+class _PollsThenStop:
+    """Stop event stand-in: ``wait`` reports "keep going" for *polls* calls, then stops."""
 
-        from vergil_tooling.lib.lima import _provision_monitor
+    def __init__(self, polls: int) -> None:
+        self._remaining = polls
 
-        (tmp_path / "serial.log").write_bytes(b"boot line\n")
-        stop = threading.Event()
-        with patch("vergil_tooling.lib.lima.progress.emit") as m_emit:
-            thread = threading.Thread(
-                target=_provision_monitor,
-                args=(tmp_path, "30m", stop),
-                kwargs={"poll_secs": 0.01, "heartbeat_secs": 0.03},
+    def wait(self, _timeout: float) -> bool:
+        if self._remaining == 0:
+            return True
+        self._remaining -= 1
+        return False
+
+
+def _run_monitor_polls(
+    serial_dir: Path, monotonic_values: list[float], polls: int, heartbeat_secs: float
+) -> list[str]:
+    """Run _provision_monitor synchronously on a fake clock; return the emitted lines.
+
+    ``monotonic_values[0]`` is the start time and each later value is the clock
+    read on one poll, so the loop's heartbeat decision is fixed by the test.
+    """
+    from typing import cast
+
+    from vergil_tooling.lib.lima import _provision_monitor
+
+    # _provision_monitor blocks SIGTERM and SIGHUP on the thread it runs on;
+    # here that is the main thread, so put its signal mask back afterwards.
+    has_mask = hasattr(signal, "pthread_sigmask")
+    mask_before = signal.pthread_sigmask(signal.SIG_BLOCK, set()) if has_mask else set()
+    try:
+        with (
+            patch("vergil_tooling.lib.lima.progress.emit") as m_emit,
+            patch("vergil_tooling.lib.lima.time") as m_time,
+        ):
+            m_time.monotonic.side_effect = monotonic_values
+            _provision_monitor(
+                serial_dir,
+                "30m",
+                cast("threading.Event", _PollsThenStop(polls)),
+                poll_secs=0.01,
+                heartbeat_secs=heartbeat_secs,
             )
-            thread.start()
-            _time.sleep(0.2)
-            stop.set()
-            thread.join()
-        emitted = [c.args[0] for c in m_emit.call_args_list]
+    finally:
+        if has_mask:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask_before)
+    return [c.args[0] for c in m_emit.call_args_list]
+
+
+class TestProvisionMonitor:
+    def test_poll_below_interval_emits_no_heartbeat(self, tmp_path: Path) -> None:
+        (tmp_path / "serial.log").write_bytes(b"boot line\n")
+        # start at 0.0; one poll at 0.01s, under the 0.03s heartbeat interval
+        emitted = _run_monitor_polls(tmp_path, [0.0, 0.01], polls=1, heartbeat_secs=0.03)
+        assert emitted == ["[guest] boot line"]
+
+    def test_poll_at_interval_emits_heartbeat_and_advances_it(self, tmp_path: Path) -> None:
+        (tmp_path / "serial.log").write_bytes(b"boot line\n")
+        # poll 1 at 0.01s: below the interval, no beat.
+        # poll 2 at 0.05s: beats, and the next beat moves to 0.05 + 0.03 = 0.08s.
+        # poll 3 at 0.06s: within the new interval, so no second beat.
+        emitted = _run_monitor_polls(
+            tmp_path, [0.0, 0.01, 0.05, 0.06], polls=3, heartbeat_secs=0.03
+        )
         assert "[guest] boot line" in emitted
-        assert any(e.startswith("[elapsed]") for e in emitted)
+        beats = [e for e in emitted if e.startswith("[elapsed]")]
+        assert len(beats) == 1
+        assert beats[0].endswith("of 30m timeout budget")
 
     def test_stop_preset_drains_once_and_exits(self, tmp_path: Path) -> None:
         import threading
