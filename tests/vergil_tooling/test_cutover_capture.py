@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tests.vergil_tooling.cutover_fake import FLEET, OUTSIDER, FakeOrg
+from tests.vergil_tooling.cutover_fake import FLEET, OUTSIDER, Actor, FakeOrg
 from vergil_tooling.lib import github
 from vergil_tooling.lib.cutover.accounts import Accounts
 from vergil_tooling.lib.cutover.capture import CaptureError, CaptureResult, capture
@@ -729,12 +729,14 @@ def graph_bytes(result: CaptureResult, path: Path) -> bytes:
 def many_org() -> FakeOrg:
     """Several repos, pages of issues, PRs, reviews, review comments and releases."""
     fake = FakeOrg()
-    comments = [(OUTSIDER, f"c{i}") for i in range(3)]
+    comments: list[tuple[Actor, str]] = [(OUTSIDER, f"c{i}") for i in range(3)]
     fake.issue("alpha", 1, labels=EPIC, subs=("alpha#2", "alpha#3"), comments=comments)
     fake.issue("alpha", 2, parent="alpha#1", by=OUTSIDER, body="two")
     fake.issue("alpha", 3, parent="alpha#1", blockers=("alpha#2",), comments=[(FLEET, "m")])
     fake.issue("alpha", 4, by=OUTSIDER, body="four")
-    reviews = [(OUTSIDER, f"r{i}", [(OUTSIDER, f"rc{i}{j}") for j in range(3)]) for i in range(3)]
+    reviews: list[tuple[Actor, str, list[tuple[Actor, str]]]] = [
+        (OUTSIDER, f"r{i}", [(OUTSIDER, f"rc{i}{j}") for j in range(3)]) for i in range(3)
+    ]
     fake.issue("alpha", 7, by=OUTSIDER, body="seven", comments=comments)
     fake.pull("alpha", 5, by=OUTSIDER, body="pr", comments=comments, reviews=reviews)
     fake.pull("alpha", 6, reviews=[(FLEET, "fine", [])])

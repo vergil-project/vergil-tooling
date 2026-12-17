@@ -38,14 +38,12 @@ def _usable_section(section: object) -> bool:
     """Whether *section* is a section a checkpoint may hold: items, a cursor and a done flag."""
     if not isinstance(section, dict):
         return False
-    after = section.get("after")
-    return (
-        isinstance(section.get("items"), list)
-        and isinstance(section.get("done"), bool)
-        and (after is None or isinstance(after, str))
-        # A section not yet done must name the cursor of its next page.
-        and (section["done"] or after is not None)
-    )
+    items, done, after = section.get("items"), section.get("done"), section.get("after")
+    if not isinstance(items, list) or not isinstance(done, bool):
+        return False
+    if after is None:
+        return done  # a section with no cursor is only usable once it is done
+    return isinstance(after, str)
 
 
 def _load(path: Path) -> dict[str, Any]:
