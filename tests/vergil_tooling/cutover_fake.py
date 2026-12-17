@@ -3,7 +3,9 @@
 ``FakeOrg`` is a ``GraphQL`` callable. It renders the issues, pull requests and
 releases added to it in the shape the Capture queries ask for, a few nodes a page
 so that every cursor loop is walked. ``overflow`` names connections to report as
-longer than one read takes.
+longer than one read takes. ``rest_releases`` answers the REST release listing
+of a repo, shaped as the default reader returns it; a release's REST author type
+is its GraphQL typename unless the test gives a ``rest_type``.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ class FakeOrg:
         self.repos: dict[str, dict[str, list[dict[str, Any]]]] = {}
         self.overflow: set[str] = set()
         self.calls: list[str] = []
+        self.rest_types: dict[int, str] = {}
 
     def _repo(self, repo: str) -> dict[str, list[dict[str, Any]]]:
         return self.repos.setdefault(repo, {"issues": [], "pulls": [], "releases": []})
@@ -109,15 +112,45 @@ class FakeOrg:
             }
         )
 
-    def release(self, repo: str, tag: str, *, by: Actor = FLEET, note: str = "") -> None:
+    def release(
+        self,
+        repo: str,
+        tag: str,
+        *,
+        by: Actor = FLEET,
+        note: str = "",
+        rest_type: str | None = None,
+    ) -> None:
+        """A release; *rest_type*, when given, is the account type the REST listing reports.
+
+        GraphQL types a release's author as ``User`` even for a bot, so a test of a
+        bot's release gives ``by=(login, "User")`` and ``rest_type="Bot"``.
+        """
+        database_id = 900_000 + sum(map(ord, tag))
         self._repo(repo)["releases"].append(
             {
-                "databaseId": 900_000 + sum(map(ord, tag)),
+                "databaseId": database_id,
                 "tagName": tag,
                 "author": author(by),
                 "description": note,
             }
         )
+        if rest_type is not None:
+            self.rest_types[database_id] = rest_type
+
+    def rest_releases(self, org: str, repo: str) -> list[dict[str, Any]]:
+        """The REST release listing of *repo*, shaped as the default reader returns it."""
+        return [
+            {"id": r["databaseId"], "author": self._rest_author(r)}
+            for r in self._repo(repo)["releases"]
+        ]
+
+    def _rest_author(self, release: dict[str, Any]) -> dict[str, str] | None:
+        actor = release["author"]
+        if actor is None:
+            return None
+        found = self.rest_types.get(release["databaseId"], actor["__typename"])
+        return {"login": actor["login"], "type": found}
 
     # --- the GraphQL answers -------------------------------------------------
 

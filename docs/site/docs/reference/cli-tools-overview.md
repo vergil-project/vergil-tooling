@@ -2750,7 +2750,9 @@ no edit by anyone, count. An item is settled:
 - else by a `Human ruling: <ID> <word>: <direction>. <time>` line on its ID
   (`human`), where `<word>` is one of the five item words `fix`, `accept`,
   `decline`, `dismiss` or `file`;
-- else by a `Recorded: <ID>` line (`recorded`).
+- else by a `Recorded: <ID>` line (`recorded`), where `<ID>` is an `N0.<i>` ID.
+  A `Recorded: N0.S<i>` line for a security item (`S` then a positive integer,
+  no leading zero) is recognised and settles no non-review item.
 
 A `Human ruling:` line on an ID that no record names settles nothing. When an ID
 has more than one item-word ruling line, the command is refused, naming the ID
@@ -2765,8 +2767,8 @@ batch stop, and the security counts line
 `Human ruling: security: <k> findings: <k> fix, <k> record, <k> reject. <time>`.
 A line that starts `Human ruling:` and matches no form is **malformed**: it is
 reported on stderr with its comment's ID, counted nowhere, and both `status` and
-`tally` exit 1. A line that starts `Recorded:` and does not match `Recorded: <ID>`
-is malformed in the same way, and is never ignored.
+`tally` exit 1. A line that starts `Recorded:` and does not match `Recorded: <ID>` (an `N0.<i>` or
+`N0.S<i>` ID) is malformed in the same way, and is never ignored.
 
 **Legacy comments.** A comment posted before this release has an `Awaiting a
 ruling` first line and no `non-review-items` record. Neither command reads its

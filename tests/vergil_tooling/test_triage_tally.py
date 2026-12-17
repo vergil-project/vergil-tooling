@@ -169,6 +169,33 @@ def test_status_recorded_settles_by_recorded(layer: trust_stubs.FakeItems) -> No
     assert stat() == [ItemState("N0.1", "C", True, "recorded")]
 
 
+def test_status_recorded_security_line_settles_nothing(
+    layer: trust_stubs.FakeItems, capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, "Recorded: N0.S1"),
+    )
+    assert stat() == [ItemState("N0.1", "C", False, None)]
+    assert tally_report("o/r", 7, authors=AUTHORS).malformed == ()
+    code, _out, _err = run(capsys, "status", "--issue", "o/r#7")
+    assert code == 3
+    code, _out, err = run(capsys, "tally", "--issue", "o/r#7")
+    assert code == 0
+    assert err == ""
+
+
+def test_status_recorded_security_line_with_recorded_item(layer: trust_stubs.FakeItems) -> None:
+    set_issue(
+        layer,
+        by_agent(1, render([C], 1)),
+        by_agent(2, "Recorded: N0.S1"),
+        by_agent(3, "Recorded: N0.1"),
+    )
+    assert stat() == [ItemState("N0.1", "C", True, "recorded")]
+
+
 def test_status_malformed_record_exits_1(
     layer: trust_stubs.FakeItems, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -389,7 +416,9 @@ def test_repeated_non_item_rulings_are_still_skipped(layer: trust_stubs.FakeItem
         "Recorded: N0.01",
         "Recorded: N0.1 extra",
         "Recorded: n0.1",
-        "Recorded: N0.S1",
+        "Recorded: N0.S0",
+        "Recorded: N0.S01",
+        "Recorded: N0.S",
     ],
 )
 def test_malformed_recorded_line_exits_1(

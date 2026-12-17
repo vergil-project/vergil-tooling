@@ -12,6 +12,7 @@ from tests.vergil_tooling.cutover_fake import FLEET, OUTSIDER, FakeOrg
 from vergil_tooling.lib import github
 from vergil_tooling.lib.cutover.accounts import Accounts
 from vergil_tooling.lib.cutover.capture import CaptureError, CaptureResult, capture
+from vergil_tooling.lib.cutover.capture import _rest_releases as capture_releases
 from vergil_tooling.lib.cutover.graph import OutsideItem, write_graph
 
 ACCOUNTS = Accounts(
@@ -27,8 +28,12 @@ EPIC = ("epic",)
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-def run(fake: Any) -> CaptureResult:
-    return capture("org", ACCOUNTS, graphql=fake, captured_at="2026-12-15T00:00:00Z")
+def run(fake: Any, rest: Any = None) -> CaptureResult:
+    """Capture *fake*'s org; its REST release listing is *rest*, or the fake's own."""
+    source = fake.rest_releases if rest is None else rest
+    return capture(
+        "org", ACCOUNTS, graphql=fake, rest_releases=source, captured_at="2026-12-15T00:00:00Z"
+    )
 
 
 def edges(result: CaptureResult) -> list[tuple[str, str, str, str, bool, bool]]:
@@ -300,7 +305,7 @@ def test_app_login_forms_are_fleet() -> None:
             return {"repository": {"issues": _plain([page])}}
         return {"repository": {"pullRequests": _plain([]), "releases": _plain([])}}
 
-    result = capture("org", ACCOUNTS, graphql=answer, captured_at="t")
+    result = capture("org", ACCOUNTS, graphql=answer, rest_releases=_no_releases, captured_at="t")
     assert result.graph.outside_items == [
         OutsideItem("comment", "repo#1", 5006, "wphillipmoore-vergil-user"),
         OutsideItem("comment", "repo#1", 5007, "wphillipmoore"),
@@ -309,6 +314,10 @@ def test_app_login_forms_are_fleet() -> None:
 
 def _plain(nodes: list[Any]) -> dict[str, Any]:
     return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}
+
+
+def _no_releases(org: str, repo: str) -> list[dict[str, Any]]:
+    return []
 
 
 def test_name_match_wrong_type_is_outside() -> None:
@@ -497,8 +506,9 @@ def _set(path: Any, key: str, value: object) -> Any:
 def test_a_response_not_shaped_as_expected_is_refused(
     operation: str, mutate: Any, message: str
 ) -> None:
+    fake = one_of_each()
     with pytest.raises(CaptureError, match=message):
-        run(corrupted(one_of_each(), operation, mutate))
+        run(corrupted(fake, operation, mutate), fake.rest_releases)
 
 
 def test_more_comments_of_a_missing_node_is_refused() -> None:
@@ -511,7 +521,7 @@ def test_more_comments_of_a_missing_node_is_refused() -> None:
         return fake(query, **variables)
 
     with pytest.raises(CaptureError, match="node"):
-        run(answer)
+        run(answer, fake.rest_releases)
 
 
 def test_a_release_with_a_null_note_holds_no_text() -> None:
@@ -522,12 +532,129 @@ def test_a_release_with_a_null_note_holds_no_text() -> None:
         "CutoverReleases",
         lambda d: d["repository"]["releases"]["nodes"][0].update(description=None),
     )
-    assert run(answer).graph.outside_items == []
+    assert run(answer, fake.rest_releases).graph.outside_items == []
+
+
+# --- release authors -----------------------------------------------------------
+
+
+def _release_items(result: CaptureResult) -> list[tuple[str, str, str]]:
+    return [(i.kind, i.ref, i.author) for i in result.graph.outside_items]
+
+
+def test_bot_release_is_fleet_when_rest_names_a_bot() -> None:
+    fake = FakeOrg()
+    # GraphQL types a bot's release author as User; REST gives the real type, Bot.
+    fake.release("repo", "v1", by=("github-actions", "User"), rest_type="Bot", note="notes")
+    assert run(fake).graph.outside_items == []
+
+
+def test_bot_release_rest_login_with_bot_suffix_is_fleet() -> None:
+    fake = FakeOrg()
+    fake.release("repo", "v1", by=("github-actions", "User"), rest_type="Bot", note="notes")
+    rest = fake.rest_releases("org", "repo")
+    rest[0]["author"]["login"] = "github-actions[bot]"
+    assert run(fake, lambda org, repo: rest).graph.outside_items == []
+
+
+def test_release_by_unlisted_user_is_outside() -> None:
+    fake = FakeOrg()
+    fake.release("repo", "v1", by=OUTSIDER, note="notes")
+    assert _release_items(run(fake)) == [("release-note", "repo@v1", "mallory")]
+
+
+def test_release_by_listed_name_with_wrong_rest_type_is_outside() -> None:
+    fake = FakeOrg()
+    fake.release("repo", "v1", by=("github-actions", "User"), note="notes")
+    assert _release_items(run(fake)) == [("release-note", "repo@v1", "github-actions")]
+
+
+def test_release_by_listed_name_with_explicit_user_rest_type_is_outside() -> None:
+    fake = FakeOrg()
+    fake.release("repo", "v1", by=("github-actions", "User"), rest_type="User", note="notes")
+    assert _release_items(run(fake)) == [("release-note", "repo@v1", "github-actions")]
+
+
+def test_non_release_by_listed_name_with_user_typename_stays_outside() -> None:
+    fake = FakeOrg()
+    fake.issue("repo", 1, by=("github-actions", "User"), body="an issue body")
+    fake.release("repo", "v1", by=("github-actions", "User"), rest_type="Bot", note="notes")
+    assert [(i.kind, i.ref, i.author) for i in run(fake).graph.outside_items] == [
+        ("issue-body", "repo#1", "github-actions")
+    ]
+
+
+def test_release_by_null_author_stays_ghost_outside() -> None:
+    fake = FakeOrg()
+    fake.release("repo", "v1", by=None, note="notes")
+    assert _release_items(run(fake)) == [("release-note", "repo@v1", "ghost")]
+
+
+def _with_rest(fake: FakeOrg, mutate: Any) -> Any:
+    def rest(org: str, repo: str) -> list[dict[str, Any]]:
+        listing = fake.rest_releases(org, repo)
+        mutate(listing)
+        return listing
+
+    return rest
+
+
+def _bot_release() -> FakeOrg:
+    fake = FakeOrg()
+    fake.release("repo", "v1", by=("github-actions", "User"), rest_type="Bot", note="notes")
+    return fake
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda rest: rest.clear(), "has no REST release with id"),
+        (lambda rest: rest[0].update(id="9"), "a REST release of repo has no usable id"),
+        (lambda rest: rest[0].update(author=None), "has no author"),
+        (lambda rest: rest[0].pop("author"), "has no author"),
+        (lambda rest: rest[0]["author"].update(login="dependabot"), "names 'dependabot'"),
+        (lambda rest: rest[0]["author"].update(login=None), "names None as the author"),
+        (lambda rest: rest[0]["author"].update(type=None), "no usable type"),
+        (lambda rest: rest[0]["author"].update(type=5), "no usable type"),
+    ],
+)
+def test_release_whose_two_reads_disagree_is_refused(mutate: Any, message: str) -> None:
+    fake = _bot_release()
+    with pytest.raises(CaptureError, match=message):
+        run(fake, _with_rest(fake, mutate))
+
+
+def test_default_rest_reader_reads_the_release_listing(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str | None, str | None]] = []
+
+    def paginated(endpoint: str, key: str | None = None, *, jq: str | None = None) -> list[object]:
+        calls.append((endpoint, key, jq))
+        return [{"id": 1, "author": {"login": "github-actions", "type": "Bot"}}]
+
+    monkeypatch.setattr(github, "read_json_paginated", paginated)
+    assert capture_releases("org", "repo") == [
+        {"id": 1, "author": {"login": "github-actions", "type": "Bot"}}
+    ]
+    assert calls == [
+        (
+            "repos/org/repo/releases",
+            None,
+            "[.[] | {id, author: (if .author == null then null"
+            " else {login: .author.login, type: .author.type} end)}]",
+        )
+    ]
+
+
+def test_default_rest_reader_refuses_a_non_object_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github, "read_json_paginated", lambda *args, **kwargs: ["bad"])
+    with pytest.raises(ValueError, match="non-object"):
+        capture_releases("org", "repo")
 
 
 def test_capture_defaults_to_the_github_client_and_now(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = epic_with_tasks()
     monkeypatch.setattr(github, "graphql", fake)
+    monkeypatch.setattr(github, "read_json_paginated", lambda *args, **kwargs: [])
     result = capture("org", ACCOUNTS)
     assert result.graph.captured_at.endswith("Z")
     assert len(result.graph.edges) == 2
