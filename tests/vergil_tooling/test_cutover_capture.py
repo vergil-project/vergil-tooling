@@ -13,6 +13,7 @@ from vergil_tooling.lib import github
 from vergil_tooling.lib.cutover.accounts import Accounts
 from vergil_tooling.lib.cutover.capture import CaptureError, CaptureResult, capture
 from vergil_tooling.lib.cutover.capture import _rest_releases as capture_releases
+from vergil_tooling.lib.cutover.checkpoint import Checkpoint, CheckpointError
 from vergil_tooling.lib.cutover.graph import OutsideItem, write_graph
 
 ACCOUNTS = Accounts(
@@ -389,7 +390,7 @@ def test_every_connection_is_read_to_its_end() -> None:
     assert "CutoverMoreComments" in fake.calls
 
 
-@pytest.mark.parametrize("name", ["labels", "subIssues", "blockedBy", "reviews", "reviewComments"])
+@pytest.mark.parametrize("name", ["labels", "subIssues", "blockedBy"])
 def test_a_list_too_long_for_one_read_is_refused(name: str) -> None:
     fake = FakeOrg()
     fake.issue("repo", 1)
@@ -397,6 +398,28 @@ def test_a_list_too_long_for_one_read_is_refused(name: str) -> None:
     fake.overflow.add(name)
     with pytest.raises(CaptureError, match="more .* than one read takes"):
         run(fake)
+
+
+def test_many_reviews_and_review_comments_are_read_whole() -> None:
+    fake = FakeOrg()
+    fake.pull(
+        "repo",
+        2,
+        reviews=[(OUTSIDER, f"r{i}", [(OUTSIDER, f"c{i}{j}") for j in range(5)]) for i in range(5)],
+    )
+    items = run(fake).graph.outside_items
+    assert len([i for i in items if i.kind == "review"]) == 5
+    assert len([i for i in items if i.kind == "review-comment"]) == 25
+    assert "CutoverMoreReviews" in fake.calls
+    assert "CutoverMoreReviewComments" in fake.calls
+
+
+def test_a_pull_with_one_page_of_reviews_asks_for_no_more() -> None:
+    fake = FakeOrg(page_size=10)
+    fake.pull("repo", 2, reviews=[(OUTSIDER, "r", [(OUTSIDER, "c")])])
+    run(fake)
+    assert "CutoverMoreReviews" not in fake.calls
+    assert "CutoverMoreReviewComments" not in fake.calls
 
 
 def corrupted(fake: FakeOrg, operation: str, mutate: Any) -> Any:
@@ -658,3 +681,215 @@ def test_capture_defaults_to_the_github_client_and_now(monkeypatch: pytest.Monke
     result = capture("org", ACCOUNTS)
     assert result.graph.captured_at.endswith("Z")
     assert len(result.graph.edges) == 2
+
+
+# --- resuming ------------------------------------------------------------------
+
+IDENTITY = {"org": "org", "accounts": "digest", "tool": "2.1.0"}
+STAMP = "2026-12-15T00:00:00Z"
+
+
+class Cut:
+    """Answers as *fake* does, but fails call number *at* (1-based) as a rate limit would."""
+
+    def __init__(self, fake: FakeOrg, at: int | None = None) -> None:
+        self.fake = fake
+        self.at = at
+        self.count = 0
+        self.done: list[tuple[str, dict[str, Any]]] = []
+        self.failed: tuple[str, dict[str, Any]] | None = None
+
+    def __call__(self, query: str, **variables: Any) -> dict[str, object]:
+        self.count += 1
+        name = query.split("(")[0].split()[-1]
+        if self.count == self.at:
+            self.failed = (name, dict(variables))
+            raise RuntimeError("rate limited")
+        data = self.fake(query, **variables)
+        self.done.append((name, dict(variables)))
+        return data
+
+
+def capture_with(graphql: Any, rest: Any, checkpoint: Checkpoint | None = None) -> CaptureResult:
+    return capture(
+        "org",
+        ACCOUNTS,
+        graphql=graphql,
+        rest_releases=rest,
+        captured_at=STAMP,
+        checkpoint=checkpoint,
+    )
+
+
+def graph_bytes(result: CaptureResult, path: Path) -> bytes:
+    write_graph(path, result.graph)
+    return path.read_bytes()
+
+
+def many_org() -> FakeOrg:
+    """Several repos, pages of issues, PRs, reviews, review comments and releases."""
+    fake = FakeOrg()
+    comments = [(OUTSIDER, f"c{i}") for i in range(3)]
+    fake.issue("alpha", 1, labels=EPIC, subs=("alpha#2", "alpha#3"), comments=comments)
+    fake.issue("alpha", 2, parent="alpha#1", by=OUTSIDER, body="two")
+    fake.issue("alpha", 3, parent="alpha#1", blockers=("alpha#2",), comments=[(FLEET, "m")])
+    fake.issue("alpha", 4, by=OUTSIDER, body="four")
+    reviews = [(OUTSIDER, f"r{i}", [(OUTSIDER, f"rc{i}{j}") for j in range(3)]) for i in range(3)]
+    fake.issue("alpha", 7, by=OUTSIDER, body="seven", comments=comments)
+    fake.pull("alpha", 5, by=OUTSIDER, body="pr", comments=comments, reviews=reviews)
+    fake.pull("alpha", 6, reviews=[(FLEET, "fine", [])])
+    fake.pull("alpha", 8, by=OUTSIDER, body="eight", reviews=reviews)
+    fake.release("alpha", "v1", by=OUTSIDER, note="n1")
+    fake.release("alpha", "v2", by=("github-actions", "User"), rest_type="Bot", note="n2")
+    fake.release("alpha", "v3", by=OUTSIDER, note="n3")
+    fake.issue("beta", 1, labels=EPIC, subs=("beta#2",))
+    fake.issue("beta", 2, parent="beta#1", by=OUTSIDER, body="b", comments=[(OUTSIDER, "x")])
+    fake.release("beta", "v1", by=OUTSIDER, note="b1")
+    fake.issue("gamma", 1, by=OUTSIDER, body="g")
+    return fake
+
+
+def page_section(name: str, variables: dict[str, Any]) -> str | None:
+    """The checkpoint section a page request reads, or None for a follow-up request."""
+    sections = {
+        "CutoverRepos": "repos",
+        "CutoverIssues": f"{variables.get('repo')}/issues",
+        "CutoverPulls": f"{variables.get('repo')}/pulls",
+        "CutoverReleases": f"{variables.get('repo')}/releases",
+    }
+    return sections.get(name)
+
+
+def test_a_finished_read_leaves_no_checkpoint(tmp_path: Path) -> None:
+    fake = many_org()
+    state = tmp_path / "state.json"
+    cp = Checkpoint(state, IDENTITY)
+    result = capture_with(Cut(fake), fake.rest_releases, cp)
+    assert not cp.resumed
+    assert not state.exists()
+    assert result.graph == run(many_org()).graph
+
+
+def test_a_cut_short_read_resumes_to_the_same_graph_at_every_cut_point(tmp_path: Path) -> None:
+    fake = many_org()
+    reference = Cut(fake)
+    expected = capture_with(reference, fake.rest_releases)
+    expected_bytes = graph_bytes(expected, tmp_path / "expected.json")
+    total = reference.count
+    assert total > 20
+    assert {"CutoverMoreComments", "CutoverMoreReviews", "CutoverMoreReviewComments"} <= set(
+        fake.calls
+    )
+    for cut in range(1, total):
+        state = tmp_path / f"state-{cut}.json"
+        first = Cut(fake, at=cut)
+        with pytest.raises(RuntimeError, match="rate limited"):
+            capture_with(first, fake.rest_releases, Checkpoint(state, IDENTITY))
+        assert state.exists() == (cut > 1), f"cut {cut}"
+        saved = json.loads(state.read_text())["sections"] if state.exists() else {}
+
+        second = Cut(fake)
+        cp = Checkpoint(state, IDENTITY)
+        resumed = capture_with(second, fake.rest_releases, cp)
+
+        assert cp.resumed == (cut > 1), f"cut {cut}"
+        assert resumed.problems == expected.problems, f"cut {cut}"
+        assert graph_bytes(resumed, tmp_path / "resumed.json") == expected_bytes, f"cut {cut}"
+        assert not state.exists(), f"cut {cut}"
+        assert first.failed in second.done, f"cut {cut}: the failed request is retried"
+        started: set[str] = set()
+        for name, variables in second.done:
+            section = page_section(name, variables)
+            if section is None:
+                continue  # a follow-up of a page being read again
+            saved_section = saved.get(section)
+            assert saved_section is None or not saved_section["done"], f"cut {cut}: {section}"
+            if section not in started:
+                # A section read again starts at the cursor it saved; its later pages follow on.
+                started.add(section)
+                after = None if saved_section is None else saved_section["after"]
+                assert variables.get("after") == after, (
+                    f"cut {cut}: {section} resumes at its cursor"
+                )
+
+
+def test_a_resumed_read_logs_that_it_resumed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = many_org()
+    state = tmp_path / "state.json"
+    with pytest.raises(RuntimeError, match="rate limited"):
+        capture_with(Cut(fake, at=3), fake.rest_releases, Checkpoint(state, IDENTITY))
+    caplog.set_level("INFO", logger="vergil_tooling.lib.cutover.capture")
+    capture_with(Cut(fake), fake.rest_releases, Checkpoint(state, IDENTITY))
+    assert [r.getMessage() for r in caplog.records] == [f"resuming from {state}"]
+
+
+def test_the_rest_listing_is_read_once_and_only_for_a_release_with_an_author() -> None:
+    reads: list[str] = []
+
+    def counting(fake: FakeOrg) -> Any:
+        def rest(org: str, repo: str) -> list[dict[str, Any]]:
+            reads.append(repo)
+            return fake.rest_releases(org, repo)
+
+        return rest
+
+    ghost = FakeOrg()
+    ghost.release("repo", "v1", by=None, note="x")
+    run(ghost, counting(ghost))
+    assert reads == []
+
+    two = FakeOrg()
+    two.release("repo", "v1", by=OUTSIDER, note="x")
+    two.release("repo", "v2", by=OUTSIDER, note="y")
+    run(two, counting(two))
+    assert reads == ["repo"]
+
+
+_PULL = {
+    "repo": "repo",
+    "number": 1,
+    "body": {"item_id": 1, "author": {"login": None, "typename": None}, "text": ""},
+    "comments": [],
+    "reviews": [],
+    "review_comments": [],
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "items"),
+    [
+        ("repos", [5]),
+        ("repo/issues", [{"number": 1}]),
+        ("repo/pulls", ["x"]),
+        ("repo/pulls", [{**_PULL, "reviews": "x"}]),
+    ],
+)
+def test_a_saved_item_that_cannot_be_read_is_refused(
+    tmp_path: Path, key: str, items: list[Any]
+) -> None:
+    state = tmp_path / "state.json"
+    cp = Checkpoint(state, IDENTITY)
+    cp.record("repos", ["repo"], None, done=True)
+    cp.record(key, items, None, done=True)
+    fake = FakeOrg()
+    fake.issue("repo", 1)
+    with pytest.raises(CheckpointError, match=f"holds an unreadable {key}; delete it"):
+        capture_with(fake, fake.rest_releases, Checkpoint(state, IDENTITY))
+    assert state.exists()
+
+
+def test_a_saved_section_is_returned_without_a_read_once_done(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    cp = Checkpoint(state, IDENTITY)
+    cp.record("repos", ["repo"], None, done=True)
+    cp.record("repo/issues", [], None, done=True)
+    cp.record("repo/pulls", [], None, done=True)
+    cp.record("repo/releases", [], None, done=True)
+    fake = FakeOrg()
+    fake.issue("repo", 1)
+    answered = Cut(fake)
+    result = capture_with(answered, fake.rest_releases, Checkpoint(state, IDENTITY))
+    assert answered.done == []
+    assert result.graph.issues == {}
