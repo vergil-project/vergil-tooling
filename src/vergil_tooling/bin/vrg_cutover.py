@@ -1,12 +1,19 @@
 """The cutover tools that move an org from GitHub to the local Forgejo.
 
-``vrg-cutover capture --org <org> --accounts <file> --out <path> [--check]``
+``vrg-cutover capture --org <org> --accounts <file> --out <path> [--state <path>] [--check]``
 reads the org's sub-issue graph, its ``Blocked-by:`` lines and native
 blocked-by links, and every item of outside-authored text, from GitHub. It
 lists every problem (a shape the migration cannot map) and every outside item
 by kind and author, never by text. With ``--check`` it writes nothing; without
 it, it writes the link graph file to ``--out`` once no problem remains. Exits 0
 when no problem remains, 1 when any does or the read fails, 2 on a usage error.
+A read keeps its progress in a state file, ``--state`` (default: ``--out`` with
+``.state`` appended), saved after each page it reads. A read cut short, by the
+GraphQL rate limit say, is resumed by running again with the same arguments; a
+finished read removes the state file, and ``--check`` does the same. A state
+file written for another org, accounts file or tool version is refused, not
+reused: delete it, or name another with ``--state``. The GraphQL rate-limit
+budget of each page is logged at info level on stderr.
 
 ``vrg-cutover fold-advisories --org <org> --forge-org <forge-org> [--close]``
 writes each GitHub security advisory of the org onto the Forgejo issues it
@@ -33,8 +40,11 @@ The org is always a flag with no default.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import logging
 import sys
 from collections import Counter
+from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -43,6 +53,7 @@ from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.cutover import advisories as advisories_lib
 from vergil_tooling.lib.cutover import capture as capture_lib
 from vergil_tooling.lib.cutover.accounts import AccountsError, load_accounts
+from vergil_tooling.lib.cutover.checkpoint import Checkpoint, CheckpointError
 from vergil_tooling.lib.cutover.graph import GraphFileError, read_graph, write_graph
 from vergil_tooling.lib.cutover.replay import (
     DecisionsError,
@@ -159,13 +170,34 @@ def _fold(args: argparse.Namespace) -> int:
     return 0
 
 
+def _identity(args: argparse.Namespace) -> dict[str, str]:
+    """What a state file is for: the org, the accounts file's bytes, and the tool version."""
+    return {
+        "org": args.org,
+        "accounts": hashlib.sha256(Path(args.accounts).read_bytes()).hexdigest(),
+        "tool": metadata.version("vergil-tooling"),
+    }
+
+
 def _capture(args: argparse.Namespace) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    state = Path(args.state) if args.state is not None else Path(f"{args.out}.state")
     try:
         accounts = load_accounts(Path(args.accounts))
+        checkpoint = Checkpoint(state, _identity(args))
         with github.target_org(args.org):
-            result = capture_lib.capture(args.org, accounts)
+            result = capture_lib.capture(args.org, accounts, checkpoint=checkpoint)
+    except CheckpointError as exc:
+        print(f"vrg-cutover: {exc}", file=sys.stderr)
+        return 1
     except (AccountsError, capture_lib.CaptureError, github.GitHubAPIError, RuntimeError) as exc:
         print(f"vrg-cutover: {exc}", file=sys.stderr)
+        if state.exists():
+            print(
+                f"vrg-cutover: progress is kept in {state}; run again with the same arguments"
+                " to resume.",
+                file=sys.stderr,
+            )
         return 1
     _report(result)
     if result.problems:
@@ -203,6 +235,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--accounts", required=True, help="TOML file listing the fleet's accounts and their types"
     )
     cap.add_argument("--out", required=True, help="Where to write the link graph file")
+    cap.add_argument(
+        "--state",
+        help="The state file a rerun with the same arguments resumes from"
+        " (default: --out with .state appended)",
+    )
     cap.add_argument(
         "--check", action="store_true", help="List problems and outside items; write nothing"
     )

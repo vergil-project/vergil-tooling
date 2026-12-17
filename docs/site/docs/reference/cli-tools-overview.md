@@ -1519,6 +1519,14 @@ With `--check` it writes nothing; without it, it writes the link graph file to
 types come from the `--accounts` TOML file, never from code. The org is a flag
 with no default.
 
+A read keeps its progress in a state file, `--state` (default: `--out` with
+`.state` appended), saved after each page it reads. A read cut short, by the
+GraphQL rate limit say, resumes when the same command is run again with the
+same arguments, and a finished read removes the state file; `--check` does the
+same. A state file written for another org, accounts file or tool version is
+refused, not reused: delete it, or name another with `--state`. The GraphQL
+rate-limit budget of each page is logged at info level on stderr.
+
 `vrg-cutover fold-advisories` writes every GitHub security advisory of the org,
 in every state, onto the Forgejo issues it tracks: one comment whose first line
 is `<!-- advisory: <GHSA-id> -->` followed by the advisory's summary and
