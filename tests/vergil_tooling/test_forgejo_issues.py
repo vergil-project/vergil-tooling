@@ -72,6 +72,26 @@ def test_list_comments_shows_both_authors() -> None:
     ]
 
 
+def test_list_comments_reads_every_comment_in_one_unpaged_read() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        for n in range(72):
+            fake.add_comment(1, f"c{n}", author="agent")
+        got = issues.list_comments(_c(fake), _ref(1))
+        queries = [r[1].partition("?")[2] for r in fake.calls("GET")]
+    assert [c.body for c in got] == [f"c{n}" for n in range(72)]
+    assert queries == [""]
+
+
+def test_list_comments_that_is_not_a_list_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.force("GET", f"/api/v1/repos/{OWNER}/{REPO}/issues/1/comments", 200, {"x": 1})
+        with pytest.raises(ForgejoError, match="did not return a list") as exc:
+            issues.list_comments(_c(fake), _ref(1))
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/issues/1/comments"
+
+
 def test_list_issues_reads_every_issue_and_pull_of_a_repo_open_or_closed() -> None:
     with ForgeFake() as fake:
         fake.add_issue(1, original_author="outsider")
