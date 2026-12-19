@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, cast
 
 from vergil_tooling.lib import branch_names, epics, forge_access, github, pr_path, retry, trust
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.forgejo import issues as forge_issues
 from vergil_tooling.lib.forgejo import pulls
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
 from vergil_tooling.lib.git import (
@@ -1369,6 +1370,12 @@ def _check_issue_is_open_task(branch: str) -> str | None:
         return None
     number = parsed.number
     try:
+        forge_slug = _forge_issue_repo()
+    except _ISSUE_READ_ERRORS as exc:
+        return _issue_read_refusal(branch, number, str(exc).strip() or type(exc).__name__)
+    if forge_slug is not None:
+        return _check_forge_issue_is_open_task(branch, forge_slug, number)
+    try:
         raw = github.read_json("issue", "view", number, "--json", "state,labels")
     except _ISSUE_READ_ERRORS as exc:
         return _issue_read_refusal(branch, number, str(exc).strip() or type(exc).__name__)
@@ -1385,6 +1392,111 @@ def _check_issue_is_open_task(branch: str) -> str | None:
             "new task and use its number."
         )
     return _check_issue_opener(branch, number)
+
+
+def _forge_issue_repo() -> str | None:
+    """The forge ``owner/repo`` of the current clone's ``origin``, or ``None`` off the forge.
+
+    A forge ``origin`` that names no single ``owner/repo`` raises
+    :class:`ValueError`, so the caller refuses (fail closed): the issue cannot
+    be read from a repository that cannot be named.
+    """
+    forge = forge_access.configured_forge_origin()
+    if forge is None or forge_access.forge_origin_for(Path.cwd()) is None:
+        return None
+    origin_url = _git_read("remote", "get-url", "origin")
+    repo = forge_access.forge_repo(origin_url, forge)
+    if repo is None:
+        raise ValueError(f"origin {origin_url!r} names no one repository on the forge")
+    return repo
+
+
+_FORGE_READ_ERRORS = (
+    ForgejoError,
+    ForgeCredentialError,
+    TypeError,
+    ValueError,
+    KeyError,
+    OSError,
+)
+
+# The forge account a migration records unattributed history under: content it
+# holds without an ``original_author`` is of unknown authorship, never trusted.
+_FORGE_MIGRATION_ACCOUNT = "migrator"
+
+
+def _forge_issue_refusal(branch: str, ref: str, reason: str) -> str:
+    """The refusal when forge issue *ref* cannot be read to vet *branch*."""
+    return (
+        f"cannot create {branch}: could not read forge issue {ref} to confirm it is "
+        f"an open task, not an epic or archive ({reason}). Check that "
+        f"'vrg-forge-issue read {ref}' works here (forge credential, network, and "
+        "that the issue exists in this repo), then retry."
+    )
+
+
+def _check_forge_issue_is_open_task(branch: str, repo: str, number: str) -> str | None:
+    """:func:`_check_issue_is_open_task` for a clone whose ``origin`` is on the forge.
+
+    The issue is read through the forge client, and the same refusals apply:
+    an epic or archive, an issue that is not open, a pull request in place of
+    an issue, and an issue not opened by a trusted author. A failed read, or
+    a malformed one, refuses with the forge's error and never passes as "a task".
+    """
+    owner, _, name = repo.partition("/")
+    ref = epics.IssueRef(owner, name, int(number))
+    try:
+        found = forge_issues.get_issue(forge_client(), ref)
+    except _FORGE_READ_ERRORS as exc:
+        return _forge_issue_refusal(branch, ref.slug, str(exc).strip() or type(exc).__name__)
+    if found.is_pull:
+        return (
+            f"cannot create {branch}: {ref.slug} is a pull request, not an issue; "
+            "a branch carries an open task's work."
+        )
+    kind = epics.non_task_kind_of_labels(set(found.labels))
+    if kind is not None:
+        return epics.non_task_refusal_message(branch, ref.slug, kind)
+    if found.state != "open":
+        return (
+            f"{branch} ({ref.slug}) is not an open issue (state: {found.state}); "
+            "a branch carries an open task's work. Reopen the issue, or create a "
+            "new task and use its number."
+        )
+    return _check_forge_issue_opener(branch, ref, found)
+
+
+def _check_forge_issue_opener(
+    branch: str, ref: epics.IssueRef, found: forge_issues.ForgeIssue
+) -> str | None:
+    """Refuse *branch* when forge issue *ref* was not opened by a trusted author.
+
+    The opener is the GitHub author a migration recorded, else the forge
+    account that holds the text; an item the migration account holds with no
+    recorded author is of unknown authorship. The login must be one the
+    trusted-authors configuration names (human, agent, or the org's automation
+    App). The forge reports no account type, so only the login is judged. No
+    configuration to judge by refuses too (fail closed).
+    """
+    try:
+        authors = trust.load_trusted_authors()
+    except (TrustedAuthorsNotConfiguredError, ValueError) as exc:
+        return (
+            f"cannot create {branch}: could not confirm who opened forge issue {ref.slug} "
+            f"({exc}). A task's branch needs an issue opened by a trusted author."
+        )
+    login = trust.normalise_login(found.original_author or found.author)
+    automation = trust.org_config(authors, ref.owner)
+    trusted = login in (*authors.human, *authors.agents) or (
+        automation is not None and login == automation.automation_app
+    )
+    unattributed = found.original_author is None and found.author == _FORGE_MIGRATION_ACCOUNT
+    if trusted and not unattributed:
+        return None
+    return (
+        f"cannot create {branch}: stopped before any write: forge issue {ref.slug} was "
+        f"opened by an untrusted author ({login}). The human decides next."
+    )
 
 
 def _check_issue_opener(branch: str, number: str) -> str | None:
