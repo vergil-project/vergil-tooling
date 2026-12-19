@@ -32,6 +32,8 @@ from vergil_tooling.bin.vrg_git import (
     main,
 )
 from vergil_tooling.lib import epics, github, retry, trust
+from vergil_tooling.lib.forgejo import issues as forge_issues
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.pr_workflow import engine
 from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
@@ -69,6 +71,15 @@ def _no_open_pr_lookup(request: pytest.FixtureRequest, monkeypatch: pytest.Monke
     """
     if "open_prs" not in request.fixturenames:
         monkeypatch.setattr(vrg_git, "_check_open_pr_push", lambda _spec: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_forge_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured, so the GitHub tests never read the machine's forge file.
+
+    The forge tests (:class:`TestCheckForgeIssueIsOpenTask`) configure one.
+    """
+    monkeypatch.setattr(vrg_git.forge_access, "configured_forge_origin", lambda: None)
 
 
 # -- no arguments -------------------------------------------------------------
@@ -3525,6 +3536,190 @@ class TestCheckIssueIsOpenTask:
         assert rc == 1
         mock_run.assert_not_called()
         assert "is an epic, not a task" in capsys.readouterr().err
+
+
+# -- the forge read in a forge clone (#5925) -----------------------------------
+
+_FORGE = "http://forge.home.arpa:3000"
+_FORGE_ORIGIN = f"{_FORGE}/org/repo.git"
+_FORGE_REF = epics.IssueRef("org", "repo", 12)
+
+
+def _forge_issue(**fields: Any) -> forge_issues.ForgeIssue:
+    """An open, ordinary task opened by the trusted human, unless *fields* say otherwise."""
+    base: dict[str, Any] = {
+        "ref": _FORGE_REF,
+        "title": "a task",
+        "body": "a body",
+        "state": "open",
+        "labels": frozenset(),
+        "author": "human",
+        "original_author": None,
+        "is_pull": False,
+    }
+    return forge_issues.ForgeIssue(**{**base, **fields})
+
+
+class _ForgeFake:
+    """The forge a forge clone's tests read: one issue, or one error to raise."""
+
+    def __init__(self) -> None:
+        self.issue = _forge_issue()
+        self.error: Exception | None = None
+        self.refs: list[epics.IssueRef] = []
+
+    def get_issue(self, _client: object, ref: epics.IssueRef) -> forge_issues.ForgeIssue:
+        self.refs.append(ref)
+        if self.error is not None:
+            raise self.error
+        return self.issue
+
+
+@pytest.fixture
+def forge(monkeypatch: pytest.MonkeyPatch) -> _ForgeFake:
+    """A clone whose ``origin`` is the forge's ``org/repo``; the forge answers from the fake."""
+    monkeypatch.setattr(vrg_git.forge_access, "configured_forge_origin", lambda: _FORGE)
+    monkeypatch.setattr(vrg_git.forge_access, "forge_origin_for", lambda _root, **_kw: _FORGE)
+    monkeypatch.setattr(vrg_git, "_git_read", lambda *_args, **_kw: _FORGE_ORIGIN)
+    monkeypatch.setattr(vrg_git, "forge_client", lambda: object())
+    fake = _ForgeFake()
+    monkeypatch.setattr(vrg_git.forge_issues, "get_issue", fake.get_issue)
+    return fake
+
+
+class TestCheckForgeIssueIsOpenTask:
+    """In a forge clone the task issue is read from the forge, with the same refusals."""
+
+    @staticmethod
+    def _check(branch: str = "feature/12-ok") -> tuple[str | None, MagicMock]:
+        with patch("vergil_tooling.bin.vrg_git.github.read_json") as mock_read:
+            return _check_issue_is_open_task(branch), mock_read
+
+    def test_open_task_allowed_without_github(self, forge: _ForgeFake) -> None:
+        msg, mock_read = self._check()
+        assert msg is None
+        assert forge.refs == [_FORGE_REF]
+        mock_read.assert_not_called()
+
+    def test_forge_repo_is_the_origin_repo(self, forge: _ForgeFake) -> None:
+        assert vrg_git._forge_issue_repo() == "org/repo"
+
+    def test_no_forge_configured_has_no_forge_repo(
+        self, forge: _ForgeFake, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(vrg_git.forge_access, "configured_forge_origin", lambda: None)
+        assert vrg_git._forge_issue_repo() is None
+
+    def test_origin_elsewhere_reads_github(
+        self, forge: _ForgeFake, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A forge configured on this machine but an origin on GitHub: the GitHub path.
+        monkeypatch.setattr(vrg_git.forge_access, "forge_origin_for", lambda _root, **_kw: None)
+        assert vrg_git._forge_issue_repo() is None
+        with patch(
+            "vergil_tooling.bin.vrg_git.github.read_json", return_value=_OPEN_TASK
+        ) as mock_read:
+            assert _check_issue_is_open_task("feature/12-ok") is None
+        mock_read.assert_called_once_with("issue", "view", "12", "--json", "state,labels")
+        assert forge.refs == []
+
+    def test_origin_naming_no_one_repo_refuses(
+        self, forge: _ForgeFake, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            vrg_git, "_git_read", lambda *_args, **_kw: f"{_FORGE}/org/repo/extra.git"
+        )
+        msg, mock_read = self._check()
+        assert msg is not None
+        assert msg.startswith("cannot create feature/12-ok: could not read issue #12")
+        assert "names no one repository on the forge" in msg
+        mock_read.assert_not_called()
+        assert forge.refs == []
+
+    @pytest.mark.parametrize("kind", ["epic", "archive"])
+    def test_non_task_refused_with_shared_message(self, forge: _ForgeFake, kind: str) -> None:
+        forge.issue = _forge_issue(labels=frozenset({kind, "adhoc"}))
+        msg, _ = self._check("bugfix/40-umbrella")
+        assert msg == epics.non_task_refusal_message("bugfix/40-umbrella", "org/repo#12", kind)
+
+    def test_closed_issue_refused(self, forge: _ForgeFake) -> None:
+        forge.issue = _forge_issue(state="closed")
+        msg, _ = self._check()
+        assert msg is not None
+        assert "feature/12-ok (org/repo#12) is not an open issue (state: closed)" in msg
+
+    def test_pull_request_refused(self, forge: _ForgeFake) -> None:
+        forge.issue = _forge_issue(is_pull=True)
+        msg, _ = self._check()
+        assert msg is not None
+        assert "org/repo#12 is a pull request, not an issue" in msg
+
+    def test_untrusted_opener_refused(self, forge: _ForgeFake) -> None:
+        forge.issue = _forge_issue(author="drive-by")
+        msg, _ = self._check()
+        assert msg is not None
+        assert msg.startswith("cannot create feature/12-ok: stopped before any write")
+        assert "opened by an untrusted author (drive-by)" in msg
+
+    def test_migrated_item_judged_by_original_author(self, forge: _ForgeFake) -> None:
+        # The migration account holds the item; the recorded GitHub author is trusted.
+        forge.issue = _forge_issue(author="migrator", original_author="human")
+        assert self._check()[0] is None
+
+    def test_migrated_item_with_untrusted_original_author_refused(self, forge: _ForgeFake) -> None:
+        forge.issue = _forge_issue(author="migrator", original_author="drive-by")
+        msg, _ = self._check()
+        assert msg is not None
+        assert "opened by an untrusted author (drive-by)" in msg
+
+    def test_unattributed_migrated_item_refused(self, forge: _ForgeFake) -> None:
+        # Held by the migration account with no recorded author: unknown authorship.
+        forge.issue = _forge_issue(author="migrator", original_author=None)
+        msg, _ = self._check()
+        assert msg is not None
+        assert "opened by an untrusted author (migrator)" in msg
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ForgejoError(500, "GET", "/x", "boom"),
+            ForgeCredentialError("no forge token"),
+            KeyError("title"),
+        ],
+    )
+    def test_failed_forge_read_refuses(self, forge: _ForgeFake, error: Exception) -> None:
+        # Fail closed: an issue the forge cannot be asked about is never taken as "a task".
+        forge.error = error
+        msg, mock_read = self._check()
+        assert msg is not None
+        assert msg.startswith("cannot create feature/12-ok: could not read forge issue org/repo#12")
+        assert str(error) in msg
+        mock_read.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            TrustedAuthorsNotConfiguredError("no trusted-authors configuration"),
+            ValueError("bad trusted-authors file"),
+        ],
+    )
+    def test_no_trusted_authors_to_judge_by_refuses(
+        self, forge: _ForgeFake, monkeypatch: pytest.MonkeyPatch, error: Exception
+    ) -> None:
+        def unavailable() -> object:
+            raise error
+
+        monkeypatch.setattr(trust, "load_trusted_authors", unavailable)
+        msg, _ = self._check()
+        assert msg is not None
+        assert "could not confirm who opened forge issue org/repo#12" in msg
+        assert str(error) in msg
+
+    def test_switch_create_in_forge_clone_allowed(self, forge: _ForgeFake) -> None:
+        with patch("vergil_tooling.bin.vrg_git.github.read_json") as mock_read:
+            assert _check_new_branch_name("switch", ["-c", "feature/12-ok"]) is None
+        mock_read.assert_not_called()
+        assert forge.refs == [_FORGE_REF]
 
 
 # -- `branch <name>` is a creation path too (#3606) ----------------------------
