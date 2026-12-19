@@ -7,7 +7,9 @@ import pytest
 
 from tests.vergil_tooling.forgejo_fake import REPO, ForgeFake
 from vergil_tooling.lib import forge_access
+from vergil_tooling.lib.forgejo import client as client_mod
 from vergil_tooling.lib.forgejo.client import (
+    PAGE_LIMIT,
     ForgeCredentialError,
     ForgejoClient,
     ForgejoError,
@@ -67,24 +69,50 @@ def test_an_empty_body_is_none() -> None:
 
 def test_paged_get_reads_every_page_and_stops_on_a_short_one() -> None:
     with ForgeFake() as fake:
-        fake.add_issue(1)
-        for n in range(120):
-            fake.add_comment(1, f"c{n}", author="a")
-        rows = _client(fake).request("GET", f"{_BASE}/issues/1/comments", paged=True)
+        for n in range(1, 121):
+            fake.add_issue(n)
+        rows = _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
     assert isinstance(rows, list)
-    assert [r["body"] for r in rows] == [f"c{n}" for n in range(120)]
+    assert [r["number"] for r in rows] == list(range(1, 121))
     assert [r[1].split("?")[1] for r in fake.requests] == [
-        "page=1&limit=50",
-        "page=2&limit=50",
-        "page=3&limit=50",
+        "state=all&page=1&limit=50",
+        "state=all&page=2&limit=50",
+        "state=all&page=3&limit=50",
     ]
 
 
 def test_paged_get_keeps_a_query_already_in_the_path() -> None:
     with ForgeFake() as fake:
         fake.add_issue(1)
-        _client(fake).request("GET", f"{_BASE}/issues/1/comments?since=x", paged=True)
-    assert fake.requests[0][1].endswith("?since=x&page=1&limit=50")
+        _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert fake.requests[0][1].endswith("?state=all&page=1&limit=50")
+
+
+def test_paged_get_of_an_empty_list_stops_on_the_empty_page() -> None:
+    with ForgeFake() as fake:
+        rows = _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert rows == []
+    assert len(fake.requests) == 1
+
+
+def test_paged_get_that_repeats_a_full_page_is_an_error_naming_the_path() -> None:
+    with ForgeFake() as fake:
+        fake.force("GET", f"/api/v1{_BASE}/issues", 200, [{"n": n} for n in range(PAGE_LIMIT)])
+        with pytest.raises(ForgejoError, match="repeats page 1") as exc:
+            _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert exc.value.path == f"{_BASE}/issues?state=all"
+    assert len(fake.requests) == 2
+
+
+def test_paged_get_past_the_page_cap_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_mod, "MAX_PAGES", 2)
+    with ForgeFake() as fake:
+        for n in range(1, 101):
+            fake.add_issue(n)
+        with pytest.raises(ForgejoError, match="ran past 2 pages") as exc:
+            _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert exc.value.path == f"{_BASE}/issues?state=all"
+    assert len(fake.requests) == 2
 
 
 def test_paged_read_that_is_not_a_list_is_an_error() -> None:
