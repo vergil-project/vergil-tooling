@@ -36,7 +36,11 @@ from vergil_tooling.lib.forgejo import issues as forge_issues
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.pr_workflow import engine
 from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
-from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
+from vergil_tooling.lib.trusted_authors import (
+    OrgConfig,
+    TrustedAuthors,
+    TrustedAuthorsNotConfiguredError,
+)
 
 # `gh issue view --json state,labels` for an open, ordinary task: what the
 # branch-creation guard (#3592) must see before it lets an issue branch through.
@@ -3714,6 +3718,45 @@ class TestCheckForgeIssueIsOpenTask:
         assert msg is not None
         assert "could not confirm who opened forge issue org/repo#12" in msg
         assert str(error) in msg
+
+    @staticmethod
+    def _with_automation_app(monkeypatch: pytest.MonkeyPatch) -> None:
+        # The org "org" runs the automation App "vergil-bot"; no other App is named.
+        authors = TrustedAuthors(
+            human=("human",),
+            agents=("vergil-user",),
+            orgs={"org": OrgConfig(automation_app="vergil-bot")},
+        )
+        monkeypatch.setattr(trust, "load_trusted_authors", lambda: authors)
+
+    def test_automation_app_opener_allowed(
+        self, forge: _ForgeFake, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._with_automation_app(monkeypatch)
+        forge.issue = _forge_issue(author="vergil-bot[bot]")
+        assert self._check()[0] is None
+
+    def test_automation_app_of_another_org_refused(
+        self, forge: _ForgeFake, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The same App login, but the issue lives in an org whose stanza names no such App.
+        self._with_automation_app(monkeypatch)
+        monkeypatch.setattr(vrg_git, "_git_read", lambda *_args, **_kw: f"{_FORGE}other/repo.git")
+        forge.issue = _forge_issue(author="vergil-bot[bot]")
+        msg, _ = self._check()
+        assert msg is not None
+        assert "opened by an untrusted author (vergil-bot)" in msg
+        assert forge.refs == [epics.IssueRef("other", "repo", 12)]
+
+    def test_other_app_opener_refused(
+        self, forge: _ForgeFake, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A bot login that is not the stanza's App is refused in the org that has one.
+        self._with_automation_app(monkeypatch)
+        forge.issue = _forge_issue(author="other-bot[bot]")
+        msg, _ = self._check()
+        assert msg is not None
+        assert "opened by an untrusted author (other-bot)" in msg
 
     def test_switch_create_in_forge_clone_allowed(self, forge: _ForgeFake) -> None:
         with patch("vergil_tooling.bin.vrg_git.github.read_json") as mock_read:
