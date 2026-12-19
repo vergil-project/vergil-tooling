@@ -3540,8 +3540,8 @@ class TestCheckIssueIsOpenTask:
 
 # -- the forge read in a forge clone (#5925) -----------------------------------
 
-_FORGE = "http://forge.home.arpa:3000"
-_FORGE_ORIGIN = f"{_FORGE}/org/repo.git"
+_FORGE = "http://forge.home.arpa:3000/"
+_FORGE_ORIGIN = f"{_FORGE}org/repo.git"
 _FORGE_REF = epics.IssueRef("org", "repo", 12)
 
 
@@ -3591,7 +3591,7 @@ class TestCheckForgeIssueIsOpenTask:
     """In a forge clone the task issue is read from the forge, with the same refusals."""
 
     @staticmethod
-    def _check(branch: str = "feature/12-ok") -> tuple[str | None, MagicMock]:
+    def _check(branch: str = "feature/12-ok") -> tuple[str | None, MagicMock | AsyncMock]:
         with patch("vergil_tooling.bin.vrg_git.github.read_json") as mock_read:
             return _check_issue_is_open_task(branch), mock_read
 
@@ -3627,7 +3627,7 @@ class TestCheckForgeIssueIsOpenTask:
         self, forge: _ForgeFake, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            vrg_git, "_git_read", lambda *_args, **_kw: f"{_FORGE}/org/repo/extra.git"
+            vrg_git, "_git_read", lambda *_args, **_kw: f"{_FORGE}org/repo/extra.git"
         )
         msg, mock_read = self._check()
         assert msg is not None
