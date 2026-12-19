@@ -3640,7 +3640,7 @@ class TestCheckForgeIssueIsOpenTask:
     def test_non_task_refused_with_shared_message(self, forge: _ForgeFake, kind: str) -> None:
         forge.issue = _forge_issue(labels=frozenset({kind, "adhoc"}))
         msg, _ = self._check("bugfix/40-umbrella")
-        assert msg == epics.non_task_refusal_message("bugfix/40-umbrella", "org/repo#12", kind)
+        assert msg == epics.non_task_refusal_message("bugfix/40-umbrella", "org/repo#40", kind)
 
     def test_closed_issue_refused(self, forge: _ForgeFake) -> None:
         forge.issue = _forge_issue(state="closed")
