@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 
 API_PREFIX = "/api/v1"
 PAGE_LIMIT = 50
+# A paged read gives up after this many pages: far above any real list, so a forge that
+# never runs out of rows fails loudly instead of looping forever.
+MAX_PAGES = 1000
 TIMEOUT_SECONDS = 30
 
 
@@ -99,22 +102,32 @@ class ForgejoClient:
         ``paged=True`` (a ``GET`` list) pages are read with ``page``/``limit``
         until a short page, and the concatenated list is returned. An empty
         body is returned as ``None``.
+
+        A paged read fails loudly, never truncating or looping: a full page
+        that repeats the one before it, or running past :data:`MAX_PAGES`, is a
+        :class:`ForgejoError` naming *path*. Only an endpoint that takes
+        ``page``/``limit`` may be paged; the issue-comments route does not (see
+        :func:`vergil_tooling.lib.forgejo.issues.list_comments`).
         """
         if not path.startswith("/"):
             raise ValueError(f"forge path {path!r} must start with '/'")
         if not paged:
             return self._send(method, path, path, json, ok)
         rows: list[object] = []
-        page = 1
-        while True:
+        previous: object = None
+        for page in range(1, MAX_PAGES + 1):
             sep = "&" if "?" in path else "?"
             got = self._send(method, f"{path}{sep}page={page}&limit={PAGE_LIMIT}", path, json, ok)
             if not isinstance(got, list):
                 raise ForgejoError(200, method, path, "a paged read did not return a list")
+            if got == previous:
+                message = f"page {page} repeats page {page - 1}; the forge ignores paging"
+                raise ForgejoError(200, method, path, message)
             rows.extend(got)
             if len(got) < PAGE_LIMIT:
                 return rows
-            page += 1
+            previous = got
+        raise ForgejoError(200, method, path, f"a paged read ran past {MAX_PAGES} pages")
 
     def request_bytes(self, path: str, *, ok: tuple[int, ...] = (200,)) -> bytes:
         """``GET`` ``/api/v1<path>`` and return the body undecoded (a raw file or an archive).

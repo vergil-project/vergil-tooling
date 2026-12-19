@@ -192,8 +192,8 @@ class ForgeFake:
                 return 412, {"message": "blocked by open dependencies"}
             issue["state"] = payload["state"]
             return 201, issue
-        if sub == "comments" and method == "GET":
-            return 200, self._page(self.comments.get(number, []), params)
+        if sub == "comments" and method == "GET":  # Forgejo 17 ignores page/limit here
+            return 200, self.comments.get(number, [])
         if sub == "comments" and method == "POST":
             comment_id = self.add_comment(number, payload["body"], author="agent")
             return 201, {"id": comment_id}

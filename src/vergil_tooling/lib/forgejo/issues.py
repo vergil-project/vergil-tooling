@@ -109,8 +109,19 @@ def list_issues(c: ForgejoClient, repo: str) -> list[ForgeIssue]:
 
 
 def list_comments(c: ForgejoClient, ref: IssueRef) -> list[ForgeComment]:
-    """Read every comment of an issue, oldest first."""
-    rows = _rows(c.request("GET", _path(ref, "/comments"), paged=True), ref.slug)
+    """Read every comment of an issue, oldest first, in one unpaged read.
+
+    The issue-comments route takes no ``page``/``limit`` in Forgejo 17: its
+    swagger (``templates/swagger/v1_json.tmpl`` in codeberg.org/forgejo/forgejo,
+    branch v17.0, commit a6161221d8ee540e12e947f9ce8deca6acde2404; operation
+    ``issueGetComments``) lists neither, and the forge returns every comment on
+    each page, so a paged read would never end. A non-list reply is an error.
+    """
+    path = _path(ref, "/comments")
+    value = c.request("GET", path)
+    if not isinstance(value, list):
+        raise ForgejoError(200, "GET", path, "the comments read did not return a list")
+    rows = _rows(value, ref.slug)
     return [
         ForgeComment(
             id=int(row["id"]),
