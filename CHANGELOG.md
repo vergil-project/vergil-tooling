@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.387] - 2026-12-19
+
+### Chores
+
+- uv lock --upgrade
+
+### Features
+
+- read the task issue from the forge in a forge clone (#5927)
+
 ## [2.1.386] - 2026-12-19
 
 ### Bug fixes
