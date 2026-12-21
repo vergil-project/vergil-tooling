@@ -1552,9 +1552,13 @@ human has kept the item in the `--decisions` file
 (`keep = [{ ref = "<repo>#<N>", author = "<login>" }]`). `vrg-cutover verify`
 compares the forge with the graph and prints each difference (a missing issue,
 a missing or extra dependency, an edge whose kind does not match the
-dependent's labels, a continuation not closed, and an issue or PR body or
-comment whose original author is outside the fleet and not kept), never any
-text, and exits 1 if there is one. The author check walks every issue and PR,
+dependent's labels, a continuation not closed, an issue or PR body or comment
+whose original author is outside the fleet and not kept, a fleet account's
+issue and PR bodies and comments that the forge does not show as posted by its
+`forge_login`, counted per account and kind (`lost-authorship`, so a `Ghost`
+poster on a fleet item is one; an account with no `forge_login`, a bot say, is
+not checked), and a fleet item whose GitHub ID differs from the accounts file's
+(`account-id-mismatch`)), never any text, and exits 1 if there is one. The author check walks every issue and PR,
 with their comments, of each repo named by `--repo` (one for each repo of the
 fixed set; nothing lists the org's repos), whether or not the graph names it, so
 an outside item on an issue with no link is reported. A failed page read ends
