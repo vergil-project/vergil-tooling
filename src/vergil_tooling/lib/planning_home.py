@@ -21,13 +21,13 @@ The check never echoes an origin URL, which can carry credentials.
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import forge_access, git, github, live_branches
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
 
 class PlanningHomeError(Exception):
@@ -58,7 +58,7 @@ def _clones(org: str, roots: Sequence[Path]) -> list[Path]:
 
 
 def require_github_home(org: str, *, roots: Sequence[Path] | None = None) -> None:
-    """Return when GitHub is the home of ``<org>/.github``; raise :class:`PlanningHomeError` otherwise.
+    """Return when GitHub is the home of ``<org>/.github``; else raise :class:`PlanningHomeError`.
 
     With no forge configured on this machine the home is GitHub and nothing is
     read. Otherwise the ``origin`` of each ``<org>/.github`` clone under *roots*
@@ -93,7 +93,9 @@ def require_github_home(org: str, *, roots: Sequence[Path] | None = None) -> Non
         if forge_repo is not None and forge_repo.casefold() == target:
             forged.append(clone)
         elif github_repo is None or github_repo.casefold() != target:
-            unknown.append(f"{clone}: its origin names neither the forge nor GitHub's {org}/.github")
+            unknown.append(
+                f"{clone}: its origin names neither the forge nor GitHub's {org}/.github"
+            )
     if forged:
         msg = (
             f"{org}/.github is forge-hosted: its epic and planning issues are on the forge "

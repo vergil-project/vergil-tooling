@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.vergil_tooling.planning_home_world import configure_forge, forge_hosted_home
+from tests.vergil_tooling.planning_home_world import (
+    configure_forge,
+    forge_hosted_home,
+    no_forge_configured,
+)
 from tests.vergil_tooling.transcript_world import (
     AUTHORS,
     NOW,
@@ -27,6 +31,12 @@ from vergil_tooling.lib import (
 from vergil_tooling.lib import transcript_sweep as ts
 from vergil_tooling.lib.shared_paths import SharedPaths, SharedPathsError
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured here, so the sweep and archive read GitHub as they always have."""
+    no_forge_configured(monkeypatch)
 
 
 @pytest.fixture()

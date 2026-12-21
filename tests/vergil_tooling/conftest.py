@@ -37,7 +37,6 @@ from vergil_tooling.bin import vrg_vm
 from vergil_tooling.lib import (
     automation_identity,
     conan_token,
-    forge_access,
     github,
     host_pins,
     identity_mode,
@@ -194,18 +193,6 @@ def _hermetic_host_pins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(
         host_pins, "default_pins_path", lambda: tmp_path / "vergil-config" / "host-pins.toml"
     )
-
-
-@pytest.fixture(autouse=True)
-def _hermetic_forge_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point the services forge origin file at an absent per-test path (no forge configured).
-
-    :func:`forge_access.configured_forge_origin` reads ``~/.config/vergil``; on a
-    machine with a forge, the planning-home check (``planning_home``) would refuse the
-    GitHub reads the tests stub. A test that configures a forge monkeypatches it itself.
-    """
-    absent = tmp_path / "absent-forge"
-    monkeypatch.setattr(forge_access, "services_forge_origin_path", lambda: absent / "origin")
 
 
 @pytest.fixture(autouse=True)

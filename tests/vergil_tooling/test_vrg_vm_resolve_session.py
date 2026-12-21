@@ -11,11 +11,21 @@ from typing import Any
 
 import pytest
 
-from tests.vergil_tooling.planning_home_world import configure_forge, forge_hosted_home
+from tests.vergil_tooling.planning_home_world import (
+    configure_forge,
+    forge_hosted_home,
+    no_forge_configured,
+)
 from vergil_tooling.bin import vrg_vm_resolve_session as r
 from vergil_tooling.lib import epics
 
 UTC = datetime.UTC
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured here, so the label check reads GitHub as it always has."""
+    no_forge_configured(monkeypatch)
 
 
 def test_last_activity_reads_last_timestamped_entry(tmp_path: Path) -> None:
@@ -807,7 +817,9 @@ def test_label_check_passes_a_temporary_label_on_a_forge_hosted_home(
     monkeypatch.setattr(r, "_store", lambda *_a: _StubStore(None))
     monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
     assert _resolve("vergil-project/tooling", label="adhoc-spike") == 0
-    assert capture_exec == [["claude", "--session-id", "SID", "-n", "adhoc-spike:vergil-project/tooling"]]
+    assert capture_exec == [
+        ["claude", "--session-id", "SID", "-n", "adhoc-spike:vergil-project/tooling"]
+    ]
 
 
 # --- plan_resume (seam-based exact-name attach, issue #2607) ---

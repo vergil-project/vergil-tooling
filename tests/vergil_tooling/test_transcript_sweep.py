@@ -5,7 +5,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.vergil_tooling.planning_home_world import configure_forge, forge_hosted_home
+from tests.vergil_tooling.planning_home_world import (
+    configure_forge,
+    forge_hosted_home,
+    no_forge_configured,
+)
 from tests.vergil_tooling.transcript_world import (
     AUTHORS,
     NOW,
@@ -16,7 +20,7 @@ from tests.vergil_tooling.transcript_world import (
     sid,
     workspace_slug,
 )
-from vergil_tooling.lib import epics, github, planning_home, session_store, trusted_authors, trust
+from vergil_tooling.lib import epics, github, planning_home, session_store, trust, trusted_authors
 from vergil_tooling.lib import transcript_sweep as ts
 from vergil_tooling.lib.gh_version import GhVersionError
 from vergil_tooling.lib.shared_paths import SharedPaths, SharedPathsError
@@ -26,6 +30,12 @@ if TYPE_CHECKING:
     from vergil_tooling.lib.transcript_sweep import SweepReport
 
 ORG = "org"
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured here, so the sweep reads GitHub as it always has."""
+    no_forge_configured(monkeypatch)
 
 
 @pytest.fixture()

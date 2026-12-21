@@ -8,15 +8,21 @@ forge the machine records and the roots the check searches.
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import forge_access, live_branches
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import pytest
 
 FORGE_ORIGIN = "http://forge.home.arpa:3300/"
+
+
+def no_forge_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Record no forge on this machine, so the planning-home check passes through to GitHub."""
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: None)
 
 
 def _git(*args: str) -> None:
