@@ -424,3 +424,195 @@ def test_remove_dependency() -> None:
         issues.add_dependency(_c(fake), _ref(1), _ref(2))
         issues.remove_dependency(_c(fake), _ref(1), _ref(2))
         assert issues.dependencies(_c(fake), _ref(1)) == []
+
+
+def _list_query(fake: ForgeFake) -> str:
+    """The query of the first list read, without the paging the client adds."""
+    first = fake.calls("GET")[0][1]
+    return first.partition("?")[2].replace("&page=1&limit=50", "")
+
+
+def _list_query_all(fake: ForgeFake) -> str:
+    return "&".join(r[1].partition("?")[2] for r in fake.calls("GET"))
+
+
+def test_list_issues_with_no_filters_asks_for_every_state_and_kind() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.add_issue(2, state="closed")
+        fake.add_issue(3, pull=True)
+        got = issues.list_issues(_c(fake), f"{OWNER}/{REPO}")
+    assert _list_query(fake) == "state=all"
+    assert [i.ref.number for i in got] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("state", "numbers"),
+    [("open", [1, 3]), ("closed", [2]), ("all", [1, 2, 3])],
+)
+def test_list_issues_filters_by_state(state: str, numbers: list[int]) -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.add_issue(2, state="closed")
+        fake.add_issue(3, pull=True)
+        got = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", state=state)
+    assert [i.ref.number for i in got] == numbers
+
+
+@pytest.mark.parametrize(("kind", "numbers"), [("issues", [1, 2]), ("pulls", [3])])
+def test_list_issues_filters_by_kind(kind: str, numbers: list[int]) -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.add_issue(2, state="closed")
+        fake.add_issue(3, pull=True)
+        got = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", kind=kind)
+    assert [i.ref.number for i in got] == numbers
+    assert _list_query(fake) == f"state=all&type={kind}"
+
+
+def test_list_issues_filters_by_every_label_named() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, labels=("epic", "x"))
+        fake.add_issue(2, labels=("epic",))
+        fake.add_issue(3, labels=("x",))
+        both = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", labels=("epic", "x"))
+        one = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", labels=("epic",))
+    assert [i.ref.number for i in both] == [1]
+    assert [i.ref.number for i in one] == [1, 2]
+    assert "labels=epic%2Cx" in _list_query_all(fake)
+
+
+def test_list_issues_searches_title_and_body_case_insensitively() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, title="Fix the Foo parser")
+        fake.add_issue(2, title="Other", body="mentions FOO bar")
+        fake.add_issue(3, title="Unrelated", body="nothing")
+        by_title = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", query="foo PARSER")
+        by_body = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", query="bar")
+        none = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", query="absent")
+    assert [i.ref.number for i in by_title] == [1]
+    assert [i.ref.number for i in by_body] == [2]
+    assert none == []
+
+
+def test_list_issues_url_encodes_the_search_text() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, title="two words here")
+        fake.add_issue(2, title="twowords")
+        none = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", query="two words & more=x")
+        got = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", query="two words")
+    assert none == []
+    assert [i.ref.number for i in got] == [1]
+    assert "q=two+words" in _list_query_all(fake)
+
+
+def test_list_issues_combines_the_filters() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, title="target", labels=("epic",), state="closed")
+        fake.add_issue(2, title="target", labels=("epic",))
+        fake.add_issue(3, title="target", pull=True, labels=("epic",))
+        got = issues.list_issues(
+            _c(fake),
+            f"{OWNER}/{REPO}",
+            state="open",
+            labels=("epic",),
+            query="target",
+            kind="issues",
+        )
+    assert [i.ref.number for i in got] == [2]
+
+
+@pytest.mark.parametrize("state", ["", "OPEN", "merged", "all "])
+def test_list_issues_with_an_unknown_state_is_a_value_error(state: str) -> None:
+    with ForgeFake() as fake, pytest.raises(ValueError, match="state"):
+        issues.list_issues(_c(fake), f"{OWNER}/{REPO}", state=state)
+    assert fake.calls() == []
+
+
+@pytest.mark.parametrize("kind", ["", "pull", "Pulls", "issue"])
+def test_list_issues_with_an_unknown_kind_is_a_value_error(kind: str) -> None:
+    with ForgeFake() as fake, pytest.raises(ValueError, match="kind"):
+        issues.list_issues(_c(fake), f"{OWNER}/{REPO}", kind=kind)
+    assert fake.calls() == []
+
+
+def test_list_issues_with_a_comma_in_a_label_is_a_value_error() -> None:
+    with ForgeFake() as fake, pytest.raises(ValueError, match="comma"):
+        issues.list_issues(_c(fake), f"{OWNER}/{REPO}", labels=("a,b",))
+    assert fake.calls() == []
+
+
+def test_list_issues_with_an_empty_query_sends_no_search() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        got = issues.list_issues(_c(fake), f"{OWNER}/{REPO}", query="")
+    assert [i.ref.number for i in got] == [1]
+    assert _list_query(fake) == "state=all"
+
+
+def test_edit_body_replaces_the_body_with_one_patch() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, body="old", labels=("keep",))
+        issues.edit_body(_c(fake), _ref(1), "new\r\nbody\n")
+        assert fake.issues[1]["body"] == "new\r\nbody\n"
+        assert issues.get_issue(_c(fake), _ref(1)).labels == frozenset({"keep"})
+        patches = fake.calls("PATCH")
+    assert patches == [("PATCH", f"/api/v1{_path(1)}", "token tok", {"body": "new\r\nbody\n"})]
+
+
+def test_edit_body_of_a_missing_issue_is_an_error_naming_the_path() -> None:
+    with ForgeFake() as fake, pytest.raises(ForgejoError) as exc:
+        issues.edit_body(_c(fake), _ref(9), "x")
+    assert exc.value.status == 404
+    assert exc.value.path == _path(9)
+
+
+def test_reopen_sets_the_state_open() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, state="closed")
+        issues.reopen(_c(fake), _ref(1))
+        assert issues.get_issue(_c(fake), _ref(1)).state == "open"
+    assert [r[3] for r in fake.calls("PATCH")] == [{"state": "open"}]
+
+
+def test_ensure_label_creates_a_missing_label_once() -> None:
+    with ForgeFake() as fake:
+        created = issues.ensure_label(
+            _c(fake), f"{OWNER}/{REPO}", "epic", color="#00ff00", description="an epic"
+        )
+        again = issues.ensure_label(_c(fake), f"{OWNER}/{REPO}", "epic")
+        posts = fake.calls("POST")
+    assert (created, again) == (True, False)
+    assert len(posts) == 1
+    assert posts[0][1] == f"/api/v1/repos/{OWNER}/{REPO}/labels"
+    assert posts[0][3] == {"name": "epic", "color": "#00ff00", "description": "an epic"}
+
+
+def test_ensure_label_default_colour_and_description() -> None:
+    with ForgeFake() as fake:
+        assert issues.ensure_label(_c(fake), f"{OWNER}/{REPO}", "bug") is True
+    assert fake.calls("POST")[0][3] == {"name": "bug", "color": "#ededed", "description": ""}
+
+
+def test_ensure_label_that_exists_makes_no_create_request() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, labels=("epic",))
+        assert issues.ensure_label(_c(fake), f"{OWNER}/{REPO}", "epic") is False
+    assert fake.calls("POST") == []
+
+
+def test_ensure_label_matches_the_name_exactly() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, labels=("epic",))
+        assert issues.ensure_label(_c(fake), f"{OWNER}/{REPO}", "Epic") is True
+        assert issues.ensure_label(_c(fake), f"{OWNER}/{REPO}", "epi") is True
+    assert len(fake.calls("POST")) == 2
+
+
+def test_ensure_label_reads_every_page_of_labels() -> None:
+    with ForgeFake() as fake:
+        for n in range(1, 61):
+            fake.add_issue(n, labels=(f"label-{n}",))
+        assert issues.ensure_label(_c(fake), f"{OWNER}/{REPO}", "label-60") is False
+    label_reads = [r for r in fake.calls("GET") if r[1].partition("?")[0].endswith("/labels")]
+    assert len(label_reads) == 2  # 60 labels in two pages of 50 and 10, the count reached

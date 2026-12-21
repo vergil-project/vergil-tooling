@@ -12,6 +12,7 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
+from urllib.parse import unquote_plus
 
 OWNER = "org"
 REPO = "repo"
@@ -172,7 +173,10 @@ class ForgeFake:
 
     def _route(self, method: str, raw_path: str, payload: Any) -> tuple[int, Any]:  # noqa: C901, PLR0911, PLR0912
         path, _, query = raw_path.partition("?")
-        params = dict(p.split("=") for p in query.split("&") if p)
+        params = {
+            key: unquote_plus(value)
+            for key, _, value in (p.partition("=") for p in query.split("&") if p)
+        }
         if path == "/api/v1/user" and method == "GET":
             return 200, {"login": self.login}
         found = re.match(r"/api/v1/repos/([^/]+)/([^/]+)(?:/|$)", path)
@@ -202,6 +206,12 @@ class ForgeFake:
         if path == f"{base}/labels" and method == "GET":
             rows = [{"id": i, "name": n} for n, i in self.labels.items()]
             return 200, self._page(rows, params)
+        if path == f"{base}/labels" and method == "POST":
+            name = payload["name"]
+            if name in self.labels:
+                return 409, {"message": "label already exists"}
+            self.labels[name] = len(self.labels) + 1
+            return 201, {"id": self.labels[name], "name": name}
         m = re.fullmatch(rf"{re.escape(base)}/issues/(\d+)(?:/(\w+)(?:/(.+))?)?", path)
         if m is None:
             return 404, {"message": "not found"}
@@ -213,9 +223,11 @@ class ForgeFake:
             return 200, issue
         if sub is None and method == "PATCH":
             blockers = [d for d in self.deps.get(number, []) if self.issues[d]["state"] == "open"]
-            if payload["state"] == "closed" and blockers:
+            if payload.get("state") == "closed" and blockers:
                 return 412, {"message": "blocked by open dependencies"}
-            issue["state"] = payload["state"]
+            for key in ("state", "title", "body"):  # a PATCH carries any of these, or only some
+                if key in payload:
+                    issue[key] = payload[key]
             return 201, issue
         if sub == "comments" and method == "GET":  # Forgejo 17 ignores page/limit here
             return 200, self.comments.get(number, [])
@@ -239,14 +251,22 @@ class ForgeFake:
         return 404, {"message": "not found"}
 
     def _listed(self, repo: str, params: dict[str, str]) -> list[dict[str, Any]]:
-        """The issues of *repo* a list read asks for, by its ``state`` and ``type``."""
+        """The issues of *repo* a list read asks for: its ``state``, ``type``, ``labels`` and ``q``.
+
+        ``labels`` is comma-separated names, each of which the issue must carry; ``q`` is a
+        case-insensitive substring of the title or the body.
+        """
         state, kind = params.get("state", "open"), params.get("type", "")
+        wanted = [name for name in params.get("labels", "").split(",") if name]
+        query = params.get("q", "").lower()
         return [
             row
             for row in self.issues.values()
             if row["repository"]["name"] == repo
             and state in ("all", row["state"])
             and kind in ("", "pulls" if row["pull_request"] else "issues")
+            and all(name in {x["name"] for x in row["labels"]} for name in wanted)
+            and (not query or query in f"{row['title']}\n{row['body'] or ''}".lower())
         ]
 
     def _deps(

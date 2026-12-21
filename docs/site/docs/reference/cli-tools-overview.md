@@ -1458,6 +1458,13 @@ A write rewrites only the block: every other byte of the body is kept, and
 the block takes the line ending the body already uses (GitHub's web editor
 saves `\r\n`). A write that would not change the body is skipped.
 
+In a forge clone, whose `origin` is on the local Forgejo forge, the write and
+the reconcile comment go to the forge, not GitHub: an edit of the issue body,
+and a comment on the issue. The read is still the trust layer's. A forge error on the write is reported as the GitHub
+one is, with the same "the edit may not have been applied" message and exit 1.
+A forge credential refused before any request exits 1 with its path and
+"nothing was written". A forge call is never retried.
+
 Every operation reads the body through the trust layer, and counts it only
 when its author and every editor are trusted. A box a trusted human ticks in
 the web UI is a trusted edit; a body an outsider edited (a ticked box
@@ -4553,10 +4560,18 @@ body and comments, each under its author with `original author: <name>`
 whenever a migration recorded one (content attributed to the migration account
 `migrator` is migrated history of unknown authorship, never fleet-authored);
 `create --repo … --title … --body-file … [--label …]… [--epic <ref>]
-[--blocked-by <ref>]…`; `comment`; `label add|remove`; `close`; and
-`dep add|remove|list`. Links are Forgejo issue dependencies: `--epic` makes the
-epic depend on the new issue (membership) and `--blocked-by` makes the new
-issue depend on its blocker (ordering). The forge refuses a close while a
+[--blocked-by <ref>]…`; `comment`; `label add|remove`; `close`; `reopen`;
+`edit <ref> --body-file <file|->`, which replaces the body; `list --repo …
+[--state open|closed|all] [--label …]… [--search …] [--kind issues|pulls]
+[--json]`, one line per item (`<owner/repo#N>`, state, title) or one JSON list;
+`ensure-label --repo … [--color …] [--description …] <name>…`, which prints
+`created <name>` or `exists <name>` for each name; and `dep add|remove|list`.
+`list` reads every page; `--label` keeps the items that carry every label
+named, and `--search` matches the title or the body case-insensitively. Its
+`--json` objects carry the `migrated` flag `read` does. Links are Forgejo
+issue dependencies: `--epic` makes the epic depend on the new issue
+(membership) and `--blocked-by` makes the new issue depend on its blocker
+(ordering). The forge refuses a close while a
 blocker is open, and the command exits 1 naming the blockers. The credential is
 the machine's own: in an agent VM the agent's injected
 `~/.config/vergil/forge-token`, on the host the human's
@@ -4566,7 +4581,7 @@ naming its path; a guest never falls back to the host's credential.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_forge_issue` |
-| Args | `read`, `create`, `comment`, `label`, `close`, `dep` subcommands |
+| Args | `read`, `create`, `comment`, `label`, `close`, `reopen`, `edit`, `list`, `ensure-label`, `dep` subcommands |
 | Preconditions | The forge origin file (`~/.config/vergil/services-forge-origin`) and a forge token for this machine |
 | Failure mode | The forge's error (status, method and path) or a credential error on stderr |
 | Exit codes | 0 success, 1 error |
