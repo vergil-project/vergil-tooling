@@ -302,9 +302,7 @@ def test_add_refuses_a_clone_of_another_repository(repo: Path, capsys: Cap) -> N
     assert "run vrg-writer-ledger in a clone of acme/widget" in err
 
 
-def test_add_accepts_a_forge_origin_of_the_issue_repo(
-    repo: Path, forge: str, capsys: Cap
-) -> None:
+def test_add_accepts_a_forge_origin_of_the_issue_repo(repo: Path, forge: str, capsys: Cap) -> None:
     sha = _commit(repo, "feat: forge clone")
     _git(repo, "remote", "set-url", "origin", FORGE_REPO_URL)
     code, out, err = _run(_add(sha), capsys)
