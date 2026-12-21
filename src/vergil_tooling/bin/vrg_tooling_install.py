@@ -59,9 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"vrg-tooling-install: {exc}", file=sys.stderr)
         return 1
     origin = "the forge" if args.from_forge else "GitHub"
-    print(
-        f"vrg-tooling-install: installed {installed.ref} (commit {installed.sha}) from {origin}"
-    )
+    print(f"vrg-tooling-install: installed {installed.ref} (commit {installed.sha}) from {origin}")
     return 0
 
 
