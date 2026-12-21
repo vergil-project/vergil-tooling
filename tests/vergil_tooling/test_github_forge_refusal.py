@@ -159,7 +159,7 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     def recorder(
         args: Sequence[str], *rest: Any, **kwargs: Any
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> subprocess.CompletedProcess[Any]:
         argv = [str(a) for a in args]
         calls.append(argv)
         if argv[0] != "git":
