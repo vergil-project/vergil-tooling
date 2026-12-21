@@ -1259,7 +1259,7 @@ def github_lookups() -> Iterator[dict[str, MagicMock]]:
     with (
         patch("vergil_tooling.lib.git.github.get_installation_token") as installation,
         patch("vergil_tooling.lib.git.github.repo_installation_token") as repo,
-        patch("vergil_tooling.lib.git.github.registered_token") as registered,
+        patch("vergil_tooling.lib.git.github.registered_token", return_value=None) as registered,
     ):
         yield {"installation": installation, "repo": repo, "registered": registered}
 
