@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -18,6 +20,15 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ACCOUNTS = '[[account]]\nlogin = "wphillipmoore"\ntype = "User"\n'
+# The instant the capture clock reads (capture stamps captured_at with it).
+_PINNED_INSTANT = datetime(2026, 12, 21, 13, 29, 52)  # noqa: DTZ001
+
+
+def _clock_at(instant: datetime) -> Any:
+    """Patch the clock capture stamps captured_at with so it reads *instant*."""
+    clock = MagicMock()
+    clock.now.return_value = instant
+    return patch.object(capture_lib, "datetime", clock)
 
 
 @pytest.fixture
@@ -190,22 +201,62 @@ def test_an_interrupted_capture_resumes_on_rerun_to_the_same_graph(
 ) -> None:
     populate(org)
     reference = tmp_path / "reference.json"
-    assert vrg_cutover.main(argv(accounts, reference)) == 0
+    with _clock_at(_PINNED_INSTANT):
+        assert vrg_cutover.main(argv(accounts, reference)) == 0
     out = tmp_path / "graph.json"
     state = tmp_path / "graph.json.state"
     monkeypatch.setattr(github, "graphql", failing_on(org, 3))
-    assert vrg_cutover.main(argv(accounts, out, *extra)) == 1
+    with _clock_at(_PINNED_INSTANT):
+        assert vrg_cutover.main(argv(accounts, out, *extra)) == 1
     assert state.exists()
 
     monkeypatch.setattr(github, "graphql", org)
     caplog.set_level(logging.INFO)
-    assert vrg_cutover.main(argv(accounts, out, *extra)) == 0
+    with _clock_at(_PINNED_INSTANT):
+        assert vrg_cutover.main(argv(accounts, out, *extra)) == 0
     assert f"resuming from {state}" in caplog.text
     assert not state.exists()
     if extra == ():
         assert out.read_bytes() == reference.read_bytes()
     else:
         assert not out.exists()
+
+
+def test_a_resumed_capture_across_a_second_boundary_differs_only_in_its_stamp(
+    org: FakeOrg,
+    accounts: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    populate(org)
+    # The reference is stamped at :52 and the resumed capture at :53 (#5920 class).
+    reference_at = _PINNED_INSTANT
+    resumed_at = _PINNED_INSTANT + timedelta(seconds=1)
+    reference = tmp_path / "reference.json"
+    with _clock_at(reference_at):
+        assert vrg_cutover.main(argv(accounts, reference)) == 0
+    out = tmp_path / "graph.json"
+    state = tmp_path / "graph.json.state"
+    monkeypatch.setattr(github, "graphql", failing_on(org, 3))
+    with _clock_at(_PINNED_INSTANT):
+        assert vrg_cutover.main(argv(accounts, out)) == 1
+    assert state.exists()
+
+    monkeypatch.setattr(github, "graphql", org)
+    caplog.set_level(logging.INFO)
+    with _clock_at(resumed_at):
+        assert vrg_cutover.main(argv(accounts, out)) == 0
+    assert f"resuming from {state}" in caplog.text
+
+    reference_stamp = reference_at.strftime("%Y-%m-%dT%H:%M:%SZ").encode()
+    resumed_stamp = resumed_at.strftime("%Y-%m-%dT%H:%M:%SZ").encode()
+    assert reference_stamp != resumed_stamp
+    assert reference.read_bytes().count(reference_stamp) == 1
+    assert out.read_bytes().count(resumed_stamp) == 1
+    # Only the captured_at stamp is normalised; the rest of the graph must match exactly.
+    normalised = out.read_bytes().replace(resumed_stamp, reference_stamp)
+    assert normalised == reference.read_bytes()
 
 
 @pytest.mark.parametrize(
