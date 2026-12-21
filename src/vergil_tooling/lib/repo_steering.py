@@ -191,7 +191,7 @@ def projects_root(project_dir: Path) -> Path:
 def is_origin(clone: Path, slug: str) -> bool:
     """Return True when *clone*'s origin is ``slug`` (``owner/repo``), case-insensitively.
 
-    A clone whose origin names no GitHub repo is not. Raises
+    A clone whose origin names no GitHub or forge repo is not. Raises
     :class:`SteeringResolveError` when its remotes cannot be read.
     """
     try:
