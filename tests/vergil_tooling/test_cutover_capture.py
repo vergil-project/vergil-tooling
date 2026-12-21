@@ -8,13 +8,13 @@ from typing import Any
 
 import pytest
 
-from tests.vergil_tooling.cutover_fake import FLEET, OUTSIDER, Actor, FakeOrg
+from tests.vergil_tooling.cutover_fake import FLEET, OUTSIDER, Actor, FakeOrg, stable_id
 from vergil_tooling.lib import github
 from vergil_tooling.lib.cutover.accounts import Accounts
 from vergil_tooling.lib.cutover.capture import CaptureError, CaptureResult, capture
 from vergil_tooling.lib.cutover.capture import _rest_releases as capture_releases
 from vergil_tooling.lib.cutover.checkpoint import Checkpoint, CheckpointError
-from vergil_tooling.lib.cutover.graph import OutsideItem, write_graph
+from vergil_tooling.lib.cutover.graph import FleetItem, OutsideItem, write_graph
 
 ACCOUNTS = Accounts(
     types={
@@ -351,6 +351,103 @@ def test_outside_item_with_empty_text_not_listed() -> None:
     assert [(i.kind, i.ref) for i in result.graph.outside_items] == [("review-comment", "repo#2")]
 
 
+# --- fleet items ---------------------------------------------------------------
+
+
+def run_with(fake: FakeOrg, accounts: Accounts) -> CaptureResult:
+    """Capture *fake*'s org under *accounts*, which may give fleet accounts their GitHub ids."""
+    return capture(
+        "org", accounts, graphql=fake, rest_releases=fake.rest_releases, captured_at=STAMP
+    )
+
+
+def test_fleet_items_are_listed_with_login_and_id() -> None:
+    fake = FakeOrg()
+    fake.issue(
+        "repo",
+        1,
+        by=FLEET,
+        body="mine",
+        comments=[(("wphillipmoore-vergil-user", "Bot", 290013077), "bot"), (OUTSIDER, "theirs")],
+    )
+    result = run(fake)
+    assert result.graph.fleet_items == [
+        FleetItem("comment", "repo#1", 1001, "wphillipmoore-vergil-user", 290013077),
+        FleetItem("issue-body", "repo#1", 1000, "wphillipmoore", stable_id("wphillipmoore")),
+    ]
+    assert [(i.kind, i.author) for i in result.graph.outside_items] == [("comment", "mallory")]
+
+
+def test_every_kind_of_fleet_text_is_listed() -> None:
+    fake = FakeOrg()
+    fake.issue("repo", 1, body="issue", comments=[(FLEET, "c")])
+    fake.pull(
+        "repo",
+        2,
+        body="pr",
+        comments=[(FLEET, "pc")],
+        reviews=[(FLEET, "review", [(FLEET, "inline")])],
+    )
+    fake.release("repo", "v1", note="notes")
+    result = run(fake)
+    assert sorted((i.kind, i.ref) for i in result.graph.fleet_items) == [
+        ("comment", "repo#1"),
+        ("comment", "repo#2"),
+        ("issue-body", "repo#1"),
+        ("pr-body", "repo#2"),
+        ("release-note", "repo@v1"),
+        ("review", "repo#2"),
+        ("review-comment", "repo#2"),
+    ]
+    assert {i.author for i in result.graph.fleet_items} == {"wphillipmoore"}
+    assert result.graph.outside_items == []
+
+
+def test_outside_and_ghost_authors_are_not_fleet_items() -> None:
+    fake = FakeOrg()
+    fake.issue("repo", 1, by=OUTSIDER, body="x", comments=[(None, "ghost text")])
+    assert run(fake).graph.fleet_items == []
+
+
+def test_fleet_text_that_is_empty_is_not_listed() -> None:
+    fake = FakeOrg()
+    fake.issue("repo", 1, by=FLEET, body=" ", comments=[(FLEET, "\n\t")])
+    fake.pull("repo", 2, by=FLEET, body="", reviews=[(FLEET, "", [(FLEET, "kept")])])
+    fake.release("repo", "v1", note="")
+    assert [(i.kind, i.ref) for i in run(fake).graph.fleet_items] == [("review-comment", "repo#2")]
+
+
+def test_a_fleet_author_with_no_id_is_refused() -> None:
+    fake = FakeOrg()
+    fake.issue("repo", 1, comments=[(("wphillipmoore", "User", None), "text")])
+    with pytest.raises(CaptureError, match="repo#1's comment 1001 is by the fleet account"):
+        run(fake)
+
+
+def test_a_fleet_item_with_no_text_needs_no_id() -> None:
+    fake = FakeOrg()
+    fake.issue("repo", 1, by=("wphillipmoore", "User", None), body="  ")
+    assert run(fake).graph.fleet_items == []
+
+
+def test_a_github_id_that_differs_from_the_accounts_file_is_refused() -> None:
+    accounts = Accounts(types=ACCOUNTS.types, github_ids={"wphillipmoore": 3788880})
+    fake = FakeOrg()
+    fake.issue("repo", 1, by=("wphillipmoore", "User", 42), body="text")
+    with pytest.raises(
+        CaptureError, match="GitHub id 3788880, but repo#1's issue-body 1000 is by id 42"
+    ):
+        run_with(fake, accounts)
+
+
+def test_a_github_id_that_matches_the_accounts_file_is_accepted() -> None:
+    accounts = Accounts(types=ACCOUNTS.types, github_ids={"wphillipmoore": 3788880})
+    fake = FakeOrg()
+    fake.issue("repo", 1, by=("wphillipmoore", "User", 3788880), body="text")
+    fleet = run_with(fake, accounts).graph.fleet_items
+    assert fleet == [FleetItem("issue-body", "repo#1", 1000, "wphillipmoore", 3788880)]
+
+
 def test_capture_is_byte_stable(tmp_path: Path) -> None:
     def build(order: list[int]) -> FakeOrg:
         fake = FakeOrg(page_size=1 + order[0] % 2)
@@ -489,6 +586,16 @@ def _set(path: Any, key: str, value: object) -> Any:
         ("CutoverIssues", _drop(_issue, "author"), "no author"),
         ("CutoverIssues", _set(_issue, "author", "bob"), "author"),
         ("CutoverIssues", _set(_issue, "author", {"login": "bob"}), "__typename"),
+        (
+            "CutoverIssues",
+            _set(_issue, "author", {"login": "bob", "__typename": "User", "databaseId": True}),
+            "databaseId",
+        ),
+        (
+            "CutoverIssues",
+            _set(_issue, "author", {"login": "bob", "__typename": "Bot", "databaseId": None}),
+            "databaseId",
+        ),
         ("CutoverIssues", _set(_issue, "body", 5), "body"),
         ("CutoverIssues", _set(_issue, "parent", 5), "parent"),
         ("CutoverIssues", _drop(_issue, "labels"), "labels"),
@@ -852,7 +959,11 @@ def test_the_rest_listing_is_read_once_and_only_for_a_release_with_an_author() -
 _PULL = {
     "repo": "repo",
     "number": 1,
-    "body": {"item_id": 1, "author": {"login": None, "typename": None}, "text": ""},
+    "body": {
+        "item_id": 1,
+        "author": {"login": None, "typename": None, "author_id": None},
+        "text": "",
+    },
     "comments": [],
     "reviews": [],
     "review_comments": [],
@@ -880,6 +991,44 @@ def test_a_saved_item_that_cannot_be_read_is_refused(
     with pytest.raises(CheckpointError, match=f"holds an unreadable {key}; delete it"):
         capture_with(fake, fake.rest_releases, Checkpoint(state, IDENTITY))
     assert state.exists()
+
+
+def test_a_saved_author_with_no_author_id_is_refused(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    cp = Checkpoint(state, IDENTITY)
+    cp.record("repos", ["repo"], None, done=True)
+    no_author_id = {
+        **_PULL,
+        "body": {"item_id": 1, "author": {"login": None, "typename": None}, "text": ""},
+    }
+    cp.record("repo/pulls", [no_author_id], None, done=True)
+    fake = FakeOrg()
+    fake.issue("repo", 1)
+    with pytest.raises(CheckpointError, match="no author_id; delete the checkpoint"):
+        capture_with(fake, fake.rest_releases, Checkpoint(state, IDENTITY))
+
+
+def test_an_old_format_checkpoint_is_refused(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"format": 1, "identity": IDENTITY, "sections": {}}))
+    with pytest.raises(CheckpointError, match="not format 2"):
+        Checkpoint(state, IDENTITY)
+
+
+def test_a_checkpoint_keeps_each_authors_numeric_id(tmp_path: Path) -> None:
+    fake = FakeOrg()
+    fake.issue("repo", 1, by=FLEET, body="mine")
+    fake.issue("repo", 2, by=OUTSIDER, body="theirs")
+    state = tmp_path / "state.json"
+    with pytest.raises(RuntimeError, match="rate limited"):
+        capture_with(Cut(fake, at=3), fake.rest_releases, Checkpoint(state, IDENTITY))
+    saved = json.loads(state.read_text())["sections"]["repo/issues"]["items"]
+    assert [i["body"]["author"]["author_id"] for i in saved] == [
+        stable_id("wphillipmoore"),
+        stable_id("mallory"),
+    ]
+    resumed = capture_with(Cut(fake), fake.rest_releases, Checkpoint(state, IDENTITY))
+    assert resumed.graph == run(fake).graph
 
 
 def test_a_saved_section_is_returned_without_a_read_once_done(tmp_path: Path) -> None:

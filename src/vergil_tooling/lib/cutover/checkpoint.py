@@ -23,7 +23,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pathlib import Path
 
-FORMAT_VERSION = 1
+#: The file format's version. Version 2 saves each author's GitHub numeric ID, which
+#: version 1 did not, so a version-1 checkpoint is refused rather than read without it.
+FORMAT_VERSION = 2
 
 
 class CheckpointError(RuntimeError):

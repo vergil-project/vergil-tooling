@@ -14,6 +14,7 @@ from vergil_tooling.lib.cutover.replay import (
     MissingRefsError,
     ReplayError,
     ReplaySummary,
+    RepoNotVisibleError,
     forge_ref,
     graph_name,
     read_decisions,
@@ -65,6 +66,38 @@ def test_a_non_replay_edge_is_neither_checked_nor_written() -> None:
         summary = replay(client(fake.origin), g, FORGE_ORG, NONE)
         assert fake.deps == {1: [2]}
     assert summary == ReplaySummary(written=1, present=0, skipped_outside=0, closed_continuations=0)
+
+
+REPO_PATH = "/api/v1/repos/org/repo"
+
+
+def test_a_missing_ref_in_a_repo_the_token_cannot_see_is_not_visible() -> None:
+    g = graph([edge("repo#1", "repo#2"), edge("repo#3", "repo#9")])
+    with _forge(1, 2, 3) as fake:
+        fake.force("GET", REPO_PATH, 404, {"message": "not found"})
+        with pytest.raises(RepoNotVisibleError, match="org/repo") as exc:
+            replay(client(fake.origin), g, FORGE_ORG, NONE)
+        assert not fake.calls("POST")
+    assert exc.value.repo == "org/repo"
+    assert "nothing was written" in str(exc.value)
+
+
+def test_a_repo_read_failure_other_than_not_found_is_raised() -> None:
+    g = graph([edge("repo#1", "repo#9")])
+    with _forge(1) as fake:
+        fake.force("GET", REPO_PATH, 500, {"message": "down"})
+        with pytest.raises(ForgejoError) as exc:
+            replay(client(fake.origin), g, FORGE_ORG, NONE)
+    assert exc.value.status == 500
+
+
+def test_a_visible_repo_is_read_once_per_run_for_all_its_missing_refs() -> None:
+    g = graph([edge("repo#1", "repo#8"), edge("repo#3", "repo#9")])
+    with _forge(1, 3) as fake:
+        with pytest.raises(MissingRefsError):
+            replay(client(fake.origin), g, FORGE_ORG, NONE)
+        repo_reads = [r for r in fake.calls("GET") if r[1] == REPO_PATH]
+    assert len(repo_reads) == 1
 
 
 def test_a_server_error_reading_a_ref_is_not_a_missing_ref() -> None:
@@ -125,6 +158,18 @@ def test_outside_edge_skipped_unless_decided() -> None:
         assert fake.deps == {1: [2]}
     for summary in (skipped, wrong_author, wrong_ref):
         assert summary == ReplaySummary(0, 0, 1, 0)
+    assert kept == ReplaySummary(written=1, present=0, skipped_outside=0, closed_continuations=0)
+
+
+@pytest.mark.parametrize("kept_ref", ["repo#1", "Repo#1"])
+def test_outside_edge_is_decided_by_a_kept_pair_whose_ref_differs_in_case(kept_ref: str) -> None:
+    g = graph(
+        [edge("repo#1", "repo#2", outside=True)],
+        outside=[OutsideItem("issue-body", "Repo#1", 10, "mallory")],
+    )
+    with _forge(1, 2) as fake:
+        kept = replay(client(fake.origin), g, FORGE_ORG, frozenset({(kept_ref, "mallory")}))
+        assert fake.deps == {1: [2]}
     assert kept == ReplaySummary(written=1, present=0, skipped_outside=0, closed_continuations=0)
 
 
@@ -189,6 +234,23 @@ def test_forge_org_names_the_org_every_request_goes_to() -> None:
         assert issues.dependencies(client(fake.origin), ref(1)) == [ref(2)]
 
 
+def test_a_dependency_in_another_case_than_the_forge_org_is_present() -> None:
+    g = graph([edge("repo#1", "repo#2")])
+    with _forge(1, 2) as fake:
+        fake.deps = {1: [2]}
+        summary = replay(client(fake.origin), g, "ORG", NONE)
+        assert not fake.calls("POST")
+    assert summary == ReplaySummary(written=0, present=1, skipped_outside=0, closed_continuations=0)
+
+
+def test_a_missing_dependency_in_another_case_is_still_written() -> None:
+    g = graph([edge("repo#1", "repo#2")])
+    with _forge(1, 2) as fake:
+        summary = replay(client(fake.origin), g, "ORG", NONE)
+        assert fake.deps == {1: [2]}
+    assert summary == ReplaySummary(written=1, present=0, skipped_outside=0, closed_continuations=0)
+
+
 def test_read_decisions_absent_means_none() -> None:
     assert read_decisions(None) == NONE
 
@@ -232,6 +294,7 @@ def test_forge_ref_and_graph_name_round_trip() -> None:
     assert forge_ref("elsewhere/lib#5", FORGE_ORG) == IssueRef("elsewhere", "lib", 5)
     assert graph_name(ref(4), FORGE_ORG) == "repo#4"
     assert graph_name(IssueRef("elsewhere", "lib", 5), FORGE_ORG) == "elsewhere/lib#5"
+    assert graph_name(IssueRef("ORG", "repo", 4), FORGE_ORG) == "repo#4"
 
 
 @pytest.mark.parametrize("name", ["repo", "repo#", "repo#x", "#4x"])

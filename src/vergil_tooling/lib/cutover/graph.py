@@ -2,8 +2,8 @@
 
 The file is sorted, indented JSON, so two captures of unchanged data are
 byte-identical, and it is the permanent record of the org's relationships.
-It holds refs, states, labels, links and the *authors* of outside items, never
-any authored text.
+It holds refs, states, labels, links, and the authors (GitHub login and numeric
+ID) of fleet items and of outside items, never any authored text.
 
 Refs are ``<repo>#<N>`` for an issue of the captured org (the repo without the
 org), ``<owner>/<repo>#<N>`` for one of another org, and ``<repo>@<tag>`` for a
@@ -13,14 +13,15 @@ release.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-#: The file format's version, written to and required of every graph file.
-FORMAT_VERSION = 1
+#: The file format's version, written to and required of every graph file. Version 1
+#: had no fleet items, so Verify could not check fleet authorship from it.
+FORMAT_VERSION = 2
 
 type EdgeKind = Literal["membership", "ordering"]
 type EdgeSource = Literal["sub-issue", "blocked-by-line", "native-blocked-by"]
@@ -77,8 +78,24 @@ class OutsideItem:
 
 
 @dataclass(frozen=True)
+class FleetItem:
+    """An imported item of authored text written by a FLEET account.
+
+    ``author`` is the account's bare, lower-cased login and ``author_id`` GitHub's
+    numeric ID for it. ``item_id`` is GitHub's own id, used only to find the item
+    on GitHub; nothing matches it on the forge.
+    """
+
+    kind: str
+    ref: str
+    item_id: int
+    author: str
+    author_id: int
+
+
+@dataclass(frozen=True)
 class LinkGraph:
-    """An org's links and outside items, captured at ``captured_at``."""
+    """An org's links, outside items and fleet items, captured at ``captured_at``."""
 
     org: str
     captured_at: str
@@ -86,6 +103,7 @@ class LinkGraph:
     edges: list[Edge]
     continuations: dict[str, str]
     outside_items: list[OutsideItem]
+    fleet_items: list[FleetItem] = field(default_factory=list)
 
 
 def _edge_key(edge: Edge) -> tuple[str, str, str, str]:
@@ -94,6 +112,10 @@ def _edge_key(edge: Edge) -> tuple[str, str, str, str]:
 
 def _item_key(item: OutsideItem) -> tuple[str, str, int, str]:
     return (item.kind, item.ref, item.item_id, item.author)
+
+
+def _fleet_key(item: FleetItem) -> tuple[str, str, int, str, int]:
+    return (item.kind, item.ref, item.item_id, item.author, item.author_id)
 
 
 def _document(g: LinkGraph) -> dict[str, object]:
@@ -120,6 +142,16 @@ def _document(g: LinkGraph) -> dict[str, object]:
         "outside_items": [
             {"kind": i.kind, "ref": i.ref, "item_id": i.item_id, "author": i.author}
             for i in sorted(g.outside_items, key=_item_key)
+        ],
+        "fleet_items": [
+            {
+                "kind": i.kind,
+                "ref": i.ref,
+                "item_id": i.item_id,
+                "author": i.author,
+                "author_id": i.author_id,
+            }
+            for i in sorted(g.fleet_items, key=_fleet_key)
         ],
     }
 
@@ -171,6 +203,16 @@ def _parse(document: object) -> LinkGraph:
                 author=_str(item["author"]),
             )
         )
+    fleet = [
+        FleetItem(
+            kind=_one_of(raw["kind"], ITEM_KINDS),
+            ref=_str(raw["ref"]),
+            item_id=_int(raw["item_id"]),
+            author=_str(raw["author"]),
+            author_id=_int(raw["author_id"]),
+        )
+        for raw in (_dict(r) for r in _list(doc["fleet_items"]))
+    ]
     return LinkGraph(
         org=_str(doc["org"]),
         captured_at=_str(doc["captured_at"]),
@@ -178,6 +220,7 @@ def _parse(document: object) -> LinkGraph:
         edges=edges,
         continuations=continuations,
         outside_items=items,
+        fleet_items=fleet,
     )
 
 

@@ -2,17 +2,30 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from tests.vergil_tooling.cutover_graph import ACCOUNTS, FORGE_ORG, client, edge, graph
+from tests.vergil_tooling.cutover_graph import (
+    ACCOUNTS,
+    FORGE_ORG,
+    MAPPED_ACCOUNTS,
+    client,
+    edge,
+    graph,
+)
 from tests.vergil_tooling.forgejo_fake import ForgeFake
-from vergil_tooling.lib.cutover.graph import LinkGraph, OutsideItem
+from vergil_tooling.lib.cutover.accounts import Accounts
+from vergil_tooling.lib.cutover.graph import FleetItem, LinkGraph, OutsideItem
 from vergil_tooling.lib.cutover.verify import Difference, VerifyReport, verify
 from vergil_tooling.lib.forgejo.client import ForgejoError
 
 NONE: frozenset[tuple[str, str]] = frozenset()
 LATER = "2026-12-10T08:00:00Z"
 EARLIER = "2026-11-20T08:00:00Z"
+WPM, WPM_ID = "wphillipmoore", 3788880
+BOT, BOT_ID = "wphillipmoore-vergil-user", 290013077
+GHOST = "Ghost"
 
 
 def _run(
@@ -22,9 +35,10 @@ def _run(
     *,
     after_capture: bool = False,
     repos: tuple[str, ...] = ("repo",),
+    accounts: Accounts = ACCOUNTS,
 ) -> VerifyReport:
     return verify(
-        client(fake.origin), g, FORGE_ORG, kept, ACCOUNTS, repos=repos, after_capture=after_capture
+        client(fake.origin), g, FORGE_ORG, kept, accounts, repos=repos, after_capture=after_capture
     )
 
 
@@ -359,3 +373,320 @@ def test_a_failed_comment_read_fails_verify_naming_the_issue() -> None:
         fake.force("GET", "/api/v1/repos/org/repo/issues/1/comments", 500, {"message": "down"})
         with pytest.raises(ForgejoError, match="repo/issues/1/comments"):
             _run(fake, graph())
+
+
+def test_fleet_items_posted_as_ghost_are_lost_authorship_by_kind_and_count() -> None:
+    g = graph(
+        fleet=[
+            FleetItem("issue-body", "repo#1", 11, WPM, WPM_ID),
+            FleetItem("pr-body", "repo#2", 12, WPM, WPM_ID),
+            FleetItem("comment", "repo#1", 13, WPM, WPM_ID),
+            FleetItem("comment", "repo#1", 14, WPM, WPM_ID),
+            FleetItem("comment", "repo#2", 15, WPM, WPM_ID),
+            FleetItem("comment", "repo#1", 16, BOT, BOT_ID),
+        ]
+    )
+    with ForgeFake() as fake:
+        fake.add_issue(1, body="issue text", author=GHOST)
+        fake.add_issue(2, body="pr text", author=GHOST, pull=True)
+        fake.add_comment(1, "one", author=GHOST)
+        fake.add_comment(1, "two", author=GHOST)
+        fake.add_comment(2, "three", author=GHOST)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+    assert report.differences == [
+        Difference(
+            "lost-authorship",
+            WPM,
+            "1 issue-body(s) not authored by forge account wphillipmoore; first repo#1",
+        ),
+        Difference(
+            "lost-authorship",
+            WPM,
+            "1 pr-body(s) not authored by forge account wphillipmoore; first repo#2",
+        ),
+        Difference(
+            "lost-authorship",
+            WPM,
+            "3 comment(s) not authored by forge account wphillipmoore; first repo#1",
+        ),
+        Difference(
+            "lost-authorship",
+            BOT,
+            "1 comment(s) not authored by forge account wphillipmoore-vergil-user; first repo#1",
+        ),
+    ]
+
+
+def test_fleet_items_posted_by_their_forge_login_are_no_difference() -> None:
+    g = graph(
+        fleet=[
+            FleetItem("issue-body", "repo#1", 11, WPM, WPM_ID),
+            FleetItem("pr-body", "repo#2", 12, WPM, WPM_ID),
+            FleetItem("comment", "repo#1", 13, WPM, WPM_ID),
+            FleetItem("comment", "repo#1", 16, BOT, BOT_ID),
+        ]
+    )
+    with ForgeFake() as fake:
+        fake.add_issue(1, body="issue text", author=WPM)
+        fake.add_issue(2, body="pr text", author=WPM, pull=True)
+        fake.add_comment(1, "one", author=WPM)
+        fake.add_comment(1, "two", author=BOT)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+    assert report == VerifyReport([], [])
+
+
+def test_an_unmapped_fleet_account_posted_as_ghost_is_no_difference() -> None:
+    g = graph(fleet=[FleetItem("comment", "repo#1", 21, "dependabot", 1)])
+    with _forge(1) as fake:
+        fake.add_comment(1, "bump", author=GHOST)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+    assert report == VerifyReport([], [])
+
+
+def test_a_shortfall_is_the_graph_count_less_the_forge_login_count() -> None:
+    g = graph(fleet=[FleetItem("comment", "repo#1", n, WPM, WPM_ID) for n in (31, 32, 33)])
+    with _forge(1) as fake:
+        fake.add_comment(1, "a", author=WPM)
+        fake.add_comment(1, "b", author=WPM)
+        fake.add_comment(1, "c", author=GHOST)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+    assert report.differences == [
+        Difference(
+            "lost-authorship",
+            WPM,
+            "1 comment(s) not authored by forge account wphillipmoore; first repo#1",
+        )
+    ]
+
+
+def test_a_forge_login_matches_the_poster_whatever_its_case() -> None:
+    accounts = Accounts(
+        types=MAPPED_ACCOUNTS.types,
+        forge_logins={WPM: "WPhillipMoore"},
+        github_ids={WPM: WPM_ID},
+    )
+    g = graph(fleet=[FleetItem("comment", "repo#1", 41, WPM, WPM_ID)])
+    with _forge(1) as fake:
+        fake.add_comment(1, "a", author="WPHILLIPMOORE")
+        report = _run(fake, g, accounts=accounts)
+    assert report == VerifyReport([], [])
+
+
+def test_surplus_posted_items_are_not_a_difference() -> None:
+    g = graph(fleet=[FleetItem("comment", "repo#1", 51, WPM, WPM_ID)])
+    with _forge(1) as fake:
+        fake.add_comment(1, "a", author=WPM)
+        fake.add_comment(1, "b", author=WPM)
+        fake.add_comment(1, "late", author=WPM, created_at=LATER)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS, after_capture=True)
+    assert report == VerifyReport([], [])
+
+
+def test_a_fleet_item_with_another_github_id_is_reported_once_per_login() -> None:
+    g = graph(
+        fleet=[
+            FleetItem("issue-body", "repo#1", 61, WPM, 999),
+            FleetItem("comment", "repo#1", 62, WPM, 999),
+            FleetItem("comment", "repo#1", 63, WPM, WPM_ID),
+            FleetItem("comment", "repo#1", 64, "dependabot", 1),
+        ]
+    )
+    with _forge(1) as fake:
+        fake.add_issue(1, body="x", author=WPM)
+        fake.add_comment(1, "a", author=WPM)
+        fake.add_comment(1, "b", author=WPM)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+    assert report.differences == [
+        Difference(
+            "account-id-mismatch", WPM, f"graph has GitHub id 999, accounts file has {WPM_ID}"
+        ),
+    ]
+
+
+def test_outside_items_keep_their_handling_beside_fleet_items() -> None:
+    g = graph(
+        outside=[OutsideItem("comment", "repo#1", 5, "mallory")],
+        fleet=[FleetItem("comment", "repo#1", 6, WPM, WPM_ID)],
+    )
+    with _forge(1) as fake:
+        fake.add_comment(1, "mine", author=WPM)
+        fake.add_comment(1, "theirs", author="migrator", original_author="mallory")
+        fake.add_comment(1, "late", author="migrator", original_author="trudy", created_at=LATER)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+        kept = _run(fake, g, frozenset({("repo#1", "mallory")}), accounts=MAPPED_ACCOUNTS)
+        apart = _run(fake, g, accounts=MAPPED_ACCOUNTS, after_capture=True)
+    assert report.differences == [
+        Difference("outside-author", "repo#1", "comment by mallory"),
+        Difference("outside-author", "repo#1", "comment by trudy"),
+    ]
+    assert kept.differences == [Difference("outside-author", "repo#1", "comment by trudy")]
+    assert apart.differences == [Difference("outside-author", "repo#1", "comment by mallory")]
+    assert apart.listed_apart == [Difference("outside-author", "repo#1", "comment by trudy")]
+
+
+def test_a_fleet_ref_the_forge_lacks_is_only_a_missing_issue() -> None:
+    g = graph(
+        continuations={"repo#9": "repo#1"},
+        fleet=[FleetItem("comment", "repo#9", 71, WPM, WPM_ID)],
+    )
+    with _forge(1) as fake:
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+    assert report.differences == [
+        Difference("missing-issue", "repo#9", "no such issue on the forge")
+    ]
+
+
+REPO_PATH = "/api/v1/repos/org/repo"
+NOT_VISIBLE = "the token cannot see this repo; its issues were not checked"
+
+
+def test_a_repo_the_token_cannot_see_is_one_difference_and_no_missing_issue() -> None:
+    g = graph([edge("repo#1", "repo#2")], continuations={"repo#3": "repo#1"})
+    with ForgeFake() as fake:
+        fake.force("GET", REPO_PATH, 404, {"message": "not found"})
+        report = _run(fake, g)
+    assert report.differences == [Difference("repo-not-visible", "org/repo", NOT_VISIBLE)]
+
+
+def test_a_hidden_repo_is_read_once_for_all_its_issues() -> None:
+    g = graph([edge("repo#1", "repo#2"), edge("repo#3", "repo#4")])
+    with ForgeFake() as fake:
+        fake.force("GET", REPO_PATH, 404, {"message": "not found"})
+        report = _run(fake, g)
+        repo_reads = [r for r in fake.calls("GET") if r[1] == REPO_PATH]
+    assert len(repo_reads) == 1
+    assert report.differences == [Difference("repo-not-visible", "org/repo", NOT_VISIBLE)]
+
+
+def test_a_repo_hidden_only_by_its_listing_is_reported_and_the_walk_goes_on() -> None:
+    with _forge(1) as fake:
+        fake.force("GET", "/api/v1/repos/org/other/issues", 404, {"message": "not found"})
+        fake.force("GET", "/api/v1/repos/org/other", 404, {"message": "not found"})
+        report = _run(fake, graph(), repos=("repo", "other"))
+    assert report.differences == [Difference("repo-not-visible", "org/other", NOT_VISIBLE)]
+
+
+def test_a_listing_404_of_a_repo_the_token_can_see_is_raised() -> None:
+    with _forge(1) as fake:
+        fake.force("GET", "/api/v1/repos/org/other/issues", 404, {"message": "gone"})
+        with pytest.raises(ForgejoError, match="repos/org/other/issues"):
+            _run(fake, graph(), repos=("repo", "other"))
+
+
+def test_a_forge_org_in_another_case_gives_no_missing_or_extra_dependency() -> None:
+    g = graph([edge("repo#1", "repo#2")])
+    with _forge(1, 2) as fake:
+        fake.deps = {1: [2]}
+        report = verify(client(fake.origin), g, "ORG", NONE, ACCOUNTS, repos=("repo",))
+    assert report.differences == []
+
+
+def test_a_missing_dependency_in_another_case_is_still_reported() -> None:
+    g = graph([edge("repo#1", "repo#2")])
+    with _forge(1, 2) as fake:
+        report = verify(client(fake.origin), g, "ORG", NONE, ACCOUNTS, repos=("repo",))
+    assert report.differences == [Difference("missing-dependency", "repo#1", "repo#2")]
+
+
+def test_an_extra_dependency_in_another_case_is_reported_as_the_forge_names_it() -> None:
+    g = graph([edge("repo#1", "repo#2")])
+    with _forge(1, 2, 3) as fake:
+        fake.deps = {1: [2, 3]}
+        report = verify(client(fake.origin), g, "ORG", NONE, ACCOUNTS, repos=("repo",))
+    assert report.differences == [Difference("extra-dependency", "repo#1", "repo#3")]
+
+
+CASE_PAIRS = [("Repo", "repo#1"), ("repo", "Repo#1")]
+
+
+def _unnamed(g: LinkGraph) -> LinkGraph:
+    """*g* with no issue named: the fake reads a repo's issues by exact name, so no direct read."""
+    return replace(g, issues={})
+
+
+@pytest.mark.parametrize(("forge_repo", "graph_ref"), CASE_PAIRS)
+def test_a_posted_fleet_item_on_a_repo_in_another_case_is_no_difference(
+    forge_repo: str, graph_ref: str
+) -> None:
+    g = _unnamed(graph(fleet=[FleetItem("comment", graph_ref, 81, WPM, WPM_ID)]))
+    with ForgeFake() as fake:
+        fake.add_issue(1, repo=forge_repo)
+        fake.add_comment(1, "a", author=WPM)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS, repos=(forge_repo,))
+    assert report == VerifyReport([], [])
+
+
+@pytest.mark.parametrize(("forge_repo", "graph_ref"), CASE_PAIRS)
+def test_a_shortfall_on_a_repo_in_another_case_is_named_as_the_graph_names_it(
+    forge_repo: str, graph_ref: str
+) -> None:
+    g = _unnamed(graph(fleet=[FleetItem("comment", graph_ref, n, WPM, WPM_ID) for n in (91, 92)]))
+    with ForgeFake() as fake:
+        fake.add_issue(1, repo=forge_repo)
+        fake.add_comment(1, "a", author=WPM)
+        fake.add_comment(1, "b", author=GHOST)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS, repos=(forge_repo,))
+    assert report.differences == [
+        Difference(
+            "lost-authorship",
+            WPM,
+            f"1 comment(s) not authored by forge account wphillipmoore; first {graph_ref}",
+        )
+    ]
+
+
+def test_a_ghost_poster_on_a_fleet_item_whose_graph_ref_case_differs_is_a_difference() -> None:
+    g = _unnamed(graph(fleet=[FleetItem("issue-body", "Repo#1", 93, WPM, WPM_ID)]))
+    with ForgeFake() as fake:
+        fake.add_issue(1, body="x", author=GHOST)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+    assert report.differences == [
+        Difference(
+            "lost-authorship",
+            WPM,
+            "1 issue-body(s) not authored by forge account wphillipmoore; first Repo#1",
+        )
+    ]
+
+
+@pytest.mark.parametrize("kept_ref", ["repo#1", "Repo#1"])
+def test_a_kept_pair_whose_graph_ref_differs_in_case_is_no_difference(kept_ref: str) -> None:
+    g = graph(outside=[OutsideItem("comment", "Repo#1", 5, "mallory")])
+    with _forge(1) as fake:
+        fake.add_comment(1, "text", author="migrator", original_author="mallory")
+        report = _run(fake, g, frozenset({(kept_ref, "mallory")}))
+    assert report == VerifyReport([], [])
+
+
+def test_a_listed_fleet_item_whose_graph_ref_differs_in_case_is_a_difference() -> None:
+    g = graph(outside=[OutsideItem("comment", "Repo#1", 5, WPM)])
+    with _forge(1) as fake:
+        fake.add_comment(1, "text", author="migrator", original_author=WPM)
+        report = _run(fake, g)
+    assert report.differences == [
+        Difference("outside-author", "repo#1", "comment by wphillipmoore")
+    ]
+
+
+def test_a_later_listed_fleet_item_whose_graph_ref_differs_in_case_is_listed_apart() -> None:
+    g = graph(outside=[OutsideItem("comment", "Repo#1", 5, WPM)])
+    with _forge(1) as fake:
+        fake.add_comment(1, "late", author="migrator", original_author=WPM, created_at=LATER)
+        report = _run(fake, g, after_capture=True)
+    assert report.differences == []
+    assert report.listed_apart == [
+        Difference("outside-author", "repo#1", "comment by wphillipmoore")
+    ]
+
+
+@pytest.mark.parametrize(
+    "kept", [frozenset({("Repo#1", "trudy")}), frozenset({("Repo#2", "mallory")})]
+)
+def test_an_unkept_outside_author_on_a_ref_in_another_case_is_a_difference(
+    kept: frozenset[tuple[str, str]],
+) -> None:
+    g = graph(outside=[OutsideItem("comment", "Repo#1", 5, "mallory")])
+    with _forge(1) as fake:
+        fake.add_comment(1, "text", author="migrator", original_author="mallory")
+        report = _run(fake, g, kept)
+    assert report.differences == [Difference("outside-author", "repo#1", "comment by mallory")]
