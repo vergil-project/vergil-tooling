@@ -38,6 +38,12 @@ login, time and field), never its text. A read failure (an API error, a
 missing field, a page not read in full, a search matching more results than
 GitHub returns) prints ``ERROR:`` on stderr and exits 1, with nothing on
 stdout. Bad arguments exit 2.
+
+**On a forge origin** (a clone whose ``origin`` is on the local forge), one
+item is read from the forge and judged by each author's login alone; the forge
+keeps no edit history, so an edit is never judged. ``--pr`` and a search or
+list are not supported there yet: each prints ``ERROR:`` and exits 1, rather
+than reading GitHub.
 """
 
 from __future__ import annotations
@@ -81,6 +87,10 @@ _SEARCH_STATES = {"open": "is:open", "closed": "is:closed", "merged": "is:merged
 @cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    refusal = _forge_refusal(args)
+    if refusal is not None:
+        print(f"ERROR: {refusal}", file=sys.stderr)
+        return EXIT_READ_FAILURE
     try:
         authors = load_trusted_authors()
         if args.target is not None:
@@ -94,6 +104,21 @@ def main(argv: list[str] | None = None) -> int:
     except (TrustedAuthorsNotConfiguredError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_READ_FAILURE
+
+
+def _forge_refusal(args: argparse.Namespace) -> str | None:
+    """Why this read is refused on a forge origin, or ``None``: it is supported there.
+
+    Reviews (``--pr``) and a search or list read GitHub only, so on a forge
+    origin they are refused, never answered from GitHub.
+    """
+    if not trust.on_forge():
+        return None
+    if args.target is None:
+        return "a search or list is not supported on a forge origin yet"
+    if args.pr:
+        return "reviews (--pr) are not supported on a forge origin yet"
+    return None
 
 
 # --- one item -------------------------------------------------------------------
