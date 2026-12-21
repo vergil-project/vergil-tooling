@@ -67,7 +67,7 @@ def test_an_empty_body_is_none() -> None:
         assert _client(fake).request("DELETE", "/x", ok=(204,)) is None
 
 
-def test_paged_get_reads_every_page_and_stops_on_a_short_one() -> None:
+def test_paged_get_reads_every_page_and_stops_on_the_total_count() -> None:
     with ForgeFake() as fake:
         for n in range(1, 121):
             fake.add_issue(n)
@@ -79,6 +79,59 @@ def test_paged_get_reads_every_page_and_stops_on_a_short_one() -> None:
         "state=all&page=2&limit=50",
         "state=all&page=3&limit=50",
     ]
+
+
+def test_paged_get_of_a_server_capped_below_the_page_limit_is_read_in_full() -> None:
+    with ForgeFake() as fake:
+        fake.max_limit = 20
+        for n in range(1, 76):
+            fake.add_issue(n)
+        rows = _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert isinstance(rows, list)
+    assert [r["number"] for r in rows] == list(range(1, 76))
+    assert len(fake.requests) == 4  # 20, 20, 20, 15: the count ends it, not a short page
+
+
+def test_paged_get_without_a_total_header_stops_on_the_empty_page_not_a_short_one() -> None:
+    with ForgeFake() as fake:
+        fake.send_total = False
+        for n in range(1, 121):
+            fake.add_issue(n)
+        rows = _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert isinstance(rows, list)
+    assert len(rows) == 120  # noqa: PLR2004
+    assert len(fake.requests) == 4  # 50, 50, 20, then the empty page ends it
+
+
+def test_paged_get_whose_rows_fall_short_of_the_total_count_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.total_override = "130"
+        for n in range(1, 121):
+            fake.add_issue(n)
+        with pytest.raises(ForgejoError, match="returned 120 rows but X-Total-Count says 130") as exc:
+            _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert exc.value.path == f"{_BASE}/issues?state=all"
+    assert len(fake.requests) == 4
+
+
+def test_paged_get_with_more_rows_than_the_total_count_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.total_override = "60"
+        for n in range(1, 121):
+            fake.add_issue(n)
+        with pytest.raises(ForgejoError, match=r"returned 100 rows, more than .* says \(60\)"):
+            _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert len(fake.requests) == 2
+
+
+@pytest.mark.parametrize("value", ["many", "-1", "1.5", ""])
+def test_paged_get_whose_total_count_is_not_a_count_is_an_error(value: str) -> None:
+    with ForgeFake() as fake:
+        fake.total_override = value
+        fake.add_issue(1)
+        with pytest.raises(ForgejoError, match="is not a count") as exc:
+            _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
+    assert exc.value.path == f"{_BASE}/issues?state=all"
 
 
 def test_paged_get_keeps_a_query_already_in_the_path() -> None:
@@ -107,7 +160,7 @@ def test_paged_get_that_repeats_a_full_page_is_an_error_naming_the_path() -> Non
 def test_paged_get_past_the_page_cap_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(client_mod, "MAX_PAGES", 2)
     with ForgeFake() as fake:
-        for n in range(1, 101):
+        for n in range(1, 121):
             fake.add_issue(n)
         with pytest.raises(ForgejoError, match="ran past 2 pages") as exc:
             _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)

@@ -16,13 +16,15 @@ credential.
 from __future__ import annotations
 
 import json as jsonlib
+import re
 import urllib.error
 import urllib.request
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from vergil_tooling.lib import forge_access
 
 if TYPE_CHECKING:
+    from email.message import Message
     from pathlib import Path
 
     from vergil_tooling.lib.epics import IssueRef
@@ -33,6 +35,8 @@ PAGE_LIMIT = 50
 # never runs out of rows fails loudly instead of looping forever.
 MAX_PAGES = 1000
 TIMEOUT_SECONDS = 30
+# The count of every row a paged list holds, on each page of a paged read.
+TOTAL_COUNT_HEADER = "X-Total-Count"
 
 
 class ForgejoError(Exception):
@@ -98,12 +102,19 @@ class ForgejoClient:
     ) -> object:
         """Send one request to ``/api/v1<path>`` and return its decoded JSON body.
 
-        A status outside *ok* raises :class:`ForgejoError`, with no retry. With
-        ``paged=True`` (a ``GET`` list) pages are read with ``page``/``limit``
-        until a short page, and the concatenated list is returned. An empty
-        body is returned as ``None``.
+        A status outside *ok* raises :class:`ForgejoError`, with no retry. An
+        empty body is returned as ``None``.
 
-        A paged read fails loudly, never truncating or looping: a full page
+        With ``paged=True`` (a ``GET`` list) pages are read with ``page``/``limit``
+        and the concatenated list is returned. A short page is never the end: the
+        read stops on an empty page, or, when the forge sends
+        :data:`TOTAL_COUNT_HEADER`, once the rows reach that count. A forge that caps
+        ``limit`` below :data:`PAGE_LIMIT` is therefore read in full. On an empty
+        page with the header present, the rows must equal the count; a count that
+        is not an integer, or rows past it, is an error. With no header, the empty
+        page ends the read.
+
+        A paged read fails loudly, never truncating or looping: a non-empty page
         that repeats the one before it, or running past :data:`MAX_PAGES`, is a
         :class:`ForgejoError` naming *path*. Only an endpoint that takes
         ``page``/``limit`` may be paged; the issue-comments route does not (see
@@ -112,21 +123,40 @@ class ForgejoClient:
         if not path.startswith("/"):
             raise ValueError(f"forge path {path!r} must start with '/'")
         if not paged:
-            return self._send(method, path, path, json, ok)
+            value, _ = self._fetch(method, path, path, json, ok)
+            return value
         rows: list[object] = []
-        previous: object = None
+        previous: list[object] | None = None
         for page in range(1, MAX_PAGES + 1):
             sep = "&" if "?" in path else "?"
-            got = self._send(method, f"{path}{sep}page={page}&limit={PAGE_LIMIT}", path, json, ok)
+            got, headers = self._fetch(
+                method, f"{path}{sep}page={page}&limit={PAGE_LIMIT}", path, json, ok
+            )
             if not isinstance(got, list):
                 raise ForgejoError(200, method, path, "a paged read did not return a list")
+            total = _total_count(method, path, headers)
+            if not got:
+                if total is not None and len(rows) != total:
+                    message = (
+                        f"the paged read returned {len(rows)} rows but "
+                        f"{TOTAL_COUNT_HEADER} says {total}"
+                    )
+                    raise ForgejoError(200, method, path, message)
+                return rows
             if got == previous:
                 message = f"page {page} repeats page {page - 1}; the forge ignores paging"
                 raise ForgejoError(200, method, path, message)
             rows.extend(got)
-            if len(got) < PAGE_LIMIT:
-                return rows
             previous = got
+            if total is not None:
+                if len(rows) > total:
+                    message = (
+                        f"the paged read returned {len(rows)} rows, more than "
+                        f"{TOTAL_COUNT_HEADER} says ({total})"
+                    )
+                    raise ForgejoError(200, method, path, message)
+                if len(rows) == total:
+                    return rows
         raise ForgejoError(200, method, path, f"a paged read ran past {MAX_PAGES} pages")
 
     def request_bytes(self, path: str, *, ok: tuple[int, ...] = (200,)) -> bytes:
@@ -137,22 +167,23 @@ class ForgejoClient:
         """
         if not path.startswith("/"):
             raise ValueError(f"forge path {path!r} must start with '/'")
-        _, raw = self._exchange("GET", path, path, None, ok)
+        _, raw, _ = self._exchange("GET", path, path, None, ok)
         return raw
 
-    def _send(  # noqa: PLR0913
+    def _fetch(  # noqa: PLR0913
         self,
         method: str,
         path: str,
         shown: str,
         body: object | None,
         ok: tuple[int, ...],
-    ) -> object:
-        status, raw = self._exchange(method, path, shown, body, ok)
+    ) -> tuple[object, Message]:
+        """Send one request; return its decoded JSON body (``None`` when empty) and its headers."""
+        status, raw, headers = self._exchange(method, path, shown, body, ok)
         if not raw:
-            return None
+            return None, headers
         try:
-            return jsonlib.loads(raw)
+            return jsonlib.loads(raw), headers
         except ValueError as exc:
             raise ForgejoError(status, method, shown, "the response is not JSON") from exc
 
@@ -163,7 +194,7 @@ class ForgejoClient:
         shown: str,
         body: object | None,
         ok: tuple[int, ...],
-    ) -> tuple[int, bytes]:
+    ) -> tuple[int, bytes, Message]:
         data = None if body is None else jsonlib.dumps(body).encode()
         req = urllib.request.Request(  # noqa: S310 - the origin is checked to be http(s)
             f"{self._origin}{API_PREFIX}{path}",
@@ -177,14 +208,25 @@ class ForgejoClient:
         )
         try:
             with _OPENER.open(req, timeout=TIMEOUT_SECONDS) as resp:
-                status, raw = resp.status, resp.read()
+                status, raw, headers = resp.status, resp.read(), resp.headers
         except urllib.error.HTTPError as exc:
-            status, raw = exc.code, exc.read()
+            status, raw, headers = exc.code, exc.read(), exc.headers
         except (urllib.error.URLError, OSError) as exc:
             raise ForgejoError(0, method, shown, f"request failed: {exc}") from exc
         if status not in ok:
             raise ForgejoError(status, method, shown, _message(raw))
-        return int(status), bytes(raw)
+        return int(status), bytes(raw), headers
+
+
+def _total_count(method: str, path: str, headers: Message) -> int | None:
+    """The :data:`TOTAL_COUNT_HEADER` count of a page, or ``None`` when it is absent."""
+    raw = headers.get(TOTAL_COUNT_HEADER)
+    if raw is None:
+        return None
+    digits = raw.strip()
+    if re.fullmatch(r"[0-9]+", digits) is None:
+        raise ForgejoError(200, method, path, f"{TOTAL_COUNT_HEADER} {raw!r} is not a count")
+    return int(digits)
 
 
 def _message(raw: bytes) -> str:
@@ -197,6 +239,67 @@ def _message(raw: bytes) -> str:
     if isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
         return str(parsed["message"])
     return text or "(no message)"
+
+
+# -- response rows -----------------------------------------------------------
+#
+# The forge's rows are data from outside the tooling: a reshaped row must raise a
+# ForgejoError naming the ref (*what*) and the key, never a raw KeyError or TypeError.
+
+
+def as_object(value: object, what: str) -> dict[str, Any]:
+    """*value* as a JSON object; any other shape is a :class:`ForgejoError` naming *what*."""
+    if not isinstance(value, dict):
+        message = f"the forge returned {type(value).__name__} for {what}, not an object"
+        raise ForgejoError(200, "GET", what, message)
+    return cast("dict[str, Any]", value)
+
+
+def as_rows(value: object, what: str) -> list[dict[str, Any]]:
+    """Every row of a list read, each an object; *what* names the ref or repo read.
+
+    *value* is a list already: the paged read and the comments read check that first.
+    """
+    return [as_object(row, what) for row in cast("list[object]", value)]
+
+
+def row_field(row: object, key: str, what: str, *, nullable: bool = False) -> Any:
+    """``row[key]``, which must be present; a null is refused unless *nullable*."""
+    obj = as_object(row, what)
+    if key not in obj:
+        raise ForgejoError(200, "GET", what, f"the forge row for {what} has no {key!r}")
+    if obj[key] is None and not nullable:
+        raise ForgejoError(200, "GET", what, f"the forge row for {what} has a null {key!r}")
+    return obj[key]
+
+
+def row_text(row: object, key: str, what: str) -> str:
+    """A required string field of a row."""
+    value = row_field(row, key, what)
+    if not isinstance(value, str):
+        raise ForgejoError(200, "GET", what, f"the forge row for {what} has a non-text {key!r}")
+    return value
+
+
+def row_int(row: object, key: str, what: str) -> int:
+    """A required integer field of a row (a boolean is not one)."""
+    value = row_field(row, key, what)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ForgejoError(200, "GET", what, f"the forge row for {what} has a non-integer {key!r}")
+    return value
+
+
+def row_object(row: object, key: str, what: str) -> dict[str, Any]:
+    """A required nested object field of a row."""
+    return as_object(row_field(row, key, what), what)
+
+
+def row_list(row: object, key: str, what: str) -> list[dict[str, Any]]:
+    """A required list field of a row, each entry an object."""
+    value = row_field(row, key, what)
+    if not isinstance(value, list):
+        raise ForgejoError(200, "GET", what, f"the forge row for {what} has a non-list {key!r}")
+    return [as_object(entry, what) for entry in cast("list[object]", value)]
 
 
 def _read_token(path: Path, who: str) -> str:
