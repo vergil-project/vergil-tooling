@@ -15,10 +15,17 @@ from typing import Any
 
 OWNER = "org"
 REPO = "repo"
+# The server's cap on ``limit``: Forgejo 17 answers at most this many rows a page.
+SERVER_LIMIT_CAP = 50
 
 
 class ForgeFake:
-    """An HTTP server holding a few issues, comments, labels and dependencies."""
+    """An HTTP server holding a few issues, comments, labels and dependencies.
+
+    A paged list answers ``limit`` capped at :attr:`max_limit` and, unless
+    :attr:`send_total` is off, an ``X-Total-Count`` header of the full row count
+    (:attr:`total_override`, when set, is sent instead, whatever the rows say).
+    """
 
     def __init__(self) -> None:
         self.issues: dict[int, dict[str, Any]] = {}
@@ -29,6 +36,10 @@ class ForgeFake:
         self.pulls: dict[int, dict[str, Any]] = {}
         self.forced: dict[tuple[str, str], tuple[int, Any]] = {}
         self.redirect_to = ""  # where a forced 3xx points
+        self.max_limit = SERVER_LIMIT_CAP
+        self.send_total = True
+        self.total_override: str | None = None
+        self._total: int | None = None  # the row count of the paged list just answered
         self._next_number = 100
         self._next_comment = 1
         self._server = HTTPServer(("127.0.0.1", 0), self._handler())
@@ -71,6 +82,7 @@ class ForgeFake:
             "user": {"login": author},
             "original_author": original_author,
             "created_at": created_at,
+            "comments": len(self.comments.get(number, [])),
             "pull_request": {"merged": False} if pull else None,
             "repository": {"name": repo, "owner": OWNER, "full_name": f"{OWNER}/{repo}"},
         }
@@ -107,6 +119,8 @@ class ForgeFake:
                 "created_at": created_at,
             }
         )
+        if number in self.issues:
+            self.issues[number]["comments"] = len(self.comments[number])
         return comment_id
 
     def force(self, method: str, path: str, status: int, body: Any = None) -> None:
@@ -134,6 +148,7 @@ class ForgeFake:
                     (self.command, path, self.headers.get("Authorization", ""), payload)
                 )
                 forced = fake.forced.get((self.command, path.split("?")[0]))
+                fake._total = None
                 status, out = forced if forced else fake._route(self.command, path, payload)
                 if isinstance(out, bytes):  # a raw body, for a response that is not JSON
                     data = out
@@ -142,6 +157,9 @@ class ForgeFake:
                 self.send_response(status)
                 if 300 <= status < 400:  # noqa: PLR2004
                     self.send_header("Location", fake.redirect_to)
+                if fake._total is not None and fake.send_total:
+                    count = fake._total if fake.total_override is None else fake.total_override
+                    self.send_header("X-Total-Count", str(count))
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -207,7 +225,7 @@ class ForgeFake:
             issue["labels"] = [x for x in issue["labels"] if x["id"] != int(tail)]
             return 204, None
         if sub == "dependencies":
-            return self._deps(method, number, payload)
+            return self._deps(method, number, payload, params)
         if sub == "blocks" and method == "GET":
             rows = [self.issues[n] for n, ds in self.deps.items() if number in ds]
             return 200, self._page(rows, params)
@@ -224,9 +242,12 @@ class ForgeFake:
             and kind in ("", "pulls" if row["pull_request"] else "issues")
         ]
 
-    def _deps(self, method: str, number: int, payload: Any) -> tuple[int, Any]:
+    def _deps(
+        self, method: str, number: int, payload: Any, params: dict[str, str]
+    ) -> tuple[int, Any]:
         if method == "GET":
-            return 200, [self.issues[d] for d in self.deps.get(number, [])]
+            rows = [self.issues[d] for d in self.deps.get(number, [])]
+            return 200, self._page(rows, params)
         target = int(payload["index"])
         if method == "POST":
             self.deps.setdefault(number, []).append(target)
@@ -234,10 +255,10 @@ class ForgeFake:
         self.deps[number].remove(target)
         return 201, self.issues[number]
 
-    @staticmethod
-    def _page(rows: list[Any], params: dict[str, str]) -> list[Any]:
+    def _page(self, rows: list[Any], params: dict[str, str]) -> list[Any]:
         if "page" not in params:
             return rows
-        limit = int(params["limit"])
+        self._total = len(rows)
+        limit = min(int(params["limit"]), self.max_limit)
         start = (int(params["page"]) - 1) * limit
         return rows[start : start + limit]

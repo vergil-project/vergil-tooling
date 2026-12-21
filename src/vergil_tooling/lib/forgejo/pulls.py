@@ -8,7 +8,9 @@ the human merges every PR by hand (spec 3.3, 7.6).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
+
+from vergil_tooling.lib.forgejo.client import as_rows, row_int, row_object, row_text
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.forgejo.client import ForgejoClient
@@ -29,12 +31,6 @@ def pull_url(c: ForgejoClient, repo: str, number: int) -> str:
     return f"{c.origin}/{repo}/pulls/{number}"
 
 
-def _field(row: dict[str, Any], key: str, what: str) -> Any:
-    if key not in row:
-        raise TypeError(f"the forge returned {what} with no {key}")
-    return row[key]
-
-
 def create_pull(  # noqa: PLR0913
     c: ForgejoClient, repo: str, head: str, base: str, title: str, body: str
 ) -> int:
@@ -48,25 +44,27 @@ def create_pull(  # noqa: PLR0913
         json={"head": head, "base": base, "title": title, "body": body},
         ok=(201,),
     )
-    if not isinstance(got, dict):
-        raise TypeError(f"the forge returned {type(got).__name__} for a new PR, not an object")
-    return int(_field(got, "number", "a new PR"))
+    return row_int(got, "number", repo)
 
 
 def open_pulls(c: ForgejoClient, repo: str, *, base: str) -> list[OpenPull]:
-    """Every open PR on *repo* (``owner/repo``) into *base*, across all pages."""
-    rows = c.request("GET", f"/repos/{repo}/pulls?state=open", paged=True)
+    """Every open PR on *repo* (``owner/repo``) into *base*, across all pages.
+
+    A row the forge reshapes, or lacks a field the tooling reads, is a
+    :class:`~vergil_tooling.lib.forgejo.client.ForgejoError` naming *repo*.
+    """
+    rows = as_rows(c.request("GET", f"/repos/{repo}/pulls?state=open", paged=True), repo)
     found: list[OpenPull] = []
-    for row in cast("list[dict[str, Any]]", rows):
-        pull_base = _field(_field(row, "base", "a PR"), "ref", "a PR base")
+    for row in rows:
+        pull_base = row_text(row_object(row, "base", repo), "ref", repo)
         if pull_base != base:
             continue
-        number = int(_field(row, "number", "a PR"))
+        number = row_int(row, "number", repo)
         found.append(
             OpenPull(
                 number=number,
                 url=str(row.get("html_url") or pull_url(c, repo, number)),
-                head=str(_field(_field(row, "head", "a PR"), "ref", "a PR head")),
+                head=row_text(row_object(row, "head", repo), "ref", repo),
                 base=pull_base,
             )
         )

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+from typing import Any
+
 import pytest
 
 from tests.vergil_tooling.forgejo_fake import OWNER, REPO, ForgeFake
@@ -53,11 +56,171 @@ def test_get_issue_with_no_body_or_original_author() -> None:
 def test_the_forge_returning_the_wrong_shape_is_an_error() -> None:
     with ForgeFake() as fake:
         fake.force("GET", f"/api/v1/repos/{OWNER}/{REPO}/issues/1", 200, [1])
-        fake.force("GET", f"/api/v1/repos/{OWNER}/{REPO}/issues/1/dependencies", 200, [1])
-        with pytest.raises(TypeError, match="not an object"):
+        with pytest.raises(ForgejoError, match="not an object") as exc:
             issues.get_issue(_c(fake), _ref(1))
-        with pytest.raises(TypeError, match="not an object"):
+        assert exc.value.path == _ref(1).slug
+
+
+# A key of a row, a path into it; _MISSING deletes the last key, else it is set to the value.
+_MISSING = object()
+
+
+def _put(row: dict[str, Any], path: tuple[str | int, ...], value: object) -> None:
+    holder: Any = row
+    for key in path[:-1]:
+        holder = holder[key]
+    if value is _MISSING:
+        del holder[path[-1]]
+    else:
+        holder[path[-1]] = value
+
+
+_ISSUE_ROW_DAMAGE = [
+    (("title",), _MISSING, "'title'"),
+    (("title",), None, "null 'title'"),
+    (("body",), _MISSING, "'body'"),
+    (("body",), 5, "non-text 'body'"),
+    (("state",), None, "null 'state'"),
+    (("state",), 3, "non-text 'state'"),
+    (("user",), _MISSING, "'user'"),
+    (("user",), "agent", "not an object"),
+    (("user", "login"), None, "null 'login'"),
+    (("labels",), None, "null 'labels'"),
+    (("labels",), "epic", "non-list 'labels'"),
+    (("labels", 0, "name"), None, "null 'name'"),
+    (("labels", 0, "id"), _MISSING, "'id'"),
+    (("labels", 0, "id"), "7", "non-integer 'id'"),
+    (("labels", 0), "epic", "not an object"),
+]
+
+
+@pytest.mark.parametrize(("path", "value", "needle"), _ISSUE_ROW_DAMAGE)
+def test_get_issue_with_a_damaged_row_is_an_error_naming_the_ref_and_key(
+    path: tuple[str | int, ...], value: object, needle: str
+) -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, labels=("epic",))
+        _put(fake.issues[1], path, value)
+        with pytest.raises(ForgejoError) as exc:
+            issues.get_issue(_c(fake), _ref(1))
+    assert needle in exc.value.message
+    assert _ref(1).slug in exc.value.message
+
+
+@pytest.mark.parametrize(("path", "value", "needle"), _ISSUE_ROW_DAMAGE)
+def test_list_issues_with_a_damaged_row_is_an_error_naming_the_repo(
+    path: tuple[str | int, ...], value: object, needle: str
+) -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, labels=("epic",))
+        fake.add_issue(2)
+        _put(fake.issues[1], path, value)
+        with pytest.raises(ForgejoError) as exc:
+            issues.list_issues(_c(fake), f"{OWNER}/{REPO}")
+    assert needle in exc.value.message
+    assert f"{OWNER}/{REPO}" in exc.value.message
+
+
+def test_list_issues_with_a_null_number_is_an_error_naming_the_repo() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.issues[1]["number"] = None
+        with pytest.raises(ForgejoError, match="null 'number'") as exc:
+            issues.list_issues(_c(fake), f"{OWNER}/{REPO}")
+    assert f"{OWNER}/{REPO}" in exc.value.message
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "needle"),
+    [
+        (("repository",), _MISSING, "'repository'"),
+        (("repository",), "x", "not an object"),
+        (("repository", "full_name"), _MISSING, "'full_name'"),
+        (("repository", "full_name"), "norepo", "malformed 'full_name'"),
+        (("number",), None, "null 'number'"),
+        (("number",), "3", "non-integer 'number'"),
+    ],
+)
+def test_dependencies_with_a_damaged_row_is_an_error_naming_the_ref(
+    path: tuple[str | int, ...], value: object, needle: str
+) -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.add_issue(2)
+        issues.add_dependency(_c(fake), _ref(1), _ref(2))
+        _put(fake.issues[2], path, value)
+        with pytest.raises(ForgejoError, match=re.escape(needle)) as exc:
             issues.dependencies(_c(fake), _ref(1))
+    assert _ref(1).slug in exc.value.message
+
+
+def test_close_whose_blocker_row_has_no_state_is_an_error_naming_the_ref() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.add_issue(2)
+        issues.add_dependency(_c(fake), _ref(1), _ref(2))
+        del fake.issues[2]["state"]
+        fake.force("PATCH", f"/api/v1/repos/{OWNER}/{REPO}/issues/1", 412, {"message": "blocked"})
+        with pytest.raises(ForgejoError, match="'state'") as exc:
+            issues.close(_c(fake), _ref(1))
+    assert not isinstance(exc.value, BlockedCloseError)
+    assert _ref(1).slug in exc.value.message
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "needle"),
+    [
+        (("id",), _MISSING, "'id'"),
+        (("id",), None, "null 'id'"),
+        (("user",), _MISSING, "'user'"),
+        (("user", "login"), None, "null 'login'"),
+    ],
+)
+def test_list_comments_with_a_damaged_row_is_an_error_naming_the_ref(
+    path: tuple[str | int, ...], value: object, needle: str
+) -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.add_comment(1, "mine", author="agent")
+        _put(fake.comments[1][0], path, value)
+        with pytest.raises(ForgejoError, match=re.escape(needle)) as exc:
+            issues.list_comments(_c(fake), _ref(1))
+    assert _ref(1).slug in exc.value.message
+
+
+def test_list_comments_whose_count_differs_from_the_issue_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.add_comment(1, "one", author="agent")
+        fake.add_comment(1, "two", author="agent")
+        fake.issues[1]["comments"] = 3
+        message = "returned 2 comments, but the issue says it has 3"
+        with pytest.raises(ForgejoError, match=message) as exc:
+            issues.list_comments(_c(fake), _ref(1))
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/issues/1/comments"
+    assert _ref(1).slug in exc.value.message
+
+
+def test_list_comments_whose_issue_has_no_count_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        del fake.issues[1]["comments"]
+        with pytest.raises(ForgejoError, match="'comments'"):
+            issues.list_comments(_c(fake), _ref(1))
+
+
+def test_list_comments_reads_the_issue_then_its_comments_once() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        for n in range(72):
+            fake.add_comment(1, f"c{n}", author="agent")
+        issues.list_comments(_c(fake), _ref(1))
+        paths = [r[1] for r in fake.calls("GET")]
+    assert paths == [f"/api/v1{_path(1)}", f"/api/v1{_path(1)}/comments"]
+
+
+def _path(n: int) -> str:
+    return f"/repos/{OWNER}/{REPO}/issues/{n}"
 
 
 def test_list_comments_shows_both_authors() -> None:
@@ -79,8 +242,10 @@ def test_list_comments_reads_every_comment_in_one_unpaged_read() -> None:
             fake.add_comment(1, f"c{n}", author="agent")
         got = issues.list_comments(_c(fake), _ref(1))
         queries = [r[1].partition("?")[2] for r in fake.calls("GET")]
+        comment_reads = [r for r in fake.calls("GET") if r[1].endswith("/comments")]
     assert [c.body for c in got] == [f"c{n}" for n in range(72)]
-    assert queries == [""]
+    assert queries == ["", ""]  # the issue, then the comments: neither is paged
+    assert len(comment_reads) == 1
 
 
 def test_list_comments_that_is_not_a_list_is_an_error() -> None:
@@ -152,6 +317,48 @@ def test_comment_returns_its_id() -> None:
         fake.add_issue(1)
         comment_id = issues.comment(_c(fake), _ref(1), "hello")
         assert issues.list_comments(_c(fake), _ref(1))[0].id == comment_id
+
+
+def test_comment_whose_response_has_a_null_id_is_an_error_naming_the_ref() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.force("POST", f"/api/v1/repos/{OWNER}/{REPO}/issues/1/comments", 201, {"id": None})
+        with pytest.raises(ForgejoError, match="null 'id'") as exc:
+            issues.comment(_c(fake), _ref(1), "hello")
+    assert _ref(1).slug in exc.value.message
+
+
+def test_create_issue_whose_response_has_no_number_is_an_error_naming_the_repo() -> None:
+    with ForgeFake() as fake:
+        fake.force("POST", f"/api/v1/repos/{OWNER}/{REPO}/issues", 201, {"title": "T"})
+        with pytest.raises(ForgejoError, match="'number'") as exc:
+            issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", [])
+    assert f"{OWNER}/{REPO}" in exc.value.message
+
+
+def test_create_issue_whose_labelling_fails_names_the_created_issue() -> None:
+    with ForgeFake() as fake:
+        labels_path = f"/api/v1/repos/{OWNER}/{REPO}/issues/100/labels"
+        fake.force("POST", labels_path, 422, {"message": "no such label"})
+        with pytest.raises(ForgejoError) as exc:
+            issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["nope"])
+        assert len(fake.calls("POST")) == 2  # the issue, then the one label call
+    assert exc.value.status == 422
+    assert exc.value.method == "POST"
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/issues/100/labels"
+    assert exc.value.message == (
+        "no such label (issue org/repo#100 was created, but labelling it failed)"
+    )
+    assert isinstance(exc.value.__cause__, ForgejoError)
+
+
+def test_remove_label_from_a_row_whose_label_has_a_null_id_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, labels=("epic",))
+        fake.issues[1]["labels"][0]["id"] = None
+        with pytest.raises(ForgejoError, match="null 'id'") as exc:
+            issues.remove_label(_c(fake), _ref(1), "epic")
+    assert _ref(1).slug in exc.value.message
 
 
 def test_add_and_remove_label() -> None:

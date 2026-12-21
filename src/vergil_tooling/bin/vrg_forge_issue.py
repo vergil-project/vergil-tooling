@@ -156,11 +156,10 @@ def _create(c: ForgejoClient, args: argparse.Namespace) -> int:
     epic = _ref(args.epic) if args.epic else None
     blockers = [_ref(b) for b in args.blocked_by]
     body = _read_body(args.body_file)
-    ref = issues.create_issue(c, args.repo, args.title, body, [])
+    # A failed label names the created issue (create_issue's message), so it is not made twice.
+    ref = issues.create_issue(c, args.repo, args.title, body, args.label)
     # The issue exists from here on: a later failure names it, so it is not made twice.
     try:
-        if args.label:
-            issues.add_labels(c, ref, args.label)
         if epic is not None:
             issues.add_dependency(c, epic, ref)
         for blocker in blockers:
