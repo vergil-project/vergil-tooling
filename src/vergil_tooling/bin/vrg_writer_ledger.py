@@ -18,9 +18,10 @@ SHA and its subject, tab separated. The subcommands:
   never by SHA. ``--after-rebase`` also requires every subject of that union
   that is not a ``fixup!`` subject to appear exactly once in the range.
 
-Both run in a clone (or worktree) of the issue's repository, as ``vrg-state-dir``
-does, and resolve the ledger from the main clone. Nothing is created by
-``check``.
+Both run in a clone or worktree of the task repository and resolve the ledger
+from its main clone. They are local: the ledger is a file and the commits are
+read from git, so neither needs a particular ``origin`` (a GitHub URL, a forge
+URL or none). Nothing is created by ``check``.
 
 Exit codes: ``0`` success, ``1`` a refusal or error (the reason on stderr,
 nothing on stdout), ``2`` a usage error.
@@ -63,7 +64,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "add":
             issue = req.parse_task_issue(args.issue)
-            req.check_clone_is_issue_repo(issue, command=_COMMAND)
             main_root = git.main_worktree_root()
             return _add(main_root, issue.number, args.kind, args.commit)
         issues = _task_issues(args.issue)
@@ -95,7 +95,7 @@ def _add(main_root: Path, issue: int, kind: str, revs: list[str]) -> int:
 
 
 def _task_issues(refs: list[str]) -> list[int]:
-    """The issue numbers of *refs*, each checked to be in this clone's repository.
+    """The issue numbers of *refs*, parsed from their ``owner/name#N`` references.
 
     A repeated issue is dropped, keeping the first occurrence's place, since
     checking one ledger twice changes nothing.
@@ -103,7 +103,6 @@ def _task_issues(refs: list[str]) -> list[int]:
     numbers: list[int] = []
     for ref in refs:
         issue = req.parse_task_issue(ref)
-        req.check_clone_is_issue_repo(issue, command=_COMMAND)
         if issue.number not in numbers:
             numbers.append(issue.number)
     return numbers

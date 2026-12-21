@@ -36,7 +36,7 @@ import subprocess
 import sys
 from typing import Any
 
-from vergil_tooling.lib import git, github
+from vergil_tooling.lib import forge_access, git, github
 from vergil_tooling.lib.rulings import RulingError
 from vergil_tooling.lib.rulings.plain_text import check_plain_text
 from vergil_tooling.lib.shell_ref import quoted_issue_ref
@@ -83,11 +83,14 @@ def require_remote_is(
     command: str = "vrg-ruling draft",
     what: str = "the issue's repo",
 ) -> None:
-    """Refuse unless every push URL of ``remote`` names ``repo`` on github.com.
+    """Refuse unless every push URL of ``remote`` names ``repo`` on github.com or the forge.
 
     A push URL is read with :func:`github.github_remote_repo`, the one GitHub
     remote URL parser, so this check agrees with the rest of the tooling on
-    which URLs name a repo on github.com (#4088).
+    which URLs name a repo on github.com (#4088). A URL that is not on github.com
+    is read as a forge URL when this machine has a forge configured and the URL
+    starts with its origin: :func:`forge_access.forge_repo` names its repo, and a
+    malformed forge URL names none and is refused.
 
     The draft is pushed through ``remote``, so a remote pointing anywhere else
     would publish it to the wrong repo. Every push URL is checked (``git remote
@@ -110,8 +113,12 @@ def require_remote_is(
     for url in urls:
         found = github.github_remote_repo(url)
         if found is None:
+            forge = forge_access.configured_forge_origin()
+            if forge is not None and url.startswith(forge):
+                found = forge_access.forge_repo(url, forge)
+        if found is None:
             msg = (
-                f"a push URL of the '{remote}' remote is not a github.com repo;"
+                f"a push URL of the '{remote}' remote is not a github.com or forge repo;"
                 f" run {command} in a clone of {repo}"
             )
             raise RulingError(msg)

@@ -21,6 +21,7 @@ Cap = pytest.CaptureFixture[str]
 ISSUE = "acme/widget#42"
 SECOND_ISSUE = "acme/widget#7"
 ISSUE_REPO_URL = "https://github.com/acme/widget.git"
+FORGE_REPO_URL = "http://forge.home.arpa:3300/acme/widget.git"
 ZERO_SHA = "0" * 40
 
 
@@ -282,12 +283,20 @@ def test_add_refuses_a_ledger_that_is_not_utf8(repo: Path, capsys: Cap) -> None:
     assert "is not UTF-8 text" in err
 
 
-def test_add_refuses_a_clone_of_another_repository(repo: Path, capsys: Cap) -> None:
-    sha = _commit(repo, "feat: wrong clone")
-    _git(repo, "remote", "set-url", "origin", "https://github.com/acme/other.git")
+def test_add_accepts_a_forge_origin(repo: Path, capsys: Cap) -> None:
+    sha = _commit(repo, "feat: forge clone")
+    _git(repo, "remote", "set-url", "origin", FORGE_REPO_URL)
     code, out, err = _run(_add(sha), capsys)
-    assert (code, out) == (1, "")
-    assert "run vrg-writer-ledger in a clone of acme/widget" in err
+    assert (code, err) == (0, "")
+    assert out == f"writer\t{sha}\tfeat: forge clone\n"
+
+
+def test_add_needs_no_origin(repo: Path, capsys: Cap) -> None:
+    sha = _commit(repo, "feat: no origin")
+    _git(repo, "remote", "remove", "origin")
+    code, out, err = _run(_add(sha), capsys)
+    assert (code, err) == (0, "")
+    assert out == f"writer\t{sha}\tfeat: no origin\n"
 
 
 def test_add_outside_a_git_clone_is_refused(
@@ -300,7 +309,7 @@ def test_add_outside_a_git_clone_is_refused(
     monkeypatch.chdir(outside)
     code, out, err = _run(_add("HEAD"), capsys)
     assert (code, out) == (1, "")
-    assert "ERROR: cannot read the push URL of the 'origin' remote" in err
+    assert err.startswith("ERROR: git failed (exit 128): ")
 
 
 def test_add_from_a_linked_worktree_writes_to_the_main_clone(
@@ -568,7 +577,17 @@ def test_check_outside_a_git_clone_is_refused(
     monkeypatch.chdir(outside)
     code, out, err = _run(_check_argv("HEAD"), capsys)
     assert (code, out) == (1, "")
-    assert "ERROR: cannot read the push URL of the 'origin' remote" in err
+    assert err.startswith("ERROR: git failed (exit 128): ")
+
+
+def test_check_accepts_a_forge_origin(repo: Path, capsys: Cap) -> None:
+    base = _head(repo)
+    sha = _commit(repo, "feat: forge recorded")
+    _run(_add(sha), capsys)
+    _git(repo, "remote", "set-url", "origin", FORGE_REPO_URL)
+    code, out, err = _run(_check_argv(base), capsys)
+    assert (code, err) == (0, "")
+    assert out == f"OK: 1 commit(s) in {base}..HEAD, every one in the ledger\n"
 
 
 # --- check: several issues, the union of their ledgers ----------------------------
@@ -686,13 +705,3 @@ def test_check_several_issues_after_rebase_refuses_a_subject_duplicated_across_l
 def test_check_with_no_issue_is_refused(repo: Path) -> None:
     with pytest.raises(LedgerError, match="check needs at least one issue"):
         writer_ledger.check(repo, [], _head(repo), after_rebase=False)
-
-
-def test_check_several_issues_refuses_an_issue_from_another_repository(
-    repo: Path, capsys: Cap
-) -> None:
-    base = _head(repo)
-    _commit(repo, "feat: wrong repo issue")
-    code, out, err = _run(_check_argv(base, issues=(ISSUE, "acme/other#7")), capsys)
-    assert (code, out) == (1, "")
-    assert "run vrg-writer-ledger in a clone of acme/other" in err

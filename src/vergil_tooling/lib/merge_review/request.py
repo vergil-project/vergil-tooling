@@ -189,7 +189,7 @@ def check_clone_is_repo(
     where a resumed run never looks. The check is
     :func:`vergil_tooling.lib.rulings.draft_ref.require_remote_is`, the one
     ``vrg-ruling draft`` makes: every push URL of ``origin`` must name the
-    repository on github.com. The refusal names both repositories, calls the
+    repository on github.com or, on a machine with a forge, on the forge. The refusal names both repositories, calls the
     expected one *what*, never a URL, and tells the caller to run *command*
     in a clone of that repository.
     """
