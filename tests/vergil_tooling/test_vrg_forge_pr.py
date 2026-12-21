@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -125,9 +125,9 @@ def _await_argv(*extra: str) -> list[str]:
 
 
 def _json_out(capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
-    out = json.loads(capsys.readouterr().out)
+    out: object = json.loads(capsys.readouterr().out)
     assert isinstance(out, dict)
-    return out
+    return cast("dict[str, object]", out)
 
 
 def test_status_prints_the_pr_as_one_json_object(
