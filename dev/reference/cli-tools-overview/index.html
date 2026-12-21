@@ -24589,6 +24589,19 @@ An item from a trusted role left out this way is reported on stderr as
 <code>ignored content from a trusted role this reader does not accept: …
 (not-accepted)</code>, never as untrusted content; under GitHub Actions it is
 counted on a line of its own.</p>
+<p><strong>On a forge origin:</strong> when the clone's <code>origin</code> is on the local forge, one
+item is read from the forge, not from GitHub. Each author is judged by the
+forge account's login alone, compared exactly against the <code>human</code> and
+<code>agents</code> lists: there is no account-type check, no <code>[bot]</code> or <code>app/</code> is
+stripped, and there is no automation role. <code>Ghost</code>, and a migrated item with
+no recorded original author, are untrusted; the original GitHub author a
+migration recorded never grants trust. The forge keeps no edit history, so no
+edit is judged and no comment is reported as edited. A comment count the
+forge does not confirm is a read failure (exit 1), never a partial read.
+<code>--pr</code> and a search or list are not supported on a forge origin yet: each
+exits 1 with an <code>ERROR:</code> line and reads nothing. The relay-ref read the PR
+workflow makes is refused there too, naming the origin, because the forge
+carries no GitHub author link to judge by.</p>
 <table>
 <thead>
 <tr>
