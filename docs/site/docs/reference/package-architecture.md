@@ -66,6 +66,10 @@ The main modules under `src/vergil_tooling/lib/`:
 - **`proxies.py`**: the proxy epic's link to its primary, read from the
   proxy's `Primary:` body line (from a body the trust layer trusts) and the
   primary's trusted `Proxy:` comments (`epics.is_proxy` is the label test every development-epic check skips).
+- **`forge_epics.py`**: the epic reads on the local forge (spec §7.11): an
+  epic's members are the issues it depends on, and a task's epic is the one
+  `epic` or `archive` issue that depends on it. `epics.task_epic` and
+  `vrg-epic-audit --epic` use it on a forge clone; GitHub clones never do.
 - **`epic_audit.py`**, **`intake_route.py`** and **`queue_view.py`** build
   on `epics.py`: the `vrg-epic-audit` drift report and orphan pass, the
   `vrg-intake-route` mechanics and route table, and the `vrg-queue` views
