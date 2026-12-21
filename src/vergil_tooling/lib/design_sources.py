@@ -8,6 +8,12 @@ home's ``develop`` (fetched), or, with ``--rev``, the tree of the local ref
 read in the current clone, never from the epic body's Documents links, which
 are display only (see ``vrg-epic-docs``).
 
+A home on the local forge is read from the forge instead: the epic is found
+through the forge's dependency links (:func:`_forge_task_epic`), ``develop`` is
+fetched from the forge origin, and ``--rev`` accepts a clone whose origin is
+that forge repo. A proxy or continuation epic does not exist on the forge, so
+a task of one is undetermined there (exit 4). The GitHub path is unchanged.
+
 The plan's Evolution log, the section under :data:`EVOLUTION_HEADING`, is a
 record of the run and not part of the plan a review reads, so
 :func:`strip_evolution` drops it. A proxy task's sources are its primary's,
@@ -18,9 +24,27 @@ from __future__ import annotations
 
 import re
 import subprocess
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import epic_chain, epics, git, github, proxies, trust
+from vergil_tooling.lib import (
+    epic_chain,
+    epics,
+    forge_access,
+    git,
+    github,
+    in_flight,
+    proxies,
+    trust,
+)
+from vergil_tooling.lib.forgejo import issues as forge_issues
+from vergil_tooling.lib.forgejo.client import forge_client
+
+if TYPE_CHECKING:
+    from vergil_tooling.lib.forgejo.client import ForgejoClient
+    from vergil_tooling.lib.forgejo.issues import ForgeIssue
 
 DOC_KINDS = ("spec", "plan", "retrospective")
 """The documents an epic's directory may hold, in the order the section lists them."""
@@ -43,6 +67,7 @@ _NO_SOURCE_REASON = {
     epics.ADHOC.key: "is an ad-hoc task, which has no design source",
 }
 _NO_SOURCE_KINDS = frozenset({epics.ARCHIVE_KIND, epics.ADHOC.key})
+_EPIC_OR_ARCHIVE = frozenset({"epic", "archive"})
 
 
 @dataclass(frozen=True)
@@ -188,6 +213,8 @@ def resolve(issue_ref: str, rev: str | None = None) -> Resolution:
     *rev* nothing is fetched: the sources are read from *rev*'s commit in this
     clone, which must have the home as its ``origin``. A clone whose origin is
     another repo, or a *rev* that does not resolve, raises :class:`ValueError`.
+    In a clone whose ``origin`` is on the local forge, the epic is read from the
+    forge and the fetch is from the forge origin, and the home is the forge repo.
 
     Raises :class:`NoDesignSourceError` for an ad-hoc task, or an epic with no
     spec or plan yet, and :class:`UndeterminedSourcesError` for a proxy task
@@ -195,24 +222,31 @@ def resolve(issue_ref: str, rev: str | None = None) -> Resolution:
     more than one directory, or chain drift while resolving the task's epic.
     A failed read or fetch raises its own error.
     """
-    default_repo = github.current_repo() if issue_ref.strip().startswith("#") else ""
+    forge = forge_access.forge_origin_for(Path.cwd())
+    on_forge = forge is not None
+    default_repo = ""
+    if issue_ref.strip().startswith("#"):
+        default_repo = _origin_repo() if on_forge else github.current_repo()
     task = epics.parse_issue_ref(issue_ref, default_repo=default_repo)
-    with github.target_org(task.owner):
-        try:
-            found = epics.task_epic(task)
-        except epic_chain.ChainDriftError as exc:
-            raise UndeterminedSourcesError(
-                f"cannot determine the epic of {task.slug}: {exc}"
-            ) from exc
+    with _org_scope(task.owner, on_forge):
+        if on_forge:
+            found = _forge_task_epic(task, forge_client())
+        else:
+            try:
+                found = epics.task_epic(task)
+            except epic_chain.ChainDriftError as exc:
+                raise UndeterminedSourcesError(
+                    f"cannot determine the epic of {task.slug}: {exc}"
+                ) from exc
         epic = found.epic
         if epic is None or found.kind in _NO_SOURCE_KINDS:
             reason = _NO_SOURCE_REASON.get(found.kind, "has no design source")
             raise NoDesignSourceError(f"{task.slug} {reason}")
-        proxied = proxies.is_proxy_ref(epic)
+        proxied = not on_forge and proxies.is_proxy_ref(epic)
         home = _primary(epic) if proxied else epic
-    with github.target_org(home.owner):
+    with _org_scope(home.owner, on_forge):
         if rev is None:
-            git.run("fetch", "--no-tags", f"https://github.com/{home.owner}/{home.repo}", "develop")
+            git.run("fetch", "--no-tags", _fetch_url(home, forge), "develop")
             tree = "FETCH_HEAD"
         else:
             _check_origin(home, rev)
@@ -238,16 +272,77 @@ def resolve(issue_ref: str, rev: str | None = None) -> Resolution:
     )
 
 
+def _org_scope(org: str, on_forge: bool) -> AbstractContextManager[None]:
+    """The App-token scope for a GitHub read of *org*; a forge read mints no token."""
+    return nullcontext() if on_forge else github.target_org(org)
+
+
+def _origin_repo() -> str:
+    """The ``owner/repo`` this clone's ``origin`` names, for ``#N`` on the forge."""
+    slug = in_flight.remote_slug(git.remote_url("origin"))
+    if slug is None:
+        raise ValueError(
+            "this clone's origin names no repo, so #N has no repo here; use owner/repo#N"
+        )
+    return slug
+
+
+def _fetch_url(home: epics.IssueRef, forge: str | None) -> str:
+    """The URL *home*'s ``develop`` is fetched from: the forge origin's repo, or github.com's."""
+    if forge is None:
+        return f"https://github.com/{home.owner}/{home.repo}"
+    return f"{forge.rstrip('/')}/{home.owner}/{home.repo}"
+
+
+def _forge_task_epic(task: epics.IssueRef, client: ForgejoClient) -> epics.TaskEpic:
+    """*task*'s epic read from the forge, by the forge's dependency links.
+
+    The epic (or archive) depends on each of its member tasks, so the epic is
+    the one issue that depends on *task* and carries the ``epic`` or ``archive``
+    label. Other dependents are ordering links and are ignored. A proxy or a
+    continuation epic does not exist on the forge, so it is undetermined here.
+    """
+    state = forge_issues.get_issue(client, task).state.upper()
+    members: list[ForgeIssue] = []
+    for ref in forge_issues.blocks(client, task):
+        issue = forge_issues.get_issue(client, ref)
+        if issue.labels & _EPIC_OR_ARCHIVE:
+            members.append(issue)
+    if not members:
+        return epics.TaskEpic(task, None, epics.NO_PARENT_KIND, None, state)
+    if len(members) > 1:
+        names = ", ".join(issue.ref.slug for issue in members)
+        raise UndeterminedSourcesError(
+            f"{task.slug} is a member of {len(members)} epics ({names}): "
+            "a task has exactly one epic"
+        )
+    [parent] = members
+    labels = parent.labels
+    if "archive" in labels:
+        kind = epics.ARCHIVE_KIND
+    elif epics.is_proxy(labels) or epics.is_continuation(labels):
+        raise UndeterminedSourcesError(
+            f"{task.slug}'s epic {parent.ref.slug} is a proxy or continuation epic, "
+            "which the forge does not hold: its design sources cannot be determined here"
+        )
+    elif epics.ADHOC.key in labels:
+        kind = epics.ADHOC.key
+    else:
+        kind = epics.DEVELOPMENT_KIND
+    return epics.TaskEpic(task, parent.ref, kind, parent.ref, state)
+
+
 def _check_origin(home: epics.IssueRef, rev: str) -> None:
     """Raise :class:`ValueError` unless this clone's ``origin`` is *home*'s repo.
 
-    The URL itself is never echoed, since it can carry credentials.
+    The origin may be a github.com or a forge repo. The URL itself is never
+    echoed, since it can carry credentials.
     """
     home_repo = f"{home.owner}/{home.repo}"
-    origin = github.github_remote_repo(git.remote_url("origin"))
+    origin = in_flight.remote_slug(git.remote_url("origin"))
     if origin is None:
         raise ValueError(
-            f"--rev {rev!r} reads this clone, whose origin is not a github.com remote, "
+            f"--rev {rev!r} reads this clone, whose origin is not a github.com or forge remote, "
             f"so it is not {home_repo}, the epic's home"
         )
     if origin.lower() != home_repo.lower():

@@ -19,11 +19,16 @@ Exits 0 with the sources written; 3 when there is no design source (an ad-hoc
 task, or an epic with no spec or plan yet); 4 when the sources cannot be
 determined (a proxy task whose primary cannot be resolved or has no spec or
 plan, an epic with more than one directory, chain drift while resolving the
-task's epic, or a plan with its Evolution heading more than once), so nothing
-may be reviewed without them; 1 on a bad ref, a ``--rev`` that does not resolve
-or whose clone's origin is not the home, a failed read or fetch, a plan that is
+task's epic, a proxy or continuation epic on the forge, or a plan with its
+Evolution heading more than once), so nothing may be reviewed without them; 1
+on a bad ref, a ``--rev`` that does not resolve or whose clone's origin is not
+the home, a failed read or fetch (including a failed forge read), a plan that is
 not UTF-8, or a failed write; 2 on bad arguments. Every refusal is named on
 stderr.
+
+A home on the local forge (a clone whose ``origin`` is the forge) is read from
+the forge: the epic comes from the forge's dependency links and ``develop`` is
+fetched from the forge origin. ``--rev`` accepts a forge origin of the home.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import design_sources, github, trust
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.forgejo.client import ForgejoError
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
@@ -62,11 +68,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{_PROG}: {github.no_installation_message(exc)}", file=sys.stderr)
         return 1
     except (
-        # A failed read or fetch (GitHubAPIError is a CalledProcessError), a trust
-        # read the layer cannot complete, missing trusted authors, a bad ref or a
-        # plan that is not readable as text. Chain drift and a repeated Evolution
-        # heading are exit 4 above, as UndeterminedSourcesError.
+        # A failed read or fetch (GitHubAPIError is a CalledProcessError, and a
+        # forge read that fails is a ForgejoError), a trust read the layer cannot
+        # complete, missing trusted authors, a bad ref or a plan that is not
+        # readable as text. ForgeCredentialError is a RuntimeError. Chain drift
+        # and a repeated Evolution heading are exit 4 above, as
+        # UndeterminedSourcesError.
         subprocess.CalledProcessError,
+        ForgejoError,
         trust.TrustReadError,
         trust.UntrustedContentError,
         TrustedAuthorsNotConfiguredError,
