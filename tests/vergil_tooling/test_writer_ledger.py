@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from vergil_tooling.bin import vrg_writer_ledger
-from vergil_tooling.lib import git, writer_ledger
+from vergil_tooling.lib import forge_access, git, writer_ledger
 from vergil_tooling.lib.merge_review.state import ensure_task_dir
 from vergil_tooling.lib.writer_ledger import LedgerError
 
@@ -21,7 +21,11 @@ Cap = pytest.CaptureFixture[str]
 ISSUE = "acme/widget#42"
 SECOND_ISSUE = "acme/widget#7"
 ISSUE_REPO_URL = "https://github.com/acme/widget.git"
+FORGE = "http://forge.home.arpa:3300/"
 FORGE_REPO_URL = "http://forge.home.arpa:3300/acme/widget.git"
+FORGE_OTHER_REPO_URL = "http://forge.home.arpa:3300/acme/other.git"
+MALFORMED_FORGE_URL = "http://forge.home.arpa:3300/acme"
+NEITHER_GITHUB_NOR_FORGE_URL = "https://gitlab.example.com/acme/widget.git"
 ZERO_SHA = "0" * 40
 
 
@@ -53,6 +57,13 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _git(path, "commit", "-q", "-m", "base")
     monkeypatch.chdir(path)
     return path
+
+
+@pytest.fixture
+def forge(monkeypatch: pytest.MonkeyPatch) -> str:
+    """This machine records the forge origin :data:`FORGE`."""
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: FORGE)
+    return FORGE
 
 
 def _commit(repo: Path, subject: str) -> str:
@@ -283,7 +294,17 @@ def test_add_refuses_a_ledger_that_is_not_utf8(repo: Path, capsys: Cap) -> None:
     assert "is not UTF-8 text" in err
 
 
-def test_add_accepts_a_forge_origin(repo: Path, capsys: Cap) -> None:
+def test_add_refuses_a_clone_of_another_repository(repo: Path, capsys: Cap) -> None:
+    sha = _commit(repo, "feat: wrong clone")
+    _git(repo, "remote", "set-url", "origin", "https://github.com/acme/other.git")
+    code, out, err = _run(_add(sha), capsys)
+    assert (code, out) == (1, "")
+    assert "run vrg-writer-ledger in a clone of acme/widget" in err
+
+
+def test_add_accepts_a_forge_origin_of_the_issue_repo(
+    repo: Path, forge: str, capsys: Cap
+) -> None:
     sha = _commit(repo, "feat: forge clone")
     _git(repo, "remote", "set-url", "origin", FORGE_REPO_URL)
     code, out, err = _run(_add(sha), capsys)
@@ -291,12 +312,48 @@ def test_add_accepts_a_forge_origin(repo: Path, capsys: Cap) -> None:
     assert out == f"writer\t{sha}\tfeat: forge clone\n"
 
 
-def test_add_needs_no_origin(repo: Path, capsys: Cap) -> None:
+def test_add_refuses_another_repo_on_the_forge(repo: Path, forge: str, capsys: Cap) -> None:
+    sha = _commit(repo, "feat: forge wrong clone")
+    _git(repo, "remote", "set-url", "origin", FORGE_OTHER_REPO_URL)
+    code, out, err = _run(_add(sha), capsys)
+    assert (code, out) == (1, "")
+    assert "pushes to acme/other, not the issue's repo acme/widget" in err
+    assert "run vrg-writer-ledger in a clone of acme/widget" in err
+    assert not _ledger(repo).exists()
+
+
+@pytest.mark.parametrize("url", [MALFORMED_FORGE_URL, NEITHER_GITHUB_NOR_FORGE_URL])
+def test_add_refuses_a_malformed_or_foreign_origin(
+    repo: Path, forge: str, capsys: Cap, url: str
+) -> None:
+    sha = _commit(repo, "feat: unknown origin")
+    _git(repo, "remote", "set-url", "origin", url)
+    code, out, err = _run(_add(sha), capsys)
+    assert (code, out) == (1, "")
+    assert "is not a github.com or forge repo" in err
+    assert "run vrg-writer-ledger in a clone of acme/widget" in err
+    assert url not in err
+    assert not _ledger(repo).exists()
+
+
+def test_add_refuses_a_forge_origin_when_no_forge_is_configured(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: Cap
+) -> None:
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: None)
+    sha = _commit(repo, "feat: no forge here")
+    _git(repo, "remote", "set-url", "origin", FORGE_REPO_URL)
+    code, out, err = _run(_add(sha), capsys)
+    assert (code, out) == (1, "")
+    assert "is not a github.com or forge repo" in err
+
+
+def test_add_refuses_a_clone_with_no_origin(repo: Path, capsys: Cap) -> None:
     sha = _commit(repo, "feat: no origin")
     _git(repo, "remote", "remove", "origin")
     code, out, err = _run(_add(sha), capsys)
-    assert (code, err) == (0, "")
-    assert out == f"writer\t{sha}\tfeat: no origin\n"
+    assert (code, out) == (1, "")
+    assert "cannot read the push URL of the 'origin' remote" in err
+    assert not _ledger(repo).exists()
 
 
 def test_add_outside_a_git_clone_is_refused(
@@ -309,7 +366,7 @@ def test_add_outside_a_git_clone_is_refused(
     monkeypatch.chdir(outside)
     code, out, err = _run(_add("HEAD"), capsys)
     assert (code, out) == (1, "")
-    assert "ERROR: git failed (exit 128): " in err
+    assert "ERROR: cannot read the push URL of the 'origin' remote" in err
 
 
 def test_add_from_a_linked_worktree_writes_to_the_main_clone(
@@ -577,10 +634,12 @@ def test_check_outside_a_git_clone_is_refused(
     monkeypatch.chdir(outside)
     code, out, err = _run(_check_argv("HEAD"), capsys)
     assert (code, out) == (1, "")
-    assert "ERROR: git failed (exit 128): " in err
+    assert "ERROR: cannot read the push URL of the 'origin' remote" in err
 
 
-def test_check_accepts_a_forge_origin(repo: Path, capsys: Cap) -> None:
+def test_check_accepts_a_forge_origin_of_the_issue_repo(
+    repo: Path, forge: str, capsys: Cap
+) -> None:
     base = _head(repo)
     sha = _commit(repo, "feat: forge recorded")
     _run(_add(sha), capsys)
@@ -588,6 +647,38 @@ def test_check_accepts_a_forge_origin(repo: Path, capsys: Cap) -> None:
     code, out, err = _run(_check_argv(base), capsys)
     assert (code, err) == (0, "")
     assert out == f"OK: 1 commit(s) in {base}..HEAD, every one in the ledger\n"
+
+
+def test_check_refuses_another_repo_on_the_forge(repo: Path, forge: str, capsys: Cap) -> None:
+    base = _head(repo)
+    _commit(repo, "feat: forge wrong repo")
+    _git(repo, "remote", "set-url", "origin", FORGE_OTHER_REPO_URL)
+    code, out, err = _run(_check_argv(base), capsys)
+    assert (code, out) == (1, "")
+    assert "pushes to acme/other, not the issue's repo acme/widget" in err
+    assert "run vrg-writer-ledger in a clone of acme/widget" in err
+
+
+@pytest.mark.parametrize("url", [MALFORMED_FORGE_URL, NEITHER_GITHUB_NOR_FORGE_URL])
+def test_check_refuses_a_malformed_or_foreign_origin(
+    repo: Path, forge: str, capsys: Cap, url: str
+) -> None:
+    base = _head(repo)
+    _commit(repo, "feat: unknown origin")
+    _git(repo, "remote", "set-url", "origin", url)
+    code, out, err = _run(_check_argv(base), capsys)
+    assert (code, out) == (1, "")
+    assert "is not a github.com or forge repo" in err
+    assert url not in err
+
+
+def test_check_refuses_a_clone_with_no_origin(repo: Path, capsys: Cap) -> None:
+    base = _head(repo)
+    _commit(repo, "feat: no origin")
+    _git(repo, "remote", "remove", "origin")
+    code, out, err = _run(_check_argv(base), capsys)
+    assert (code, out) == (1, "")
+    assert "cannot read the push URL of the 'origin' remote" in err
 
 
 # --- check: several issues, the union of their ledgers ----------------------------
@@ -700,6 +791,16 @@ def test_check_several_issues_after_rebase_refuses_a_subject_duplicated_across_l
     code, out, err = _run(_check_argv(base, after_rebase=True, issues=issues), capsys)
     assert (code, out) == (1, "")
     assert "ledger subject 'feat: doubled across issues' appears 2 times" in err
+
+
+def test_check_several_issues_refuses_an_issue_from_another_repository(
+    repo: Path, capsys: Cap
+) -> None:
+    base = _head(repo)
+    _commit(repo, "feat: wrong repo issue")
+    code, out, err = _run(_check_argv(base, issues=(ISSUE, "acme/other#7")), capsys)
+    assert (code, out) == (1, "")
+    assert "run vrg-writer-ledger in a clone of acme/other" in err
 
 
 def test_check_with_no_issue_is_refused(repo: Path) -> None:
