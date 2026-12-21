@@ -16,9 +16,9 @@ from vergil_tooling.lib.cutover.accounts import (
 )
 from vergil_tooling.lib.cutover.graph import (
     Edge,
+    FleetItem,
     GraphFileError,
     IssueFacts,
-    FleetItem,
     LinkGraph,
     OutsideItem,
     read_graph,
@@ -104,7 +104,7 @@ def test_load_accounts_keeps_forge_logins_as_written_and_ids_by_bare_login(tmp_p
 
 
 def _two_users(alpha: str, beta: str) -> str:
-    """Two User accounts, ``alpha`` and ``beta``, each given the mapping lines *alpha* and *beta*."""
+    """Two User accounts, ``alpha`` and ``beta``, each with the mapping lines given for it."""
     return (
         f'[[account]]\nlogin = "alpha"\ntype = "User"\n{alpha}\n'
         f'[[account]]\nlogin = "beta"\ntype = "User"\n{beta}\n'
@@ -147,7 +147,9 @@ def _two_users(alpha: str, beta: str) -> str:
             "positive integer",
         ),
         (
-            _two_users('forge_login = "shared"\ngithub_id = 1', 'forge_login = "SHARED"\ngithub_id = 2'),
+            _two_users(
+                'forge_login = "shared"\ngithub_id = 1', 'forge_login = "SHARED"\ngithub_id = 2'
+            ),
             "forge login 'SHARED' is given to both 'alpha' and 'beta'",
         ),
         (

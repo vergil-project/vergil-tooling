@@ -6,6 +6,11 @@ so that every cursor loop is walked. ``overflow`` names connections to report as
 longer than one read takes. ``rest_releases`` answers the REST release listing
 of a repo, shaped as the default reader returns it; a release's REST author type
 is its GraphQL typename unless the test gives a ``rest_type``.
+
+An actor is ``(login, typename)``, ``(login, typename, id)`` or ``None`` for a
+deleted account. A User or a Bot answers its ``databaseId``: the given id, or
+:func:`stable_id` of its login when none is given. An id of ``None`` leaves the
+``databaseId`` out, as GitHub does for a fleet author with no numeric id.
 """
 
 from __future__ import annotations
@@ -15,7 +20,12 @@ from typing import Any
 FLEET = ("wphillipmoore", "User")
 OUTSIDER = ("mallory", "User")
 
-type Actor = tuple[str, str] | None
+type Actor = tuple[str, str] | tuple[str, str, int | None] | None
+
+
+def stable_id(login: str) -> int:
+    """A numeric GitHub id for *login*, the same on every run and for every test."""
+    return 1000 + sum((i + 1) * ord(c) for i, c in enumerate(login))
 
 
 def ref_node(ref: str, org: str) -> dict[str, Any]:
@@ -29,7 +39,15 @@ def ref_node(ref: str, org: str) -> dict[str, Any]:
 
 
 def author(actor: Actor) -> dict[str, Any] | None:
-    return None if actor is None else {"login": actor[0], "__typename": actor[1]}
+    if actor is None:
+        return None
+    login, typename, *given = actor
+    node: dict[str, Any] = {"login": login, "__typename": typename}
+    if typename in ("User", "Bot"):
+        database_id = given[0] if given else stable_id(login)
+        if database_id is not None:
+            node["databaseId"] = database_id
+    return node
 
 
 class FakeOrg:
