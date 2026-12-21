@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.vergil_tooling.planning_home_world import configure_forge, forge_hosted_home
 from tests.vergil_tooling.transcript_world import (
     AUTHORS,
     NOW,
@@ -362,3 +363,51 @@ def test_now_is_timezone_aware() -> None:
 def test_list_says_when_nothing_is_archived(env: World, capsys: pytest.CaptureFixture[str]) -> None:
     assert vrg_transcripts.main(["list", "--org", "org"]) == 0
     assert "nothing archived" in capsys.readouterr().out
+
+
+def test_sweep_refuses_a_forge_hosted_home_and_deletes_nothing(
+    env: World,
+    paths: SharedPaths,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    forge_hosted_home(monkeypatch, tmp_path / "roots", "org")
+    make_session(paths, 1, "adhoc-spike:org/.github", 500)
+    assert vrg_transcripts.main(["sweep", "--org", "org"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "vrg-transcripts: org/.github is forge-hosted" in captured.err
+    assert "#5947" in captured.err
+    assert (paths.live_store / workspace_slug(paths) / f"{sid(1)}.jsonl").exists()
+
+
+def test_sweep_refuses_an_undeterminable_home(
+    env: World,
+    paths: SharedPaths,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_forge(monkeypatch, [tmp_path / "no-clone-here"])
+    make_session(paths, 1, "adhoc-spike:org/.github", 500)
+    assert vrg_transcripts.main(["sweep", "--org", "org"]) == 1
+    assert "vrg-transcripts: cannot tell where the home of org/.github is" in (
+        capsys.readouterr().err
+    )
+    assert (paths.live_store / workspace_slug(paths) / f"{sid(1)}.jsonl").exists()
+
+
+def test_archive_refuses_a_forge_hosted_home(
+    env: World,
+    paths: SharedPaths,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    forge_hosted_home(monkeypatch, tmp_path / "roots", "org")
+    env.add(7, state="CLOSED")
+    make_session(paths, 1, "epic-implement-7:org/.github", 100)
+    assert vrg_transcripts.main(["archive", "org/.github#7"]) == 1
+    assert "vrg-transcripts: org/.github is forge-hosted" in capsys.readouterr().err
+    assert (paths.live_store / workspace_slug(paths) / f"{sid(1)}.jsonl").exists()

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.vergil_tooling.planning_home_world import configure_forge, forge_hosted_home
 from tests.vergil_tooling.transcript_world import (
     AUTHORS,
     NOW,
@@ -15,7 +16,7 @@ from tests.vergil_tooling.transcript_world import (
     sid,
     workspace_slug,
 )
-from vergil_tooling.lib import epics, github, session_store, trusted_authors
+from vergil_tooling.lib import epics, github, planning_home, session_store, trusted_authors, trust
 from vergil_tooling.lib import transcript_sweep as ts
 from vergil_tooling.lib.gh_version import GhVersionError
 from vergil_tooling.lib.shared_paths import SharedPaths, SharedPathsError
@@ -580,3 +581,61 @@ def test_archive_item_read_failure_raises(paths: SharedPaths, world: World) -> N
     )
     assert live(paths, 1)
     assert len(report.failures) == 1
+
+
+def _no_github_read(*_args: object, **_kwargs: object) -> None:
+    msg = "a planning home that is forge-hosted or unknown must be refused before any read"
+    raise AssertionError(msg)
+
+
+@pytest.fixture()
+def no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github, "run_tolerating", _no_github_read)
+    monkeypatch.setattr(epics, "epic_kind", _no_github_read)
+    monkeypatch.setattr(epics, "task_epic", _no_github_read)
+    monkeypatch.setattr(trust, "read_issue", _no_github_read)
+
+
+def test_sweep_refuses_a_forge_hosted_home_before_any_change(
+    paths: SharedPaths,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    no_reads: None,
+) -> None:
+    forge_hosted_home(monkeypatch, tmp_path / "roots", ORG)
+    make_session(paths, 1, "adhoc-spike:org/.github", 500)
+    with pytest.raises(planning_home.PlanningHomeError, match="forge-hosted"):
+        run(paths)
+    assert live(paths, 1)
+
+
+def test_archive_item_refuses_a_forge_hosted_home_before_any_read(
+    paths: SharedPaths,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    no_reads: None,
+) -> None:
+    forge_hosted_home(monkeypatch, tmp_path / "roots", ORG)
+    make_session(paths, 1, "epic-implement-7:org/.github", 100)
+    with pytest.raises(planning_home.PlanningHomeError, match="forge-hosted"):
+        ts.archive_item(
+            paths, epics.IssueRef(ORG, ".github", 7), now=NOW, open_ids=set(), authors=AUTHORS
+        )
+    assert live(paths, 1)
+    assert not archived_file(paths, "epic-7", "implement", 1).exists()
+
+
+def test_sweep_refuses_an_undeterminable_home(
+    paths: SharedPaths,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    no_reads: None,
+) -> None:
+    configure_forge(monkeypatch, [tmp_path / "no-clone-here"])
+    make_session(paths, 1, "adhoc-spike:org/.github", 500)
+    with pytest.raises(planning_home.PlanningHomeError, match="cannot tell"):
+        run(paths)
+    assert live(paths, 1)

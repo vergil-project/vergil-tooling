@@ -32,6 +32,8 @@ one repo. A repo workspace is allowed but rare.
   planning queue. `--label epic-implement-<N>` checks that `<N>` is an open
   development epic, never a standing epic (a queue epic or an ad-hoc epic).
   Each check is one GitHub read, and a failed lookup refuses the label.
+  When the org's `.github` is forge-hosted, or its home cannot be told, the
+  check refuses the label rather than read GitHub.
 - A label names a container for the work, not a skill: you decide which
   skill runs in it. One epic can have several `epic-implement-<N>-<slug>`
   sessions on different boxes under the same label, and all of them belong to
@@ -100,7 +102,9 @@ belongs in the archive, which the sweep fills for finished work.
 `vrg-transcripts sweep` makes one pass over the shared transcripts of each
 Vergil org (every org the trusted authors list, unless you name them with
 `--org`). It covers every repo workspace under `<projects_dir>/<org>/`,
-`.github` included. `hoshin start` runs it daily.
+`.github` included. `hoshin start` runs it daily. For an org whose `.github` is
+forge-hosted, or whose home cannot be told, the sweep refuses before it reads or
+changes anything, since the forge epic tools that would judge it are not built yet.
 
 **Quiet first.** A session of the archived class is acted on only once it is
 not open in this box's roster and has had no activity for 24 hours. Until
