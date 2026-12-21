@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlencode
 
 from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.forgejo.client import (
@@ -139,14 +140,46 @@ def get_issue(c: ForgejoClient, ref: IssueRef) -> ForgeIssue:
     return _issue_of(as_object(c.request("GET", _path(ref)), ref.slug), ref)
 
 
-def list_issues(c: ForgejoClient, repo: str) -> list[ForgeIssue]:
-    """Read every issue and every pull request of *repo* (``owner/repo``), open or closed.
+_STATES = ("open", "closed", "all")
+_KINDS = ("issues", "pulls")
+
+
+def list_issues(  # noqa: PLR0913
+    c: ForgejoClient,
+    repo: str,
+    *,
+    state: str = "all",
+    labels: tuple[str, ...] = (),
+    query: str | None = None,
+    kind: str | None = None,
+) -> list[ForgeIssue]:
+    """Read the issues and pull requests of *repo* (``owner/repo``) the filters pick.
+
+    *state* is ``open``, ``closed`` or ``all`` (the default); *kind* is ``issues``,
+    ``pulls`` or ``None`` for both. *labels* are names an item must all carry, and
+    *query* is text its title or body contains. Any other *state* or *kind* is a
+    :class:`ValueError`, as is a label name holding a comma (the forge reads the
+    labels as a comma-separated list). With no filters every item of the repo is read.
 
     Every page is read; a failure on any page is raised as the client raises it
     (a :class:`ForgejoError` whose path names the repo), never swallowed.
     """
+    if state not in _STATES:
+        raise ValueError(f"state {state!r} must be one of {', '.join(_STATES)}")
+    if kind is not None and kind not in _KINDS:
+        raise ValueError(f"kind {kind!r} must be one of {', '.join(_KINDS)}")
+    if any("," in label for label in labels):
+        raise ValueError(f"a label name cannot hold a comma: {list(labels)!r}")
     owner, name = _split_repo(repo)
-    rows = as_rows(c.request("GET", f"/repos/{owner}/{name}/issues?state=all", paged=True), repo)
+    params: list[tuple[str, str]] = [("state", state)]
+    if kind is not None:
+        params.append(("type", kind))
+    if labels:
+        params.append(("labels", ",".join(labels)))
+    if query:
+        params.append(("q", query))
+    path = f"/repos/{owner}/{name}/issues?{urlencode(params)}"
+    rows = as_rows(c.request("GET", path, paged=True), repo)
     return [_issue_of(row, IssueRef(owner, name, row_int(row, "number", repo))) for row in rows]
 
 
@@ -219,6 +252,33 @@ def comment(c: ForgejoClient, ref: IssueRef, body: str) -> int:
         c.request("POST", _path(ref, "/comments"), json={"body": body}, ok=(201,)), ref.slug
     )
     return row_int(row, "id", ref.slug)
+
+
+def edit_body(c: ForgejoClient, ref: IssueRef, body: str) -> None:
+    """Replace an issue's body. A PATCH is not retried, as no other forge write is."""
+    c.request("PATCH", _path(ref), json={"body": body}, ok=(200, 201))
+
+
+def reopen(c: ForgejoClient, ref: IssueRef) -> None:
+    """Reopen a closed issue."""
+    c.request("PATCH", _path(ref), json={"state": "open"}, ok=(200, 201))
+
+
+def ensure_label(
+    c: ForgejoClient, repo: str, name: str, *, color: str = "#ededed", description: str = ""
+) -> bool:
+    """Create the label *name* in *repo* (``owner/repo``) unless it exists; True when created."""
+    owner, repo_name = _split_repo(repo)
+    rows = as_rows(c.request("GET", f"/repos/{owner}/{repo_name}/labels", paged=True), repo)
+    if any(row_text(row, "name", repo) == name for row in rows):
+        return False
+    c.request(
+        "POST",
+        f"/repos/{owner}/{repo_name}/labels",
+        json={"name": name, "color": color, "description": description},
+        ok=(201,),
+    )
+    return True
 
 
 def add_labels(c: ForgejoClient, ref: IssueRef, labels: list[str]) -> None:
