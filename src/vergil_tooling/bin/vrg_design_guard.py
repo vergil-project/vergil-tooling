@@ -14,6 +14,12 @@ Anywhere else it prints ``design-guard: no epics tree; nothing to guard`` and
 exits 0. Its comparison is with the merge base of ``--base`` and ``--head``, so
 a base that has moved on does not change the result.
 
+A clone whose ``origin`` is on the local forge is judged without GitHub. Its
+approvals are on GitHub, so it fails closed rather than passing: a forge origin
+that names no single ``owner/repo`` exits 1, as does a forge-hosted ``.github``
+with an ``epics/`` tree (the guard applies there). Any other forge clone
+is not guarded and exits 0. GitHub origins are judged as before.
+
 Exit codes: ``0`` no violation (or nothing to guard), ``3`` violations, listed
 with the ``vrg-design-approval`` command for the human to run, ``1`` any failure,
 which is named (a failed read never passes), ``2`` a usage error. ``--json``
@@ -28,7 +34,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import design_guard, git, github, pr_path
+from vergil_tooling.lib import design_guard, forge_access, git, github, pr_path
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
@@ -90,13 +96,41 @@ def _origin_repo(root: Path) -> str | None:
     return github.github_remote_repo(git.remote_url("origin", repo=root))
 
 
+def _head(root: Path, rev: str) -> str:
+    return git.read_output("-C", str(root), "rev-parse", "--verify", f"{rev}^{{commit}}")
+
+
 def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
-    """The guard's judgment of *base* to *rev* here, or ``None`` when it is not guarded."""
+    """The guard's judgment of *base* to *rev* here, or ``None`` when it is not guarded.
+
+    A forge origin is never reported as not guarded when it might be a design home:
+    an origin that names no single repo, or a forge-hosted ``.github`` with an epics
+    tree, fails the guard, because its approvals are read from GitHub only.
+    """
     root = git.repo_root()
+    forge = forge_access.forge_origin_for(root, strict=True)
+    if forge is not None:
+        url = git.remote_url("origin", repo=root)
+        repo = forge_access.forge_repo(url, forge)
+        if repo is None:
+            msg = (
+                "the forge origin names no single owner/repo, so the guard cannot identify "
+                "the repo; it does not report the repo as not guarded"
+            )
+            raise design_guard.DesignGuardError(msg)
+        if not pr_path.is_design_home(repo):
+            return None
+        if pr_path.design_guard_applies(root, base, _head(root, rev)):
+            msg = (
+                f"{repo} is a forge-hosted .github, whose design-source approvals live on "
+                "GitHub, which the guard cannot read for it; the change is refused, not passed"
+            )
+            raise design_guard.DesignGuardError(msg)
+        return None
     home = _origin_repo(root)
     if home is None or not pr_path.is_design_home(home):
         return None
-    head = git.read_output("-C", str(root), "rev-parse", "--verify", f"{rev}^{{commit}}")
+    head = _head(root, rev)
     if not pr_path.design_guard_applies(root, base, head):
         return None
     authors = load_trusted_authors()

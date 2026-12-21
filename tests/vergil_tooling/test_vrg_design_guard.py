@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from vergil_tooling.bin import vrg_design_guard
-from vergil_tooling.lib import design_approval, design_guard, epics, github, trust
+from vergil_tooling.lib import design_approval, design_guard, epics, forge_access, github, trust
 from vergil_tooling.lib.rulings import comments
 from vergil_tooling.lib.rulings.comments import IssueComment, Stream
 from vergil_tooling.lib.trusted_authors import TrustedAuthors
@@ -33,6 +33,8 @@ BASE_PLAN = "# Plan\n\nBody\n"
 EVOLUTION = "## Evolution during execution\n\n- a note\n"
 NO_CHANGE = "design-guard: no design-source change needs the human's approval\n"
 NOT_GUARDED = "design-guard: no epics tree; nothing to guard\n"
+FORGE = "http://forge.home.arpa:3300/"
+FORGE_HOME_URL = "http://forge.home.arpa:3300/o/.github.git"
 
 
 class Repo:
@@ -263,6 +265,83 @@ def test_guard_cli_passes_home_without_epics_tree(
     monkeypatch.chdir(root)
     assert vrg_design_guard.main(["--base", "develop"]) == 0
     assert capsys.readouterr().out == NOT_GUARDED
+
+
+def _on_forge(repo: Repo, monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    """Point *repo*'s origin at *url* on a configured forge."""
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: FORGE)
+    repo.git("remote", "set-url", "origin", url)
+
+
+def test_guard_cli_fails_closed_on_forge_home_change(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A design-source change in a forge clone of a ``.github`` is refused, never passed."""
+    _on_forge(repo, monkeypatch, FORGE_HOME_URL)
+    _modify_plan(repo)
+    assert vrg_design_guard.main(["--base", "develop"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("design-guard: o/.github is a forge-hosted .github")
+    assert "approvals live on GitHub" in captured.err
+
+
+def test_guard_cli_fails_closed_on_forge_home_change_as_json(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With ``--json`` a refused forge home prints nothing on stdout; the error is on stderr."""
+    _on_forge(repo, monkeypatch, FORGE_HOME_URL)
+    _modify_plan(repo)
+    assert vrg_design_guard.main(["--base", "develop", "--json"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("design-guard: ")
+
+
+def test_guard_cli_passes_forge_home_without_epics_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A forge-hosted ``.github`` with no ``epics/`` tree is not guarded."""
+    _git_env(monkeypatch)
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: FORGE)
+    root = tmp_path / "home"
+    root.mkdir()
+    plain = Repo(root)
+    plain.git("init", "-q", "-b", "develop")
+    plain.git("remote", "add", "origin", FORGE_HOME_URL)
+    plain.write("README.md", "readme\n")
+    plain.commit("base")
+    plain.git("checkout", "-q", "-b", "feature")
+    plain.write("docs/guide.md", "guide\n")
+    plain.commit("docs")
+    monkeypatch.chdir(root)
+    assert vrg_design_guard.main(["--base", "develop"]) == 0
+    assert capsys.readouterr().out == NOT_GUARDED
+
+
+def test_guard_cli_passes_forge_repo_that_is_not_home(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A forge clone of a repository other than a ``.github`` is not guarded."""
+    _on_forge(repo, monkeypatch, "http://forge.home.arpa:3300/o/other.git")
+    _modify_plan(repo)
+    assert vrg_design_guard.main(["--base", "develop"]) == 0
+    assert capsys.readouterr().out == NOT_GUARDED
+
+
+@pytest.mark.parametrize(
+    "url", ["http://forge.home.arpa:3300/o/a/b.git", "http://forge.home.arpa:3300/o.git"]
+)
+def test_guard_cli_fails_closed_on_unidentified_forge_origin(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], url: str
+) -> None:
+    """A forge origin naming no single repo is refused, never reported as not guarded."""
+    _on_forge(repo, monkeypatch, url)
+    _modify_plan(repo)
+    assert vrg_design_guard.main(["--base", "develop"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "the forge origin names no single owner/repo" in captured.err
 
 
 def test_guard_cli_usage_error_exits_2() -> None:
