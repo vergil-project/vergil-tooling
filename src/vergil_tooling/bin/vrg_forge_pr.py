@@ -65,7 +65,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line arguments."""
-    parser = argparse.ArgumentParser(description="Open and follow pull requests on the local forge.")
+    parser = argparse.ArgumentParser(
+        description="Open and follow pull requests on the local forge."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     create = sub.add_parser("create", help="Open a PR and print its URL (never sets auto-merge)")
     create.add_argument("--repo", required=True, help="owner/repo")

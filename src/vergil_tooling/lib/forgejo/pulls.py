@@ -177,15 +177,16 @@ def wait_for_merge(  # noqa: PLR0913
 
 
 def _pull(row: object, repo: str) -> Pull:
-    """A forge PR row as a :class:`Pull`; a reshaped row is a :class:`ForgejoError` naming *repo*."""
+    """A forge PR row as a :class:`Pull`; a reshaped row is a :class:`ForgejoError`.
+
+    The error names *repo*.
+    """
     head = row_object(row, "head", repo)
     base = row_object(row, "base", repo)
     head_repo = row_field(head, "repo", repo, nullable=True)
     base_repo_name = row_text(row_object(base, "repo", repo), "full_name", repo)
     head_repo_name = (
-        None
-        if head_repo is None
-        else row_text(as_object(head_repo, repo), "full_name", repo)
+        None if head_repo is None else row_text(as_object(head_repo, repo), "full_name", repo)
     )
     state = row_text(row, "state", repo)
     if state not in ("open", "closed"):
@@ -211,7 +212,7 @@ def _pull(row: object, repo: str) -> Pull:
 
 
 def _bool(row: object, key: str, repo: str) -> bool:
-    """A required boolean field of a row; any other type is a :class:`ForgejoError` naming *repo*."""
+    """A required boolean field of a row; any other type is a :class:`ForgejoError`."""
     value = row_field(row, key, repo)
     if not isinstance(value, bool):
         raise ForgejoError(200, "GET", repo, f"the forge row for {repo} has a non-boolean {key!r}")

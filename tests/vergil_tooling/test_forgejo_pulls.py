@@ -239,7 +239,7 @@ def test_pulls_for_branch_keeps_the_prs_whose_head_is_the_branch(fake: ForgeFake
 
 
 def test_pulls_for_branch_misses_a_pr_whose_head_branch_is_gone(fake: ForgeFake) -> None:
-    # Once the head branch is deleted the forge reports refs/pull/<N>/head: a branch lookup misses it.
+    # Once the head branch is gone the forge reports refs/pull/<N>/head: a branch lookup misses it.
     fake.add_pull(5, head="refs/pull/5/head", state="closed")
     c = ForgejoClient(fake.origin, "t")
     assert pulls.pulls_for_branch(c, _SLUG, "feature/5-a", state="all") == []

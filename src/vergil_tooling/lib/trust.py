@@ -1258,7 +1258,7 @@ _FORGE_READ_ERRORS = (ForgejoError, ForgeCredentialError, TypeError, ValueError,
 
 
 def _forge_read[T](call: str, read: Callable[..., T], *args: object, **kwargs: object) -> T:
-    """``read(client, *args, **kwargs)`` on the forge; any failure raises :class:`TrustReadError`."""
+    """``read(client, *args, **kwargs)`` on the forge; a failure raises :class:`TrustReadError`."""
     try:
         return read(forge_client(), *args, **kwargs)
     except _FORGE_READ_ERRORS as exc:

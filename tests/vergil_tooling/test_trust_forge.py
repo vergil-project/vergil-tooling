@@ -560,7 +560,7 @@ def test_forge_branch_a_fork_by_a_trusted_author_is_still_skipped(fake: ForgeFak
     assert skipped == [Skipped(SLUG, 6, "pr", "human", AT, "head", trust.CROSS_REPOSITORY)]
 
 
-def test_forge_branch_skips_an_author_whose_role_the_reader_does_not_accept(fake: ForgeFake) -> None:
+def test_forge_branch_skips_an_author_whose_role_is_not_accepted(fake: ForgeFake) -> None:
     fake.add_pull(7, head=BRANCH, author="human", created_at=AT)
     prs, skipped = _branch_prs("open", roles=frozenset({Role.AGENTS}))
     assert prs == []

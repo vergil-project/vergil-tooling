@@ -125,7 +125,9 @@ def _await_argv(*extra: str) -> list[str]:
 
 
 def _json_out(capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
-    return json.loads(capsys.readouterr().out)
+    out = json.loads(capsys.readouterr().out)
+    assert isinstance(out, dict)
+    return out
 
 
 def test_status_prints_the_pr_as_one_json_object(
@@ -180,9 +182,7 @@ def test_status_of_an_unknown_pr_exits_one_naming_the_404(
 def test_status_is_a_read_only_get(fake: ForgeFake) -> None:
     fake.add_pull(7, head="feature/7-a")
     vrg_forge_pr.main(_status())
-    assert [(m, p) for m, p, _a, _b in fake.requests] == [
-        ("GET", f"/api/v1/repos/{_SLUG}/pulls/7")
-    ]
+    assert [(m, p) for m, p, _a, _b in fake.requests] == [("GET", f"/api/v1/repos/{_SLUG}/pulls/7")]
 
 
 def test_status_rejects_a_number_that_is_not_positive(
