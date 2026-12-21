@@ -175,9 +175,10 @@ def verify(  # noqa: PLR0913
     for repo in repos:
         for found in _walk_repo(c, forge, repo):
             name = graph_name(found.ref, forge_org)
-            walked.add(name)
+            key = name.lower()
+            walked.add(key)
             for kind, poster in _judge_issue(c, judge, name, found, differences, apart):
-                posted[(name, kind, poster)] += 1
+                posted[(key, kind, poster)] += 1
     differences += _lost_authorship(g, accounts, posted, walked)
     differences += _id_differences(g, accounts)
     differences += [
@@ -307,15 +308,19 @@ def _lost_authorship(
     """One difference per fleet account and item kind the forge posts short of the graph.
 
     *posted* counts the non-empty items each lower-cased forge login posted, by
-    ``(ref, kind, login)``. Only accounts with a forge login, and refs the walk found,
-    are expected; a shortfall is the graph's count less the forge login's.
+    ``(ref, kind, login)`` with the ref lower-cased, as *walked* is. Only accounts
+    with a forge login, and refs the walk found, are expected; a shortfall is the
+    graph's count less the forge login's. A row names its ref as the graph spells it.
     """
     expected: Counter[tuple[str, str, str]] = Counter()
+    spelled: dict[str, str] = {}
     for item in g.fleet_items:
         if item.kind not in _POSTED_KINDS or item.author not in accounts.forge_logins:
             continue
-        if item.ref in walked:
-            expected[(item.ref, item.kind, item.author)] += 1
+        key = item.ref.lower()
+        if key in walked:
+            expected[(key, item.kind, item.author)] += 1
+            spelled[key] = min(spelled.get(key, item.ref), item.ref)
     short: dict[tuple[str, str], list[tuple[str, int]]] = {}
     for (ref, kind, login), wanted in sorted(expected.items()):
         forge_login = accounts.forge_logins[login]
@@ -326,7 +331,7 @@ def _lost_authorship(
     for (login, kind), rows in sorted(short.items()):
         forge_login = accounts.forge_logins[login]
         total = sum(lost for _, lost in rows)
-        first = min(ref for ref, _ in rows)
+        first = min(spelled[ref] for ref, _ in rows)
         detail = f"{total} {kind}(s) not authored by forge account {forge_login}; first {first}"
         found.append(Difference("lost-authorship", login, detail))
     return found

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from tests.vergil_tooling.cutover_graph import (
@@ -592,3 +594,56 @@ def test_an_extra_dependency_in_another_case_is_reported_as_the_forge_names_it()
         fake.deps = {1: [2, 3]}
         report = verify(client(fake.origin), g, "ORG", NONE, ACCOUNTS, repos=("repo",))
     assert report.differences == [Difference("extra-dependency", "repo#1", "repo#3")]
+
+
+CASE_PAIRS = [("Repo", "repo#1"), ("repo", "Repo#1")]
+
+
+def _unnamed(g: LinkGraph) -> LinkGraph:
+    """*g* with no issue named: the fake reads a repo's issues by exact name, so no direct read."""
+    return replace(g, issues={})
+
+
+@pytest.mark.parametrize(("forge_repo", "graph_ref"), CASE_PAIRS)
+def test_a_posted_fleet_item_on_a_repo_in_another_case_is_no_difference(
+    forge_repo: str, graph_ref: str
+) -> None:
+    g = _unnamed(graph(fleet=[FleetItem("comment", graph_ref, 81, WPM, WPM_ID)]))
+    with ForgeFake() as fake:
+        fake.add_issue(1, repo=forge_repo)
+        fake.add_comment(1, "a", author=WPM)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS, repos=(forge_repo,))
+    assert report == VerifyReport([], [])
+
+
+@pytest.mark.parametrize(("forge_repo", "graph_ref"), CASE_PAIRS)
+def test_a_shortfall_on_a_repo_in_another_case_is_named_as_the_graph_names_it(
+    forge_repo: str, graph_ref: str
+) -> None:
+    g = _unnamed(graph(fleet=[FleetItem("comment", graph_ref, n, WPM, WPM_ID) for n in (91, 92)]))
+    with ForgeFake() as fake:
+        fake.add_issue(1, repo=forge_repo)
+        fake.add_comment(1, "a", author=WPM)
+        fake.add_comment(1, "b", author=GHOST)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS, repos=(forge_repo,))
+    assert report.differences == [
+        Difference(
+            "lost-authorship",
+            WPM,
+            f"1 comment(s) not authored by forge account wphillipmoore; first {graph_ref}",
+        )
+    ]
+
+
+def test_a_ghost_poster_on_a_fleet_item_whose_graph_ref_case_differs_is_a_difference() -> None:
+    g = _unnamed(graph(fleet=[FleetItem("issue-body", "Repo#1", 93, WPM, WPM_ID)]))
+    with ForgeFake() as fake:
+        fake.add_issue(1, body="x", author=GHOST)
+        report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
+    assert report.differences == [
+        Difference(
+            "lost-authorship",
+            WPM,
+            "1 issue-body(s) not authored by forge account wphillipmoore; first Repo#1",
+        )
+    ]
