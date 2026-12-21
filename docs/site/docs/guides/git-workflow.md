@@ -155,6 +155,18 @@ protection, not a security boundary; branch protection, required checks, the
 merge model and token scope are the boundary. See
 [Security Boundaries](security-boundaries.md#the-hook-guard-is-accident-protection).
 
+**A forge clone refuses GitHub item operations.** When a clone's `origin` is on
+the local forge, the GitHub copy of its repositories is not the live one. The
+GitHub item tools (`vrg-issue-read`, `vrg-epic-*`, `vrg-issue-create`,
+`vrg-intake-*`, `vrg-queue`, `vrg-ruling*`, `vrg-scope-change`,
+`vrg-design-round`, `vrg-checkpoint` and the rest) refuse there, at the GitHub
+entry points in `lib/github.py` (`target_org` and `_gh_env`). The error names
+`vrg-forge-issue` for issues and `vrg-forge-pr` for pull requests. Only
+`origin` counts, so a `github` remote beside a forge `origin` is still refused.
+The release-time tools read GitHub on purpose and stay allowed: `vrg-release`
+and every `vrg-release-*` tool, `vrg-ci-evidence` and `vrg-docs-stage`
+(`forge_clone_allows` in `lib/github.py` is the allow-list).
+
 For the hook guard detail, see the
 [Claude Code Hook Guard reference](../reference/hooks/pre-commit.md).
 For every check and where it runs, see the
