@@ -989,7 +989,7 @@ def task_epic(task: IssueRef) -> TaskEpic:
     """
     if trust.on_forge():
         # Lazy: forge_epics imports this module, and the forge path is one clone's choice.
-        from vergil_tooling.lib import forge_epics  # noqa: PLC0415
+        from vergil_tooling.lib import forge_epics
 
         return forge_epics.task_epic(task)
     data: Any = github.graphql(_PARENT_WITH_LABELS_QUERY, id=_node_id(task))
