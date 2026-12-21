@@ -178,7 +178,7 @@ def test_checkout_without_origin_is_report_only_and_passes(
     captured = capsys.readouterr()
     assert (
         "NOTICE: docs-nav: the checkout's org and repo could not be identified "
-        "(no GitHub origin); findings are report-only"
+        "(no GitHub or forge origin); findings are report-only"
     ) in captured.out
     assert "WARNING: docs-nav: orphan: logbook/stray.html: " in captured.err
     assert "ERROR:" not in captured.err

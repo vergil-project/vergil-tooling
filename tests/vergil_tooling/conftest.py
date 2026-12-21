@@ -376,6 +376,21 @@ class FakeApp:
 
 
 @pytest.fixture
+def forge_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point ``Path.home()`` at a fake home whose ``services-forge-origin`` names the forge.
+
+    The forge origin is ``http://forge.home.arpa:3300/``. Returns the fake home, so a
+    test never reads or depends on the developer's real ``~/.config``.
+    """
+    home = tmp_path / "forge-home"
+    config = home / ".config" / "vergil"
+    config.mkdir(parents=True)
+    (config / "services-forge-origin").write_text("http://forge.home.arpa:3300/\n")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    return home
+
+
+@pytest.fixture
 def fake_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeApp:
     """Put ``lib.github`` in App mode against :class:`FakeApp` installations.
 
