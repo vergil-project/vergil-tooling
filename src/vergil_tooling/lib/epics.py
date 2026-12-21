@@ -39,6 +39,7 @@ from vergil_tooling.lib.config import CONFIG_FILE
 from vergil_tooling.lib.github import LISTING_LIMIT as LISTING_LIMIT
 from vergil_tooling.lib.github import EpicListTruncatedError as EpicListTruncatedError
 from vergil_tooling.lib.github import refuse_truncated as refuse_truncated
+from vergil_tooling.lib.issue_ref import IssueRef as IssueRef
 from vergil_tooling.lib.labels import ensure_labels
 from vergil_tooling.lib.process_errors import error_text
 
@@ -46,19 +47,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
 log = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class IssueRef:
-    """A cross-repo issue coordinate."""
-
-    owner: str
-    repo: str
-    number: int
-
-    @property
-    def slug(self) -> str:
-        return f"{self.owner}/{self.repo}#{self.number}"
 
 
 @dataclass(frozen=True)

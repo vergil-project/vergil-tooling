@@ -15,7 +15,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.forgejo.client import (
     BlockedCloseError,
     ForgejoError,
@@ -27,6 +26,7 @@ from vergil_tooling.lib.forgejo.client import (
     row_object,
     row_text,
 )
+from vergil_tooling.lib.issue_ref import IssueRef
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.forgejo.client import ForgejoClient

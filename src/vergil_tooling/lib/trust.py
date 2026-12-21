@@ -54,6 +54,18 @@ trusted role a reader does not accept (:data:`NOT_ACCEPTED`) is reported as
 ignored, never as untrusted.
 
 Every read here is GraphQL with ``__typename`` on each actor.
+
+**The forge** (spec §7.11). When the current directory's ``origin`` is on the
+local forge (:func:`on_forge`), :func:`read_issue`, :func:`read_comment_stream`
+and :func:`read_bodies` read the issue and its comments from the forge instead,
+through :mod:`~vergil_tooling.lib.forgejo.issues`. An author is judged by the
+forge account's login alone, against the same ``human`` and ``agents`` lists
+(:func:`forge_role`): there is no account-type check and no automation role.
+The forge keeps no edit history, so no editor is judged and a comment is never
+``edited``. A comment count that disagrees with the issue's own count is a
+:class:`TrustReadError`, never a partial stream. A relay-ref read is refused on
+a forge origin (:func:`refuse_on_forge`). Search, list and reviews are not read
+from the forge yet.
 """
 
 from __future__ import annotations
@@ -63,9 +75,13 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from vergil_tooling.lib import github
+from vergil_tooling.lib import forge_access, github
+from vergil_tooling.lib.forgejo import issues as forge_issues
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
+from vergil_tooling.lib.issue_ref import IssueRef
 from vergil_tooling.lib.trusted_authors import (
     GITHUB_ACTIONS_ENV,
     TrustedAuthors,
@@ -74,8 +90,10 @@ from vergil_tooling.lib.trusted_authors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from typing import TextIO
+
+    from vergil_tooling.lib.forgejo.issues import ForgeComment
 
 
 class Role(StrEnum):
@@ -544,6 +562,58 @@ def judge_identity(
     return _accepted(identity, org=org, roles=roles, authors=authors)
 
 
+def on_forge() -> bool:
+    """Whether the current directory's ``origin`` is on the local forge.
+
+    The one place that decides it: every forge branch here asks this, and a
+    GitHub clone, or a directory that is no repository, is not on the forge.
+    """
+    return forge_access.forge_remote(Path.cwd())
+
+
+def forge_role(
+    author: str,
+    original_author: str | None = None,
+    *,
+    authors: TrustedAuthors,
+    roles: frozenset[Role] = ALL_ROLES,
+) -> Judgement:
+    """The role the forge account *author* holds among *roles*, or why it holds none.
+
+    The account's login is judged alone, compared exactly: no ``app/`` or
+    ``[bot]`` is stripped and no account type is checked, since the forge
+    reports none. There is no automation role on the forge. *original_author*,
+    the GitHub author a migration recorded, never grants trust: it only tells
+    unknown authorship (:func:`~vergil_tooling.lib.forgejo.issues.is_unknown_author`),
+    which, as the ``Ghost`` account, is judged :data:`DELETED`.
+    """
+    if forge_issues.is_unknown_author(author, original_author) or author.casefold() == GHOST:
+        return Judgement(None, DELETED)
+    if author in authors.human:
+        role = Role.HUMAN
+    elif author in authors.agents:
+        role = Role.AGENTS
+    else:
+        return Judgement(None, UNTRUSTED)
+    if role not in roles:
+        return Judgement(None, NOT_ACCEPTED)
+    return Judgement(role, None)
+
+
+def refuse_on_forge(call: str) -> None:
+    """Raise :class:`TrustReadError` when the current directory's ``origin`` is on the forge.
+
+    A relay-ref read is not supported on a forge origin yet: the relay ref's
+    commit is judged by its GitHub author link, which the forge does not
+    carry. The detail names the forge origin, and nothing is fetched first.
+    """
+    if on_forge():
+        origin = cast("str", forge_access.configured_forge_origin())
+        raise TrustReadError(
+            call, f"a relay-ref read is not supported on the forge origin {origin}"
+        )
+
+
 def identity(actor: object, *, call: str, what: str) -> Identity:
     """The :class:`Identity` of a GraphQL actor read with ``{ __typename login }``.
 
@@ -885,9 +955,18 @@ def read_issue(
     *editors* which editors must hold one. ``require_body=True`` raises
     :class:`UntrustedContentError` when the body is untrusted; otherwise it is
     reported in ``skipped``. *authors* defaults to the loaded configuration.
+
+    On a forge origin (:func:`on_forge`) the item and its comments are read
+    from the forge and judged by login alone (:func:`forge_role`). *editors*
+    has no meaning there: the forge keeps no edit history, so no editor is
+    judged. The reads, and the trust, are otherwise the same.
     """
     if authors is None:
         authors = load_trusted_authors()
+    if on_forge():
+        return _forge_issue_content(
+            repo, number, roles=roles, require_body=require_body, authors=authors
+        )
     kind, body, comments = _read_item(repo, number)
     return _issue_content(
         repo,
@@ -940,11 +1019,17 @@ def read_bodies(
     never its text. A missing item, a missing field or a failed call raises
     :class:`TrustReadError`: no body is ever taken from a partial read.
     *authors* defaults to the loaded configuration.
+
+    On a forge origin each body is read from the forge, one issue at a time,
+    and judged by its author's login alone (:func:`forge_role`); *editors*
+    has no meaning there, as the forge keeps no edit history.
     """
     owner, name = _split_repo(repo)
     wanted = list(dict.fromkeys(numbers))
     if wanted and authors is None:
         authors = load_trusted_authors()
+    if on_forge():
+        return _forge_bodies(repo, wanted, roles=roles, authors=cast("TrustedAuthors", authors))
     found: dict[int, BodyContent] = {}
     for start in range(0, len(wanted), _BODIES_CHUNK):
         chunk = wanted[start : start + _BODIES_CHUNK]
@@ -1064,9 +1149,16 @@ def read_comment_stream(
     every editor hold a role in *roles*. The body is not judged: a caller of
     this takes nothing from it. *authors* defaults to the loaded
     configuration.
+
+    On a forge origin the comments are read from the forge, judged by login
+    alone (:func:`forge_role`), and never ``edited``: the forge keeps no edit
+    history. A comment count the forge does not confirm raises
+    :class:`TrustReadError`.
     """
     if authors is None:
         authors = load_trusted_authors()
+    if on_forge():
+        return _forge_stream(repo, number, roles=roles, authors=authors)
     _kind, _body, comments = _read_item(repo, number)
     trusted, skipped = _judge_parsed(
         comments, repo=repo, number=number, roles=roles, editors="every", authors=authors
@@ -1154,6 +1246,176 @@ def _issue_content(
         skipped=tuple(([] if body_skip is None else [body_skip]) + skipped),
         created_at=body.created_at,
     )
+
+
+# --- the forge ------------------------------------------------------------------
+
+# What a forge read raises, and the layer turns into a TrustReadError: the
+# client's own errors, and a row the forge reshaped (see forgejo.client).
+_FORGE_READ_ERRORS = (ForgejoError, ForgeCredentialError, TypeError, ValueError, KeyError, OSError)
+
+
+def _forge_read[T](call: str, read: Callable[..., T], *args: object) -> T:
+    """``read(client, *args)`` on the forge; any failure raises :class:`TrustReadError`."""
+    try:
+        return read(forge_client(), *args)
+    except _FORGE_READ_ERRORS as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        raise TrustReadError(call, f"the forge read failed: {detail[:200]}") from None
+
+
+def _forge_ref(repo: str, number: int) -> IssueRef:
+    owner, name = _split_repo(repo)
+    return IssueRef(owner, name, number)
+
+
+def _forge_judge(
+    author: str,
+    original_author: str | None,
+    *,
+    repo: str,
+    number: int,
+    kind: str,
+    at: str,
+    field: str,
+    roles: frozenset[Role],
+    authors: TrustedAuthors,
+) -> tuple[Role | None, Skipped | None]:
+    """``(role, skipped)``: the author's role when :func:`forge_role` passes, else its record.
+
+    A Ghost or unknown author's record carries no login (:class:`Skipped`).
+    """
+    judgement = forge_role(author, original_author, authors=authors, roles=roles)
+    if judgement.role is not None:
+        return judgement.role, None
+    login = None if judgement.cause == DELETED else author
+    return None, Skipped(repo, number, kind, login, at, field, cast("str", judgement.cause))
+
+
+def _forge_verdicts(
+    repo: str,
+    number: int,
+    comments: Sequence[ForgeComment],
+    *,
+    roles: frozenset[Role],
+    authors: TrustedAuthors,
+) -> list[tuple[ForgeComment, Role | None, Skipped | None]]:
+    """Each comment with its verdict: its author's role, or its record."""
+    return [
+        (
+            comment,
+            *_forge_judge(
+                comment.author,
+                comment.original_author,
+                repo=repo,
+                number=number,
+                kind="comment",
+                at=comment.created_at,
+                field=f"comment {comment.id}",
+                roles=roles,
+                authors=authors,
+            ),
+        )
+        for comment in comments
+    ]
+
+
+def _forge_issue_content(
+    repo: str,
+    number: int,
+    *,
+    roles: frozenset[Role],
+    require_body: bool,
+    authors: TrustedAuthors,
+) -> IssueContent:
+    """:func:`read_issue` on the forge: the item, and every comment, judged by login."""
+    call = f"read_issue {repo}#{number}"
+    ref = _forge_ref(repo, number)
+    issue = _forge_read(call, forge_issues.get_issue, ref)
+    comments = _forge_read(call, forge_issues.list_comments, ref)
+    kind = "pr" if issue.is_pull else "issue"
+    body_role, body_skip = _forge_judge(
+        issue.author,
+        issue.original_author,
+        repo=repo,
+        number=number,
+        kind=kind,
+        at=issue.created_at,
+        field="body",
+        roles=roles,
+        authors=authors,
+    )
+    if body_skip is not None and require_body:
+        raise UntrustedContentError(body_skip, f"the {kind} body is untrusted")
+    verdicts = _forge_verdicts(repo, number, comments, roles=roles, authors=authors)
+    return IssueContent(
+        body=None if body_skip is not None else issue.body,
+        body_role=body_role,
+        author_role=body_role,
+        comments=tuple(
+            TrustedComment(str(c.id), c.body, cast("Role", role), c.created_at)
+            for c, role, skip in verdicts
+            if skip is None
+        ),
+        skipped=tuple(
+            ([] if body_skip is None else [body_skip]) + [s for *_, s in verdicts if s is not None]
+        ),
+        created_at=issue.created_at,
+    )
+
+
+def _forge_stream(
+    repo: str, number: int, *, roles: frozenset[Role], authors: TrustedAuthors
+) -> CommentStream:
+    """:func:`read_comment_stream` on the forge: the comments, judged by login, never edited."""
+    call = f"read_comment_stream {repo}#{number}"
+    comments = _forge_read(call, forge_issues.list_comments, _forge_ref(repo, number))
+    verdicts = _forge_verdicts(repo, number, comments, roles=roles, authors=authors)
+    return CommentStream(
+        comments=tuple(
+            StreamComment(
+                id=str(c.id),
+                login=c.author,
+                body=c.body,
+                role=cast("Role", role),
+                at=c.created_at,
+                edited=False,
+            )
+            for c, role, skip in verdicts
+            if skip is None
+        ),
+        ids=frozenset(str(c.id) for c in comments),
+        skipped=tuple(s for *_, s in verdicts if s is not None),
+    )
+
+
+def _forge_bodies(
+    repo: str, numbers: Sequence[int], *, roles: frozenset[Role], authors: TrustedAuthors
+) -> dict[int, BodyContent]:
+    """:func:`read_bodies` on the forge: each item's body, judged by its author's login."""
+    found: dict[int, BodyContent] = {}
+    for number in numbers:
+        issue = _forge_read(
+            f"read_bodies {repo}#{number}", forge_issues.get_issue, _forge_ref(repo, number)
+        )
+        body_role, skipped = _forge_judge(
+            issue.author,
+            issue.original_author,
+            repo=repo,
+            number=number,
+            kind="pr" if issue.is_pull else "issue",
+            at=issue.created_at,
+            field="body",
+            roles=roles,
+            authors=authors,
+        )
+        found[number] = BodyContent(
+            body=None if skipped is not None else issue.body,
+            body_role=body_role,
+            author_role=body_role,
+            skipped=skipped,
+        )
+    return found
 
 
 def outsider_opened(content: IssueContent) -> Skipped | None:
@@ -1327,7 +1589,11 @@ def require_trusted_commit(
     *field* naming what the commit carries), metadata only. A failed call, a
     missing commit or a malformed answer (an author not typed ``User``
     included) raises :class:`TrustReadError`.
+
+    On a forge origin it is refused at once (:func:`refuse_on_forge`): the
+    forge carries no GitHub author link to judge by.
     """
+    refuse_on_forge(f"require_trusted_commit {repo}@{oid[:12]}")
     if authors is None:
         authors = load_trusted_authors()
     owner, name = _split_repo(repo)

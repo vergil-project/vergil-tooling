@@ -1224,6 +1224,20 @@ An item from a trusted role left out this way is reported on stderr as
 (not-accepted)`, never as untrusted content; under GitHub Actions it is
 counted on a line of its own.
 
+**On a forge origin:** when the clone's `origin` is on the local forge, one
+item is read from the forge, not from GitHub. Each author is judged by the
+forge account's login alone, compared exactly against the `human` and
+`agents` lists: there is no account-type check, no `[bot]` or `app/` is
+stripped, and there is no automation role. `Ghost`, and a migrated item with
+no recorded original author, are untrusted; the original GitHub author a
+migration recorded never grants trust. The forge keeps no edit history, so no
+edit is judged and no comment is reported as edited. A comment count the
+forge does not confirm is a read failure (exit 1), never a partial read.
+`--pr` and a search or list are not supported on a forge origin yet: each
+exits 1 with an `ERROR:` line and reads nothing. The relay-ref read the PR
+workflow makes is refused there too, naming the origin, because the forge
+carries no GitHub author link to judge by.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_issue_read` |
