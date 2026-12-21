@@ -64,8 +64,9 @@ forge account's login alone, against the same ``human`` and ``agents`` lists
 The forge keeps no edit history, so no editor is judged and a comment is never
 ``edited``. A comment count that disagrees with the issue's own count is a
 :class:`TrustReadError`, never a partial stream. A relay-ref read is refused on
-a forge origin (:func:`refuse_on_forge`). Search, list and reviews are not read
-from the forge yet.
+a forge origin (:func:`refuse_on_forge`). :func:`prs_for_branch` reads a branch's
+PRs from the forge through :mod:`~vergil_tooling.lib.forgejo.pulls`, with the same
+fork and author rules. Search, list and reviews are not read from the forge yet.
 """
 
 from __future__ import annotations
@@ -80,6 +81,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from vergil_tooling.lib import forge_access, github
 from vergil_tooling.lib.forgejo import issues as forge_issues
+from vergil_tooling.lib.forgejo import pulls as forge_pulls
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
 from vergil_tooling.lib.issue_ref import IssueRef
 from vergil_tooling.lib.trusted_authors import (
@@ -1255,10 +1257,10 @@ def _issue_content(
 _FORGE_READ_ERRORS = (ForgejoError, ForgeCredentialError, TypeError, ValueError, KeyError, OSError)
 
 
-def _forge_read[T](call: str, read: Callable[..., T], *args: object) -> T:
-    """``read(client, *args)`` on the forge; any failure raises :class:`TrustReadError`."""
+def _forge_read[T](call: str, read: Callable[..., T], *args: object, **kwargs: object) -> T:
+    """``read(client, *args, **kwargs)`` on the forge; any failure raises :class:`TrustReadError`."""
     try:
-        return read(forge_client(), *args)
+        return read(forge_client(), *args, **kwargs)
     except _FORGE_READ_ERRORS as exc:
         detail = str(exc).strip() or type(exc).__name__
         raise TrustReadError(call, f"the forge read failed: {detail[:200]}") from None
@@ -1716,6 +1718,8 @@ def prs_for_branch(
     """
     if authors is None:
         authors = load_trusted_authors()
+    if on_forge():
+        return _forge_branch_prs(repo, branch, state=state, roles=roles, authors=authors)
     owner, name = _split_repo(repo)
     call = f"prs_for_branch {repo} {branch}"
     found: list[PRRef] = []
@@ -1740,6 +1744,66 @@ def prs_for_branch(
                 found.append(result)
         if cursor is None:
             return found, skipped
+
+
+def _forge_branch_prs(
+    repo: str,
+    branch: str,
+    *,
+    state: Literal["open", "merged", "all"],
+    roles: frozenset[Role],
+    authors: TrustedAuthors,
+) -> tuple[list[PRRef], list[Skipped]]:
+    """:func:`prs_for_branch` on a forge origin: the branch's PRs read through the forge.
+
+    The forge lists a branch's open PRs or all of them; *state* then keeps the
+    PRs it names. A fork and an untrusted author are skipped as on GitHub.
+    """
+    call = f"prs_for_branch {repo} {branch}"
+    listed: Literal["open", "all"] = "open" if state == "open" else "all"
+    pulls = _forge_read(call, forge_pulls.pulls_for_branch, repo, branch, state=listed)
+    found: list[PRRef] = []
+    skipped: list[Skipped] = []
+    for pull in pulls:
+        if state != "all" and pull.status != state:
+            continue
+        result = _forge_branch_pr(pull, repo=repo, roles=roles, authors=authors)
+        if isinstance(result, Skipped):
+            skipped.append(result)
+        else:
+            found.append(result)
+    return found, skipped
+
+
+_FORGE_PR_STATE = {"open": "OPEN", "merged": "MERGED", "closed": "CLOSED"}
+
+
+def _forge_branch_pr(
+    pull: forge_pulls.Pull,
+    *,
+    repo: str,
+    roles: frozenset[Role],
+    authors: TrustedAuthors,
+) -> PRRef | Skipped:
+    """A forge PR as a :class:`PRRef`, or its :class:`Skipped` record (fork, then author)."""
+    judgement = forge_role(pull.author, None, authors=authors, roles=roles)
+    login = None if judgement.cause == DELETED else pull.author
+    if not pull.same_repo:
+        return Skipped(repo, pull.number, "pr", login, pull.created_at, "head", CROSS_REPOSITORY)
+    if judgement.role is None:
+        cause = cast("str", judgement.cause)
+        return Skipped(repo, pull.number, "pr", login, pull.created_at, "author", cause)
+    return PRRef(
+        number=pull.number,
+        url=pull.url,
+        title=pull.title,
+        head=pull.head,
+        head_oid=pull.head_sha,
+        base=pull.base,
+        author_role=judgement.role,
+        state=_FORGE_PR_STATE[pull.status],
+        merge_oid=pull.merge_sha,
+    )
 
 
 # --- a PR's closing references ------------------------------------------------

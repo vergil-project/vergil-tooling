@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 
@@ -464,3 +464,133 @@ def test_issue_read_refuses_reviews_and_searches_on_a_forge(
     assert err.startswith("ERROR: ")
     assert "not supported on a forge origin yet" in err
     assert fake.calls() == []
+
+
+# --- prs_for_branch on a forge -----------------------------------------------------
+
+BRANCH = "feature/1-a"
+SHA = "a" * 40
+MERGE = "b" * 40
+
+
+def _branch_prs(
+    state: Literal["open", "merged", "all"], **kwargs: Any
+) -> tuple[list[trust.PRRef], list[Skipped]]:
+    return trust.prs_for_branch(SLUG, BRANCH, state=state, authors=AUTHORS, **kwargs)
+
+
+def _ref(
+    number: int, fake: ForgeFake, *, role: Role, state: str, merge: str | None = None
+) -> trust.PRRef:
+    return trust.PRRef(
+        number=number,
+        url=f"{fake.origin}{SLUG}/pulls/{number}",
+        title="t",
+        head=BRANCH,
+        head_oid=SHA,
+        base="develop",
+        author_role=role,
+        state=state,
+        merge_oid=merge,
+    )
+
+
+def test_forge_branch_pr_maps_an_open_pr_to_a_prref(fake: ForgeFake) -> None:
+    fake.add_pull(1, head=BRANCH, author="human", head_sha=SHA, created_at=AT)
+    prs, skipped = _branch_prs("open")
+    assert skipped == []
+    assert prs == [_ref(1, fake, role=Role.HUMAN, state="OPEN")]
+
+
+def test_forge_branch_pr_maps_a_merged_pr_with_its_merge_commit(fake: ForgeFake) -> None:
+    fake.add_pull(2, head=BRANCH, author="vergil-user", head_sha=SHA)
+    fake.merge_pull(2, merge_sha=MERGE)
+    prs, skipped = _branch_prs("merged")
+    assert skipped == []
+    assert prs == [_ref(2, fake, role=Role.AGENTS, state="MERGED", merge=MERGE)]
+
+
+def test_forge_branch_pr_maps_a_closed_pr_to_closed(fake: ForgeFake) -> None:
+    fake.add_pull(3, head=BRANCH, author="human", head_sha=SHA)
+    fake.close_pull(3)
+    prs, _ = _branch_prs("all")
+    assert prs == [_ref(3, fake, role=Role.HUMAN, state="CLOSED")]
+
+
+def test_forge_branch_state_filter_keeps_only_the_named_states(fake: ForgeFake) -> None:
+    fake.add_pull(1, head=BRANCH, author="human")
+    fake.add_pull(2, head=BRANCH, author="human")
+    fake.merge_pull(2)
+    fake.add_pull(3, head=BRANCH, author="human")
+    fake.close_pull(3)
+    fake.add_pull(4, head="feature/4-b", author="human")  # another branch: never listed
+    assert [pr.number for pr in _branch_prs("open")[0]] == [1]
+    assert [pr.number for pr in _branch_prs("merged")[0]] == [2]
+    assert [pr.number for pr in _branch_prs("all")[0]] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("author", "same", "field", "cause", "login"),
+    [
+        ("drive-by", True, "author", trust.UNTRUSTED, "drive-by"),
+        ("Ghost", True, "author", trust.DELETED, None),
+        ("drive-by", False, "head", trust.CROSS_REPOSITORY, "drive-by"),
+        ("Ghost", False, "head", trust.CROSS_REPOSITORY, None),
+    ],
+)
+def test_forge_branch_skips_a_fork_or_an_untrusted_author(  # noqa: PLR0913
+    fake: ForgeFake,
+    *,
+    author: str,
+    same: bool,
+    field: str,
+    cause: str,
+    login: str | None,
+) -> None:
+    fake.add_pull(5, head=BRANCH, author=author, same_repo=same, created_at=AT)
+    prs, skipped = _branch_prs("open")
+    assert prs == []
+    assert skipped == [Skipped(SLUG, 5, "pr", login, AT, field, cause)]
+
+
+def test_forge_branch_a_fork_by_a_trusted_author_is_still_skipped(fake: ForgeFake) -> None:
+    fake.add_pull(6, head=BRANCH, author="human", same_repo=False, created_at=AT)
+    prs, skipped = _branch_prs("open")
+    assert prs == []
+    assert skipped == [Skipped(SLUG, 6, "pr", "human", AT, "head", trust.CROSS_REPOSITORY)]
+
+
+def test_forge_branch_skips_an_author_whose_role_the_reader_does_not_accept(fake: ForgeFake) -> None:
+    fake.add_pull(7, head=BRANCH, author="human", created_at=AT)
+    prs, skipped = _branch_prs("open", roles=frozenset({Role.AGENTS}))
+    assert prs == []
+    assert skipped == [Skipped(SLUG, 7, "pr", "human", AT, "author", trust.NOT_ACCEPTED)]
+
+
+def test_forge_branch_read_failure_is_a_trust_read_error(fake: ForgeFake) -> None:
+    fake.force("GET", f"/api/v1/repos/{SLUG}/pulls", 500, {"message": "boom"})
+    with pytest.raises(TrustReadError, match="boom") as info:
+        _branch_prs("open")
+    assert info.value.call == f"prs_for_branch {SLUG} {BRANCH}"
+
+
+def test_a_github_clone_lists_branch_prs_through_graphql_never_the_forge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(trust, "on_forge", lambda: False)
+
+    def no_forge() -> ForgejoClient:
+        raise AssertionError("a GitHub clone must not reach the forge")
+
+    monkeypatch.setattr(trust, "forge_client", no_forge)
+    seen: list[dict[str, object]] = []
+
+    def graphql(_call: str, _query: str, **variables: object) -> dict[str, object]:
+        seen.append(variables)
+        empty = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+        return {"repository": {"pullRequests": empty}}
+
+    monkeypatch.setattr(trust, "_graphql", graphql)
+
+    assert _branch_prs("open") == ([], [])
+    assert seen == [{"owner": OWNER, "name": REPO, "branch": BRANCH}]
