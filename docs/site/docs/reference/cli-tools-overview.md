@@ -1516,8 +1516,11 @@ cross-org link on an open issue, a `Blocked-by:` naming a PR, two issues that
 block each other) and every outside item by kind and author, never by text.
 With `--check` it writes nothing; without it, it writes the link graph file to
 `--out` once no problem remains. The fleet's accounts and their GitHub account
-types come from the `--accounts` TOML file, never from code. The org is a flag
-with no default.
+types come from the `--accounts` TOML file, never from code. An account may also
+give its `forge_login` and GitHub numeric `github_id`, both or neither. The graph
+records each fleet item's author login and numeric ID, and Capture refuses a fleet
+item with no ID or with an ID that differs from the accounts file's. The org is a
+flag with no default.
 
 A read keeps its progress in a state file, `--state` (default: `--out` with
 `.state` appended), saved after each page it reads. A read cut short, by the
