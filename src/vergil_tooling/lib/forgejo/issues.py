@@ -39,8 +39,9 @@ class ForgeIssue:
     ``author`` is the account the forge holds the text under; ``original_author``
     is the GitHub author a migration recorded (``None`` when none was), and
     ``created_at`` is the creation time the forge reports, the original GitHub
-    time for a migrated item (``""`` when it reports none). Content attributed to the
-    migration account is history of unknown authorship.
+    time for a migrated item (``""`` when it reports none). Content posted by Ghost or
+    the migration account with no original author is of unknown authorship (see
+    :func:`is_unknown_author`).
     """
 
     ref: IssueRef
@@ -63,6 +64,23 @@ class ForgeComment:
     author: str
     original_author: str | None
     created_at: str = ""
+
+
+GHOST_ACCOUNT = "Ghost"
+"""The forge's deleted or unknown user (the account of poster ``-1``)."""
+
+MIGRATION_ACCOUNT = "migrator"
+"""The account a migration posts history under when it records no original author."""
+
+
+def is_unknown_author(author: str, original_author: str | None) -> bool:
+    """Whether a forge item's authorship is unknown: posted by Ghost or the migration account.
+
+    True only when *original_author* is unset (``None`` or empty) and *author* is
+    :data:`GHOST_ACCOUNT` or :data:`MIGRATION_ACCOUNT`. An item that records an
+    original author is attributed to that GitHub author, so it is never unknown.
+    """
+    return not original_author and author in (GHOST_ACCOUNT, MIGRATION_ACCOUNT)
 
 
 def _path(ref: IssueRef, tail: str = "") -> str:
