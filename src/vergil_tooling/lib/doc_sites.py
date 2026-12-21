@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import git, github
+from vergil_tooling.lib import forge_access, git, github
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -194,19 +194,32 @@ def site_url(org: str, repo: str, *, version: str | None) -> str:
 
 
 def repo_origin(repo_root: Path) -> tuple[str, str] | None:
-    """Return ``(owner, name)`` of the ``origin`` of *repo_root* on github.com,
-    the owner lower-cased, or ``None`` when it has none there. A git failure
-    raises."""
+    """Return ``(owner, name)`` of the ``origin`` of *repo_root*, the owner
+    lower-cased, read from github.com or from the local forge.
+
+    ``None`` when the checkout has no ``origin``, or one on neither host. An
+    ``origin`` on the local forge that names no single repository raises
+    :class:`ValueError`, without echoing the URL (it can carry credentials). A
+    git failure raises.
+    """
     if "origin" not in git.remote_names(repo_root):
         return None
-    slug = github.github_remote_repo(git.remote_url("origin", repo_root))
+    url = git.remote_url("origin", repo_root)
+    slug = github.github_remote_repo(url)
     if slug is None:
-        return None
+        forge = forge_access.forge_origin_for(repo_root)
+        if forge is None:
+            return None
+        slug = forge_access.forge_repo(url, forge)
+        if slug is None:
+            msg = "the origin is on the local forge but names no single repository"
+            raise ValueError(msg)
     owner, name = slug.split("/", 1)
     return owner.lower(), name
 
 
 def repo_org(repo_root: Path) -> str | None:
-    """Return the lower-cased owner of ``origin`` on github.com, or ``None``."""
+    """Return the lower-cased owner of ``origin`` on github.com or the local
+    forge, or ``None``."""
     origin = repo_origin(repo_root)
     return origin[0] if origin is not None else None

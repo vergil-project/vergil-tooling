@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -523,3 +524,70 @@ def test_member_site_without_a_config_fails(
         assert main(_stage_args(tmp_path, _MEMBER_REPO)) == 1
     mock_out.assert_not_called()
     assert "no mkdocs config" in capsys.readouterr().err
+
+
+def _clone_with_origin(path: Path, url: str) -> Path:
+    path.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(path)], check=True)  # noqa: S607
+    subprocess.run(
+        ["git", "-C", str(path), "remote", "add", "origin", url],  # noqa: S607
+        check=True,
+    )
+    return path
+
+
+def test_repo_from_forge_origin_when_no_repo_given(
+    tmp_path: Path, forge_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs, argv = _stage_argv(tmp_path)
+    clone = _clone_with_origin(
+        tmp_path / "clone", "http://forge.home.arpa:3300/vergil-project/docs.git"
+    )
+    monkeypatch.chdir(clone)
+    with (
+        patch(f"{_MOD}.write_output"),
+        patch(f"{_MOD}.github.current_repo") as mock_current,
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
+    ):
+        rc = main(argv)
+    assert rc == 0
+    mock_current.assert_not_called()
+    assert (docs / "repositories.md").is_file()
+
+
+def test_forge_checkout_without_an_origin_to_name_refuses(
+    tmp_path: Path,
+    forge_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _docs, argv = _stage_argv(tmp_path)
+    clone = _clone_with_origin(
+        tmp_path / "clone", "http://forge.home.arpa:3300/vergil-project/docs.git"
+    )
+    monkeypatch.chdir(clone)
+    with (
+        patch(f"{_MOD}.write_output") as mock_out,
+        patch(f"{_MOD}.checkout_repo", return_value=None),
+    ):
+        rc = main(argv)
+    assert rc == 1
+    mock_out.assert_not_called()
+    assert "none found" in capsys.readouterr().err
+
+
+def test_github_checkout_still_uses_current_repo_with_forge_configured(
+    tmp_path: Path, forge_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs, argv = _stage_argv(tmp_path)
+    clone = _clone_with_origin(tmp_path / "clone", "https://github.com/vergil-project/docs.git")
+    monkeypatch.chdir(clone)
+    with (
+        patch(f"{_MOD}.write_output"),
+        patch(f"{_MOD}.github.current_repo", return_value="vergil-project/docs") as mock_current,
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()),
+    ):
+        rc = main(argv)
+    assert rc == 0
+    mock_current.assert_called_once_with()
+    assert (docs / "repositories.md").is_file()

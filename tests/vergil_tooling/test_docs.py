@@ -372,6 +372,15 @@ class TestStagedRepo:
         subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
         assert checkout_repo(tmp_path) is None
 
+    def test_checkout_repo_names_the_forge_origin(self, tmp_path: Path, forge_home: Path) -> None:
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
+        origin = "http://forge.home.arpa:3300/Vergil-Project/docs.git"
+        subprocess.run(
+            ["git", "-C", str(tmp_path), "remote", "add", "origin", origin],  # noqa: S607
+            check=True,
+        )
+        assert checkout_repo(tmp_path) == _HUB
+
 
 _NAV_TEMPLATE = """\
 nav:

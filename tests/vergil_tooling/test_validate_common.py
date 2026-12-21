@@ -2228,6 +2228,13 @@ def test_own_docs_site_none_off_the_org(tmp_path: Path, url: str | None) -> None
     assert _own_docs_site(repo, publishes_docs=True) is None
 
 
+def test_own_docs_site_is_repo_name_on_forge(tmp_path: Path, forge_home: Path) -> None:
+    repo = _repo_with_origin(
+        tmp_path / "clone", "http://forge.home.arpa:3300/vergil-project/vergil-new-repo.git"
+    )
+    assert _own_docs_site(repo, publishes_docs=True) == "vergil-new-repo"
+
+
 def test_own_docs_site_none_without_docs(tmp_path: Path) -> None:
     repo = _repo_with_origin(
         tmp_path / "clone", "https://github.com/vergil-project/vergil-new-repo.git"
