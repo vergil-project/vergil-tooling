@@ -142,6 +142,43 @@ def test_create_names_the_issue_when_a_later_step_fails(
     assert f"created {_SLUG}#100, not finished" in err
 
 
+def test_create_names_the_created_issue_when_its_label_fails(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    fake.force("POST", f"/api/v1/repos/{_SLUG}/issues/100/labels", 422, {"message": "no label"})
+    rc, out, err = _run(
+        ["create", "--repo", _SLUG, "--title", "T", "--body-file", _body(tmp_path),
+         "--label", "nope"],
+        capsys,
+    )  # fmt: skip
+    assert (rc, out) == (1, "")
+    assert "vrg-forge-issue:" in err
+    assert f"issue {_SLUG}#100 was created, but labelling it failed" in err
+
+
+def test_read_of_a_reshaped_row_exits_1_naming_the_field(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1)
+    fake.issues[1]["user"]["login"] = None
+    rc, out, err = _run(["read", f"{_SLUG}#1"], capsys)
+    assert (rc, out) == (1, "")
+    assert "vrg-forge-issue:" in err
+    assert f"{_SLUG}#1" in err
+    assert "null 'login'" in err
+
+
+def test_read_of_a_comment_count_mismatch_exits_1(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1)
+    fake.add_comment(1, "one", author="agent")
+    fake.issues[1]["comments"] = 2
+    rc, out, err = _run(["read", f"{_SLUG}#1"], capsys)
+    assert (rc, out) == (1, "")
+    assert "returned 1 comments, but the issue says it has 2" in err
+
+
 def test_comment(fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     fake.add_issue(1)
     rc, out, _ = _run(["comment", f"{_SLUG}#1", "--body-file", _body(tmp_path, "hi")], capsys)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -42,13 +43,14 @@ def test_create_pull_error_is_raised(fake: ForgeFake) -> None:
 
 def test_create_pull_rejects_a_response_without_a_number(fake: ForgeFake) -> None:
     fake.force("POST", f"/api/v1/repos/{_SLUG}/pulls", 201, {"title": "x"})
-    with pytest.raises(TypeError, match="number"):
+    with pytest.raises(ForgejoError, match="'number'") as exc:
         pulls.create_pull(ForgejoClient(fake.origin, "t"), _SLUG, "h", "develop", "T", "B")
+    assert _SLUG in exc.value.message
 
 
 def test_create_pull_rejects_a_response_that_is_not_an_object(fake: ForgeFake) -> None:
     fake.force("POST", f"/api/v1/repos/{_SLUG}/pulls", 201, [1])
-    with pytest.raises(TypeError, match="not an object"):
+    with pytest.raises(ForgejoError, match="not an object"):
         pulls.create_pull(ForgejoClient(fake.origin, "t"), _SLUG, "h", "develop", "T", "B")
 
 
@@ -79,8 +81,27 @@ def test_open_pulls_reads_every_page(fake: ForgeFake) -> None:
 def test_open_pulls_rejects_a_row_without_a_head(fake: ForgeFake) -> None:
     fake.add_pull(1, head="feature/1-a")
     del fake.pulls[1]["head"]
-    with pytest.raises(TypeError, match="head"):
+    with pytest.raises(ForgejoError, match="'head'") as exc:
         pulls.open_pulls(ForgejoClient(fake.origin, "t"), _SLUG, base="develop")
+    assert _SLUG in exc.value.message
+
+
+@pytest.mark.parametrize(
+    ("row_key", "value", "needle"),
+    [
+        ("base", None, "null 'base'"),
+        ("number", None, "null 'number'"),
+        ("head", "feature/1-a", "not an object"),
+    ],
+)
+def test_open_pulls_rejects_a_damaged_row_naming_the_repo(
+    fake: ForgeFake, row_key: str, value: object, needle: str
+) -> None:
+    fake.add_pull(1, head="feature/1-a")
+    fake.pulls[1][row_key] = value
+    with pytest.raises(ForgejoError, match=re.escape(needle)) as exc:
+        pulls.open_pulls(ForgejoClient(fake.origin, "t"), _SLUG, base="develop")
+    assert _SLUG in exc.value.message
 
 
 def test_open_pulls_falls_back_to_a_url_under_the_origin(fake: ForgeFake) -> None:
