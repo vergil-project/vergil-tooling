@@ -1420,6 +1420,7 @@ _FORGE_READ_ERRORS = (
     OSError,
 )
 
+
 def _forge_issue_refusal(branch: str, ref: str, reason: str) -> str:
     """The refusal when forge issue *ref* cannot be read to vet *branch*."""
     return (

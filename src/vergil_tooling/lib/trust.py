@@ -79,7 +79,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from vergil_tooling.lib import forge_access, github
+from vergil_tooling.lib.forgejo import issues as forge_issues
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
+from vergil_tooling.lib.issue_ref import IssueRef
 from vergil_tooling.lib.trusted_authors import (
     GITHUB_ACTIONS_ENV,
     TrustedAuthors,
@@ -91,7 +93,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from typing import TextIO
 
-    from vergil_tooling.lib.epics import IssueRef
     from vergil_tooling.lib.forgejo.issues import ForgeComment
 
 
@@ -586,9 +587,7 @@ def forge_role(
     unknown authorship (:func:`~vergil_tooling.lib.forgejo.issues.is_unknown_author`),
     which, as the ``Ghost`` account, is judged :data:`DELETED`.
     """
-    from vergil_tooling.lib.forgejo.issues import is_unknown_author  # late: see the forge section
-
-    if is_unknown_author(author, original_author) or author.casefold() == GHOST:
+    if forge_issues.is_unknown_author(author, original_author) or author.casefold() == GHOST:
         return Judgement(None, DELETED)
     if author in authors.human:
         role = Role.HUMAN
@@ -610,7 +609,9 @@ def refuse_on_forge(call: str) -> None:
     """
     if on_forge():
         origin = cast("str", forge_access.configured_forge_origin())
-        raise TrustReadError(call, f"a relay-ref read is not supported on the forge origin {origin}")
+        raise TrustReadError(
+            call, f"a relay-ref read is not supported on the forge origin {origin}"
+        )
 
 
 def identity(actor: object, *, call: str, what: str) -> Identity:
@@ -1249,10 +1250,6 @@ def _issue_content(
 
 # --- the forge ------------------------------------------------------------------
 
-# lib.epics imports this module, so the forge issue API and IssueRef (which
-# reach epics) are imported where the forge is read, not at module level: the
-# late import the lib.config and lib.epics modules use for the same cycle.
-
 # What a forge read raises, and the layer turns into a TrustReadError: the
 # client's own errors, and a row the forge reshaped (see forgejo.client).
 _FORGE_READ_ERRORS = (ForgejoError, ForgeCredentialError, TypeError, ValueError, KeyError, OSError)
@@ -1268,8 +1265,6 @@ def _forge_read[T](call: str, read: Callable[..., T], *args: object) -> T:
 
 
 def _forge_ref(repo: str, number: int) -> IssueRef:
-    from vergil_tooling.lib.epics import IssueRef  # late: see the forge section
-
     owner, name = _split_repo(repo)
     return IssueRef(owner, name, number)
 
@@ -1334,8 +1329,6 @@ def _forge_issue_content(
     authors: TrustedAuthors,
 ) -> IssueContent:
     """:func:`read_issue` on the forge: the item, and every comment, judged by login."""
-    from vergil_tooling.lib.forgejo import issues as forge_issues  # late: see the forge section
-
     call = f"read_issue {repo}#{number}"
     ref = _forge_ref(repo, number)
     issue = _forge_read(call, forge_issues.get_issue, ref)
@@ -1365,8 +1358,7 @@ def _forge_issue_content(
             if skip is None
         ),
         skipped=tuple(
-            ([] if body_skip is None else [body_skip])
-            + [s for *_, s in verdicts if s is not None]
+            ([] if body_skip is None else [body_skip]) + [s for *_, s in verdicts if s is not None]
         ),
         created_at=issue.created_at,
     )
@@ -1376,8 +1368,6 @@ def _forge_stream(
     repo: str, number: int, *, roles: frozenset[Role], authors: TrustedAuthors
 ) -> CommentStream:
     """:func:`read_comment_stream` on the forge: the comments, judged by login, never edited."""
-    from vergil_tooling.lib.forgejo import issues as forge_issues  # late: see the forge section
-
     call = f"read_comment_stream {repo}#{number}"
     comments = _forge_read(call, forge_issues.list_comments, _forge_ref(repo, number))
     verdicts = _forge_verdicts(repo, number, comments, roles=roles, authors=authors)
@@ -1403,8 +1393,6 @@ def _forge_bodies(
     repo: str, numbers: Sequence[int], *, roles: frozenset[Role], authors: TrustedAuthors
 ) -> dict[int, BodyContent]:
     """:func:`read_bodies` on the forge: each item's body, judged by its author's login."""
-    from vergil_tooling.lib.forgejo import issues as forge_issues  # late: see the forge section
-
     found: dict[int, BodyContent] = {}
     for number in numbers:
         issue = _forge_read(

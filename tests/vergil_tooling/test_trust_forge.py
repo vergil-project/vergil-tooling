@@ -1,4 +1,4 @@
-"""Tests for the trust layer's forge branch (spec §7.11): reads from the fake forge, judged by login.
+"""Tests for the trust layer's forge branch (spec §7.11): forge reads, judged by login.
 
 The fake forge (:class:`ForgeFake`) is served over local HTTP and the layer
 reads it through a real :class:`ForgejoClient`. A GitHub clone's reads are
@@ -58,9 +58,7 @@ def _no_github(*_args: object, **_kwargs: object) -> object:
 # --- the forge judge --------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("author", "role"), [("human", Role.HUMAN), ("vergil-user", Role.AGENTS)]
-)
+@pytest.mark.parametrize(("author", "role"), [("human", Role.HUMAN), ("vergil-user", Role.AGENTS)])
 def test_listed_logins_are_trusted(author: str, role: Role) -> None:
     assert trust.forge_role(author, authors=AUTHORS) == Judgement(role, None)
 
@@ -78,9 +76,7 @@ def test_unlisted_or_reshaped_logins_are_untrusted(author: str) -> None:
 
 @pytest.mark.parametrize("original", [None, ""])
 def test_migrator_with_no_original_author_is_unknown_and_deleted(original: str | None) -> None:
-    assert trust.forge_role("migrator", original, authors=AUTHORS) == Judgement(
-        None, trust.DELETED
-    )
+    assert trust.forge_role("migrator", original, authors=AUTHORS) == Judgement(None, trust.DELETED)
 
 
 def test_original_author_never_grants_trust() -> None:
