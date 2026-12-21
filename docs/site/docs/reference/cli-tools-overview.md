@@ -4009,7 +4009,7 @@ elsewhere, re-run with its directory **added** to the current roots, as
 the list's hint spells out: `--root` replaces the roots, so naming that
 directory alone would shrink the repo set and let `--apply` remove other
 repos' live images. Origin is read with
-`git ls-remote`, so a branch deleted on GitHub counts as gone. When a
+`git ls-remote`, so a branch deleted on GitHub (or on the forge, for a forge origin) counts as gone. When a
 repo's origin cannot be read (a network error, or an origin repo that no
 longer exists), that repo's local `refs/remotes/origin/*` stand in, with a
 warning naming the repo; stale tracking refs can only keep extra images,
@@ -4209,7 +4209,8 @@ tags, so the next normal install replaces a hand install.
 With `--from-forge` the ref is resolved and fetched from the forge's
 vergil-tooling (`<forge origin>vergil-project/vergil-tooling.git`, the origin in
 `~/.config/vergil/services-forge-origin`) instead of GitHub, and installed the
-same way. Every git and uv command runs with the machine's forge credential: on
+same way. The success line names the source: `... from GitHub` by default, `... from the
+forge` with `--from-forge`. Every git and uv command runs with the machine's forge credential: on
 the Mac nothing is added, so the human's own git credential helper answers; in
 an agent VM the guest token (`~/.config/vergil/forge-token`) is passed as an
 `http.<origin>.extraHeader` in the command's environment. A missing guest token
