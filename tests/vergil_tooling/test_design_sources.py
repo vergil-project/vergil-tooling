@@ -571,9 +571,7 @@ def test_forge_ad_hoc_exit_3(world: _World) -> None:
 @pytest.mark.parametrize("kind_label", ["proxy", "continuation"])
 def test_forge_proxy_or_continuation_epic_exit_4(world: _World, kind_label: str) -> None:
     _forge_task(world, (IssueRef("org", ".github", 9), frozenset({"epic", kind_label})))
-    with pytest.raises(
-        design_sources.UndeterminedSourcesError, match="proxy or continuation epic"
-    ):
+    with pytest.raises(design_sources.UndeterminedSourcesError, match="proxy or continuation epic"):
         design_sources.resolve(TASK.slug)
     world.git.run.assert_not_called()
 
