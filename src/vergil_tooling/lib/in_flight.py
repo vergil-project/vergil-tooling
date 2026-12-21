@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from vergil_tooling.lib import (
     epics,
+    forge_access,
     git,
     github,
     live_branches,
@@ -136,12 +137,32 @@ def _issue_dir(clone: Path, issue: int) -> Path:
     return clone / "build" / ".vergil-state" / "issue-implement" / str(issue)
 
 
+def remote_slug(url: str) -> str | None:
+    """The ``owner/repo`` a remote *url* names on GitHub or on the local forge, else ``None``.
+
+    The one forge-aware origin parser: a github.com URL goes through
+    :func:`github.github_remote_repo`; otherwise a URL on the forge this machine
+    records (:func:`forge_access.configured_forge_origin`) goes through
+    :func:`forge_access.forge_repo`. A forge URL naming no single repository, a
+    URL on another host, and every URL on a machine with no forge configured are
+    ``None``. Never echoes *url*, which can carry credentials.
+    """
+    slug = github.github_remote_repo(url)
+    if slug is not None:
+        return slug
+    forge = forge_access.configured_forge_origin()
+    if forge is None:
+        return None
+    return forge_access.forge_repo(url.strip(), forge)
+
+
 def find_clones(repos: Iterable[str], roots: Sequence[Path]) -> dict[str, Path]:
     """Map each ``owner/name`` in *repos* to its main clone under *roots*.
 
     A clone is a repo :func:`live_branches.discover_repos` finds whose
-    ``origin`` is that GitHub repo. A repo with no clone, or with two, raises
-    :class:`InFlightError` naming the repo and the roots searched; a root that
+    ``origin`` is that GitHub or forge repo (:func:`remote_slug`). A repo with
+    no clone, or with two, raises :class:`InFlightError` naming the repo and the
+    roots searched; a root that
     does not exist raises :class:`live_branches.RepoSetError`. A discovered
     checkout whose remotes cannot be read raises too, since it might be the
     clone.
@@ -155,7 +176,7 @@ def find_clones(repos: Iterable[str], roots: Sequence[Path]) -> dict[str, Path]:
         try:
             if "origin" not in git.remote_names(checkout):
                 continue
-            slug = github.github_remote_repo(git.remote_url("origin", checkout))
+            slug = remote_slug(git.remote_url("origin", checkout))
         except subprocess.CalledProcessError as exc:
             msg = f"cannot read the origin remote of {checkout}: {_detail(exc)}"
             raise InFlightError(msg) from exc

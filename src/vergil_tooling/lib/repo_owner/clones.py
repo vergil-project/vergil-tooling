@@ -28,11 +28,15 @@ class MissingCloneError(RepoOwnerError):
 
 
 def origin_slug(checkout: Path) -> str | None:
-    """The ``owner/repo`` a checkout's origin names, or ``None`` when it names none on GitHub."""
+    """The ``owner/repo`` a checkout's origin names on GitHub or the forge, else ``None``.
+
+    The one origin slug every clone match uses (:func:`in_flight.remote_slug`),
+    so a forge-origin clone matches like a GitHub one.
+    """
     try:
         if "origin" not in git.remote_names(checkout):
             return None
-        return github.github_remote_repo(git.remote_url("origin", checkout))
+        return in_flight.remote_slug(git.remote_url("origin", checkout))
     except subprocess.CalledProcessError as exc:
         msg = f"cannot read the origin remote of {checkout}: {error_text(exc)}"
         raise RepoOwnerError(msg) from exc
