@@ -277,11 +277,9 @@ def _git_env(args: tuple[str, ...]) -> dict[str, str]:
     on GitHub. The header lives only in the child's environment; no git config
     file is written.
     """
-    env = (
-        _remote_env(args)
-        if _needs_token(args)
-        else {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    )
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if _needs_token(args):
+        env = _remote_env(args)
     if _subcommand(args) == "fetch":
         # Pin the locale so git's ref-lock race message is the English text
         # is_fetch_ref_lock_race matches (#5431).
