@@ -1,4 +1,4 @@
-"""Epic membership and parentage on the local forge (epic vergil-project/.github#2172, spec §7.11 G4).
+"""Epic membership and parentage on the local forge (epic vergil-project/.github#2172, spec §7.11).
 
 On GitHub an epic's children are its sub-issues. On the forge, membership is an
 issue dependency (spec §7.2): the epic *depends on* each of its tasks, and a
@@ -26,12 +26,12 @@ from typing import TYPE_CHECKING
 from vergil_tooling.lib import coordinated_release, epic_audit, epics, forge_access, git, trust
 from vergil_tooling.lib.forgejo import issues as forge_issues
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
-from vergil_tooling.lib.issue_ref import IssueRef
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from vergil_tooling.lib.forgejo.client import ForgejoClient
+    from vergil_tooling.lib.issue_ref import IssueRef
 
 #: What a forge read raises: the client's own errors, and a row the forge reshaped.
 _READ_ERRORS = (ForgejoError, ForgeCredentialError, TypeError, ValueError, KeyError, OSError)
@@ -61,7 +61,7 @@ def current_repo() -> str:
     forge = forge_access.configured_forge_origin()
     try:
         url = git.remote_url("origin", Path.cwd())
-    except (subprocess.CalledProcessError,):
+    except subprocess.CalledProcessError:
         url = ""
     repo = None if forge is None else forge_access.forge_repo(url, forge)
     if repo is None:
@@ -157,7 +157,7 @@ def children(epic: IssueRef) -> list[epic_audit.ListedChild]:
 
 
 def task_epic(task: IssueRef) -> epics.TaskEpic:
-    """*task*'s epic and kind on the forge: the one ``epic`` or ``archive`` issue that depends on it.
+    """*task*'s epic on the forge: the one ``epic`` or ``archive`` issue that depends on it.
 
     The forge answers ``blocks`` with every issue that depends on *task*: its
     epic, and the tasks it blocks. Only a dependent that carries ``epic`` or

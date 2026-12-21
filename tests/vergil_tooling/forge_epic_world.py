@@ -16,8 +16,9 @@ from vergil_tooling.lib.forgejo.client import ForgejoClient
 from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
 if TYPE_CHECKING:
-    import pytest
     from collections.abc import Iterator
+
+    import pytest
 
 ORIGIN = "http://forge.home.arpa:3300/"
 REPO_SLUG = f"{OWNER}/{REPO}"
