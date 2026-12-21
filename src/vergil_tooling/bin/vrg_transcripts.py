@@ -126,6 +126,11 @@ def _run_sweep(
 ) -> int:
     open_ids = session_store.open_session_ids(Path.home() / ".claude")
     now = _now()
+    try:
+        for org in orgs:
+            planning_home.require_github_home(org)
+    except planning_home.PlanningHomeError as exc:
+        return _error(str(exc))
     reports: dict[str, SweepReport] = {}
     for org in orgs:
         try:

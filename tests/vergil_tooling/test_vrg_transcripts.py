@@ -8,6 +8,7 @@ import pytest
 from tests.vergil_tooling.planning_home_world import (
     configure_forge,
     forge_hosted_home,
+    make_clone,
     no_forge_configured,
 )
 from tests.vergil_tooling.transcript_world import (
@@ -406,6 +407,29 @@ def test_sweep_refuses_an_undeterminable_home(
         capsys.readouterr().err
     )
     assert (paths.live_store / workspace_slug(paths) / f"{sid(1)}.jsonl").exists()
+
+
+def test_sweep_checks_every_org_before_sweeping_any(
+    env: World,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "roots"
+    make_clone(root, "org", "git@github.com:org/.github.git")
+    forge_hosted_home(monkeypatch, root, "other")
+    calls: list[str] = []
+
+    def fake(_paths: object, org: str, **_kwargs: object) -> ts.SweepReport:
+        calls.append(org)
+        return _empty_report()
+
+    monkeypatch.setattr(ts, "sweep", fake)
+    assert vrg_transcripts.main(["sweep"]) == 1
+    assert calls == []
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "vrg-transcripts: other/.github is forge-hosted" in captured.err
 
 
 def test_archive_refuses_a_forge_hosted_home(
