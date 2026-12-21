@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from vergil_tooling.lib import gh_version, linkage, retry
+from vergil_tooling.lib import forge_access, gh_version, linkage, retry
 from vergil_tooling.lib.process_errors import error_text, failure_detail, failure_message
 from vergil_tooling.lib.ref_refusal import ruleset_hint
 
@@ -795,6 +795,80 @@ def is_app_mode() -> bool:
     return token.startswith("ghs_")
 
 
+# The release-time tools that read GitHub on purpose, so they stay allowed in a
+# forge clone: releases and read-only release evidence stay GitHub-side (spec
+# section 7.11 of vergil-project/.github epics/2172-forgejo-migration/spec.md).
+# ``vrg-release`` and every ``vrg-release-*`` tool are allowed too; see
+# :func:`forge_clone_allows`.
+FORGE_CLONE_ALLOWED_TOOLS: frozenset[str] = frozenset({"vrg-ci-evidence", "vrg-docs-stage"})
+
+_FORGE_CLONE_RELEASE_PREFIX = "vrg-release-"
+
+
+def forge_clone_allows(tool: str) -> bool:
+    """Whether *tool* may read or write GitHub from a forge clone.
+
+    Allowed: the names in :data:`FORGE_CLONE_ALLOWED_TOOLS`, ``vrg-release``
+    and any ``vrg-release-*`` tool. Every other name is refused, including a
+    near miss such as ``vrg-releasefoo``.
+    """
+    return (
+        tool in FORGE_CLONE_ALLOWED_TOOLS
+        or tool == "vrg-release"
+        or tool.startswith(_FORGE_CLONE_RELEASE_PREFIX)
+    )
+
+
+def calling_tool() -> str:
+    """The name of the running tool, from ``sys.argv[0]``.
+
+    A ``.py`` suffix is dropped and ``_`` becomes ``-``, so the module run as
+    ``vrg_release.py`` and the console script ``vrg-release`` both give
+    ``vrg-release``.
+    """
+    name = Path(sys.argv[0]).name
+    name = name.removesuffix(".py")
+    return name.replace("_", "-")
+
+
+class ForgeCloneError(SystemExit):
+    """A GitHub item operation refused because the clone's origin is on the local forge.
+
+    A ``SystemExit`` on purpose: it is not an ``Exception``, so no caller's
+    ``except Exception`` handler can swallow it (no silent failure). Uncaught,
+    it prints the message to stderr and exits 1.
+    """
+
+    def __init__(self, tool: str) -> None:
+        name = tool or "this tool"
+        super().__init__(
+            f"ERROR: {name}: this clone's origin is on the local forge, and the GitHub "
+            "copy of its repositories is not the live one, so a GitHub item operation "
+            "is refused here. Use vrg-forge-issue for issues and vrg-forge-pr for pull "
+            f"requests. {name} has no forge path yet, so it stays refused in a forge clone."
+        )
+
+
+def refuse_in_forge_clone() -> None:
+    """Refuse a GitHub item operation when the cwd's ``origin`` is on the local forge.
+
+    Called first by :func:`target_org` and :func:`_gh_env`, which every ``gh``
+    wrapper in this module reaches. Only ``origin`` counts, so a ``github``
+    remote beside a forge ``origin`` is still refused. A tool named by
+    :func:`forge_clone_allows` passes. With no forge configured on this
+    machine, or a cwd that is no repository, nothing is refused and no
+    subprocess runs.
+
+    Raises:
+        ForgeCloneError: the cwd is a forge clone and the calling tool is not allowed.
+    """
+    if not forge_access.forge_remote(Path.cwd()):
+        return
+    tool = calling_tool()
+    if not forge_clone_allows(tool):
+        raise ForgeCloneError(tool)
+
+
 @contextlib.contextmanager
 def target_org(org: str | None) -> Generator[None]:
     """Scope App-token minting to an explicit target *org* for the block.
@@ -810,7 +884,12 @@ def target_org(org: str | None) -> Generator[None]:
     A *None* org is a no-op (cwd detection, the pre-existing behavior), so a
     caller can pass a possibly-unset owner uniformly. The context is restored
     on exit, so nesting and reuse are safe.
+
+    The forge-clone check (:func:`refuse_in_forge_clone`) runs on entry, before
+    the org is set: a forge clone refuses a GitHub item operation here with
+    :class:`ForgeCloneError`.
     """
+    refuse_in_forge_clone()
     handle = _target_org.set(org)
     try:
         yield
@@ -864,9 +943,16 @@ def _gh_env() -> dict[str, str] | None:
     current token is the call's ``GH_TOKEN``, and the App mode is not
     consulted (#4496).
 
+    The forge-clone check (:func:`refuse_in_forge_clone`) runs first: a forge
+    clone refuses with :class:`ForgeCloneError` before gh is checked or a token
+    minted. Every ``gh`` wrapper here reaches this function, directly or
+    through :func:`_gh_env_factory`.
+
     Raises:
+        ForgeCloneError: the cwd is a forge clone and the calling tool is not allowed.
         gh_version.GhVersionError: see :func:`require_gh`.
     """
+    refuse_in_forge_clone()
     require_gh()
     source_token = registered_token()
     if source_token is not None:

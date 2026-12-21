@@ -37,6 +37,7 @@ from vergil_tooling.bin import vrg_vm
 from vergil_tooling.lib import (
     automation_identity,
     conan_token,
+    forge_access,
     github,
     host_pins,
     identity_mode,
@@ -220,6 +221,33 @@ def _hermetic_gh_version(monkeypatch: pytest.MonkeyPatch) -> None:
     captures the real check at import, before this fixture patches the module.
     """
     monkeypatch.setattr(github, "require_gh", lambda: None)
+
+
+# Modules whose tests need the real ``forge_access.forge_remote``: they fake a
+# forge clone themselves, or test the forge rule (see ``_no_forge_clone``).
+_REAL_FORGE_REMOTE_MODULES = frozenset(
+    {
+        "test_forge_access",
+        "test_github_forge_refusal",
+        "test_vrg_git_forge",
+        "test_vrg_hook_guard",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_forge_clone(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every test's cwd a GitHub clone, whatever machine runs the suite (epic #2172).
+
+    :func:`github.refuse_in_forge_clone` asks :func:`forge_access.forge_remote`
+    whether the cwd's ``origin`` is on the local forge. A developer machine, or a
+    post-cutover forge clone, would otherwise make the existing suite refuse
+    GitHub calls. This patches ``forge_remote`` to ``False`` for every test except
+    the modules in ``_REAL_FORGE_REMOTE_MODULES``, which set up a real forge clone.
+    """
+    if request.module.__name__.rsplit(".", 1)[-1] in _REAL_FORGE_REMOTE_MODULES:
+        return
+    monkeypatch.setattr(forge_access, "forge_remote", lambda *_args, **_kwargs: False)
 
 
 FIXTURE_WINDOW = Path(__file__).parent / "fixtures" / "versions" / "window.json"
