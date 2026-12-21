@@ -22,7 +22,7 @@ import uuid
 from pathlib import Path
 from typing import BinaryIO
 
-from vergil_tooling.lib import epics
+from vergil_tooling.lib import epics, planning_home
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.process import exec_replace
 from vergil_tooling.lib.session import (
@@ -593,6 +593,11 @@ def check_label_issue(spec: LabelSpec, org: str) -> None:
     """
     if spec.cls != "archived" or spec.number is None:
         return
+    try:
+        planning_home.require_github_home(org)
+    except planning_home.PlanningHomeError as exc:
+        msg = f"label {spec.label!r} cannot be checked: {exc}"
+        raise LabelRefusedError(msg) from exc
     ref = epics.IssueRef(owner=org, repo=".github", number=spec.number)
     try:
         if spec.kind == "epic-create":
