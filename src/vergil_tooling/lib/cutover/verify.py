@@ -266,9 +266,7 @@ def _lost_authorship(
         forge_login = accounts.forge_logins[login]
         total = sum(lost for _, lost in rows)
         first = min(ref for ref, _ in rows)
-        detail = (
-            f"{total} {kind}(s) not authored by forge account {forge_login}; first {first}"
-        )
+        detail = f"{total} {kind}(s) not authored by forge account {forge_login}; first {first}"
         found.append(Difference("lost-authorship", login, detail))
     return found
 
@@ -296,7 +294,7 @@ def _judge_issue(  # noqa: PLR0913
     differences: list[Difference],
     apart: list[Difference],
 ) -> list[tuple[str, str]]:
-    """Judge each non-empty item of *found*; return ``(kind, poster)`` for each, poster lower-cased."""
+    """Judge the non-empty items of *found*; return each ``(kind, poster)``, lower-cased."""
     body_kind = "pr-body" if found.is_pull else "issue-body"
     items = [(body_kind, found.body, found.author, found.original_author, found.created_at)]
     items += [

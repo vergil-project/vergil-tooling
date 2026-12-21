@@ -495,7 +495,9 @@ def test_a_fleet_item_with_another_github_id_is_reported_once_per_login() -> Non
         fake.add_comment(1, "b", author=WPM)
         report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
     assert report.differences == [
-        Difference("account-id-mismatch", WPM, f"graph has GitHub id 999, accounts file has {WPM_ID}"),
+        Difference(
+            "account-id-mismatch", WPM, f"graph has GitHub id 999, accounts file has {WPM_ID}"
+        ),
     ]
 
 
@@ -527,4 +529,6 @@ def test_a_fleet_ref_the_forge_lacks_is_only_a_missing_issue() -> None:
     )
     with _forge(1) as fake:
         report = _run(fake, g, accounts=MAPPED_ACCOUNTS)
-    assert report.differences == [Difference("missing-issue", "repo#9", "no such issue on the forge")]
+    assert report.differences == [
+        Difference("missing-issue", "repo#9", "no such issue on the forge")
+    ]
