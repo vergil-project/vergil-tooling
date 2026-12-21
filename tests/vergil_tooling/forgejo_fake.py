@@ -40,6 +40,7 @@ class ForgeFake:
         self.send_total = True
         self.total_override: str | None = None
         self._total: int | None = None  # the row count of the paged list just answered
+        self.login = "agent"  # the authenticated account: its ``GET /user`` and its comments
         self._next_number = 100
         self._next_comment = 1
         self._server = HTTPServer(("127.0.0.1", 0), self._handler())
@@ -172,9 +173,15 @@ class ForgeFake:
     def _route(self, method: str, raw_path: str, payload: Any) -> tuple[int, Any]:  # noqa: C901, PLR0911, PLR0912
         path, _, query = raw_path.partition("?")
         params = dict(p.split("=") for p in query.split("&") if p)
-        found = re.match(rf"/api/v1/repos/{OWNER}/([^/]+)/", path)
-        repo = found.group(1) if found else REPO
-        base = f"/api/v1/repos/{OWNER}/{repo}"
+        if path == "/api/v1/user" and method == "GET":
+            return 200, {"login": self.login}
+        found = re.match(r"/api/v1/repos/([^/]+)/([^/]+)(?:/|$)", path)
+        owner, repo = (found.group(1), found.group(2)) if found else (OWNER, REPO)
+        base = f"/api/v1/repos/{owner}/{repo}"
+        if path == base and method == "GET":  # the repo read: every repo the fake names is visible
+            return 200, {"name": repo, "full_name": f"{owner}/{repo}"}
+        if owner.lower() != OWNER.lower():  # Forgejo owners match case-insensitively
+            return 404, {"message": "not found"}
         if path == f"{base}/issues" and method == "POST":
             number = self._next_number
             self._next_number += 1
@@ -213,7 +220,7 @@ class ForgeFake:
         if sub == "comments" and method == "GET":  # Forgejo 17 ignores page/limit here
             return 200, self.comments.get(number, [])
         if sub == "comments" and method == "POST":
-            comment_id = self.add_comment(number, payload["body"], author="agent")
+            comment_id = self.add_comment(number, payload["body"], author=self.login)
             return 201, {"id": comment_id}
         if sub == "labels" and method == "POST":
             for name in payload["labels"]:

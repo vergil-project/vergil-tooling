@@ -1533,8 +1533,11 @@ rate-limit budget of each page is logged at info level on stderr.
 `vrg-cutover fold-advisories` writes every GitHub security advisory of the org,
 in every state, onto the Forgejo issues it tracks: one comment whose first line
 is `<!-- advisory: <GHSA-id> -->` followed by the advisory's summary and
-description, and the `security` label. An issue that already carries the comment
-is left alone, so the command is safe to run again. The details are held in a
+description, and the `security` label. An issue that already carries that comment
+posted by the authenticated forge account (the poster's login compared without
+case) is left alone, so the command is safe to run again. A marker comment by
+any other account, a migrated `Ghost` comment say, does not count: the command
+writes its own. The details are held in a
 private file outside git and deleted once written. A moved original is skipped;
 an open advisory that tracks nothing, or an issue outside the org, is refused
 and written nowhere; a closed one in that state is listed apart and its in-org
@@ -1545,13 +1548,18 @@ closed on GitHub.
 `vrg-cutover replay` writes the graph's links onto the forge as issue
 dependencies and closes each continuation epic with a pointer to its head. It
 first checks that every issue the links and continuations name exists on the
-forge, and refuses, writing nothing, naming each one that does not. Run again,
+forge, and refuses, writing nothing, naming each one that does not. A 404 on an
+issue is "no such issue" only when the token can see its repo: when it cannot,
+replay refuses naming the repo, and writes nothing. Owners and repos compare
+without case. Run again,
 it leaves a link already there alone, so a run that stopped partway is finished
 by running it again. It writes no link read from outside content unless the
 human has kept the item in the `--decisions` file
 (`keep = [{ ref = "<repo>#<N>", author = "<login>" }]`). `vrg-cutover verify`
 compares the forge with the graph and prints each difference (a missing issue,
-a missing or extra dependency, an edge whose kind does not match the
+a repo the token cannot see (`repo-not-visible`, once per repo, whose issues are
+then not checked and not counted as missing), a missing or extra dependency
+(owners and repos compared without case), an edge whose kind does not match the
 dependent's labels, a continuation not closed, an issue or PR body or comment
 whose original author is outside the fleet and not kept, a fleet account's
 issue and PR bodies and comments that the forge does not show as posted by its

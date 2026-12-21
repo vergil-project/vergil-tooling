@@ -7,7 +7,11 @@ left alone, so a run that stopped partway is finished by running it again.
 
 Before it writes anything it checks that every issue the graph's links and
 continuations name exists on the forge, and refuses, naming each one that does
-not. It never writes a link read from outside content (an issue body written by
+not. A 404 on an issue is not "no such issue" when the token cannot see its
+repo, so Replay refuses on that repo instead. Owners and repos compare without
+case, as the forge keeps the case it stored.
+
+It never writes a link read from outside content (an issue body written by
 an account outside the fleet) unless the human has decided it: a *kept pair*,
 the item's ref and its author, in the decisions file. Last, it closes each
 continuation epic with a pointer to its chain's head.
@@ -59,6 +63,14 @@ class MissingRefsError(ReplayError):
         self.refs = refs
 
 
+class RepoNotVisibleError(ReplayError):
+    """A repo the graph names that the token cannot see, so an absent issue there is unknown."""
+
+    def __init__(self, repo: str) -> None:
+        super().__init__(f"the token cannot see {repo}, or it does not exist; nothing was written.")
+        self.repo = repo
+
+
 @dataclass(frozen=True)
 class ReplaySummary:
     """What a Replay run did: links written, links already there, outside links not
@@ -84,10 +96,42 @@ def forge_ref(ref: str, forge_org: str) -> IssueRef:
 
 
 def graph_name(ref: IssueRef, forge_org: str) -> str:
-    """The graph's name for a forge issue: ``<repo>#<N>`` in *forge_org*, else the full slug."""
-    if ref.owner == forge_org:
+    """The graph's name for a forge issue: ``<repo>#<N>`` in *forge_org*, else the full slug.
+
+    The owner is compared without case, since the forge keeps the case it stored.
+    """
+    if ref.owner.lower() == forge_org.lower():
         return f"{ref.repo}#{ref.number}"
     return ref.slug
+
+
+def issue_key(ref: IssueRef) -> tuple[str, str, int]:
+    """The key two refs name one issue by: owner and repo lower-cased, the number as is."""
+    return (ref.owner.lower(), ref.repo.lower(), ref.number)
+
+
+def repo_key(owner: str, repo: str) -> str:
+    """The key a repo is known by: its slug, lower-cased."""
+    return f"{owner}/{repo}".lower()
+
+
+def repo_visible(c: ForgejoClient, owner: str, repo: str, cache: dict[str, bool]) -> bool:
+    """Whether the token can see *owner*/*repo*: one ``GET`` of the repo, cached for the run.
+
+    A 404 on the repo read means the token cannot see it (or it does not exist);
+    any other failure is raised as the client raises it.
+    """
+    key = repo_key(owner, repo)
+    if key not in cache:
+        try:
+            c.request("GET", f"/repos/{owner}/{repo}")
+        except ForgejoError as exc:
+            if exc.status != 404:  # noqa: PLR2004
+                raise
+            cache[key] = False
+        else:
+            cache[key] = True
+    return cache[key]
 
 
 def read_decisions(path: Path | None) -> KeptPairs:
@@ -165,6 +209,8 @@ def replay(c: ForgejoClient, g: LinkGraph, forge_org: str, kept: KeptPairs) -> R
     Raises:
         MissingRefsError: an issue the graph's links or continuations name is not
             on the forge. Nothing has been written.
+        RepoNotVisibleError: a repo the graph names is not visible to the token,
+            so its issues cannot be checked. Nothing has been written.
         ForgejoError: the forge refused a read or a write; a run again carries on.
     """
     _require_issues(c, g, forge_org)
@@ -172,7 +218,7 @@ def replay(c: ForgejoClient, g: LinkGraph, forge_org: str, kept: KeptPairs) -> R
     written = present = 0
     for dependent, blocker in pairs(edges):
         dep, block = forge_ref(dependent, forge_org), forge_ref(blocker, forge_org)
-        if block in issues.dependencies(c, dep):
+        if issue_key(block) in {issue_key(b) for b in issues.dependencies(c, dep)}:
             present += 1
         else:
             issues.add_dependency(c, dep, block)
@@ -188,18 +234,22 @@ def _require_issues(c: ForgejoClient, g: LinkGraph, forge_org: str) -> None:
     names = {e.dependent for e in g.edges if e.replay}
     names |= {e.blocker for e in g.edges if e.replay}
     names |= set(g.continuations) | set(g.continuations.values())
-    missing = tuple(sorted(n for n in names if not _exists(c, forge_ref(n, forge_org))))
+    visible: dict[str, bool] = {}
+    missing = tuple(sorted(n for n in names if not _exists(c, forge_ref(n, forge_org), visible)))
     if missing:
         raise MissingRefsError(missing)
 
 
-def _exists(c: ForgejoClient, ref: IssueRef) -> bool:
+def _exists(c: ForgejoClient, ref: IssueRef, visible: dict[str, bool]) -> bool:
+    """Whether the issue is on the forge; a 404 on it is absent only when its repo is visible."""
     try:
         issues.get_issue(c, ref)
     except ForgejoError as exc:
-        if exc.status == 404:  # noqa: PLR2004
+        if exc.status != 404:  # noqa: PLR2004
+            raise
+        if repo_visible(c, ref.owner, ref.repo, visible):
             return False
-        raise
+        raise RepoNotVisibleError(f"{ref.owner}/{ref.repo}") from None
     return True
 
 

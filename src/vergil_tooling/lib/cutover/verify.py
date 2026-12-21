@@ -4,8 +4,11 @@ Verify reads the forge and reports every difference from what the graph says
 Replay writes, never an item's text:
 
 - an issue the graph names that the forge does not have;
+- a repo the token cannot see (``repo-not-visible``, once per repo): a 404 on an
+  issue or a listing is "no such issue" only when the repo itself reads, so the
+  repo's issues are then not checked and none is a missing issue;
 - an edge Replay writes that is not a dependency on the forge, and a dependency
-  on the forge that no edge explains;
+  on the forge that no edge explains (owners and repos compared without case);
 - an edge whose kind does not match the dependent's labels (``epic`` or
   ``archive`` is membership, anything else ordering);
 - a continuation epic that is not closed;
@@ -46,7 +49,15 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib.cutover.accounts import bare_login
-from vergil_tooling.lib.cutover.replay import decided_edges, forge_ref, graph_name, pairs
+from vergil_tooling.lib.cutover.replay import (
+    decided_edges,
+    forge_ref,
+    graph_name,
+    issue_key,
+    pairs,
+    repo_key,
+    repo_visible,
+)
 from vergil_tooling.lib.forgejo import issues
 from vergil_tooling.lib.forgejo.client import ForgejoError
 
@@ -59,6 +70,8 @@ if TYPE_CHECKING:
     from vergil_tooling.lib.forgejo.client import ForgejoClient
 
 _MEMBERSHIP_LABELS = frozenset({"epic", "archive"})
+
+_NOT_VISIBLE = "the token cannot see this repo; its issues were not checked"
 
 #: The item kinds whose poster the author check tallies (other fleet kinds are not checked).
 _POSTED_KINDS = frozenset({"issue-body", "pr-body", "comment"})
@@ -82,22 +95,45 @@ class VerifyReport:
 
 
 class _Forge:
-    """The forge's issues, each read once; ``None`` for one that does not exist."""
+    """The forge's issues, each read once; ``None`` for one that does not exist.
+
+    A 404 on an issue whose repo the token cannot see is not "no such issue": the
+    repo is recorded in ``hidden`` (its slug, keyed by the lower-cased slug), its
+    issues are not checked, and ``None`` is returned for them.
+    """
 
     def __init__(self, c: ForgejoClient, forge_org: str) -> None:
         self.c = c
         self.org = forge_org
+        self.hidden: dict[str, str] = {}
+        self._visible: dict[str, bool] = {}
         self._seen: dict[str, issues.ForgeIssue | None] = {}
 
     def issue(self, name: str) -> issues.ForgeIssue | None:
         if name not in self._seen:
-            try:
-                self._seen[name] = issues.get_issue(self.c, forge_ref(name, self.org))
-            except ForgejoError as exc:
-                if exc.status != 404:  # noqa: PLR2004
-                    raise
-                self._seen[name] = None
+            self._seen[name] = self._read(name)
         return self._seen[name]
+
+    def _read(self, name: str) -> issues.ForgeIssue | None:
+        ref = forge_ref(name, self.org)
+        try:
+            return issues.get_issue(self.c, ref)
+        except ForgejoError as exc:
+            if exc.status != 404:  # noqa: PLR2004
+                raise
+        self.hide_if_unseen(ref.owner, ref.repo)
+        return None
+
+    def hide_if_unseen(self, owner: str, repo: str) -> bool:
+        """Record *owner*/*repo* as hidden when the token cannot see it; whether it is hidden."""
+        if repo_visible(self.c, owner, repo, self._visible):
+            return False
+        self.hidden[repo_key(owner, repo)] = f"{owner}/{repo}"
+        return True
+
+    def is_hidden(self, name: str) -> bool:
+        ref = forge_ref(name, self.org)
+        return repo_key(ref.owner, ref.repo) in self.hidden
 
 
 def verify(  # noqa: PLR0913
@@ -137,14 +173,30 @@ def verify(  # noqa: PLR0913
     walked: set[str] = set()
     posted: Counter[tuple[str, str, str]] = Counter()
     for repo in repos:
-        for found in issues.list_issues(c, f"{forge_org}/{repo}"):
+        for found in _walk_repo(c, forge, repo):
             name = graph_name(found.ref, forge_org)
             walked.add(name)
             for kind, poster in _judge_issue(c, judge, name, found, differences, apart):
                 posted[(name, kind, poster)] += 1
     differences += _lost_authorship(g, accounts, posted, walked)
     differences += _id_differences(g, accounts)
+    differences += [
+        Difference("repo-not-visible", slug, _NOT_VISIBLE) for slug in forge.hidden.values()
+    ]
     return VerifyReport(sorted(differences, key=_order), sorted(apart, key=_order))
+
+
+def _walk_repo(c: ForgejoClient, forge: _Forge, repo: str) -> list[issues.ForgeIssue]:
+    """Every issue and pull request of *repo*; none when the token cannot see the repo.
+
+    A 404 on the listing of a repo the token can see is raised as the client raises it.
+    """
+    try:
+        return issues.list_issues(c, f"{forge.org}/{repo}")
+    except ForgejoError as exc:
+        if exc.status != 404 or not forge.hide_if_unseen(forge.org, repo):  # noqa: PLR2004
+            raise
+    return []
 
 
 def _order(d: Difference) -> tuple[str, str, str]:
@@ -162,11 +214,16 @@ def _missing_issues(forge: _Forge, names: set[str]) -> list[Difference]:
     return [
         Difference("missing-issue", name, "no such issue on the forge")
         for name in sorted(names)
-        if forge.issue(name) is None
+        if forge.issue(name) is None and not forge.is_hidden(name)
     ]
 
 
 def _link_differences(forge: _Forge, g: LinkGraph, edges: list[Edge]) -> list[Difference]:
+    """Missing and extra dependencies, compared without the case of an owner or repo.
+
+    A wanted name is missing when no actual dependency has its key; an actual one
+    is extra when no wanted name has its key. Each is reported as it came in.
+    """
     expected: dict[str, set[str]] = {}
     for dependent, blocker in pairs(edges):
         expected.setdefault(dependent, set()).add(blocker)
@@ -174,13 +231,17 @@ def _link_differences(forge: _Forge, g: LinkGraph, edges: list[Edge]) -> list[Di
     for name in sorted(set(expected) | set(g.issues)):
         if forge.issue(name) is None:
             continue
-        actual = {
-            graph_name(ref, forge.org)
-            for ref in issues.dependencies(forge.c, forge_ref(name, forge.org))
-        }
-        wanted = expected.get(name, set())
-        found += [Difference("missing-dependency", name, b) for b in sorted(wanted - actual)]
-        found += [Difference("extra-dependency", name, b) for b in sorted(actual - wanted)]
+        actual = issues.dependencies(forge.c, forge_ref(name, forge.org))
+        wanted = {b: issue_key(forge_ref(b, forge.org)) for b in expected.get(name, set())}
+        have = {issue_key(ref) for ref in actual}
+        found += [
+            Difference("missing-dependency", name, b)
+            for b, key in sorted(wanted.items())
+            if key not in have
+        ]
+        want = set(wanted.values())
+        extra = {graph_name(ref, forge.org) for ref in actual if issue_key(ref) not in want}
+        found += [Difference("extra-dependency", name, b) for b in sorted(extra)]
     return found + _kind_differences(forge, edges)
 
 

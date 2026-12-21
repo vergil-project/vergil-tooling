@@ -532,3 +532,63 @@ def test_a_fleet_ref_the_forge_lacks_is_only_a_missing_issue() -> None:
     assert report.differences == [
         Difference("missing-issue", "repo#9", "no such issue on the forge")
     ]
+
+
+REPO_PATH = "/api/v1/repos/org/repo"
+NOT_VISIBLE = "the token cannot see this repo; its issues were not checked"
+
+
+def test_a_repo_the_token_cannot_see_is_one_difference_and_no_missing_issue() -> None:
+    g = graph([edge("repo#1", "repo#2")], continuations={"repo#3": "repo#1"})
+    with ForgeFake() as fake:
+        fake.force("GET", REPO_PATH, 404, {"message": "not found"})
+        report = _run(fake, g)
+    assert report.differences == [Difference("repo-not-visible", "org/repo", NOT_VISIBLE)]
+
+
+def test_a_hidden_repo_is_read_once_for_all_its_issues() -> None:
+    g = graph([edge("repo#1", "repo#2"), edge("repo#3", "repo#4")])
+    with ForgeFake() as fake:
+        fake.force("GET", REPO_PATH, 404, {"message": "not found"})
+        report = _run(fake, g)
+        repo_reads = [r for r in fake.calls("GET") if r[1] == REPO_PATH]
+    assert len(repo_reads) == 1
+    assert report.differences == [Difference("repo-not-visible", "org/repo", NOT_VISIBLE)]
+
+
+def test_a_repo_hidden_only_by_its_listing_is_reported_and_the_walk_goes_on() -> None:
+    with _forge(1) as fake:
+        fake.force("GET", "/api/v1/repos/org/other/issues", 404, {"message": "not found"})
+        fake.force("GET", "/api/v1/repos/org/other", 404, {"message": "not found"})
+        report = _run(fake, graph(), repos=("repo", "other"))
+    assert report.differences == [Difference("repo-not-visible", "org/other", NOT_VISIBLE)]
+
+
+def test_a_listing_404_of_a_repo_the_token_can_see_is_raised() -> None:
+    with _forge(1) as fake:
+        fake.force("GET", "/api/v1/repos/org/other/issues", 404, {"message": "gone"})
+        with pytest.raises(ForgejoError, match="repos/org/other/issues"):
+            _run(fake, graph(), repos=("repo", "other"))
+
+
+def test_a_forge_org_in_another_case_gives_no_missing_or_extra_dependency() -> None:
+    g = graph([edge("repo#1", "repo#2")])
+    with _forge(1, 2) as fake:
+        fake.deps = {1: [2]}
+        report = verify(client(fake.origin), g, "ORG", NONE, ACCOUNTS, repos=("repo",))
+    assert report.differences == []
+
+
+def test_a_missing_dependency_in_another_case_is_still_reported() -> None:
+    g = graph([edge("repo#1", "repo#2")])
+    with _forge(1, 2) as fake:
+        report = verify(client(fake.origin), g, "ORG", NONE, ACCOUNTS, repos=("repo",))
+    assert report.differences == [Difference("missing-dependency", "repo#1", "repo#2")]
+
+
+def test_an_extra_dependency_in_another_case_is_reported_as_the_forge_names_it() -> None:
+    g = graph([edge("repo#1", "repo#2")])
+    with _forge(1, 2, 3) as fake:
+        fake.deps = {1: [2, 3]}
+        report = verify(client(fake.origin), g, "ORG", NONE, ACCOUNTS, repos=("repo",))
+    assert report.differences == [Difference("extra-dependency", "repo#1", "repo#3")]
