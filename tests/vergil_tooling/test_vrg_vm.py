@@ -11,6 +11,7 @@ import tempfile
 import textwrap
 import time
 import types
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
@@ -745,6 +746,21 @@ def _pipeline_spy(calls: list[list[str]], order: list[str] | None = None) -> Any
     return spy
 
 
+_RESTART_FAILURES = [
+    ("vergil_tooling.bin.vrg_vm.update_tooling", 0),  # warn-mode stage
+    ("vergil_tooling.bin.vrg_vm.update_plugins", 1),  # fail-fast stage
+]
+# The instant the run-log clock reads (progress.RunLog stamps the log name with it).
+_PINNED_INSTANT = datetime(2026, 12, 21, 13, 29, 52)  # noqa: DTZ001
+
+
+def _clock_at(instant: datetime) -> Any:
+    """Patch the clock RunLog names its log file by so it reads *instant*."""
+    clock = MagicMock()
+    clock.now.return_value = instant
+    return patch("vergil_tooling.lib.progress.datetime", clock)
+
+
 class TestRestart:
     @patch("vergil_tooling.bin.vrg_vm.inject_credentials")
     @patch("vergil_tooling.bin.vrg_vm.start_vm")
@@ -905,13 +921,7 @@ class TestRestart:
         mock_stop.assert_not_called()
         mock_start.assert_not_called()
 
-    @pytest.mark.parametrize(
-        ("failing", "exit_code"),
-        [
-            ("vergil_tooling.bin.vrg_vm.update_tooling", 0),  # warn-mode stage
-            ("vergil_tooling.bin.vrg_vm.update_plugins", 1),  # fail-fast stage
-        ],
-    )
+    @pytest.mark.parametrize(("failing", "exit_code"), _RESTART_FAILURES)
     @patch("vergil_tooling.bin.vrg_vm.start_vm")
     @patch("vergil_tooling.bin.vrg_vm.stop_vm")
     @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
@@ -928,7 +938,9 @@ class TestRestart:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         def run(verb: str) -> tuple[int, str]:
-            with patch(failing, side_effect=RuntimeError("boom")):
+            # Both runs read the same pinned clock, so the log name in the
+            # summary (vrg-vm-<stamp>.log) is identical and the comparison exact.
+            with _clock_at(_PINNED_INSTANT), patch(failing, side_effect=RuntimeError("boom")):
                 rc = main([verb, "--config", str(config_file)])
             captured = capsys.readouterr()
             return rc, captured.out + captured.err
@@ -941,6 +953,47 @@ class TestRestart:
         # must read the same as start's.
         normalised = restart_out.replace("Restarting VM", "Starting VM").replace(
             "vrg-vm restart", "vrg-vm start"
+        )
+        assert normalised == start_out
+
+    @pytest.mark.parametrize(("failing", "exit_code"), _RESTART_FAILURES)
+    @patch("vergil_tooling.bin.vrg_vm.start_vm")
+    @patch("vergil_tooling.bin.vrg_vm.stop_vm")
+    @patch("vergil_tooling.bin.vrg_vm.vm_age_days", return_value=1.0)
+    @patch("vergil_tooling.bin.vrg_vm.vm_status", return_value="Running")
+    def test_restart_summary_matches_start_across_a_second_boundary(
+        self,
+        _status: MagicMock,
+        _age: MagicMock,
+        _stop: MagicMock,
+        _start: MagicMock,
+        failing: str,
+        exit_code: int,
+        config_file: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # Start reads :52 and restart reads :53, so their log names differ by
+        # the stamp alone (#5920). Only that stamp is normalised; the rest is exact.
+        def run(verb: str, instant: datetime) -> tuple[int, str]:
+            with _clock_at(instant), patch(failing, side_effect=RuntimeError("boom")):
+                rc = main([verb, "--config", str(config_file)])
+            captured = capsys.readouterr()
+            return rc, captured.out + captured.err
+
+        start_at = _PINNED_INSTANT
+        restart_at = _PINNED_INSTANT + timedelta(seconds=1)
+        start_rc, start_out = run("start", start_at)
+        restart_rc, restart_out = run("restart", restart_at)
+        assert start_rc == restart_rc == exit_code
+        start_stamp = start_at.strftime("%Y%m%d-%H%M%S")
+        restart_stamp = restart_at.strftime("%Y%m%d-%H%M%S")
+        assert start_stamp != restart_stamp
+        assert f"vrg-vm-{start_stamp}.log" in start_out
+        assert f"vrg-vm-{restart_stamp}.log" in restart_out
+        normalised = (
+            restart_out.replace("Restarting VM", "Starting VM")
+            .replace("vrg-vm restart", "vrg-vm start")
+            .replace(restart_stamp, start_stamp)
         )
         assert normalised == start_out
 
