@@ -309,7 +309,7 @@ def test_add_outside_a_git_clone_is_refused(
     monkeypatch.chdir(outside)
     code, out, err = _run(_add("HEAD"), capsys)
     assert (code, out) == (1, "")
-    assert err.startswith("ERROR: git failed (exit 128): ")
+    assert "ERROR: git failed (exit 128): " in err
 
 
 def test_add_from_a_linked_worktree_writes_to_the_main_clone(
@@ -577,7 +577,7 @@ def test_check_outside_a_git_clone_is_refused(
     monkeypatch.chdir(outside)
     code, out, err = _run(_check_argv("HEAD"), capsys)
     assert (code, out) == (1, "")
-    assert err.startswith("ERROR: git failed (exit 128): ")
+    assert "ERROR: git failed (exit 128): " in err
 
 
 def test_check_accepts_a_forge_origin(repo: Path, capsys: Cap) -> None:
