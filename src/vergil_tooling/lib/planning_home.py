@@ -9,8 +9,8 @@ the one test they both make before any read:
 * no forge is configured on this machine: GitHub is the only home, and nothing
   is read here;
 * the org's ``.github`` clone has an ``origin`` on the forge: the home is the
-  forge, and the forge epic tools (vergil-project/vergil-tooling#5947 and #5948)
-  are not built, so the tool refuses;
+  forge. The forge epic tools exist (vergil-project/vergil-tooling#5947 and
+  #5948), but this tool does not read them yet, so it refuses;
 * the clone's ``origin`` is on GitHub as ``<org>/.github``: the home is GitHub;
 * anything else, including no clone at all, means the home cannot be told, and
   the tool refuses rather than guess.
@@ -63,7 +63,7 @@ def require_github_home(org: str, *, roots: Sequence[Path] | None = None) -> Non
     With no forge configured on this machine the home is GitHub and nothing is
     read. Otherwise the ``origin`` of each ``<org>/.github`` clone under *roots*
     (default: :func:`live_branches.default_repo_roots`) decides it: a forge origin
-    for ``<org>/.github`` refuses (the forge epic tools are not built), a GitHub
+    for ``<org>/.github`` refuses (this tool does not read the forge epic tools yet), a GitHub
     origin for ``<org>/.github`` passes, and an origin that names neither, an
     unreadable origin, or no clone at all refuses as "cannot tell".
     """
@@ -99,9 +99,9 @@ def require_github_home(org: str, *, roots: Sequence[Path] | None = None) -> Non
     if forged:
         msg = (
             f"{org}/.github is forge-hosted: its epic and planning issues are on the forge "
-            f"(clone {forged[0]}), and the forge epic tools (vergil-project/vergil-tooling#5947 "
-            "and #5948) are not built, so this tool refuses instead of reading the stale "
-            "GitHub copy"
+            f"(clone {forged[0]}). The forge epic tools exist (vergil-project/vergil-tooling#5947 "
+            "and #5948), but this tool does not read them yet, so it refuses instead of "
+            "reading the stale GitHub copy"
         )
         raise PlanningHomeError(msg)
     if unknown:

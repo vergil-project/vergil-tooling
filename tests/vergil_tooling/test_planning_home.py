@@ -76,7 +76,7 @@ def test_forge_hosted_clone_refuses_naming_the_forge_tools(
     assert "forge-hosted" in message
     assert "#5947" in message
     assert "#5948" in message
-    assert "not built" in message
+    assert "does not read them yet" in message
 
 
 def test_forge_hosted_clone_matches_the_repo_name_casefolded(

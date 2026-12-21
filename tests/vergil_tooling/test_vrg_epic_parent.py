@@ -215,7 +215,7 @@ def test_head_without_epic_label_exits_1(
 
 def test_head_that_is_a_continuation_raises() -> None:
     with pytest.raises(RuntimeError, match=r"org/\.github#40 is itself a continuation"):
-        epics._head_kind(HEAD, {"epic", epics.CONTINUATION_LABEL})
+        epics.head_kind(HEAD, {"epic", epics.CONTINUATION_LABEL})
 
 
 def test_parent_read_without_parent_field_raises(monkeypatch: pytest.MonkeyPatch) -> None:
