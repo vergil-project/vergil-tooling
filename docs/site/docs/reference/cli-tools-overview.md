@@ -4668,9 +4668,9 @@ enforcing, so a navigation finding fails the docs stage, the PR CI docs job
 and the docs deploy in those orgs. The same flag makes any docs-link finding
 of the org's own repositories fail those gates. `mq-rest-admin-project` is
 report-only, and so is an org the lists do not know, which gets a notice
-saying so. A checkout with no GitHub origin has no identified org or repo
-(nothing is taken from its directory name), so it is report-only too, with a
-notice saying its org and repo could not be identified. `--report-only` forces
+saying so. A checkout with no origin on github.com or the local forge has no
+identified org or repo (nothing is taken from its directory name), so it is
+report-only too, with a notice saying its org and repo could not be identified. `--report-only` forces
 report-only.
 
 To recover from an enforcing finding that blocks an org's gates, ship a patch

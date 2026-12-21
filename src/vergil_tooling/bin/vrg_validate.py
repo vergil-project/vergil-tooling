@@ -1461,7 +1461,8 @@ def _stage_docs_sources(repo_root: Path, config: Path) -> Path:
     repo = checkout_repo(repo_root)
     if repo is None:
         msg = (
-            "docs staging needs the checkout's origin on github.com, to name the repo "
+            "docs staging needs the checkout's origin on github.com or the local forge, "
+            "to name the repo "
             "and its org (the hub's Repositories page depends on it); none found"
         )
         raise ValidationError(msg)

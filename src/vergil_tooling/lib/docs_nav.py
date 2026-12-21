@@ -405,8 +405,9 @@ def judge_pages(
 
 def checkout_identity(repo_root: Path) -> tuple[str | None, str | None]:
     """Return the ``(org, repo)`` of the checkout at *repo_root*, from its
-    GitHub origin. With no GitHub origin both are ``None``: the checkout's org
-    and repo are not identified, so nothing is guessed from its directory."""
+    origin on GitHub or the local forge. With neither both are ``None``: the
+    checkout's org and repo are not identified, so nothing is guessed from its
+    directory."""
     origin = doc_sites.repo_origin(repo_root)
     if origin is None:
         return None, None
@@ -419,7 +420,7 @@ def org_notice(org: str | None) -> str | None:
     if org is None:
         return (
             "NOTICE: docs-nav: the checkout's org and repo could not be identified "
-            "(no GitHub origin); findings are report-only"
+            "(no GitHub or forge origin); findings are report-only"
         )
     if doc_sites.org_docs(org) is None:
         return f"NOTICE: docs-nav: org {org} is not in the lists; findings are report-only"
@@ -616,7 +617,7 @@ def audit_published_site(
     do not know, has no site the audit can name, which is unjudged.
     """
     if org is None or repo is None:
-        detail = "the checkout's org and repo are not identified (no GitHub origin)"
+        detail = "the checkout's org and repo are not identified (no GitHub or forge origin)"
     elif doc_sites.org_docs(org) is None:
         detail = f"org {org} is not in the docs lists"
     else:

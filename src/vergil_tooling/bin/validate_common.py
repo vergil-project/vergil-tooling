@@ -207,8 +207,8 @@ def _own_docs_site(repo_root: Path, *, publishes_docs: bool) -> str | None:
 
     The site is the repository's name when ``[publish].docs`` is true and
     ``origin`` is a repository of an org that :mod:`vergil_tooling.lib.doc_sites`
-    lists, on github.com. A repository that publishes no docs, has no
-    ``origin``, lives elsewhere or lives in an org the inventory does not list
+    lists, on github.com or the local forge. A repository that publishes no
+    docs, has no ``origin``, lives elsewhere or lives in an org the inventory does not list
     has no site there. A git failure raises rather than checking less.
     """
     if not publishes_docs:
