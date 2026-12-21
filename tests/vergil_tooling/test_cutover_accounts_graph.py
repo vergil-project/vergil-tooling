@@ -18,6 +18,7 @@ from vergil_tooling.lib.cutover.graph import (
     Edge,
     GraphFileError,
     IssueFacts,
+    FleetItem,
     LinkGraph,
     OutsideItem,
     read_graph,
@@ -76,6 +77,90 @@ def test_load_accounts_refuses_a_missing_file(tmp_path: Path) -> None:
         load_accounts(tmp_path / "missing.toml")
 
 
+def test_load_accounts_without_a_mapping_has_no_forge_logins_or_ids(tmp_path: Path) -> None:
+    accounts = load_accounts(write(tmp_path, GOOD))
+    assert dict(accounts.forge_logins) == {}
+    assert dict(accounts.github_ids) == {}
+
+
+MAPPED = """
+[[account]]
+login = "WPhillipMoore"
+type = "User"
+forge_login = "WPhillipMoore-Forge"
+github_id = 3788880
+
+[[account]]
+login = "dependabot"
+type = "Bot"
+"""
+
+
+def test_load_accounts_keeps_forge_logins_as_written_and_ids_by_bare_login(tmp_path: Path) -> None:
+    accounts = load_accounts(write(tmp_path, MAPPED))
+    assert dict(accounts.types) == {"wphillipmoore": "User", "dependabot": "Bot"}
+    assert dict(accounts.forge_logins) == {"wphillipmoore": "WPhillipMoore-Forge"}
+    assert dict(accounts.github_ids) == {"wphillipmoore": 3788880}
+
+
+def _two_users(alpha: str, beta: str) -> str:
+    """Two User accounts, ``alpha`` and ``beta``, each given the mapping lines *alpha* and *beta*."""
+    return (
+        f'[[account]]\nlogin = "alpha"\ntype = "User"\n{alpha}\n'
+        f'[[account]]\nlogin = "beta"\ntype = "User"\n{beta}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (
+            '[[account]]\nlogin = "x"\ntype = "User"\nforge_login = "x"',
+            "forge_login and github_id together",
+        ),
+        (
+            '[[account]]\nlogin = "x"\ntype = "User"\ngithub_id = 5',
+            "forge_login and github_id together",
+        ),
+        (
+            '[[account]]\nlogin = "x"\ntype = "User"\nforge_login = "  "\ngithub_id = 5',
+            "non-blank string",
+        ),
+        (
+            '[[account]]\nlogin = "x"\ntype = "User"\nforge_login = 5\ngithub_id = 5',
+            "non-blank string",
+        ),
+        (
+            '[[account]]\nlogin = "x"\ntype = "User"\nforge_login = "x"\ngithub_id = 0',
+            "positive integer",
+        ),
+        (
+            '[[account]]\nlogin = "x"\ntype = "User"\nforge_login = "x"\ngithub_id = -4',
+            "positive integer",
+        ),
+        (
+            '[[account]]\nlogin = "x"\ntype = "User"\nforge_login = "x"\ngithub_id = "5"',
+            "positive integer",
+        ),
+        (
+            '[[account]]\nlogin = "x"\ntype = "User"\nforge_login = "x"\ngithub_id = true',
+            "positive integer",
+        ),
+        (
+            _two_users('forge_login = "shared"\ngithub_id = 1', 'forge_login = "SHARED"\ngithub_id = 2'),
+            "forge login 'SHARED' is given to both 'alpha' and 'beta'",
+        ),
+        (
+            _two_users('forge_login = "one"\ngithub_id = 7', 'forge_login = "two"\ngithub_id = 7'),
+            "GitHub id 7 is given to both 'alpha' and 'beta'",
+        ),
+    ],
+)
+def test_load_accounts_refuses_a_bad_mapping(tmp_path: Path, text: str, message: str) -> None:
+    with pytest.raises(AccountsError, match=message):
+        load_accounts(write(tmp_path, text))
+
+
 @pytest.mark.parametrize(
     ("login", "account_type", "expected"),
     [
@@ -116,6 +201,10 @@ def sample() -> LinkGraph:
             OutsideItem("review", "b#2", 2, "bob"),
             OutsideItem("comment", "a#1", 1, "al"),
         ],
+        fleet_items=[
+            FleetItem("review", "b#2", 5, "wphillipmoore", 3788880),
+            FleetItem("issue-body", "a#1", 4, "dependabot", 49699333),
+        ],
     )
 
 
@@ -125,6 +214,10 @@ def test_graph_round_trips_sorted(tmp_path: Path) -> None:
     loaded = read_graph(path)
     assert [e.dependent for e in loaded.edges] == ["a#1", "b#2"]
     assert [i.kind for i in loaded.outside_items] == ["comment", "review"]
+    assert loaded.fleet_items == [
+        FleetItem("issue-body", "a#1", 4, "dependabot", 49699333),
+        FleetItem("review", "b#2", 5, "wphillipmoore", 3788880),
+    ]
     assert loaded.issues["b#2"] == IssueFacts("OPEN", ("a", "x"))
     assert loaded.continuations == {"z#9": "a#1"}
     assert loaded.edges[0].replay is False
@@ -132,6 +225,19 @@ def test_graph_round_trips_sorted(tmp_path: Path) -> None:
     text = path.read_text()
     assert text.endswith("}\n")
     assert text == json.dumps(json.loads(text), indent=2, sort_keys=True) + "\n"
+
+
+def test_graph_rewrite_is_byte_identical(tmp_path: Path) -> None:
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    write_graph(first, sample())
+    write_graph(second, read_graph(first))
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_a_graph_without_fleet_items_has_none(tmp_path: Path) -> None:
+    path = tmp_path / "graph.json"
+    write_graph(path, LinkGraph("org", "t", {}, [], {}, []))
+    assert read_graph(path).fleet_items == []
 
 
 def test_read_graph_refuses_a_missing_or_unparsable_file(tmp_path: Path) -> None:
@@ -190,6 +296,31 @@ def _top_level_list(d: dict[str, Any]) -> None:
     d.clear()
 
 
+def _version_one(d: dict[str, Any]) -> None:
+    d["version"] = 1
+    del d["fleet_items"]
+
+
+def _fleet_not_list(d: dict[str, Any]) -> None:
+    d["fleet_items"] = {}
+
+
+def _fleet_author_id_bool(d: dict[str, Any]) -> None:
+    d["fleet_items"][0]["author_id"] = True
+
+
+def _fleet_author_id_missing(d: dict[str, Any]) -> None:
+    del d["fleet_items"][0]["author_id"]
+
+
+def _fleet_kind(d: dict[str, Any]) -> None:
+    d["fleet_items"][0]["kind"] = "other"
+
+
+def _fleet_author(d: dict[str, Any]) -> None:
+    d["fleet_items"][0]["author"] = 7
+
+
 @pytest.mark.parametrize(
     "corrupt",
     [
@@ -203,6 +334,12 @@ def _top_level_list(d: dict[str, Any]) -> None:
         _item_id,
         _item_ref,
         _top_level_list,
+        _version_one,
+        _fleet_not_list,
+        _fleet_author_id_bool,
+        _fleet_author_id_missing,
+        _fleet_kind,
+        _fleet_author,
     ],
 )
 def test_read_graph_refuses_a_malformed_file(tmp_path: Path, corrupt: Any) -> None:
