@@ -13,6 +13,7 @@ from vergil_tooling.bin.vrg_design_sources import main, parse_args
 from vergil_tooling.lib import design_sources, github
 from vergil_tooling.lib.design_sources import Resolution, Source
 from vergil_tooling.lib.epics import IssueRef
+from vergil_tooling.lib.forgejo.client import ForgejoError
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
@@ -170,6 +171,7 @@ def test_evolution_heading_twice_exit_4(
         _api_error(),
         TrustedAuthorsNotConfiguredError("no trusted authors"),
         ValueError("not an issue ref"),
+        ForgejoError(500, "GET", "/api/v1/repos/org/.github/issues/12", "server error"),
     ],
 )
 def test_read_or_fetch_failure_exit_1(
@@ -178,6 +180,18 @@ def test_read_or_fetch_failure_exit_1(
     resolve.side_effect = failure
     assert main(_fetch(tmp_path)) == 1
     assert "vrg-design-sources:" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_forge_read_failure_exit_1_names_the_message(
+    resolve: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    resolve.side_effect = ForgejoError(500, "GET", "/api/v1/repos/org/.github/issues/12", "boom")
+    assert main(_fetch(tmp_path)) == 1
+    assert (
+        "vrg-design-sources: GET /api/v1/repos/org/.github/issues/12: 500: boom"
+        in capsys.readouterr().err
+    )
     assert list(tmp_path.iterdir()) == []
 
 
