@@ -58,8 +58,10 @@ def main(argv: list[str] | None = None) -> int:
     except (ToolingInstallError, ForgeCredentialError) as exc:
         print(f"vrg-tooling-install: {exc}", file=sys.stderr)
         return 1
-    origin = " from the forge" if args.from_forge else ""
-    print(f"vrg-tooling-install: installed {installed.ref} (commit {installed.sha}){origin}")
+    origin = "the forge" if args.from_forge else "GitHub"
+    print(
+        f"vrg-tooling-install: installed {installed.ref} (commit {installed.sha}) from {origin}"
+    )
     return 0
 
 
