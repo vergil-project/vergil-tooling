@@ -18,9 +18,12 @@ SHA and its subject, tab separated. The subcommands:
   never by SHA. ``--after-rebase`` also requires every subject of that union
   that is not a ``fixup!`` subject to appear exactly once in the range.
 
-Both run in a clone (or worktree) of the issue's repository, as ``vrg-state-dir``
-does, and resolve the ledger from the main clone. Nothing is created by
-``check``.
+Both run in a clone or worktree of the issue's repository, as ``vrg-state-dir``
+does, and resolve the ledger from the main clone. Each ``--issue`` reference's
+owner/repo must match the clone's ``origin`` repo, on github.com or on the forge
+when this machine has one: a clone of another repository is refused, naming both
+repositories, and so is an ``origin`` that is neither or none. Nothing is created
+by ``check``.
 
 Exit codes: ``0`` success, ``1`` a refusal or error (the reason on stderr,
 nothing on stdout), ``2`` a usage error.

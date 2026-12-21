@@ -2549,7 +2549,8 @@ carries `diff_lines` (and `fix_diff_lines`) for the reviewer's coverage line.
 Before it reads
 or writes anything, with or without `--ensure-dir`, it refuses unless the
 current clone's `origin` is the `--issue` repository (every push URL names
-it on github.com), naming both repositories. It refuses,
+it on github.com, or on the forge when this machine has a forge configured),
+naming both repositories. It refuses,
 naming the reason, unless the worktree is clean and the last `vrg-validate`
 run (its record, `.vergil/vrg-validate-last.json`) was a full run that
 started clean at `HEAD`, exited 0 and passed every stage; the passed stages
@@ -2874,8 +2875,11 @@ only ever appended. Two subcommands:
 
 A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
 because a ledger line has exactly three fields. Both subcommands run in a clone
-(or worktree) of the issue's repository, as `vrg-state-dir` does. Each checks
-the directory level by level, refusing a symlink, a non-directory or a mode
+or worktree of the issue's repository, as `vrg-state-dir` does. Each `--issue`
+reference's owner/repo must match the clone's `origin` repo, on github.com or on
+the forge when this machine has one: a clone of another repository is refused,
+naming both repositories, and so is an `origin` that is neither or none. Each
+checks the directory level by level, refusing a symlink, a non-directory or a mode
 other than 700, and refuses a ledger file that is a symlink or not a regular
 file. The ledger is created mode 600.
 
