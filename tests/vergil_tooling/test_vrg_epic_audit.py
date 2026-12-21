@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import contextlib
 import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tests.vergil_tooling import trust_stubs
+from tests.vergil_tooling import forge_epic_world, trust_stubs
+from tests.vergil_tooling.forge_epic_world import add_task
 from tests.vergil_tooling.subissue_fake import FakeSubIssueGraph
 from vergil_tooling.bin.vrg_epic_audit import main
 from vergil_tooling.lib import (
@@ -18,6 +20,8 @@ from vergil_tooling.lib import (
     epic_chain,
     epic_docs,
     epics,
+    forge_epics,
+    git,
     github,
     proxies,
     roadmap,
@@ -41,7 +45,9 @@ from vergil_tooling.lib.trusted_authors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator
+
+    from tests.vergil_tooling.forgejo_fake import ForgeFake
 
 _MOD = "vergil_tooling.bin.vrg_epic_audit"
 _SEC = f"{_MOD}.security_records"
@@ -2273,3 +2279,170 @@ def test_audit_report_lists_chain_drift(
         " reached from the head"
     ) in out
     assert graph.events == []
+
+
+# --- a forge clone's --epic listing (spec §7.11): the forge's dependency links ---------
+
+
+@pytest.fixture
+def forge(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
+    yield from forge_epic_world.wired_forge(monkeypatch)
+
+
+@pytest.fixture
+def no_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every GitHub read of the epic listing raises: a forge clone must not make one.
+
+    Only the ``github`` module is patched here. The autouse fixture already stubs
+    ``epic_chain.containers`` and the epic reads, and a second patch of those
+    would restore the stub, not the real function, once torn down.
+    """
+
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("a forge clone must not read GitHub")
+
+    for target in (
+        (github, "current_repo"),
+        (github, "graphql"),
+        (github, "read_json"),
+    ):
+        monkeypatch.setattr(*target, refuse)
+
+
+def _forge_epic(forge: ForgeFake) -> None:
+    add_task(forge, 1, labels=("epic",))
+    add_task(forge, 2, title="a")
+    add_task(forge, 3, state="closed", title="b")
+    add_task(forge, 4, title="c")
+    add_task(forge, 6)
+    forge.deps[1] = [2, 3, 4]
+    forge.deps[4] = [6]
+
+
+def test_forge_epic_listing_is_json_of_the_children(
+    forge: ForgeFake, no_github: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _forge_epic(forge)
+
+    rc = main(["--epic", "org/repo#1"])
+
+    captured = capsys.readouterr()
+    assert (rc, captured.err) == (0, "")
+    data = json.loads(captured.out)
+    assert data["epic"] == "org/repo#1"
+    assert data["containers"] == 1
+    assert "primary" not in data
+    # Release groups are not read on the forge: the renderer's empty "groups" is no read.
+    assert data["groups"] == []
+    children = {c["number"]: c for c in data["children"]}
+    assert {n: (c["state"], c["title"]) for n, c in children.items()} == {
+        2: ("OPEN", "a"),
+        3: ("CLOSED", "b"),
+        4: ("OPEN", "c"),
+    }
+    assert children[4]["blocked"] is True
+    assert children[2]["blocked"] is False
+
+
+def test_forge_epic_listing_takes_a_bare_ref_in_the_origin_repo(
+    forge: ForgeFake, no_github: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _forge_epic(forge)
+
+    rc = main(["--epic", "#1"])
+
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["epic"] == "org/repo#1"
+
+
+def test_forge_epic_listing_of_an_empty_epic_has_no_children(
+    forge: ForgeFake, no_github: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_task(forge, 1, labels=("epic",))
+
+    assert main(["--epic", "#1"]) == 0
+    assert json.loads(capsys.readouterr().out)["children"] == []
+
+
+def _not_an_epic(forge: ForgeFake) -> None:
+    add_task(forge, 1)
+
+
+def _continuation(forge: ForgeFake) -> None:
+    add_task(forge, 1, labels=("epic", "continuation"))
+
+
+def _proxy(forge: ForgeFake) -> None:
+    add_task(forge, 1, labels=("epic", "proxy"))
+
+
+def _member_with_line(forge: ForgeFake) -> None:
+    _forge_epic_head(forge)
+    add_task(forge, 2, body="Coordinated release: org/repo#9\n")
+    forge.deps[1] = [2]
+
+
+def _member_drive_by(forge: ForgeFake) -> None:
+    _forge_epic_head(forge)
+    add_task(forge, 2, author="drive-by", body="words")
+    forge.deps[1] = [2]
+
+
+def _forge_epic_head(forge: ForgeFake) -> None:
+    add_task(forge, 1, labels=("epic",))
+
+
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        (_not_an_epic, "is not an epic"),
+        (_continuation, "no continuation or proxy"),
+        (_proxy, "no continuation or proxy"),
+        (_member_with_line, "Coordinated release"),
+        (_member_drive_by, "drive-by"),
+    ],
+)
+def test_forge_epic_listing_refusals_exit_1(
+    forge: ForgeFake,
+    no_github: None,
+    capsys: pytest.CaptureFixture[str],
+    setup: Callable[[ForgeFake], None],
+    message: str,
+) -> None:
+    setup(forge)
+
+    rc = main(["--epic", "#1"])
+
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.out == ""
+    assert captured.err.startswith("vrg-epic-audit: ")
+    assert message.lower() in captured.err.lower()
+
+
+def test_forge_epic_listing_without_an_origin_exits_1(
+    forge: ForgeFake,
+    no_github: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def no_origin(*_args: object, **_kwargs: object) -> str:
+        raise subprocess.CalledProcessError(2, ["git", "remote", "get-url", "origin"])
+
+    monkeypatch.setattr(git, "remote_url", no_origin)
+
+    assert main(["--epic", "#1"]) == 1
+    assert "names no single repository" in capsys.readouterr().err
+
+
+def test_github_epic_listing_never_asks_the_forge(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("a GitHub clone must not ask the forge")
+
+    monkeypatch.setattr(forge_epics, "resolve_epic_ref", refuse)
+    monkeypatch.setattr(forge_epics, "children", refuse)
+    with _patch_epic_listing([]):
+        assert main(["--epic", "vergil-project/.github#201"]) == 0
+    assert json.loads(capsys.readouterr().out)["children"] == []
