@@ -108,7 +108,8 @@ def test_paged_get_whose_rows_fall_short_of_the_total_count_is_an_error() -> Non
         fake.total_override = "130"
         for n in range(1, 121):
             fake.add_issue(n)
-        with pytest.raises(ForgejoError, match="returned 120 rows but X-Total-Count says 130") as exc:
+        message = "returned 120 rows but X-Total-Count says 130"
+        with pytest.raises(ForgejoError, match=message) as exc:
             _client(fake).request("GET", f"{_BASE}/issues?state=all", paged=True)
     assert exc.value.path == f"{_BASE}/issues?state=all"
     assert len(fake.requests) == 4

@@ -215,7 +215,7 @@ class ForgejoClient:
             raise ForgejoError(0, method, shown, f"request failed: {exc}") from exc
         if status not in ok:
             raise ForgejoError(status, method, shown, _message(raw))
-        return int(status), bytes(raw), headers
+        return int(status), bytes(raw), cast("Message", headers)
 
 
 def _total_count(method: str, path: str, headers: Message) -> int | None:
