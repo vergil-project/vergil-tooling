@@ -189,11 +189,20 @@ def decided_edges(g: LinkGraph, kept: KeptPairs) -> tuple[list[Edge], int]:
     return permitted, skipped
 
 
+def is_kept(kept: KeptPairs, ref: str, author: str) -> bool:
+    """Whether *ref* and *author* are a kept pair; the ref compares without case.
+
+    *author* is a bare login, lower-cased, as :func:`bare_login` gives it.
+    """
+    key = ref.lower()
+    return any(kept_ref.lower() == key and kept_author == author for kept_ref, kept_author in kept)
+
+
 def _is_kept_source(g: LinkGraph, edge: Edge, kept: KeptPairs) -> bool:
     return any(
         item.kind == "issue-body"
-        and item.ref == edge.dependent
-        and (item.ref, bare_login(item.author)) in kept
+        and item.ref.lower() == edge.dependent.lower()
+        and is_kept(kept, item.ref, bare_login(item.author))
         for item in g.outside_items
     )
 

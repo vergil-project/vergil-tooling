@@ -647,3 +647,46 @@ def test_a_ghost_poster_on_a_fleet_item_whose_graph_ref_case_differs_is_a_differ
             "1 issue-body(s) not authored by forge account wphillipmoore; first Repo#1",
         )
     ]
+
+
+@pytest.mark.parametrize("kept_ref", ["repo#1", "Repo#1"])
+def test_a_kept_pair_whose_graph_ref_differs_in_case_is_no_difference(kept_ref: str) -> None:
+    g = graph(outside=[OutsideItem("comment", "Repo#1", 5, "mallory")])
+    with _forge(1) as fake:
+        fake.add_comment(1, "text", author="migrator", original_author="mallory")
+        report = _run(fake, g, frozenset({(kept_ref, "mallory")}))
+    assert report == VerifyReport([], [])
+
+
+def test_a_listed_fleet_item_whose_graph_ref_differs_in_case_is_a_difference() -> None:
+    g = graph(outside=[OutsideItem("comment", "Repo#1", 5, WPM)])
+    with _forge(1) as fake:
+        fake.add_comment(1, "text", author="migrator", original_author=WPM)
+        report = _run(fake, g)
+    assert report.differences == [
+        Difference("outside-author", "repo#1", "comment by wphillipmoore")
+    ]
+
+
+def test_a_later_listed_fleet_item_whose_graph_ref_differs_in_case_is_listed_apart() -> None:
+    g = graph(outside=[OutsideItem("comment", "Repo#1", 5, WPM)])
+    with _forge(1) as fake:
+        fake.add_comment(1, "late", author="migrator", original_author=WPM, created_at=LATER)
+        report = _run(fake, g, after_capture=True)
+    assert report.differences == []
+    assert report.listed_apart == [
+        Difference("outside-author", "repo#1", "comment by wphillipmoore")
+    ]
+
+
+@pytest.mark.parametrize(
+    "kept", [frozenset({("Repo#1", "trudy")}), frozenset({("Repo#2", "mallory")})]
+)
+def test_an_unkept_outside_author_on_a_ref_in_another_case_is_a_difference(
+    kept: frozenset[tuple[str, str]],
+) -> None:
+    g = graph(outside=[OutsideItem("comment", "Repo#1", 5, "mallory")])
+    with _forge(1) as fake:
+        fake.add_comment(1, "text", author="migrator", original_author="mallory")
+        report = _run(fake, g, kept)
+    assert report.differences == [Difference("outside-author", "repo#1", "comment by mallory")]

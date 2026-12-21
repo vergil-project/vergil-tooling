@@ -161,6 +161,18 @@ def test_outside_edge_skipped_unless_decided() -> None:
     assert kept == ReplaySummary(written=1, present=0, skipped_outside=0, closed_continuations=0)
 
 
+@pytest.mark.parametrize("kept_ref", ["repo#1", "Repo#1"])
+def test_outside_edge_is_decided_by_a_kept_pair_whose_ref_differs_in_case(kept_ref: str) -> None:
+    g = graph(
+        [edge("repo#1", "repo#2", outside=True)],
+        outside=[OutsideItem("issue-body", "Repo#1", 10, "mallory")],
+    )
+    with _forge(1, 2) as fake:
+        kept = replay(client(fake.origin), g, FORGE_ORG, frozenset({(kept_ref, "mallory")}))
+        assert fake.deps == {1: [2]}
+    assert kept == ReplaySummary(written=1, present=0, skipped_outside=0, closed_continuations=0)
+
+
 def test_outside_edge_with_no_outside_item_in_the_graph_is_skipped() -> None:
     g = graph([edge("repo#1", "repo#2", outside=True)])
     with _forge(1, 2) as fake:

@@ -53,6 +53,7 @@ from vergil_tooling.lib.cutover.replay import (
     decided_edges,
     forge_ref,
     graph_name,
+    is_kept,
     issue_key,
     pairs,
     repo_key,
@@ -287,10 +288,11 @@ class _Judge:
     def verdict(self, name: str, author: str, created_at: str) -> str | None:
         """``"difference"``, ``"apart"`` (after-capture, listed not counted), or ``None``."""
         who = bare_login(author)
-        if (name, who) in self.kept:
+        if is_kept(self.kept, name, who):
             return None
         listed = any(
-            item.ref == name and bare_login(item.author) == who for item in self.g.outside_items
+            item.ref.lower() == name.lower() and bare_login(item.author) == who
+            for item in self.g.outside_items
         )
         if who in self.accounts.types and not listed:
             return None
