@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from vergil_tooling.lib.cutover.accounts import Accounts
-from vergil_tooling.lib.cutover.graph import Edge, EdgeKind, IssueFacts, LinkGraph, OutsideItem
+from vergil_tooling.lib.cutover.graph import (
+    Edge,
+    EdgeKind,
+    FleetItem,
+    IssueFacts,
+    LinkGraph,
+    OutsideItem,
+)
 from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.forgejo.client import ForgejoClient
 
@@ -12,6 +19,16 @@ CAPTURED_AT = "2026-12-01T00:00:00Z"
 
 ACCOUNTS = Accounts(
     types={"wphillipmoore": "User", "wphillipmoore-vergil-user": "Bot", "dependabot": "Bot"}
+)
+
+#: The fleet's accounts as the remap maps them: dependabot is unmapped, so its items stay Ghost.
+MAPPED_ACCOUNTS = Accounts(
+    types={"wphillipmoore": "User", "wphillipmoore-vergil-user": "Bot", "dependabot": "Bot"},
+    forge_logins={
+        "wphillipmoore": "wphillipmoore",
+        "wphillipmoore-vergil-user": "wphillipmoore-vergil-user",
+    },
+    github_ids={"wphillipmoore": 3788880, "wphillipmoore-vergil-user": 290013077},
 )
 
 
@@ -46,6 +63,7 @@ def graph(
     *,
     continuations: dict[str, str] | None = None,
     outside: list[OutsideItem] | None = None,
+    fleet: list[FleetItem] | None = None,
     org: str = "github-org",
 ) -> LinkGraph:
     return LinkGraph(
@@ -55,4 +73,5 @@ def graph(
         edges=edges or [],
         continuations=continuations or {},
         outside_items=outside or [],
+        fleet_items=fleet or [],
     )
