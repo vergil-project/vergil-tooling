@@ -6,9 +6,10 @@ credential is the machine's own (the agent's guest token in an agent VM, the
 human's token on the host); see ``lib/forgejo/client.py``.
 
 ``read`` shows the body and every comment, each under its author, with
-``original author: <name>`` whenever a migration recorded one. Content
-attributed to the migration account (``migrator``) is migrated history of
-unknown authorship, never fleet-authored.
+``original author: <name>`` whenever a migration recorded one. Content posted by
+``Ghost`` (the forge's deleted user) or the migration account (``migrator``) with
+no original author is shown as unknown authorship, with ``migrated``, in text and
+``--json``; it is never named as an author.
 
 Links are issue dependencies (spec 7.2): ``create --epic`` makes the epic
 depend on the new issue (membership) and ``--blocked-by`` makes the new issue
@@ -112,6 +113,13 @@ def _author(name: str, original: str | None) -> str:
     return name if original is None else f"{name} (original author: {original})"
 
 
+def _by(name: str, original: str | None) -> str:
+    """Who an item is by, for the text read: never a named author for unknown authorship."""
+    if issues.is_unknown_author(name, original):
+        return f"unknown author (migrated; posted as {name})"
+    return _author(name, original)
+
+
 def _read(c: ForgejoClient, args: argparse.Namespace) -> int:
     ref = _ref(args.ref)
     issue = issues.get_issue(c, ref)
@@ -127,6 +135,7 @@ def _read(c: ForgejoClient, args: argparse.Namespace) -> int:
                     "labels": sorted(issue.labels),
                     "author": issue.author,
                     "original_author": issue.original_author,
+                    "migrated": issues.is_unknown_author(issue.author, issue.original_author),
                     "is_pull": issue.is_pull,
                     "comments": [
                         {
@@ -134,6 +143,7 @@ def _read(c: ForgejoClient, args: argparse.Namespace) -> int:
                             "body": cm.body,
                             "author": cm.author,
                             "original_author": cm.original_author,
+                            "migrated": issues.is_unknown_author(cm.author, cm.original_author),
                         }
                         for cm in comments
                     ],
@@ -144,10 +154,10 @@ def _read(c: ForgejoClient, args: argparse.Namespace) -> int:
     kind = "pull request" if issue.is_pull else "issue"
     print(f"== {ref.slug} {kind} {issue.state}: {issue.title}")
     print(f"labels: {', '.join(sorted(issue.labels)) or '(none)'}")
-    print(f"-- body by {_author(issue.author, issue.original_author)}")
+    print(f"-- body by {_by(issue.author, issue.original_author)}")
     print(issue.body)
     for cm in comments:
-        print(f"-- comment {cm.id} by {_author(cm.author, cm.original_author)}")
+        print(f"-- comment {cm.id} by {_by(cm.author, cm.original_author)}")
         print(cm.body)
     return 0
 

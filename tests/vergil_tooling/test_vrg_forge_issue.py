@@ -80,7 +80,76 @@ def test_read_json(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
     assert data["ref"] == f"{_SLUG}#1"
     assert data["labels"] == ["a", "b"]
     assert data["original_author"] == "out"
-    assert data["comments"] == [{"id": 1, "body": "c", "author": "agent", "original_author": None}]
+    assert data["comments"] == [
+        {
+            "id": 1,
+            "body": "c",
+            "author": "agent",
+            "original_author": None,
+            "migrated": False,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("author", "original", "migrated"),
+    [
+        ("Ghost", "", True),
+        ("migrator", "", True),
+        ("migrator", "out", False),
+        ("agent", "", False),
+    ],
+)
+def test_read_json_flags_unknown_authorship_of_the_issue(
+    fake: ForgeFake,
+    capsys: pytest.CaptureFixture[str],
+    author: str,
+    original: str,
+    migrated: bool,
+) -> None:
+    fake.add_issue(1, author=author, original_author=original)
+
+    rc, out, _ = _run(["read", f"{_SLUG}#1", "--json"], capsys)
+
+    assert rc == 0
+    assert json.loads(out)["migrated"] is migrated
+
+
+def test_read_json_flags_unknown_authorship_of_each_comment(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1)
+    fake.add_comment(1, "ghost words", author="Ghost")
+    fake.add_comment(1, "migrated words", author="migrator")
+    fake.add_comment(1, "kept words", author="migrator", original_author="stranger")
+    fake.add_comment(1, "fleet words", author="agent")
+
+    _, out, _ = _run(["read", f"{_SLUG}#1", "--json"], capsys)
+
+    comments = json.loads(out)["comments"]
+    assert [cm["migrated"] for cm in comments] == [True, True, False, False]
+    assert [cm["author"] for cm in comments] == ["Ghost", "migrator", "migrator", "agent"]
+
+
+def test_read_text_names_no_author_for_unknown_authorship(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1, body="B", author="Ghost")
+    fake.add_comment(1, "ghost words", author="Ghost")
+    fake.add_comment(1, "migrated words", author="migrator")
+    fake.add_comment(1, "kept words", author="migrator", original_author="stranger")
+    fake.add_comment(1, "fleet words", author="agent")
+
+    rc, out, _ = _run(["read", f"{_SLUG}#1"], capsys)
+
+    assert rc == 0
+    assert "-- body by unknown author (migrated; posted as Ghost)\nB" in out
+    assert "by unknown author (migrated; posted as Ghost)\nghost words" in out
+    assert "by unknown author (migrated; posted as migrator)\nmigrated words" in out
+    assert "by migrator (original author: stranger)\nkept words" in out
+    assert "by agent\nfleet words" in out
+    assert "by Ghost\n" not in out
+    assert "by migrator\n" not in out
 
 
 def test_create_with_epic_adds_membership(
