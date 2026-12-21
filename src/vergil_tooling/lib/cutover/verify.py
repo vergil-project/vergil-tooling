@@ -10,7 +10,17 @@ Replay writes, never an item's text:
   ``archive`` is membership, anything else ordering);
 - a continuation epic that is not closed;
 - an issue or PR body or comment whose ``original_author`` is not a fleet
-  account, unless its ref and author are a kept pair.
+  account, unless its ref and author are a kept pair;
+- a fleet account with a forge login whose issue or PR bodies and comments the
+  forge does not show as posted by that login: each shortfall against the
+  graph's fleet items is counted per account and item kind (``lost-authorship``),
+  so a ``Ghost`` poster on a fleet item is a difference;
+- a fleet item whose GitHub numeric ID differs from the accounts file's, once per
+  login (``account-id-mismatch``).
+
+An account with no forge login (a bot, say) stays posted by ``Ghost`` on the
+forge, which is expected and is not a difference. A fleet item on a ref the walk
+did not find is not counted here: a ref the forge lacks is a ``missing-issue``.
 
 Forgejo's ``original_author`` holds only a name, never the GitHub account type,
 so a name that matches a fleet account is not enough: an item whose ref and
@@ -30,6 +40,7 @@ reads as clean. The link checks read only the issues the graph names.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -48,6 +59,9 @@ if TYPE_CHECKING:
     from vergil_tooling.lib.forgejo.client import ForgejoClient
 
 _MEMBERSHIP_LABELS = frozenset({"epic", "archive"})
+
+#: The item kinds whose poster the author check tallies (other fleet kinds are not checked).
+_POSTED_KINDS = frozenset({"issue-body", "pr-body", "comment"})
 
 
 @dataclass(frozen=True)
@@ -100,7 +114,11 @@ def verify(  # noqa: PLR0913
 
     The author check walks every issue and pull request, with their comments, of
     each repo in *repos* (names in *forge_org*: the fixed repo set, since nothing
-    lists the org's repos), whether or not the graph names them.
+    lists the org's repos), whether or not the graph names them. It tallies the
+    non-empty bodies and comments each forge login posts on each walked ref, and
+    a fleet account with a forge login whose graph items the tally does not cover
+    is ``lost-authorship``. A fleet item on a ref the walk did not find is not
+    counted: the ref's absence is already a ``missing-issue``.
 
     With *after_capture* (the trial only, when GitHub is not frozen), an outside
     item the forge dates after ``g.captured_at`` is listed apart, not counted.
@@ -116,9 +134,16 @@ def verify(  # noqa: PLR0913
     differences += _continuation_differences(forge, g)
     judge = _Judge(g, kept, accounts, after_capture=after_capture)
     apart: list[Difference] = []
+    walked: set[str] = set()
+    posted: Counter[tuple[str, str, str]] = Counter()
     for repo in repos:
         for found in issues.list_issues(c, f"{forge_org}/{repo}"):
-            _judge_issue(c, judge, graph_name(found.ref, forge_org), found, differences, apart)
+            name = graph_name(found.ref, forge_org)
+            walked.add(name)
+            for kind, poster in _judge_issue(c, judge, name, found, differences, apart):
+                posted[(name, kind, poster)] += 1
+    differences += _lost_authorship(g, accounts, posted, walked)
+    differences += _id_differences(g, accounts)
     return VerifyReport(sorted(differences, key=_order), sorted(apart, key=_order))
 
 
@@ -212,6 +237,57 @@ class _Judge:
         return "difference"
 
 
+def _lost_authorship(
+    g: LinkGraph,
+    accounts: Accounts,
+    posted: Counter[tuple[str, str, str]],
+    walked: set[str],
+) -> list[Difference]:
+    """One difference per fleet account and item kind the forge posts short of the graph.
+
+    *posted* counts the non-empty items each lower-cased forge login posted, by
+    ``(ref, kind, login)``. Only accounts with a forge login, and refs the walk found,
+    are expected; a shortfall is the graph's count less the forge login's.
+    """
+    expected: Counter[tuple[str, str, str]] = Counter()
+    for item in g.fleet_items:
+        if item.kind not in _POSTED_KINDS or item.author not in accounts.forge_logins:
+            continue
+        if item.ref in walked:
+            expected[(item.ref, item.kind, item.author)] += 1
+    short: dict[tuple[str, str], list[tuple[str, int]]] = {}
+    for (ref, kind, login), wanted in sorted(expected.items()):
+        forge_login = accounts.forge_logins[login]
+        lost = wanted - posted[(ref, kind, forge_login.lower())]
+        if lost > 0:
+            short.setdefault((login, kind), []).append((ref, lost))
+    found: list[Difference] = []
+    for (login, kind), rows in sorted(short.items()):
+        forge_login = accounts.forge_logins[login]
+        total = sum(lost for _, lost in rows)
+        first = min(ref for ref, _ in rows)
+        detail = (
+            f"{total} {kind}(s) not authored by forge account {forge_login}; first {first}"
+        )
+        found.append(Difference("lost-authorship", login, detail))
+    return found
+
+
+def _id_differences(g: LinkGraph, accounts: Accounts) -> list[Difference]:
+    """One difference per login whose fleet items carry a GitHub ID the accounts file does not."""
+    graph_ids: dict[str, set[int]] = {}
+    for item in g.fleet_items:
+        known = accounts.github_ids.get(item.author)
+        if known is not None and item.author_id != known:
+            graph_ids.setdefault(item.author, set()).add(item.author_id)
+    found: list[Difference] = []
+    for login, ids in sorted(graph_ids.items()):
+        shown = ", ".join(str(i) for i in sorted(ids))
+        detail = f"graph has GitHub id {shown}, accounts file has {accounts.github_ids[login]}"
+        found.append(Difference("account-id-mismatch", login, detail))
+    return found
+
+
 def _judge_issue(  # noqa: PLR0913
     c: ForgejoClient,
     judge: _Judge,
@@ -219,20 +295,26 @@ def _judge_issue(  # noqa: PLR0913
     found: issues.ForgeIssue,
     differences: list[Difference],
     apart: list[Difference],
-) -> None:
+) -> list[tuple[str, str]]:
+    """Judge each non-empty item of *found*; return ``(kind, poster)`` for each, poster lower-cased."""
     body_kind = "pr-body" if found.is_pull else "issue-body"
-    items = [(body_kind, found.body, found.original_author, found.created_at)]
+    items = [(body_kind, found.body, found.author, found.original_author, found.created_at)]
     items += [
-        ("comment", comment.body, comment.original_author, comment.created_at)
+        ("comment", comment.body, comment.author, comment.original_author, comment.created_at)
         for comment in issues.list_comments(c, found.ref)
     ]
-    for kind, text, author, created_at in items:
-        if not text.strip() or author is None:
+    posted: list[tuple[str, str]] = []
+    for kind, text, poster, author, created_at in items:
+        if not text.strip():
+            continue
+        posted.append((kind, poster.lower()))
+        if author is None:
             continue
         verdict = judge.verdict(name, author, created_at)
         if verdict is not None:
             row = Difference("outside-author", name, f"{kind} by {bare_login(author)}")
             (apart if verdict == "apart" else differences).append(row)
+    return posted
 
 
 def _later(created_at: str, captured_at: str) -> bool:

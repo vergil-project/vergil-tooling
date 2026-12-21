@@ -9,7 +9,7 @@ import pytest
 from tests.vergil_tooling.cutover_graph import CAPTURED_AT, edge, graph
 from tests.vergil_tooling.forgejo_fake import ForgeFake
 from vergil_tooling.bin import vrg_cutover
-from vergil_tooling.lib.cutover.graph import OutsideItem, write_graph
+from vergil_tooling.lib.cutover.graph import FleetItem, OutsideItem, write_graph
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoClient
 
 if TYPE_CHECKING:
@@ -240,3 +240,20 @@ def test_a_failed_listing_ends_verify_naming_the_repo(
     err = capsys.readouterr().err
     assert err.startswith("vrg-cutover:")
     assert "repos/org/other/issues" in err
+
+
+def test_verify_prints_a_lost_authorship_difference_with_its_detail(
+    forge: ForgeFake, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    accounts = tmp_path / "accounts.toml"
+    accounts.write_text(ACCOUNTS + 'forge_login = "wphillipmoore"\ngithub_id = 3788880\n')
+    path = tmp_path / "graph.json"
+    write_graph(path, graph(fleet=[FleetItem("comment", "repo#1", 9, "wphillipmoore", 3788880)]))
+    forge.add_comment(1, "posted as ghost", author="Ghost")
+    assert vrg_cutover.main(argv("verify", (path, accounts))) == 1
+    shown = capsys.readouterr().out
+    assert (
+        "lost-authorship wphillipmoore: 1 comment(s) not authored by forge account "
+        "wphillipmoore; first repo#1"
+    ) in shown
+    assert "Differences: 1" in shown
