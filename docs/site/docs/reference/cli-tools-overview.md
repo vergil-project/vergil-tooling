@@ -4590,23 +4590,39 @@ naming its path; a guest never falls back to the host's credential.
 
 ### vrg-forge-pr
 
-Open a pull request on the local Forgejo forge (epic
-vergil-project/.github#2172): `create --repo <owner>/<repo> --head <branch>
-[--base develop] --title … --body-file <file|->` prints the new PR's URL. It
-never enables auto-merge and has no flag for it: until the forge has a required
-check the human merges each PR by hand. The credential is the machine's own, as
-for `vrg-forge-issue`: in an agent VM the agent's injected
-`~/.config/vergil/forge-token`, on the host the human's
+Open and follow pull requests on the local Forgejo forge (epic
+vergil-project/.github#2172):
+
+- `create --repo <owner>/<repo> --head <branch> [--base develop] --title …
+  --body-file <file|->` prints the new PR's URL.
+- `status --repo <owner>/<repo> --number <N>` prints one PR as a JSON object:
+  its number, URL, title, head branch and head commit, base, the forge's
+  `state`, `merged`, `merge_sha`, author, `created_at` and `same_repo` (false
+  for a fork), plus a `status` of `merged`, `closed` or `open`. It exits 0.
+- `await --repo <owner>/<repo> --number <N> [--timeout SECONDS] [--interval
+  SECONDS]` waits until the PR is no longer open, polling every `--interval`
+  (default 30) until `--timeout` (default 7200), and prints the same JSON
+  once it has stopped. It waits for the human's merge or close; it never merges.
+
+Nothing enables auto-merge and there is no flag for it: until the forge has a
+required check the human merges each PR by hand. The forge has no required
+check yet, so a PR's merge state is the only gate `await` reads. The credential
+is the machine's own, as for `vrg-forge-issue`: in an agent VM the agent's
+injected `~/.config/vergil/forge-token`, on the host the human's
 `~/.config/vergil/forge-human-token` (mode 0600). A missing token is an error
 naming its path; a guest never falls back to the host's credential.
+
+A PR is found by its head branch only while that branch exists: once the branch
+is deleted the forge reports the PR's head as `refs/pull/<N>/head`, so a
+branch-name lookup cannot find it.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_forge_pr` |
-| Args | `create` subcommand: `--repo`, `--head`, `--base`, `--title`, `--body-file` |
+| Args | `create`: `--repo`, `--head`, `--base`, `--title`, `--body-file`; `status`: `--repo`, `--number`; `await`: `--repo`, `--number`, `--timeout`, `--interval` (positive numbers of seconds) |
 | Preconditions | The forge origin file (`~/.config/vergil/services-forge-origin`) and a forge token for this machine |
 | Failure mode | The forge's error (status, method and path) or a credential error on stderr |
-| Exit codes | 0 success, 1 error |
+| Exit codes | `create` and `status`: 0 success, 1 error. `await`: 0 merged, 3 closed without a merge, 6 deadline reached with the PR still open, 1 error |
 | Status | Active |
 
 ### vrg-freeze-refs
