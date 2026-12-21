@@ -428,17 +428,13 @@ def test_list_json_of_no_items_is_an_empty_list(
     assert (rc, json.loads(out)) == (0, [])
 
 
-def test_list_with_a_bad_repo_exits_1(
-    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_list_with_a_bad_repo_exits_1(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
     rc, out, err = _run(["list", "--repo", "norepo"], capsys)
     assert (rc, out) == (1, "")
     assert "must be <owner>/<repo>" in err
 
 
-def test_list_of_a_failed_read_exits_1(
-    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_list_of_a_failed_read_exits_1(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
     fake.force("GET", f"/api/v1/repos/{_SLUG}/issues", 500, {"message": "down"})
     rc, out, err = _run(["list", "--repo", _SLUG], capsys)
     assert (rc, out) == (1, "")
