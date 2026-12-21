@@ -21,7 +21,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from vergil_tooling.lib import branch_names, git, github, trust, worktree_log
+from vergil_tooling.lib import branch_names, forge_access, git, github, trust, worktree_log
 from vergil_tooling.lib.pr_workflow.errors import WorkflowError
 from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
 from vergil_tooling.lib.process_errors import error_text, failure_message
@@ -203,10 +203,22 @@ def branch_prs(branch: str, *, state: Literal["open", "all"]) -> list[trust.PRRe
     (GHSA-r4j2-cwcp-xg56): a fork PR on the same branch name, or a PR whose
     author holds no role, never matches. Each one skipped is reported on
     stderr, metadata only. A read failure raises :class:`trust.TrustReadError`.
+    On a forge clone the repo is the forge slug of its origin, and a clone whose
+    origin names no repo raises :class:`BranchPRError`.
     """
-    prs, skipped = trust.prs_for_branch(github.current_repo(), branch, state=state)
+    repo = _forge_slug() if trust.on_forge() else github.current_repo()
+    prs, skipped = trust.prs_for_branch(repo, branch, state=state)
     trust.report_skipped(skipped, stream=sys.stderr)
     return prs
+
+
+def _forge_slug() -> str:
+    """The forge ``owner/repo`` of this clone's ``origin``; none raises :class:`BranchPRError`."""
+    slug = forge_access.origin_repo(git.remote_url("origin"))
+    if slug is None:
+        msg = "the origin of this clone names no forge repository: no PR lookup is possible"
+        raise BranchPRError(msg)
+    return slug
 
 
 def _open_pr_of(branch: str, prs: Iterable[trust.PRRef]) -> trust.PRRef | None:

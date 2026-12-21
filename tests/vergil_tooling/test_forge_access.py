@@ -261,3 +261,30 @@ def test_strict_forge_origin_is_forge_remote(home: Path, tmp_path: Path) -> None
     _write_origin(home)
     repo = _repo(tmp_path / "r", origin=f"{_FORGE}org/repo.git")
     assert forge_access.forge_remote(repo, strict=True) is True
+
+
+# -- origin_repo ----------------------------------------------------------------
+
+
+def test_origin_repo_names_a_github_remote_with_no_forge_configured(home: Path) -> None:
+    assert forge_access.origin_repo("https://github.com/org/repo.git") == "org/repo"
+    assert forge_access.origin_repo("http://elsewhere.example/org/repo") is None
+
+
+def test_origin_repo_names_a_forge_remote_once_a_forge_is_configured(home: Path) -> None:
+    _write_origin(home)
+    assert forge_access.origin_repo(f"{_FORGE}org/repo.git") == "org/repo"
+    assert forge_access.origin_repo(f"{_FORGE}org/repo.git\n") == "org/repo"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://elsewhere.example/org/repo",
+        f"{_FORGE}org",  # one segment names no repository
+        f"{_FORGE}org/repo/extra",
+    ],
+)
+def test_origin_repo_is_none_for_a_url_that_names_no_forge_repo(home: Path, url: str) -> None:
+    _write_origin(home)
+    assert forge_access.origin_repo(url) is None

@@ -2518,6 +2518,57 @@ def test_update_held_pr_from_a_clone_whose_origin_is_not_github_is_not_updated(
     assert pushes.calls == []
 
 
+_FORGE = "http://forge.home.arpa:3300/"
+
+
+def test_here_on_a_forge_clone_names_the_forge_repo(
+    held_clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pr_path.trust, "on_forge", lambda: True)
+    monkeypatch.setattr(
+        pr_path.git,
+        "remote_url",
+        lambda remote="origin", repo=None: f"{_FORGE}org/repo.git",  # noqa: ARG005
+    )
+    monkeypatch.setattr(pr_path.forge_access, "configured_forge_origin", lambda: _FORGE)
+    monkeypatch.setattr(pr_path.github, "github_remote_repo", lambda _url: None)
+
+    _clone, origin = pr_path._here()
+
+    assert origin == "org/repo"
+
+
+def test_here_on_a_forge_clone_whose_origin_names_no_repo_is_refused(
+    held_clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pr_path.trust, "on_forge", lambda: True)
+    monkeypatch.setattr(
+        pr_path.git,
+        "remote_url",
+        lambda remote="origin", repo=None: "http://elsewhere.example/org/repo",  # noqa: ARG005
+    )
+    monkeypatch.setattr(pr_path.forge_access, "configured_forge_origin", lambda: _FORGE)
+
+    with pytest.raises(PRPathError, match="is not a forge repository"):
+        pr_path._here()
+
+
+def test_here_on_a_github_clone_still_names_the_github_repo(
+    held_clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pr_path.trust, "on_forge", lambda: False)
+    monkeypatch.setattr(pr_path.forge_access, "origin_repo", _never_asked)
+    monkeypatch.setattr(pr_path.github, "github_remote_repo", lambda _url: "o/r")
+
+    _clone, origin = pr_path._here()
+
+    assert origin == "o/r"
+
+
+def _never_asked(*_args: object, **_kwargs: object) -> object:
+    raise AssertionError("this clone must not reach the call")
+
+
 def _ordinary_merge_to_develop(tmp_path: Path) -> None:
     """Move ``develop`` on by one unrelated commit, pushed to the origin, as a merge does."""
     seed = tmp_path / "seed"

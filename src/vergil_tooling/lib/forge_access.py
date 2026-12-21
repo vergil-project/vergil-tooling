@@ -23,6 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from vergil_tooling.lib import github
+
 # The port the services host publishes the forge on when it has recorded no
 # origin yet (``FORGE_PORT`` in its ``config.env``).
 DEFAULT_FORGE_PORT = 3300
@@ -176,6 +178,24 @@ def forge_repo(url: str, forge_origin: str) -> str | None:
     ):
         return None
     return path
+
+
+def origin_repo(url: str) -> str | None:
+    """The ``owner/repo`` a clone's origin *url* names, on GitHub or on the local forge.
+
+    A github.com URL goes through :func:`github.github_remote_repo`; otherwise a
+    URL on the forge this machine records goes through :func:`forge_repo`. Any
+    other URL, and every URL on a machine with no forge configured, is ``None``.
+    Never echoes *url*, which can carry credentials. The same rule as
+    ``in_flight.remote_slug``, which this module cannot import (a cycle).
+    """
+    slug = github.github_remote_repo(url)
+    if slug is not None:
+        return slug
+    forge = configured_forge_origin()
+    if forge is None:
+        return None
+    return forge_repo(url.strip(), forge)
 
 
 def forge_port(origin_file: Path) -> int:
