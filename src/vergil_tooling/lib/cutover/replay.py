@@ -24,6 +24,7 @@ every ``<repo>#<N>`` and nothing else.
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
@@ -82,6 +83,26 @@ class ReplaySummary:
     closed_continuations: int
 
 
+#: The characters an owner or repo name may carry in a forge request path.
+_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def check_name(name: str, what: str) -> None:
+    """Refuse an owner, org or repo *name* a forge request path cannot carry.
+
+    *what* says where the name came from, for the message.
+
+    Raises:
+        ReplayError: *name* is empty, holds a character outside letters, digits,
+            ``.``, ``_`` and ``-``, or is ``.`` or ``..``; the message names it.
+    """
+    if _NAME.fullmatch(name) is None or name in {".", ".."}:
+        raise ReplayError(
+            f"{what} names {name!r}, which is not a valid name: use only letters, digits,"
+            " '.', '_' and '-', and not '.' or '..'"
+        )
+
+
 def forge_ref(ref: str, forge_org: str) -> IssueRef:
     """The forge issue a graph ref names, in *forge_org* when the ref has no owner."""
     repo_part, sep, number = ref.partition("#")
@@ -92,6 +113,8 @@ def forge_ref(ref: str, forge_org: str) -> IssueRef:
     owner, slash, repo = repo_part.rpartition("/")
     if not slash:
         owner, repo = forge_org, repo_part
+    check_name(owner, f"the graph ref {ref!r}'s owner")
+    check_name(repo, f"the graph ref {ref!r}'s repo")
     return IssueRef(owner, repo, int(number))
 
 

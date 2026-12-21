@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 from typing import TYPE_CHECKING
 
 import pytest
@@ -137,6 +138,74 @@ def test_replay_does_not_take_after_capture(files: tuple[Path, Path]) -> None:
     with pytest.raises(SystemExit) as exc:
         vrg_cutover.main(argv("replay", files, "--after-capture"))
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("bad", ["bad repo", "bad\nrepo", "a/b/c", "../x", "é"])
+def test_verify_refuses_a_malformed_repo_name_naming_it(
+    forge: ForgeFake, files: tuple[Path, Path], capsys: pytest.CaptureFixture[str], bad: str
+) -> None:
+    assert vrg_cutover.main(argv("verify", files, "--repo", bad)) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-cutover: ")
+    assert repr(bad) in err
+    assert "Traceback" not in err
+    assert not forge.calls()
+
+
+def test_verify_refuses_a_malformed_forge_org_naming_it(
+    forge: ForgeFake, files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, accounts = files
+    code = vrg_cutover.main(
+        ["replay", "--graph", str(path), "--forge-org", "a/b", "--accounts", str(accounts)]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-cutover: ")
+    assert "'a/b'" in err
+    assert not forge.calls()
+
+
+@pytest.mark.parametrize("command", ["replay", "verify"])
+@pytest.mark.parametrize("ref", ["bad repo#1", "../x#1", "a/b/c#1"])
+def test_a_graph_ref_with_a_malformed_name_is_refused_naming_it(
+    forge: ForgeFake,
+    files: tuple[Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    ref: str,
+) -> None:
+    _, accounts = files
+    path = tmp_path / "bad-graph.json"
+    write_graph(path, graph([edge(ref, "repo#2")]))
+    assert vrg_cutover.main(argv(command, (path, accounts))) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-cutover: ")
+    assert repr(ref) in err
+    assert "Traceback" not in err
+    assert not forge.calls("POST")
+
+
+@pytest.mark.parametrize("command", ["replay", "verify"])
+@pytest.mark.parametrize(
+    "exc", [ValueError("bad value"), OSError("bad socket"), http.client.InvalidURL("bad url")]
+)
+def test_a_malformed_forge_request_is_shown_not_a_traceback(
+    forge: ForgeFake,
+    files: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    exc: Exception,
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise exc
+
+    monkeypatch.setattr(vrg_cutover, command, refuse)
+    assert vrg_cutover.main(argv(command, files)) == 1
+    err = capsys.readouterr().err
+    assert err == f"vrg-cutover: the forge request was malformed: {exc}\n"
 
 
 @pytest.mark.parametrize("command", ["replay", "verify"])
