@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from vergil_tooling.bin.vrg_design_sources import main, parse_args
-from vergil_tooling.lib import design_sources, github
+from vergil_tooling.lib import design_sources, forge_epics, github
 from vergil_tooling.lib.design_sources import Resolution, Source
 from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.forgejo.client import ForgejoError
@@ -172,6 +172,8 @@ def test_evolution_heading_twice_exit_4(
         TrustedAuthorsNotConfiguredError("no trusted authors"),
         ValueError("not an issue ref"),
         ForgejoError(500, "GET", "/api/v1/repos/org/.github/issues/12", "server error"),
+        forge_epics.ForgeEpicError("the forge read of org/.github#12 failed: boom"),
+        forge_epics.ForgeEpicError("org/repo#42 is a member of more than one epic or archive"),
     ],
 )
 def test_read_or_fetch_failure_exit_1(

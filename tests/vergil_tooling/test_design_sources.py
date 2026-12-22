@@ -8,7 +8,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vergil_tooling.lib import design_sources, epic_chain, epics, forge_access, proxies, trust
+from vergil_tooling.lib import (
+    design_sources,
+    epic_chain,
+    epics,
+    forge_access,
+    forge_epics,
+    proxies,
+    trust,
+)
 from vergil_tooling.lib.design_sources import (
     DocPath,
     EvolutionLogError,
@@ -20,6 +28,7 @@ from vergil_tooling.lib.design_sources import (
 )
 from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.forgejo import issues as forge_issues
+from vergil_tooling.lib.forgejo.client import ForgejoError
 from vergil_tooling.lib.forgejo.issues import ForgeIssue
 
 if TYPE_CHECKING:
@@ -210,8 +219,11 @@ class _World:
         self.forge_client = MagicMock(name="forge_client", return_value=self.client)
         self.issues: dict[IssueRef, ForgeIssue] = {}
         self.blockers: dict[IssueRef, list[IssueRef]] = {}
+        self.read_error: Exception | None = None
 
     def get_issue(self, _client: object, ref: IssueRef) -> ForgeIssue:
+        if self.read_error is not None:
+            raise self.read_error
         return self.issues[ref]
 
     def blocks(self, _client: object, ref: IssueRef) -> list[IssueRef]:
@@ -243,7 +255,7 @@ def world() -> Generator[_World]:
         patch.object(trust, "read_issue", state.read_issue),
         patch.object(forge_access, "forge_origin_for", side_effect=lambda _path: state.forge),
         patch.object(forge_access, "configured_forge_origin", side_effect=lambda: state.forge),
-        patch.object(design_sources, "forge_client", state.forge_client),
+        patch.object(forge_epics, "forge_client", state.forge_client),
         patch.object(forge_issues, "get_issue", side_effect=state.get_issue),
         patch.object(forge_issues, "blocks", side_effect=state.blocks),
     ):
@@ -545,13 +557,22 @@ def test_forge_ordering_dependents_are_ignored(world: _World) -> None:
     assert resolution.epic == EPIC
 
 
-def test_forge_two_epic_dependents_exit_4(world: _World) -> None:
+def test_forge_two_epic_dependents_raise_forge_epic_error(world: _World) -> None:
     other = IssueRef("org", ".github", 13)
     _forge_task(world, (EPIC, frozenset({"epic"})), (other, frozenset({"epic"})))
-    with pytest.raises(design_sources.UndeterminedSourcesError, match="exactly one epic") as exc:
+    with pytest.raises(forge_epics.ForgeEpicError, match="more than one epic") as exc:
         design_sources.resolve(TASK.slug)
     assert "org/.github#12" in str(exc.value)
     assert "org/.github#13" in str(exc.value)
+    world.git.run.assert_not_called()
+
+
+def test_forge_read_failure_raises_forge_epic_error(world: _World) -> None:
+    _forge_task(world, (EPIC, frozenset({"epic"})))
+    world.read_error = ForgejoError(500, "GET", "/api/v1/repos/org/repo/issues/42", "boom")
+    with pytest.raises(forge_epics.ForgeEpicError, match="the forge read of org/repo#42 failed"):
+        design_sources.resolve(TASK.slug)
+    world.git.run.assert_not_called()
 
 
 def test_forge_archive_exit_3(world: _World) -> None:
@@ -569,9 +590,11 @@ def test_forge_ad_hoc_exit_3(world: _World) -> None:
 
 
 @pytest.mark.parametrize("kind_label", ["proxy", "continuation"])
-def test_forge_proxy_or_continuation_epic_exit_4(world: _World, kind_label: str) -> None:
+def test_forge_proxy_or_continuation_epic_raises_forge_epic_error(
+    world: _World, kind_label: str
+) -> None:
     _forge_task(world, (IssueRef("org", ".github", 9), frozenset({"epic", kind_label})))
-    with pytest.raises(design_sources.UndeterminedSourcesError, match="proxy or continuation epic"):
+    with pytest.raises(forge_epics.ForgeEpicError, match="no continuation or proxy epics"):
         design_sources.resolve(TASK.slug)
     world.git.run.assert_not_called()
 
@@ -579,7 +602,7 @@ def test_forge_proxy_or_continuation_epic_exit_4(world: _World, kind_label: str)
 def test_forge_task_epic_reads_the_task_state(world: _World) -> None:
     world.issues[TASK] = _issue(TASK, state="closed")
     world.blockers[TASK] = []
-    assert design_sources._forge_task_epic(TASK, world.client) == epics.TaskEpic(
+    assert forge_epics.task_epic(TASK) == epics.TaskEpic(
         TASK, None, epics.NO_PARENT_KIND, None, "CLOSED"
     )
 
@@ -588,7 +611,7 @@ def test_forge_task_epic_development_epic(world: _World) -> None:
     world.issues[TASK] = _issue(TASK, state="open")
     world.issues[EPIC] = _issue(EPIC, frozenset({"epic"}))
     world.blockers[TASK] = [EPIC]
-    assert design_sources._forge_task_epic(TASK, world.client) == epics.TaskEpic(
+    assert forge_epics.task_epic(TASK) == epics.TaskEpic(
         TASK, EPIC, epics.DEVELOPMENT_KIND, EPIC, "OPEN"
     )
 
