@@ -186,8 +186,8 @@ def origin_repo(url: str) -> str | None:
     A github.com URL goes through :func:`github.github_remote_repo`; otherwise a
     URL on the forge this machine records goes through :func:`forge_repo`. Any
     other URL, and every URL on a machine with no forge configured, is ``None``.
-    Never echoes *url*, which can carry credentials. The same rule as
-    ``in_flight.remote_slug``, which this module cannot import (a cycle).
+    A forge URL naming no single repository is ``None``. Never echoes *url*,
+    which can carry credentials.
     """
     slug = github.github_remote_repo(url)
     if slug is not None:

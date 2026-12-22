@@ -608,35 +608,6 @@ def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
 _FORGE = "http://forge.home.arpa:3300/"
 
 
-def test_remote_slug_names_a_github_repo() -> None:
-    assert in_flight.remote_slug("https://github.com/org/tool.git") == "org/tool"
-    assert in_flight.remote_slug("git@github.com:Org/Plugin.git") == "Org/Plugin"
-
-
-def test_remote_slug_names_a_forge_repo(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
-    assert in_flight.remote_slug(f"{_FORGE}org/tool.git") == "org/tool"
-    assert in_flight.remote_slug(f" {_FORGE}org/tool \n") == "org/tool"
-
-
-def test_remote_slug_forge_url_without_a_forge_is_none() -> None:
-    assert in_flight.remote_slug(f"{_FORGE}org/tool.git") is None
-
-
-def test_remote_slug_forge_url_naming_no_single_repo_is_none(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
-    assert in_flight.remote_slug(f"{_FORGE}org") is None
-    assert in_flight.remote_slug(f"{_FORGE}org/tool/extra.git") is None
-
-
-def test_remote_slug_another_host_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
-    assert in_flight.remote_slug("https://gitlab.com/org/tool.git") is None
-    assert in_flight.remote_slug("http://forge.home.arpa:3301/org/tool.git") is None
-
-
 def test_find_clones_matches_forge_and_github_origins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
