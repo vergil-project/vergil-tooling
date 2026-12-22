@@ -101,6 +101,14 @@ def resolve_epic_ref(ref: str, *, repo: str) -> IssueRef:
     return epic
 
 
+def issue_state(ref: IssueRef) -> str:
+    """*ref*'s ``OPEN`` or ``CLOSED`` state on the forge, as GitHub spells it.
+
+    A failed read, or a state the forge does not give, raises :class:`ForgeEpicError`.
+    """
+    return _read(ref.slug, lambda c: _state(forge_issues.get_issue(c, ref)))
+
+
 def _is_open(c: ForgejoClient, ref: IssueRef) -> bool:
     return _state(forge_issues.get_issue(c, ref)) == "OPEN"
 

@@ -14,11 +14,14 @@ Anywhere else it prints ``design-guard: no epics tree; nothing to guard`` and
 exits 0. Its comparison is with the merge base of ``--base`` and ``--head``, so
 a base that has moved on does not change the result.
 
-A clone whose ``origin`` is on the local forge is judged without GitHub. Its
-approvals are on GitHub, so it fails closed rather than passing: a forge origin
-that names no single ``owner/repo`` exits 1, as does a forge-hosted ``.github``
-with an ``epics/`` tree (the guard applies there). Any other forge clone
-is not guarded and exits 0. GitHub origins are judged as before.
+A clone whose ``origin`` is on the local forge is judged on the forge: the
+epic's state is read from the forge, and its approvals through the trust layer,
+so a forge-hosted ``.github`` with an ``epics/`` tree is guarded as a GitHub one
+is. A forge origin that names no single ``owner/repo`` exits 1, since the guard
+cannot tell which repo it is. Any other forge clone is not guarded and exits 0.
+A forge approval cannot be recorded yet (``vrg-design-approval`` refuses on the
+forge), so a violation there says so instead of naming that command. GitHub
+origins are judged as before.
 
 Exit codes: ``0`` no violation (or nothing to guard), ``3`` violations, listed
 with the ``vrg-design-approval`` command for the human to run, ``1`` any failure,
@@ -104,8 +107,8 @@ def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
     """The guard's judgment of *base* to *rev* here, or ``None`` when it is not guarded.
 
     A forge origin is never reported as not guarded when it might be a design home:
-    an origin that names no single repo, or a forge-hosted ``.github`` with an epics
-    tree, fails the guard, because its approvals are read from GitHub only.
+    an origin that names no single repo fails the guard. A forge-hosted ``.github``
+    is judged on the forge, with no GitHub target org (the forge mints no token).
     """
     root = git.repo_root()
     forge = forge_access.forge_origin_for(root, strict=True)
@@ -120,13 +123,10 @@ def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
             raise design_guard.DesignGuardError(msg)
         if not pr_path.is_design_home(repo):
             return None
-        if pr_path.design_guard_applies(root, base, _head(root, rev)):
-            msg = (
-                f"{repo} is a forge-hosted .github, whose design-source approvals live on "
-                "GitHub, which the guard cannot read for it; the change is refused, not passed"
-            )
-            raise design_guard.DesignGuardError(msg)
-        return None
+        head = _head(root, rev)
+        if not pr_path.design_guard_applies(root, base, head):
+            return None
+        return design_guard.check(repo, root, base, head, authors=load_trusted_authors())
     home = _origin_repo(root)
     if home is None or not pr_path.is_design_home(home):
         return None
@@ -169,7 +169,7 @@ def _report(result: design_guard.GuardResult | None, *, as_json: bool) -> int:
         lines = [
             f"design-guard: {len(violations)} design-source change(s) need the human's approval:",
             *(f"  {change.op} {change.path}" for change in violations),
-            f"the human runs: {result.command}",
+            pr_path.design_approval_step(result.command),
         ]
         print("\n".join(lines))
     else:

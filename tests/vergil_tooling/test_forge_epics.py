@@ -246,6 +246,32 @@ def test_an_unknown_task_state_is_refused(forge: ForgeFake) -> None:
         forge_epics.task_epic(TASK)
 
 
+# --- issue_state ---------------------------------------------------------------------
+
+
+def test_issue_state_is_open_or_closed_as_github_spells_it(forge: ForgeFake) -> None:
+    add_task(forge, 2)
+    add_task(forge, 3, state="closed")
+
+    assert forge_epics.issue_state(TASK) == "OPEN"
+    assert forge_epics.issue_state(ref(3)) == "CLOSED"
+
+
+def test_issue_state_read_failure_is_forge_epic_error(forge: ForgeFake) -> None:
+    add_task(forge, 2)
+    forge.force("GET", "/api/v1/repos/org/repo/issues/2", 500, {"message": "boom"})
+
+    with pytest.raises(ForgeEpicError, match=r"org/repo#2 failed"):
+        forge_epics.issue_state(TASK)
+
+
+def test_issue_state_unknown_state_is_refused(forge: ForgeFake) -> None:
+    add_task(forge, 2, state="merged")
+
+    with pytest.raises(ForgeEpicError, match="'merged'"):
+        forge_epics.issue_state(TASK)
+
+
 # --- resolve_epic_ref ----------------------------------------------------------------
 
 

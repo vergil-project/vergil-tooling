@@ -447,12 +447,23 @@ def _has_epics_tree(repo_root: Path, rev: str) -> bool:
     return bool(listing)
 
 
+def design_approval_step(command: str | None) -> str:
+    """The next step the guard gives for a change it holds: the approval command for the human.
+
+    On a forge clone no approval can be recorded yet (``vrg-design-approval`` refuses there),
+    so the command is not handed out; the step says so instead.
+    """
+    if trust.on_forge():
+        return "the design-source approval cannot be recorded on the forge yet"
+    return f"the human runs: {command}"
+
+
 def design_guard_refusal(result: design_guard.GuardResult) -> str:
-    """The refusal for a change the design-source guard holds: its violations and the command."""
+    """The refusal for a change the design-source guard holds: its violations and the next step."""
     changes = ", ".join(f"{change.op} {change.path}" for change in result.violations)
     return (
         f"the design-source guard refuses it: {changes} needs the human's approval first; "
-        f"the human runs: {result.command}"
+        f"{design_approval_step(result.command)}"
     )
 
 

@@ -13,7 +13,10 @@ its Evolution log is passed (:func:`changes` marks it ``evolution_only``). A
 retrospective is never guarded.
 
 Any failure to read the state this needs (the epic's state, the approvals, git)
-raises :class:`DesignGuardError`. It is never a pass.
+raises :class:`DesignGuardError`. It is never a pass. On a clone whose ``origin``
+is on the local forge the epic's state is read from the forge
+(:func:`forge_epics.issue_state`); the forge keeps no close time, so a judgement
+of an epic as it stood at a merge time is refused there.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import design_approval, design_sources, epics, git
+from vergil_tooling.lib import design_approval, design_sources, epics, forge_epics, git, trust
 from vergil_tooling.lib.design_approval import ApprovedChange, Op
 
 if TYPE_CHECKING:
@@ -274,8 +277,18 @@ def _open_at(ref: epics.IssueRef, when: datetime | None) -> bool:
     """Whether the epic *ref* is open now (*when* None) or was open at *when*.
 
     An epic closed after *when* was open then. One that has been reopened reads
-    as open, since GitHub keeps no close time for it.
+    as open, since GitHub keeps no close time for it. On a forge clone the state
+    is read from the forge, which keeps no close time: a judgement at *when* is
+    refused, never guessed.
     """
+    if trust.on_forge():
+        if when is not None:
+            msg = (
+                f"{ref.slug}: the forge keeps no close time the audit can judge by, so the "
+                "epic cannot be judged open at the merge time"
+            )
+            raise DesignGuardError(msg)
+        return forge_epics.issue_state(ref) == "OPEN"
     if when is None:
         return epics.issue_state(ref) == "OPEN"
     closed = epics.issue_closed_at(ref)
@@ -318,7 +331,7 @@ def unapproved(
     exactly. The epic is judged open as it stands now, or, with open_at, as it
     stood at that time (the audit judges a merge at its merge time). Raises
     :class:`DesignGuardError` when the epic's state or approvals cannot be read,
-    or a change is outside an epic.
+    a change is outside an epic, or, on a forge clone, open_at is given.
     """
     with _read_failures("cannot check the design-source approvals"):
         return _unapproved(repo, found, authors, open_at)

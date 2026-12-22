@@ -9,6 +9,7 @@ and the coordinated-release guard.
 
 from __future__ import annotations
 
+import subprocess
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
@@ -38,6 +39,7 @@ from vergil_tooling.bin.vrg_submit_pr import (
 from vergil_tooling.lib import (
     coordinated_guard,
     forge_access,
+    forge_epics,
     forge_pr_flow,
     git,
     github,
@@ -54,6 +56,7 @@ from vergil_tooling.lib.release_lock import submit_guard
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
 SLUG = f"{OWNER}/{REPO}"
 BRANCH = "feature/7-a"
@@ -523,3 +526,79 @@ def test_cross_repo_gate_compares_with_the_forge_repo(fake: ForgeFake) -> None:
     _reject_if_cross_repo(f"{SLUG}#5")
     with pytest.raises(SystemExit, match="different repo"):
         _reject_if_cross_repo("other/repo#5")
+
+
+# --- the design-source guard at submit, on the forge -----------------------------------
+
+HOME_SLUG = f"{OWNER}/.github"
+
+
+def _forge_home(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A real epics home: ``develop`` with epic 12's plan, and a feature commit that changes it.
+
+    ``origin/develop`` is ``develop``, the ref the guard judges against. The head is returned.
+    """
+    for var in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{var}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{var}_EMAIL", "test@example.com")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    def run(*args: str) -> str:
+        result = subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    root.mkdir()
+    run("init", "-q", "-b", "develop")
+    (root / "epics/12-a").mkdir(parents=True)
+    (root / "epics/12-a/plan.md").write_text("# Plan\n\nBody\n")
+    run("add", "-A")
+    run("commit", "-q", "-m", "base")
+    run("update-ref", "refs/remotes/origin/develop", "develop")
+    run("checkout", "-q", "-b", "feature")
+    (root / "epics/12-a/plan.md").write_text("# Plan\n\nv2\n")
+    run("add", "-A")
+    run("commit", "-q", "-m", "plan")
+    return run("rev-parse", "HEAD")
+
+
+def test_design_guard_at_submit_holds_an_unapproved_change_on_the_forge(
+    fake: ForgeFake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard reads the open epic from the forge, and holds the change before any push."""
+    _wire_forge_home(fake, monkeypatch)
+    fake.add_issue(12, repo=".github", labels=("epic",))
+    head = _forge_home(tmp_path / "home", monkeypatch)
+    with pytest.raises(_SubmitFailedError) as exc:
+        submit._check_design_guard(
+            tmp_path / "home", "origin/develop", head, _authors(human=(HUMAN,), agents=(AGENT,))
+        )
+    message = str(exc.value)
+    assert "modify epics/12-a/plan.md" in message
+    assert "the design-source approval cannot be recorded on the forge yet" in message
+    assert "Nothing was pushed and no PR was opened" in message
+
+
+def test_design_guard_at_submit_passes_a_closed_epic_on_the_forge(
+    fake: ForgeFake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wire_forge_home(fake, monkeypatch)
+    fake.add_issue(12, repo=".github", labels=("epic",), state="closed")
+    head = _forge_home(tmp_path / "home", monkeypatch)
+    submit._check_design_guard(
+        tmp_path / "home", "origin/develop", head, _authors(human=(HUMAN,), agents=(AGENT,))
+    )
+
+
+def _wire_forge_home(fake: ForgeFake, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make this forge clone the org's ``.github``: its current repo and its forge reads."""
+    origin = fake.origin
+    monkeypatch.setattr(trust, "on_forge", lambda: True)
+    monkeypatch.setattr(forge_pr_flow, "current_repo", lambda: HOME_SLUG)
+    monkeypatch.setattr(forge_epics, "forge_client", lambda: ForgejoClient(origin, "t"))
+    monkeypatch.setattr(trust, "forge_client", lambda: ForgejoClient(origin, "t"))

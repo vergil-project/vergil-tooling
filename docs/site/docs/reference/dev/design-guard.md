@@ -21,7 +21,11 @@ is not a `vrg-validate` stage. The same check runs in three places:
 
 A refusal names the change and the approval command for the human to run
 (`vrg-design-approval`). An agent cannot run that command, so the change waits
-for the human.
+for the human. In a clone whose `origin` is on the local forge, the epic is
+read from the forge, and the refusal says the approval cannot be recorded on
+the forge yet instead of naming the command, because `vrg-design-approval`
+refuses there. A judgement of an epic as it stood at a merge time (the audit's)
+is refused on the forge, which keeps no close time.
 
 ## Where it guards
 
