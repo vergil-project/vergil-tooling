@@ -8,11 +8,10 @@ home's ``develop`` (fetched), or, with ``--rev``, the tree of the local ref
 read in the current clone, never from the epic body's Documents links, which
 are display only (see ``vrg-epic-docs``).
 
-A home on the local forge is read from the forge instead: the epic is found
-through the forge's dependency links (:func:`_forge_task_epic`), ``develop`` is
-fetched from the forge origin, and ``--rev`` accepts a clone whose origin is
-that forge repo. A proxy or continuation epic does not exist on the forge, so
-a task of one is undetermined there (exit 4). The GitHub path is unchanged.
+A home on the local forge is read from the forge instead: the task's epic is
+found by :func:`forge_epics.task_epic` (the forge's dependency links),
+``develop`` is fetched from the forge origin, and ``--rev`` accepts a clone
+whose origin is that forge repo. The GitHub path is unchanged.
 
 The plan's Evolution log, the section under :data:`EVOLUTION_HEADING`, is a
 record of the run and not part of the plan a review reads, so
@@ -27,24 +26,18 @@ import subprocess
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import (
     epic_chain,
     epics,
     forge_access,
+    forge_epics,
     git,
     github,
     in_flight,
     proxies,
     trust,
 )
-from vergil_tooling.lib.forgejo import issues as forge_issues
-from vergil_tooling.lib.forgejo.client import forge_client
-
-if TYPE_CHECKING:
-    from vergil_tooling.lib.forgejo.client import ForgejoClient
-    from vergil_tooling.lib.forgejo.issues import ForgeIssue
 
 DOC_KINDS = ("spec", "plan", "retrospective")
 """The documents an epic's directory may hold, in the order the section lists them."""
@@ -67,7 +60,6 @@ _NO_SOURCE_REASON = {
     epics.ADHOC.key: "is an ad-hoc task, which has no design source",
 }
 _NO_SOURCE_KINDS = frozenset({epics.ARCHIVE_KIND, epics.ADHOC.key})
-_EPIC_OR_ARCHIVE = frozenset({"epic", "archive"})
 
 
 @dataclass(frozen=True)
@@ -220,10 +212,12 @@ def resolve(issue_ref: str, rev: str | None = None) -> Resolution:
     spec or plan yet, and :class:`UndeterminedSourcesError` for a proxy task
     whose primary cannot be resolved or has no spec or plan, an epic with
     more than one directory, or chain drift while resolving the task's epic.
-    On the forge, a proxy or continuation epic and a task that is a member of
-    more than one epic also raise :class:`UndeterminedSourcesError`, and a
-    failed forge read raises :class:`ForgejoError`. Any other failed read or
-    fetch raises its own error.
+    Any other failed read or fetch raises its own error.
+
+    On the forge the task's epic is :func:`forge_epics.task_epic`'s, and its
+    :class:`forge_epics.ForgeEpicError` propagates unchanged: a failed forge
+    read, a task that is a member of more than one epic, and a proxy or
+    continuation epic all raise it, not :class:`UndeterminedSourcesError`.
     """
     forge = forge_access.forge_origin_for(Path.cwd())
     on_forge = forge is not None
@@ -233,7 +227,7 @@ def resolve(issue_ref: str, rev: str | None = None) -> Resolution:
     task = epics.parse_issue_ref(issue_ref, default_repo=default_repo)
     with _org_scope(task.owner, on_forge):
         if on_forge:
-            found = _forge_task_epic(task, forge_client())
+            found = forge_epics.task_epic(task)
         else:
             try:
                 found = epics.task_epic(task)
@@ -295,44 +289,6 @@ def _fetch_url(home: epics.IssueRef, forge: str | None) -> str:
     if forge is None:
         return f"https://github.com/{home.owner}/{home.repo}"
     return f"{forge.rstrip('/')}/{home.owner}/{home.repo}"
-
-
-def _forge_task_epic(task: epics.IssueRef, client: ForgejoClient) -> epics.TaskEpic:
-    """*task*'s epic read from the forge, by the forge's dependency links.
-
-    The epic (or archive) depends on each of its member tasks, so the epic is
-    the one issue that depends on *task* and carries the ``epic`` or ``archive``
-    label. Other dependents are ordering links and are ignored. A proxy or a
-    continuation epic does not exist on the forge, so it is undetermined here.
-    """
-    state = forge_issues.get_issue(client, task).state.upper()
-    members: list[ForgeIssue] = []
-    for ref in forge_issues.blocks(client, task):
-        issue = forge_issues.get_issue(client, ref)
-        if issue.labels & _EPIC_OR_ARCHIVE:
-            members.append(issue)
-    if not members:
-        return epics.TaskEpic(task, None, epics.NO_PARENT_KIND, None, state)
-    if len(members) > 1:
-        names = ", ".join(issue.ref.slug for issue in members)
-        raise UndeterminedSourcesError(
-            f"{task.slug} is a member of {len(members)} epics ({names}): "
-            "a task has exactly one epic"
-        )
-    [parent] = members
-    labels = parent.labels
-    if "archive" in labels:
-        kind = epics.ARCHIVE_KIND
-    elif epics.is_proxy(labels) or epics.is_continuation(labels):
-        raise UndeterminedSourcesError(
-            f"{task.slug}'s epic {parent.ref.slug} is a proxy or continuation epic, "
-            "which the forge does not hold: its design sources cannot be determined here"
-        )
-    elif epics.ADHOC.key in labels:
-        kind = epics.ADHOC.key
-    else:
-        kind = epics.DEVELOPMENT_KIND
-    return epics.TaskEpic(task, parent.ref, kind, parent.ref, state)
 
 
 def _check_origin(home: epics.IssueRef, rev: str) -> None:
