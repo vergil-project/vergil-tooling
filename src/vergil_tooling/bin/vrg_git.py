@@ -2023,10 +2023,19 @@ def _resolve_destinations(spec: _PushArgs) -> tuple[str | None, list[str]] | str
 
 
 def _open_pr_refusal(branches: set[str]) -> str | None:
-    """Refuse when any of *branches* is the branch of an open PR into ``develop``."""
+    """Refuse when any of *branches* is the branch of an open PR into ``develop``.
+
+    An open fork or untrusted-author PR into ``develop`` counts too, judged by its
+    metadata alone (:class:`pr_path.UntrustedOpenPRError`), so the push is refused.
+    """
     for branch in sorted(branches):
         try:
-            pr_url = pr_path.open_develop_pr_url(branch)
+            pr_url = pr_path.open_develop_pr_url(branch, judge_untrusted=True)
+        except pr_path.UntrustedOpenPRError as exc:
+            return (
+                f"vrg-git: the push is refused: {branch} has an open untrusted-author or fork "
+                f"PR into develop ({exc}). Nothing was pushed."
+            )
         except pr_path.PRPathError as exc:
             return (
                 f"vrg-git: the push is refused: it cannot be told whether {branch} is the "
