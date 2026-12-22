@@ -1620,7 +1620,7 @@ def push(monkeypatch: pytest.MonkeyPatch, clone: Path, gates: Gates, pusher: Pus
     """Run the push mode from *clone*, with its pushes recorded and nothing fetched."""
     spy = Pushes()
     monkeypatch.setattr(pr_path.git, "run", spy.run)
-    monkeypatch.setattr(finalize_watch, "_fetch_develop_for_gates", lambda _c, _h: "base-sha")
+    monkeypatch.setattr(finalize_watch, "fetch_develop_for_gates", lambda _c, _h: "base-sha")
     monkeypatch.chdir(clone)
     return spy
 
@@ -2301,7 +2301,7 @@ def held_clone(
         return "o/r" if url == str(origin) else real_remote_repo(url)
 
     monkeypatch.setattr(github, "github_remote_repo", remote_repo)
-    monkeypatch.setattr(finalize_watch, "_fetch_develop_for_gates", lambda _c, _h: "base-sha")
+    monkeypatch.setattr(finalize_watch, "fetch_develop_for_gates", lambda _c, _h: "base-sha")
     monkeypatch.chdir(clone)
     return clone
 

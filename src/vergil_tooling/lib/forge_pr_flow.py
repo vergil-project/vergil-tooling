@@ -248,7 +248,6 @@ def _is_this_submit(pull: pulls.Pull, head_sha: str, title: str) -> bool:
 # --- the forge push (epic vergil-project/.github#2172, vergil-tooling#5977) ----
 
 _DEVELOP = "develop"
-_DEVELOP_TRACKING = f"refs/remotes/origin/{_DEVELOP}"
 
 
 def push_refusal(pull: pulls.Pull, branch: str, *, authors: TrustedAuthors) -> str | None:
@@ -288,25 +287,6 @@ def gates_required(pull: pulls.Pull, *, pusher_is_agent: bool, authors: TrustedA
     return pusher_is_agent or author_judgement(pull, authors=authors).role is trust.Role.AGENTS
 
 
-def fetch_develop_for_gates(clone: Path, head: str) -> str:
-    """Fetch ``develop`` into *clone*, which must already hold *head*; the fetched develop's SHA.
-
-    Only ``origin/develop`` moves: the PR branch's remote-tracking ref is the lease a push is
-    made under, so it is never fetched here. A *head* missing from *clone* raises.
-    """
-    where = str(clone)
-    git.read_output(
-        "-C",
-        where,
-        "fetch",
-        "--no-write-fetch-head",
-        "origin",
-        f"+refs/heads/{_DEVELOP}:{_DEVELOP_TRACKING}",
-    )
-    git.read_output("-C", where, "cat-file", "-e", f"{head}^{{commit}}")
-    return git.read_output("-C", where, "rev-parse", "--verify", f"{_DEVELOP_TRACKING}^{{commit}}")
-
-
 def gates_refusal(
     clone: Path, pull: pulls.Pull, repo: str, head: str, *, authors: TrustedAuthors
 ) -> str:
@@ -316,6 +296,6 @@ def gates_refusal(
     each qualified ``owner/repo#N``. A fetch that fails, or a judgement that cannot be made, raises.
     """
     refs = [ref.slug for ref in push_task_refs(pull, repo)]
-    base = fetch_develop_for_gates(clone, head)
+    base = finalize_watch.fetch_develop_for_gates(clone, head)
     result = agent_gates.evaluate(clone, base=base, head=head, issue_refs=refs, authors=authors)
     return "" if result.ok else "; ".join(result.reasons)

@@ -303,7 +303,7 @@ def push_mode(monkeypatch: pytest.MonkeyPatch, batch_repo: BatchRepo, items: obj
     monkeypatch.setattr(finalize_watch, "ready_state", lambda _clone, _repo, _branch: None)
     monkeypatch.setattr(finalize_watch, "task_issue_refs", lambda _repo, _n, _ready: REFS3)
     monkeypatch.setattr(
-        finalize_watch, "_fetch_develop_for_gates", lambda _clone, _head: "origin/develop"
+        finalize_watch, "fetch_develop_for_gates", lambda _clone, _head: "origin/develop"
     )
     # The whole-group rule's closing read answers no closing reference, so the push passes it.
     GroupRule().install(monkeypatch)
