@@ -1027,27 +1027,45 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
         )
         return PushResult(pushed=False, pr_url="", detail=detail)
     if forge_pr_flow.on_forge():
-        return _push_to_forge_pr(clone, repo, branch, found.url, head=head, lease=lease)
-    pr = _read(found.url)
+        url = found.url
+        refusal = _judge_forge_pr(clone, repo, branch, url, head=head)
+    else:
+        pr = _read(found.url)
+        url = pr.snap.url
+        refusal = _judge_github_pr(pr, clone, branch, head=head)
+    if refusal is not None:
+        return PushResult(pushed=False, pr_url=url, detail=refusal)
+    lease_args = () if lease is None else (f"--force-with-lease={branch}:{lease}",)
+    try:
+        git.run("push", *lease_args, "origin", f"{head}:refs/heads/{branch}")
+    except subprocess.CalledProcessError as exc:
+        msg = f"{url}: pushing {head[:12]} to {branch} failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    return PushResult(pushed=True, pr_url=url, detail=f"pushed {head[:12]} to {branch}")
+
+
+def _judge_github_pr(pr: _PR, clone: Path, branch: str, *, head: str) -> str | None:
+    """Why the GitHub judgement refuses *pr*'s push of *head* to *branch*, ``None`` when it passes.
+
+    The rules run in :func:`push_to_open_pr`'s order: the path's acceptance, the head branch,
+    the provenance check, the whole-group rule, the coordinated-release guard, the gates at
+    *head* and the design-source guard. A step that cannot be completed raises :class:`PRPathError`.
+    """
     url = pr.snap.url
-
-    def refused(detail: str) -> PushResult:
-        return PushResult(pushed=False, pr_url=url, detail=detail)
-
     reason = _refusal(pr)
     if reason is not None:
-        return refused(f"the one PR path does not accept it: {reason}")
+        return f"the one PR path does not accept it: {reason}"
     if pr.branch != branch:
-        return refused(f"its head branch is {pr.branch}, not {branch}")
+        return f"its head branch is {pr.branch}, not {branch}"
     found_violations = _violations(url)
     if found_violations:
-        return refused(f"provenance violations found ({found_violations})")
+        return f"provenance violations found ({found_violations})"
     group = _whole_group_refusal(pr)
     if group is not None:
-        return refused(f"{group}; it was not pushed")
+        return f"{group}; it was not pushed"
     coordinated = _coordinated_refusal(pr)
     if coordinated is not None:
-        return refused(f"{coordinated}; it was not pushed")
+        return f"{coordinated}; it was not pushed"
     try:
         gates = finalize_watch.gates_before_push(
             pr.snap, branch, clone, head=head, pusher_is_agent=identity_mode.any_agent_signal()
@@ -1055,23 +1073,22 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
     except finalize_watch.FinalizeWatchError as exc:
         raise PRPathError(str(exc)) from exc
     if gates:
-        return refused(f"the gates refused the head {head[:12]}: {gates}; it was not pushed")
+        return f"the gates refused the head {head[:12]}: {gates}; it was not pushed"
     guard = _design_guard_refusal(pr.repo, url, clone, head, head_is_local=True)
     if guard is not None:
-        return refused(f"{guard}; it was not pushed")
-    return _push_head(url, branch, head=head, lease=lease)
+        return f"{guard}; it was not pushed"
+    return None
 
 
-def _push_to_forge_pr(
-    clone: Path, repo: str, branch: str, url: str, *, head: str, lease: str | None
-) -> PushResult:
-    """The forge branch of :func:`push_to_open_pr`: the open PR at *url*, judged on the forge.
+def _judge_forge_pr(clone: Path, repo: str, branch: str, url: str, *, head: str) -> str | None:
+    """Why the forge judgement refuses the push of *head* to *branch* on the forge PR at *url*.
 
-    It reads the PR from the forge and refuses unless :func:`forge_pr_flow.push_refusal` accepts
-    it. The whole-group rule runs over the PR body's task refs. The gates run at *head* when an
-    agent pushes or an agent wrote the PR (:func:`forge_pr_flow.gates_required`), and the
-    design-source guard after them. The coordinated-release guard is GitHub-only and is not run,
-    and auto-merge and the release lock are never touched: a forge PR waits for the human's merge.
+    ``None`` when it passes. It reads the PR from the forge and refuses unless
+    :func:`forge_pr_flow.push_refusal` accepts it. The whole-group rule runs over the PR body's
+    task refs. The gates run at *head* when an agent pushes or an agent wrote the PR
+    (:func:`forge_pr_flow.gates_required`), and the design-source guard after them. The
+    coordinated-release guard is GitHub-only and is not run, and auto-merge and the release lock
+    are never touched: a forge PR waits for the human's merge.
     """
     try:
         _repo, pull = forge_pr_flow.read_pull(url)
@@ -1079,13 +1096,10 @@ def _push_to_forge_pr(
         msg = f"{url}: reading the PR failed: {error_text(exc)}"
         raise PRPathError(msg) from exc
 
-    def refused(detail: str) -> PushResult:
-        return PushResult(pushed=False, pr_url=url, detail=detail)
-
     authors = load_trusted_authors()
     reason = forge_pr_flow.push_refusal(pull, branch, authors=authors)
     if reason is not None:
-        return refused(f"the one PR path does not accept it: {reason}")
+        return f"the one PR path does not accept it: {reason}"
     try:
         refs = forge_pr_flow.push_task_refs(pull, repo)
     except ValueError as exc:
@@ -1094,7 +1108,7 @@ def _push_to_forge_pr(
     try:
         pr_check.check_whole_groups(refs)
     except batch_rules.BatchRuleError as exc:
-        return refused(f"the whole-group rule refuses it: {exc.detail}; it was not pushed")
+        return f"the whole-group rule refuses it: {exc.detail}; it was not pushed"
     except _FORGE_STEP_ERRORS as exc:
         msg = (
             f"{url}: the whole-group rule cannot judge it: reading its task issues or group "
@@ -1109,22 +1123,11 @@ def _push_to_forge_pr(
             msg = f"{url}: the gates could not be checked at {head[:12]}: {error_text(exc)}"
             raise PRPathError(msg) from exc
         if gates:
-            return refused(f"the gates refused the head {head[:12]}: {gates}; it was not pushed")
+            return f"the gates refused the head {head[:12]}: {gates}; it was not pushed"
     guard = _design_guard_refusal(repo, url, clone, head, head_is_local=True)
     if guard is not None:
-        return refused(f"{guard}; it was not pushed")
-    return _push_head(url, branch, head=head, lease=lease)
-
-
-def _push_head(url: str, branch: str, *, head: str, lease: str | None) -> PushResult:
-    """Push *head* to *branch* on origin, under the lease when *lease* is given; a failure raises."""
-    lease_args = () if lease is None else (f"--force-with-lease={branch}:{lease}",)
-    try:
-        git.run("push", *lease_args, "origin", f"{head}:refs/heads/{branch}")
-    except subprocess.CalledProcessError as exc:
-        msg = f"{url}: pushing {head[:12]} to {branch} failed: {error_text(exc)}"
-        raise PRPathError(msg) from exc
-    return PushResult(pushed=True, pr_url=url, detail=f"pushed {head[:12]} to {branch}")
+        return f"{guard}; it was not pushed"
+    return None
 
 
 #: The remote-tracking ref of ``develop``, which a held PR is rebased onto.
