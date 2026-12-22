@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from tests.vergil_tooling import forgejo_fake
-from vergil_tooling.lib import checkpoint, github, issue_body, trust
+from vergil_tooling.lib import checkpoint, gh_version, github, issue_body, retry, trust
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoClient
 
 if TYPE_CHECKING:
@@ -637,4 +637,124 @@ def test_security_record_subcommand_refuses_with_its_message_and_spawns_no_gh(
     assert message.startswith("ERROR: vrg-security-record: ")
     assert "labelled `security`" in message
     assert "vrg-forge-issue create --label security" in message
+    assert _gh_calls(spawned) == []
+
+
+# -- the direct gh callers outside _gh_env (#5975) -----------------------------
+# vrg-gh's _run_gh and the package index collector run gh without _gh_env, so they
+# refuse on their own, before any token is minted or gh runs.
+
+_COLLECT_MODULE = "vergil_tooling.lib.package.index.collect"
+
+
+def test_vrg_gh_run_gh_refuses_in_a_forge_clone_before_minting_or_running_gh(
+    forge_clone: Path,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vrg_gh = importlib.import_module("vergil_tooling.bin.vrg_gh")
+    _set_tool(monkeypatch, "vrg-gh")
+    mints: list[tuple[object, ...]] = []
+    version_checks: list[int] = []
+    runs: list[tuple[object, ...]] = []
+
+    def mint(*args: object, **_kwargs: object) -> str:
+        mints.append(args)
+        return "tok"
+
+    def run(*args: object, **_kwargs: object) -> None:
+        runs.append(args)
+
+    monkeypatch.setattr(github, "get_installation_token", mint)
+    monkeypatch.setattr(gh_version, "require_minimum", lambda **_k: version_checks.append(1))
+    monkeypatch.setattr(retry, "run_with_retry", run)
+    with pytest.raises(github.ForgeCloneError) as exc:
+        vrg_gh._run_gh(["release", "list"], None)
+    assert str(exc.value.code).startswith("ERROR: vrg-gh: ")
+    assert mints == []
+    assert version_checks == []
+    assert runs == []
+    assert _gh_calls(spawned) == []
+
+
+def test_vrg_gh_run_gh_reaches_gh_for_an_allowed_tool_in_a_forge_clone(
+    forge_clone: Path,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vrg_gh = importlib.import_module("vergil_tooling.bin.vrg_gh")
+    _set_tool(monkeypatch, "vrg-release")
+    monkeypatch.setattr(github, "get_installation_token", lambda *_a, **_k: None)
+    monkeypatch.setattr(gh_version, "require_minimum", lambda **_k: None)
+    ran: list[list[str]] = []
+
+    def fake_run(args: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
+        ran.append(list(args))
+        return subprocess.CompletedProcess(list(args), 0, "out\n", "")
+
+    monkeypatch.setattr(retry, "run_with_retry", fake_run)
+    assert vrg_gh._run_gh(["release", "list"], None) == 0
+    assert ran == [["gh", "release", "list"]]
+    assert _gh_calls(spawned) == []
+
+
+def test_package_index_gh_call_refuses_in_a_forge_clone_and_runs_nothing(
+    forge_clone: Path,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    collect = importlib.import_module(_COLLECT_MODULE)
+    _set_tool(monkeypatch, "vrg-package")
+    runs: list[tuple[str, ...]] = []
+    requires: list[int] = []
+
+    def fake_run(*argv: str) -> subprocess.CompletedProcess[str]:
+        runs.append(argv)
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    monkeypatch.setattr(github, "require_gh", lambda: requires.append(1))
+    with pytest.raises(github.ForgeCloneError) as exc:
+        collect._invoke(fake_run, "gh", "release", "list")
+    assert str(exc.value.code).startswith("ERROR: vrg-package: ")
+    assert runs == []
+    assert requires == []
+    assert _gh_calls(spawned) == []
+
+
+def test_package_index_gh_call_is_made_for_an_allowed_tool_in_a_forge_clone(
+    forge_clone: Path,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    collect = importlib.import_module(_COLLECT_MODULE)
+    _set_tool(monkeypatch, "vrg-release")
+    monkeypatch.setattr(github, "require_gh", lambda: None)
+    runs: list[tuple[str, ...]] = []
+
+    def fake_run(*argv: str) -> subprocess.CompletedProcess[str]:
+        runs.append(argv)
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    result = collect._invoke(fake_run, "gh", "release", "list")
+    assert result.returncode == 0
+    assert runs == [("gh", "release", "list")]
+    assert _gh_calls(spawned) == []
+
+
+def test_package_index_local_tool_is_not_refused_in_a_forge_clone(
+    forge_clone: Path,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refusal guards gh only: dpkg-deb, rpm and rpmkeys run as before."""
+    collect = importlib.import_module(_COLLECT_MODULE)
+    _set_tool(monkeypatch, "vrg-package")
+    runs: list[tuple[str, ...]] = []
+
+    def fake_run(*argv: str) -> subprocess.CompletedProcess[str]:
+        runs.append(argv)
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    collect._invoke(fake_run, "rpm", "-qp", "x.rpm")
+    assert runs == [("rpm", "-qp", "x.rpm")]
     assert _gh_calls(spawned) == []

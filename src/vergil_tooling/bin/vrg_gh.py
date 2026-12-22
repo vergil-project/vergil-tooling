@@ -1275,7 +1275,12 @@ def _run_gh(argv: list[str], owner: str | None, *, clean: Callable[[str], str] =
     least :data:`gh_version.MIN_GH_VERSION`, checked before any token is
     minted: an older gh is refused here with the version it needs, never
     left to fail with its own unknown-flag error (#4613).
+
+    The forge-clone refusal (#5931, #5975) runs first, before the gh version
+    check and before any token is minted: this path runs gh directly, not
+    through ``_gh_env``, so it must refuse on its own in a forge clone.
     """
+    github.refuse_in_forge_clone()
     try:
         gh_version.require_minimum()
     except gh_version.GhVersionError as exc:

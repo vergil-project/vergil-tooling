@@ -151,11 +151,15 @@ def _invoke(run: Run, *argv: str) -> subprocess.CompletedProcess[str]:
     once, never retried. Local tools
     (``dpkg-deb``, ``rpm``, ``rpmkeys``) are never retried.
 
-    A ``gh`` call first checks gh's version (:func:`github.require_gh`,
-    #5046); an unusable gh is a :class:`PackageError` naming the version
-    required.
+    A ``gh`` call first runs the forge-clone refusal
+    (:func:`github.refuse_in_forge_clone`, #5931, #5975), which raises
+    :class:`github.ForgeCloneError` in a forge clone for a tool not on the
+    release-time allow-list and runs no gh. It then checks gh's version
+    (:func:`github.require_gh`, #5046); an unusable gh is a
+    :class:`PackageError` naming the version required.
     """
     if argv[0] == "gh":
+        github.refuse_in_forge_clone()
         try:
             github.require_gh()
         except gh_version.GhVersionError as exc:
