@@ -43,6 +43,7 @@ from vergil_tooling.lib import (
     forge_pr_flow,
     git,
     github,
+    open_pr_push,
     pr_path,
     pr_provenance,
     progress,
@@ -292,7 +293,7 @@ def test_push_state_failure_shows_no_response_body_or_token(
     ids=["no-response", "http-status", "flow", "credential"],
 )
 def test_forge_read_failure_shows_only_its_safe_parts(exc: Exception, shown: str) -> None:
-    assert submit._forge_read_failure(exc) == shown
+    assert open_pr_push.forge_read_failure(exc) == shown
 
 
 def test_forge_push_names_a_state_read_that_fails_and_exits_0(

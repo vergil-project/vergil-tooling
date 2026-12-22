@@ -23,8 +23,11 @@ It is a deliberate relaxation of a tight restriction, so it is bounded:
   an open PR into ``develop`` the push goes through the one PR path
   (:func:`vergil_tooling.lib.pr_path.push_to_open_pr`, spec §5.4 of epic
   vergil-project/.github#1664), which judges the rewritten head before it
-  pushes it, with the same lease; a head it refuses is not pushed. When
-  whether the branch has an open PR cannot be told, nothing is pushed.
+  pushes it, with the same lease; a head it refuses is not pushed. On GitHub
+  the release lock is checked first, as ``vrg-submit-pr --push`` checks it, and
+  the PR's state is read after the push (both in
+  :mod:`vergil_tooling.lib.open_pr_push`). When whether the branch has an open
+  PR cannot be told, nothing is pushed.
 - **Not on a frozen branch** — refuses once the branch was reported ready
   (``vrg-pr-workflow report-ready``), with the same freeze check and wording
   as ``vrg-commit`` and the ``vrg-git`` push path (#3772); the deliberate
@@ -51,7 +54,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from vergil_tooling.lib import forge_pr_flow, git, pr_path
+from vergil_tooling.lib import forge_pr_flow, git, open_pr_push, pr_path
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.commit_message import (
     ALLOWED_TYPES,
@@ -59,9 +62,14 @@ from vergil_tooling.lib.commit_message import (
     contains_autoclose,
 )
 from vergil_tooling.lib.pr_workflow import freeze
+from vergil_tooling.lib.release_lock import submit_guard
 
 _PROTECTED_BRANCHES = {"develop", "main"}
 _PROTECTED_PREFIXES = ("release/",)
+
+# How the release lock's refusals name this tool: nothing was pushed, and no
+# closing hint, since reword does not wait (see _push_through_path).
+_LOCK_WORDING = submit_guard.Wording(tool="vrg-reword", outcome="nothing was pushed", hint="")
 
 # Env channel from the parent invocation to its scripted-editor children.
 _ENV_TARGET = "VRG_REWORD_TARGET"
@@ -506,12 +514,56 @@ def _not_pushed(branch: str, reason: str, *, open_pr: bool | None) -> int:
     return 1
 
 
+def _lock_refused(exc: Exception) -> int:
+    """Report that the release lock refused the push, and why; return 1.
+
+    *exc* is the lock's own message, which names what it found and says nothing was pushed.
+    """
+    print(
+        f"{exc}\n"
+        "  origin is unchanged. Once the lock is clear, push the rewritten head with\n"
+        "  `vrg-submit-pr --push --force-with-lease` (add `--wait-for-release` to wait for a\n"
+        "  held lock to clear).",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def _push_through_path(branch: str, pr_url: str, *, lease: str, open_pr: bool) -> int:
     """Push the reworded *branch*, whose PR into develop is *pr_url*, through the path.
 
     *open_pr* is whether that PR is open. A closed or merged PR is routed here too, and
     the path refuses it, so the refusal names the plain push instead (see :func:`_not_pushed`).
+
+    The checks vrg-submit-pr --push makes around the push are made here too, with the same
+    shared code (:mod:`vergil_tooling.lib.open_pr_push`). The release lock is checked first,
+    on GitHub, as vrg-submit-pr checks it (vergil-tooling#5427). A forge clone has no release
+    lock, releases there being the human's, so it is not checked there, as vrg-submit-pr does
+    not check it. The PR's state is read after the push.
+
+    Checks vrg-submit-pr --push makes that do not apply to a reword:
+
+    - The rebase onto a develop that moved while a held lock was waited for. Reword never
+      waits: ``--wait-for-release`` is vrg-submit-pr's flag, so a held lock refuses the push
+      and nothing is rebased. The lease is the head this clone last saw on origin, as an
+      unwaited vrg-submit-pr --push uses it.
+    - The mode-flag refusals (``_push_mode_refusal``). They choose among vrg-submit-pr's
+      modes and refuse a flag given with the wrong one. Reword has one mode, and its only
+      push flag, ``--no-push``, returns before any PR lookup.
+    - The forge-only refusals (``--release`` and branch arguments). They are not reword
+      arguments: :func:`parse_args` refuses both.
+    - The freeze check. :func:`main` makes the same check before the rewrite, and nothing
+      between it and this push can freeze the branch.
     """
+    if not forge_pr_flow.on_forge():
+        try:
+            open_pr_push.check_release_lock(wait=False, wording=_LOCK_WORDING)
+        except (
+            submit_guard.LockedByReleaseError,
+            submit_guard.LockWaitTimedOutError,
+            submit_guard.LockGuardError,
+        ) as exc:
+            return _lock_refused(exc)
     head = _rev_parse(f"refs/heads/{branch}")
     if head is None:
         return _not_pushed(
@@ -528,11 +580,8 @@ def _push_through_path(branch: str, pr_url: str, *, lease: str, open_pr: bool) -
             f"the one PR path refused it ({pr_url}): {result.detail}",
             open_pr=open_pr,
         )
-    if forge_pr_flow.on_forge():
-        waits = "there is no auto-merge on the forge, so it waits for the human's merge"
-    else:
-        waits = "auto-merge stays on"
-    print(f"{result.detail} ({result.pr_url}); {waits}.")
+    state = open_pr_push.post_push_state(result.pr_url, prefix="vrg-reword")
+    print(f"{result.detail} ({result.pr_url}); the PR is now {state}.")
     return 0
 
 

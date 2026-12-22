@@ -27,6 +27,7 @@ from vergil_tooling.lib import (
     forge_pr_flow,
     git,
     identity_mode,
+    open_pr_push,
     pr_path,
     pr_provenance,
     trusted_authors,
@@ -34,6 +35,8 @@ from vergil_tooling.lib import (
 from vergil_tooling.lib.forgejo import pulls as forge_pulls
 from vergil_tooling.lib.forgejo.client import ForgejoClient, ForgejoError
 from vergil_tooling.lib.release_groups import pr_check
+from vergil_tooling.lib.release_lock import status as lock_status
+from vergil_tooling.lib.release_lock import submit_guard
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -136,6 +139,12 @@ def forge(
         for name in ("_read", "_violations", "_whole_group_refusal", "_coordinated_refusal"):
             monkeypatch.setattr(pr_path, name, _forbid(f"pr_path.{name}"))
         monkeypatch.setattr(pr_path, "describe_state", _forbid("pr_path.describe_state"))
+        # A forge has no release lock: the GitHub lock check is never made on a forge push.
+        monkeypatch.setattr(
+            open_pr_push, "check_release_lock", _forbid("open_pr_push.check_release_lock")
+        )
+        monkeypatch.setattr(lock_status, "origin_repo", _forbid("lock_status.origin_repo"))
+        monkeypatch.setattr(submit_guard, "clear", _forbid("submit_guard.clear"))
         monkeypatch.setattr(
             finalize_watch, "gates_before_push", _forbid("finalize_watch.gates_before_push")
         )
@@ -161,8 +170,8 @@ def test_a_reword_pushes_to_an_open_forge_pr_with_the_lease_and_the_forge_wordin
     gates.assert_not_called()
     out = capsys.readouterr().out
     assert out.endswith(
-        f"pushed {HEAD[:12]} to {BRANCH} ({_pr_url(forge)}); there is no auto-merge on the "
-        "forge, so it waits for the human's merge.\n"
+        f"pushed {HEAD[:12]} to {BRANCH} ({_pr_url(forge)}); the PR is now open; there is no "
+        "auto-merge on the forge, so it waits for the human's merge.\n"
     )
     assert "auto-merge stays on" not in out
 
@@ -348,16 +357,19 @@ def test_a_forge_read_that_fails_refuses_the_push_and_nothing_is_pushed(
     pushes.assert_not_called()
 
 
-# -- a GitHub clone keeps its wording ------------------------------------------
+# -- a GitHub clone is checked for its release lock and reports the PR it reads --
 
 
-def test_a_github_clone_success_still_says_auto_merge_stays_on(
+def test_a_github_clone_success_reads_the_pr_state_after_the_push(
     heads: None,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(forge_pr_flow, "on_forge", lambda: False)
     monkeypatch.setattr(pr_path, "open_develop_pr_url", lambda _branch, **_kwargs: GITHUB_PR_URL)
+    monkeypatch.setattr(lock_status, "origin_repo", lambda: "owner/repo")
+    monkeypatch.setattr(submit_guard, "clear", MagicMock(return_value=False))
+    monkeypatch.setattr(pr_path, "describe_state", lambda _url: "open, auto-merge on (SQUASH)")
     monkeypatch.setattr(
         pr_path,
         "push_to_open_pr",
@@ -368,5 +380,6 @@ def test_a_github_clone_success_still_says_auto_merge_stays_on(
     assert vrg_reword._maybe_push(BRANCH, no_push=False) == 0
     assert capsys.readouterr().out == (
         f"Updating origin/{BRANCH} ({GITHUB_PR_URL}) through the one PR path, with its lease...\n"
-        f"pushed {HEAD[:12]} to {BRANCH} ({GITHUB_PR_URL}); auto-merge stays on.\n"
+        f"pushed {HEAD[:12]} to {BRANCH} ({GITHUB_PR_URL}); the PR is now open, auto-merge on "
+        "(SQUASH).\n"
     )
