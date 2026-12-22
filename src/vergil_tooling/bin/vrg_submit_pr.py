@@ -601,19 +601,14 @@ def _push_mode_refusal(args: argparse.Namespace) -> str | None:
 def _forge_refusal(args: argparse.Namespace) -> str | None:
     """Why a run on a forge clone is refused, or ``None``; a refusal pushes and opens nothing.
 
-    ``--release`` (releases are the human's on a forge), push mode (the GitHub one-PR
-    path; a forge branch is pushed with vrg-git) and the relay path's branch arguments
-    (a relay ref is not read from a forge origin yet) are not supported on a forge.
+    ``--release`` (releases are the human's on a forge) and the relay path's branch arguments
+    (a relay ref is not read from a forge origin yet) are not supported on a forge. Push mode
+    is supported: it pushes a fix to the open forge PR's branch (vergil-tooling#5977).
     """
     if args.release:
         return (
             "vrg-submit-pr: --release is refused on a forge: releases are the human's on a "
             "forge. Nothing was pushed or opened; submit without --release, and the human releases."
-        )
-    if args.push or args.force_with_lease:
-        return (
-            "vrg-submit-pr: push mode is the GitHub one-PR path; on a forge push the branch "
-            "with vrg-git, then submit without --push. Nothing was pushed or opened."
         )
     if args.branches:
         return (
@@ -733,8 +728,17 @@ def _hold_note() -> str:
 def _push_state(pr_url: str) -> str:
     """The PR's state as read now; with auto-merge off, the release holding its lock.
 
-    Every state is read through :func:`pr_path.describe_state`, never assumed.
+    On a forge the state is read from the forge and the PR waits for the human's merge: a
+    forge has no auto-merge and no release lock. The push has happened by now, so a failed
+    forge read is named in the state, not raised. Every GitHub state is read through
+    :func:`pr_path.describe_state`, never assumed.
     """
+    if forge_pr_flow.on_forge():
+        try:
+            state = _describe_pr(pr_url)
+        except forge_pr_flow.FORGE_READ_ERRORS as exc:
+            return f"unknown (its state could not be read: {error_text(exc)})"
+        return f"{state}; there is no auto-merge on the forge, so it waits for the human's merge"
     text = pr_path.describe_state(pr_url)
     if text.endswith("auto-merge off"):
         return text + _hold_note()
