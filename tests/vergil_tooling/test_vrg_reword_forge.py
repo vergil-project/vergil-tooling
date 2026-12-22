@@ -31,7 +31,8 @@ from vergil_tooling.lib import (
     pr_provenance,
     trusted_authors,
 )
-from vergil_tooling.lib.forgejo.client import ForgejoClient
+from vergil_tooling.lib.forgejo import pulls as forge_pulls
+from vergil_tooling.lib.forgejo.client import ForgejoClient, ForgejoError
 from vergil_tooling.lib.release_groups import pr_check
 
 if TYPE_CHECKING:
@@ -302,6 +303,30 @@ def test_two_open_forge_prs_on_the_branch_refuse_the_push_and_nothing_is_pushed(
     err = capsys.readouterr().err
     assert "whether it has an open PR into develop could not be told" in err
     assert f"{BRANCH} has 2 open PRs into develop (#7, #8)" in err
+    assert f"{BRANCH} was not pushed" in err
+    pushes.assert_not_called()
+
+
+def test_a_failed_read_of_the_closed_prs_refuses_the_push_and_nothing_is_pushed(
+    forge: ForgeFake,
+    pushes: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With no open PR, the closed PRs are read too; a failed read fails closed, nothing pushed."""
+    _pull(forge, state="closed")
+    real_pulls_for_branch = forge_pulls.pulls_for_branch
+
+    def read(client: ForgejoClient, repo: str, branch: str, *, state: str) -> object:
+        if state == "all":
+            raise ForgejoError(500, "GET", f"/repos/{repo}/pulls", "forge down")
+        return real_pulls_for_branch(client, repo, branch, state=state)
+
+    monkeypatch.setattr(forge_pulls, "pulls_for_branch", read)
+    assert vrg_reword._maybe_push(BRANCH, no_push=False) == 1
+    err = capsys.readouterr().err
+    assert "whether it has an open PR into develop could not be told" in err
+    assert "reading the PRs on feature/7-a failed" in err
     assert f"{BRANCH} was not pushed" in err
     pushes.assert_not_called()
 
