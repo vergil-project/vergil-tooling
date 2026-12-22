@@ -22965,6 +22965,8 @@ the refspecs name (a bare push by its <code>@{push}</code> target, else its
 upstream), and every push under <code>refs/vergil/release-lock</code> is refused;
 both fail closed and have no bypass (see
 <a href="../../guides/permission-model/#push-to-an-open-prs-branch">Push to an Open PR's Branch</a>).
+On GitHub, an open fork or untrusted-author PR into <code>develop</code> counts as an open PR
+too, judged by its metadata alone.
 It protects origin, not the local checkout: <code>reset</code>,
 <code>clean</code>, a pathspec <code>checkout</code> and <code>rebase -i --autosquash</code> run only on a
 branch that is neither protected nor frozen, and fail closed when the
