@@ -29622,7 +29622,7 @@ hub: the overrides directory <code>overrides.staged/</code> beside the site's
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Exit 1 when the docs directory is missing, <code>gh</code> is not authenticated, or a member site has no <code>mkdocs.yml</code> to stage the hub link beside</td>
+<td>Exit 1 when the docs directory is missing, <code>gh</code> is not authenticated, a member site has no <code>mkdocs.yml</code> to stage the hub link beside, or a forge-hosted repo's owner has no GitHub App installation (the release evidence cannot be read from GitHub for that owner; nothing is staged)</td>
 </tr>
 <tr>
 <td>Exit codes</td>
