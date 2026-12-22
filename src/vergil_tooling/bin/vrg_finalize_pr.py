@@ -136,10 +136,13 @@ import yaml
 from vergil_tooling.lib import (
     closing_refs,
     config,
+    epics,
     finalize_watch,
+    forge_pr_flow,
     git,
     github,
     identity_mode,
+    linkage,
     progress,
     security_records,
     text_table,
@@ -169,6 +172,8 @@ from vergil_tooling.lib.confirm import add_yes_argument, confirm
 from vergil_tooling.lib.container import PackageJsonError, resolve_language
 from vergil_tooling.lib.container_cache import provision_dev_image
 from vergil_tooling.lib.epics import IssueRef
+from vergil_tooling.lib.forgejo import issues as forge_issues
+from vergil_tooling.lib.forgejo.client import ForgejoError
 from vergil_tooling.lib.live_branches import RepoSetError, default_repo_roots, discover_repos
 from vergil_tooling.lib.open_prs import classify_open
 from vergil_tooling.lib.pr_workflow import github_transport
@@ -237,6 +242,17 @@ AGENT_RELEASE_REFUSAL = (
     "vrg-finalize-pr --release: releasing is a human maintainer action. "
     "Agents cannot chain into vrg-release; finalize without --release."
 )
+# The refusal of --release on a forge clone: releases are the human's, and a forge
+# clone has no release cascade (spec 7.11). Nothing is watched, settled or cleaned up.
+FORGE_RELEASE_REFUSAL = (
+    "vrg-finalize-pr --release: refused on a forge: releases are the human's, and a forge "
+    "clone has no release cascade. Nothing was watched, settled or cleaned up."
+)
+# Printed by the advisory sync on a forge, where security records are issues.
+FORGE_ADVISORY_LINE = "No advisory to sync: security records are issues on a forge."
+# A forge clone has no CD workflow run to report (spec 7.11).
+FORGE_CD_LINE = "  CD: none on a forge"
+FORGE_CD_WAIT_NOTE = "; --wait-cd has nothing to wait for"
 
 INSTALL_REMOVED = "vrg-finalize-pr: --install was removed; install is part of every release"
 NO_INSTALL_REMOVED = "vrg-finalize-pr: --no-install was removed; install is part of every release"
@@ -326,6 +342,11 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run_from_main_clone(args: argparse.Namespace) -> int:
     """Settle, watch and report from the main clone, the CWD of this process."""
+    # A forge clone has no release cascade: releases are the human's there
+    # (spec 7.11), so --release is refused before anything else.
+    if args.release and forge_pr_flow.on_forge():
+        print(FORGE_RELEASE_REFUSAL, file=sys.stderr)
+        return EXIT_ERROR
     root = git.repo_root()
 
     # A release cascade is refused before any watch or cleanup, so nothing
@@ -494,6 +515,13 @@ def _resolve_open_prs(root: Path) -> list[str]:
     return urls
 
 
+def _watch_prs(prs: list[str]) -> list[PRResult]:
+    """Watch *prs* until each ends: on the forge (no release lock), else on GitHub."""
+    if forge_pr_flow.on_forge():
+        return forge_pr_flow.watch(prs)
+    return finalize_watch.watch(prs, lock=LockWatch())
+
+
 def _run_watched(args: argparse.Namespace, root: Path, prs: list[str]) -> int:
     """Watch *prs*, settle develop once if any merged, report, then maybe release."""
     if args.dry_run:
@@ -506,7 +534,7 @@ def _run_watched(args: argparse.Namespace, root: Path, prs: list[str]) -> int:
         try:
             results = progress.run_stage(
                 "watch",
-                lambda: finalize_watch.watch(prs, lock=LockWatch()),
+                lambda: _watch_prs(prs),
                 args=args,
                 log=log,
                 describe=_describe_watch,
@@ -865,6 +893,9 @@ class ReleaseGuard:
 
     def keeps(self, branch: str, wt: Path, root: Path) -> bool:
         """Whether worktree *wt* of *branch* must be kept; says why when it is."""
+        # A forge has no release lock, and releases are the human's there: nothing is read.
+        if forge_pr_flow.on_forge():
+            return False
         release = branch.startswith(worktrees.RELEASE_BRANCH_PREFIX)
         shown = wt.relative_to(root) if wt.is_relative_to(root) else wt
         if self.error is None and (self.lock is None or (release and self.protection is None)):
@@ -1617,9 +1648,13 @@ def _stage_close_refs(ctx: FinalizeContext) -> None:
     runs before the checkout lock is taken: it touches only GitHub.
     """
     failures: list[str] = []
+    on_forge = forge_pr_flow.on_forge()
     for pr in ctx.merged_prs:
         try:
-            _close_refs_of(pr, dry_run=ctx.args.dry_run, closed=ctx.closed_issues)
+            if on_forge:
+                _close_refs_of_forge(pr, dry_run=ctx.args.dry_run, closed=ctx.closed_issues)
+            else:
+                _close_refs_of(pr, dry_run=ctx.args.dry_run, closed=ctx.closed_issues)
         except FinalizeError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             failures.append(str(exc))
@@ -1630,6 +1665,89 @@ def _stage_close_refs(ctx: FinalizeContext) -> None:
 def _issue_ref(issue: ClosingIssue) -> IssueRef:
     owner, repo = issue.repo.split("/", 1)
     return IssueRef(owner=owner, repo=repo, number=issue.number)
+
+
+def _close_refs_of_forge(pr: str, *, dry_run: bool, closed: list[IssueRef]) -> None:
+    """Close the same-repo ``Closes`` issues of merged forge PR *pr* that the forge left open.
+
+    The references are read from the PR's body; only a ``Closes`` one counts. A
+    reference to another repo is reported and left alone. A PR from a fork, or by
+    an author with no trusted role, is reported and its references are left alone.
+    Each issue the forge still has open gets a completion comment, then is closed;
+    every issue that ends closed is appended to *closed*. A failed read or close
+    raises :class:`FinalizeError`, naming what failed.
+    """
+    if dry_run:
+        print(f"  [dry-run] close any closing-reference issue of PR {pr} that the forge left open")
+        return
+    try:
+        repo, pull = forge_pr_flow.read_pull(pr)
+        judgement = forge_pr_flow.author_judgement(pull, authors=load_trusted_authors())
+        client = forge_pr_flow.forge_client()
+    except (*forge_pr_flow.FORGE_READ_ERRORS, TrustedAuthorsNotConfiguredError) as exc:
+        msg = f"could not read the closing issue references of PR {pr}: {error_text(exc)}"
+        raise FinalizeError(msg) from exc
+    if pull.status != "merged":
+        msg = f"PR {pull.url} is {pull.status}, not merged; its closing references were not checked"
+        raise FinalizeError(msg)
+    if not pull.same_repo or judgement.role is None:
+        print(
+            f"  PR {pull.url} is not a same-repo PR with a trusted author; "
+            "its closing references are not counted and are left alone"
+        )
+        return
+    refs = _forge_closing_issues(repo, pull.body)
+    if not refs:
+        print(f"PR {pull.url} has no closing issue references.")
+        return
+    failures: list[str] = []
+    for ref in refs:
+        try:
+            issue = forge_issues.get_issue(client, ref)
+            if issue.state == "open":
+                forge_issues.comment(client, ref, f"Completed by PR {pull.url}.")
+                forge_issues.close(client, ref)
+                print(
+                    f"  {_ref_text(ref)}: the forge left it open after the merge; "
+                    "closed it as completed"
+                )
+        except ForgejoError as exc:
+            print(f"ERROR: could not close {_ref_text(ref)}: {error_text(exc)}", file=sys.stderr)
+            failures.append(_ref_text(ref))
+            continue
+        if issue.state != "open":
+            print(f"  {_ref_text(ref)}: closed")
+        closed.append(ref)
+    if failures:
+        msg = (
+            f"could not close {', '.join(failures)}, left open after PR {pull.url} merged; "
+            "close each by hand"
+        )
+        raise FinalizeError(msg)
+
+
+def _forge_closing_issues(repo: str, body: str) -> list[IssueRef]:
+    """The same-repo issues the ``Closes`` references of PR *body* name, each once.
+
+    A reference to another repo is printed and left out. The references are the
+    ones :func:`linkage.extract_tracking_refs` reads from the body.
+    """
+    found: list[IssueRef] = []
+    for keyword, text in linkage.extract_tracking_refs(body):
+        if keyword != "Closes":
+            continue
+        ref = epics.parse_issue_ref(text, default_repo=repo)
+        if f"{ref.owner}/{ref.repo}" != repo:
+            print(f"  {_ref_text(ref)}: left open: a closing reference of another repo")
+            continue
+        if ref not in found:
+            found.append(ref)
+    return found
+
+
+def _ref_text(ref: IssueRef) -> str:
+    """An issue ref as the report names it: ``owner/repo#N``."""
+    return ref.slug
 
 
 def _close_refs_of(pr: str, *, dry_run: bool, closed: list[IssueRef]) -> None:
@@ -1699,7 +1817,13 @@ def _stage_advisory_sync(ctx: FinalizeContext) -> None:
     that failed, and any failed read or write fail the stage, naming what to
     run; the PRs have merged, so develop is still settled. It runs before the
     checkout lock is taken: it touches only GitHub.
+
+    On a forge there is nothing to sync: security records are issues there, and
+    close-refs has closed them with the rest.
     """
+    if forge_pr_flow.on_forge():
+        print(FORGE_ADVISORY_LINE)
+        return
     if ctx.args.dry_run:
         print("  [dry-run] sync the advisories of any security issue a merged PR closed")
         return
@@ -1774,6 +1898,8 @@ def _merged_branches(ctx: FinalizeContext) -> list[str]:
         if ctx.merged_prs:
             print("  [dry-run] delete each merged PR's local branch and worktree")
         return []
+    if forge_pr_flow.on_forge():
+        return _forge_merged_branches(ctx.root, ctx.merged_prs)
     branches: list[str] = []
     for pr in ctx.merged_prs:
         try:
@@ -1796,6 +1922,52 @@ def _merged_branches(ctx: FinalizeContext) -> list[str]:
             )
             continue
         branches.append(branch)
+    return branches
+
+
+# The head ref the forge reports once a PR's head branch is deleted (Forgejo 17.0.2).
+_FORGE_PULL_REF = "refs/pull/"
+
+
+def _forge_merged_branches(root: Path, prs: Sequence[str]) -> list[str]:
+    """The head branch of each merged forge PR in *prs*, recovering one the forge no longer names.
+
+    A PR counts only merged, from this repo, with a trusted author; any other is
+    reported and its branch left alone. Once its head branch is deleted the forge
+    reports the head as ``refs/pull/<N>/head``, so the branch is then the one the
+    canonical worktree that recorded PR *N* as submitted holds. With no such
+    worktree the branch cannot be named: that is reported, and its local branch
+    and worktree are kept. A failed read raises :class:`FinalizeError`.
+    """
+    branches: list[str] = []
+    for pr in prs:
+        try:
+            _repo, pull = forge_pr_flow.read_pull(pr)
+            judgement = forge_pr_flow.author_judgement(pull, authors=load_trusted_authors())
+        except (*forge_pr_flow.FORGE_READ_ERRORS, TrustedAuthorsNotConfiguredError) as exc:
+            msg = f"could not read the head branch of merged PR {pr}: {error_text(exc)}"
+            raise FinalizeError(msg) from exc
+        if pull.status != "merged" or not pull.same_repo or judgement.role is None:
+            print(
+                f"  Merged PR {pr} is not a same-repo merged PR with a trusted author; "
+                "its local branch and worktree are kept."
+            )
+            continue
+        if not pull.head.startswith(_FORGE_PULL_REF):
+            branches.append(pull.head)
+            continue
+        try:
+            wt = worktrees.worktree_of_pr_number(pull.number, root)
+        except worktrees.BranchPRError as exc:
+            msg = f"could not name the branch of merged PR {pr}: {exc}"
+            raise FinalizeError(msg) from exc
+        if wt is None:
+            print(
+                f"  Merged PR {pr}: the forge no longer names its branch, and no worktree "
+                "records it; its local branch and worktree are kept."
+            )
+            continue
+        branches.append(wt.branch)
     return branches
 
 
@@ -2235,6 +2407,11 @@ def _stage_cd_check(ctx: FinalizeContext) -> None:
     """
     ctx.lock_stack.close()
     args = ctx.args
+    if forge_pr_flow.on_forge():
+        # A forge has no CD workflow run to report or wait on (spec 7.11).
+        ctx.cd_line = FORGE_CD_LINE + (FORGE_CD_WAIT_NOTE if args.wait_cd else "")
+        print(ctx.cd_line)
+        return
     if args.dry_run:
         verb = "wait on" if args.wait_cd else "report"
         print(f"  [dry-run] {verb} the CD workflow run for the synced head")

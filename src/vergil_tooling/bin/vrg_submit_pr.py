@@ -1353,7 +1353,7 @@ def _check_forge_provenance(pr_url: str) -> None:
             f"provenance violation: {pr_url} is from a fork, not this repo; "
             "the PR was left open and not submitted."
         )
-    judgement = trust.forge_role(pull.author, authors=load_trusted_authors())
+    judgement = forge_pr_flow.author_judgement(pull, authors=load_trusted_authors())
     if judgement.role is None:
         raise _SubmitFailedError(
             f"provenance violation: the PR's author {pull.author!r} has no trusted forge "
