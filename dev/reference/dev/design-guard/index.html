@@ -20524,11 +20524,11 @@ is not a <code>vrg-validate</code> stage. The same check runs in three places:</
 </ul>
 <p>A refusal names the change and the approval command for the human to run
 (<code>vrg-design-approval</code>). An agent cannot run that command, so the change waits
-for the human. In a clone whose <code>origin</code> is on the local forge, the epic is
-read from the forge, and the refusal says the approval cannot be recorded on
-the forge yet instead of naming the command, because <code>vrg-design-approval</code>
-refuses there. A judgement of an epic as it stood at a merge time (the audit's)
-is refused on the forge, which keeps no close time.</p>
+for the human. The command is the same on the forge as on GitHub: in a clone
+whose <code>origin</code> is on the local forge, the epic is read from the forge, and
+<code>vrg-design-approval</code> posts the approval there, as the forge login the human's
+own token holds. A judgement of an epic as it stood at a merge time (the
+audit's) is refused on the forge, which keeps no close time.</p>
 <h2 id="where-it-guards">Where it guards<a class="headerlink" href="#where-it-guards" title="Permanent link">&para;</a></h2>
 <p>Only in a clone whose <code>origin</code> is an org's <code>.github</code> (the epics' home) and that
 has an <code>epics/</code> tree, at the merge base or at the head. In any other repository,
@@ -20584,12 +20584,9 @@ for the human:</p>
 <a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">  </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"vrg-design-approval --base origin/develop --head &lt;sha&gt;"</span>
 <a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="p">}</span>
 </code></pre></div>
-<p>On a clone whose <code>origin</code> is on the local forge with violations, <code>command</code> is
-<code>null</code> instead, since no approval can be recorded there yet, and a <code>note</code> key
-holds the same wording the text gives in its place: <code>the design-source approval
-cannot be recorded on the forge yet</code>. No <code>vrg-design-approval</code> command appears in
-that output. A forge clone with no violations has no <code>note</code>, as its text output
-prints no forge step.</p>
+<p>On a clone whose <code>origin</code> is on the local forge the shape is the same, and
+<code>command</code> names <code>vrg-design-approval</code> as it does on GitHub. There is no <code>note</code>
+key: the forge needs no different wording, since the approval is posted there.</p>
 <p><code>guarded</code> is <code>false</code>, with an empty <code>violations</code> list and a <code>null</code> command, when
 the repository is not guarded. A failure is never printed as a result: it goes
 to stderr, prefixed <code>design-guard:</code>, and the exit code is 1.</p>

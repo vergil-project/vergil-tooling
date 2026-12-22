@@ -25178,8 +25178,9 @@ refuses in an agent identity mode, without an interactive terminal, and
 unless <code>gh api user</code> reports the one human login of the trusted-authors
 configuration. It re-reads each epic before posting and refuses if its
 trusted comments changed while the prompt waited. In a clone whose <code>origin</code> is
-on the local forge it refuses by name and posts nothing: an approval is posted
-on GitHub, and the forge has no path for it yet. See the
+on the local forge the home is the one <code>owner/repo</code> the origin names, and the
+approval is posted on the forge as the login the human's forge token holds,
+checked against the human login the same way. See the
 <a href="../dev/design-approval/">vrg-design-approval reference</a>.</p>
 <table>
 <thead>
@@ -25199,7 +25200,7 @@ on GitHub, and the forge has no path for it yet. See the
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>The human's own shell (not an agent identity), an interactive terminal, <code>gh</code> logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change; not in a clone whose <code>origin</code> is on the local forge</td>
+<td>The human's own shell (not an agent identity), an interactive terminal, <code>gh</code> (or, on a forge clone, the human's forge token) logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change</td>
 </tr>
 <tr>
 <td>Failure mode</td>
@@ -25225,10 +25226,8 @@ matches. It is read-only: it posts nothing, needs no identity, and is not a
 guard</code> and exits 0. CI passes <code>--base origin/$GITHUB_BASE_REF</code>. The same check
 refuses a submit, an arm and a tooling push that the guard holds. On a clone
 whose <code>origin</code> is on the local forge, the epic's state and its approvals are
-read from the forge, so a forge-hosted <code>.github</code> is guarded too. A held change
-there says the approval cannot be recorded on the forge yet, since
-<code>vrg-design-approval</code> refuses there; its <code>--json</code> then has a <code>null</code> command and
-a <code>note</code> with that wording, and that <code>note</code> appears only with violations. See the
+read from the forge, so a forge-hosted <code>.github</code> is guarded too, and a held
+change names the same <code>vrg-design-approval</code> command there. See the
 <a href="../dev/design-guard/">vrg-design-guard reference</a>.</p>
 <table>
 <thead>
