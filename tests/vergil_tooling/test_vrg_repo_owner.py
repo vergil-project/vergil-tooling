@@ -42,8 +42,8 @@ from vergil_tooling.lib import (
     proxies,
     trust,
 )
-from vergil_tooling.lib.repo_owner import refs, run, stale, status, take
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
+from vergil_tooling.lib.repo_owner import refs, run, stale, status, take
 from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerRecord, RunIdentity
 
 if TYPE_CHECKING:

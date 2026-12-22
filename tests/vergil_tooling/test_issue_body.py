@@ -55,8 +55,8 @@ def test_write_body_in_a_forge_clone_is_never_retried(fake: ForgeFake) -> None:
 
 
 def test_write_errors_name_the_github_error_and_the_forge_errors() -> None:
-    assert issue_body.FORGE_WRITE_ERRORS == (ForgejoError, ForgeCredentialError)
-    assert issue_body.WRITE_ERRORS == (github.GitHubAPIError, ForgejoError, ForgeCredentialError)
+    assert (ForgejoError, ForgeCredentialError) == issue_body.FORGE_WRITE_ERRORS
+    assert (github.GitHubAPIError, ForgejoError, ForgeCredentialError) == issue_body.WRITE_ERRORS
     # A missing GitHub token is a GitHubAPIError, so a caller re-raises it before the catch.
     assert issubclass(github.MissingGitHubTokenError, issue_body.WRITE_ERRORS)
 
