@@ -20622,7 +20622,9 @@ A blob that is the same after a rebase still matches.</p>
 <h2 id="what-it-does">What it does<a class="headerlink" href="#what-it-does" title="Permanent link">&para;</a></h2>
 <p>In order, it:</p>
 <ol>
-<li>refuses in an agent identity mode, after parsing arguments (so <code>-h</code> or
+<li>refuses in an agent identity mode, and in a clone whose <code>origin</code> is on the
+   local forge (an approval is posted on GitHub, and the forge path for it is
+   not built yet; nothing is posted), after parsing arguments (so <code>-h</code> or
    <code>--help</code> prints the full usage to any identity, and exits 0);</li>
 <li>refuses unless stdin and stdout are both interactive terminals;</li>
 <li>refuses unless the trusted-authors configuration lists exactly one human

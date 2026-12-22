@@ -24762,6 +24762,10 @@ display only: the design sources are read from the home's tree (see
 existence is not checked. Hand-written document lines elsewhere in the body
 are removed, and a body that is already correct is not edited. The skills run
 it when an epic is created and at each docs PR handoff.</p>
+<p>In a clone whose <code>origin</code> is on the local forge, both subcommands refuse by
+name and exit 1 before any read or write: the Documents section is an epic-body
+feature of GitHub, and it has no forge path yet. <code>--help</code> and a usage error are
+answered as usual.</p>
 <p><code>backfill --org ORG</code> writes the section on every epic of the org's
 <code>.github</code>, open and closed. It skips the standing
 epics (ad hoc, intake, planning, deferred, hoshin, operations, the retired <code>standing</code>
@@ -25173,7 +25177,9 @@ change, a change to a closed epic and a retrospective need no approval. It
 refuses in an agent identity mode, without an interactive terminal, and
 unless <code>gh api user</code> reports the one human login of the trusted-authors
 configuration. It re-reads each epic before posting and refuses if its
-trusted comments changed while the prompt waited. See the
+trusted comments changed while the prompt waited. In a clone whose <code>origin</code> is
+on the local forge it refuses by name and posts nothing: an approval is posted
+on GitHub, and the forge has no path for it yet. See the
 <a href="../dev/design-approval/">vrg-design-approval reference</a>.</p>
 <table>
 <thead>
@@ -25193,7 +25199,7 @@ trusted comments changed while the prompt waited. See the
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>The human's own shell (not an agent identity), an interactive terminal, <code>gh</code> logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change</td>
+<td>The human's own shell (not an agent identity), an interactive terminal, <code>gh</code> logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change; not in a clone whose <code>origin</code> is on the local forge</td>
 </tr>
 <tr>
 <td>Failure mode</td>
@@ -25217,7 +25223,12 @@ matches. It is read-only: it posts nothing, needs no identity, and is not a
 <code>vrg-validate</code> stage. It guards only an org's <code>.github</code> (the epics' home) with an
 <code>epics/</code> tree; anywhere else it prints <code>design-guard: no epics tree; nothing to
 guard</code> and exits 0. CI passes <code>--base origin/$GITHUB_BASE_REF</code>. The same check
-refuses a submit, an arm and a tooling push that the guard holds. See the
+refuses a submit, an arm and a tooling push that the guard holds. On a clone
+whose <code>origin</code> is on the local forge, the epic's state and its approvals are
+read from the forge, so a forge-hosted <code>.github</code> is guarded too. A held change
+there says the approval cannot be recorded on the forge yet, since
+<code>vrg-design-approval</code> refuses there; its <code>--json</code> then has a <code>null</code> command and
+a <code>note</code> with that wording, and that <code>note</code> appears only with violations. See the
 <a href="../dev/design-guard/">vrg-design-guard reference</a>.</p>
 <table>
 <thead>
@@ -25237,11 +25248,11 @@ refuses a submit, an arm and a tooling push that the guard holds. See the
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>Read-only, in any identity mode; <code>gh</code> able to read the epic and its approvals (a GitHub token) when the repository is guarded</td>
+<td>Read-only, in any identity mode; when the repository is guarded, the epic and its approvals readable: on GitHub with a GitHub token (<code>gh</code>), on a forge clone with the forge's token</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, or any other error</td>
+<td>A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, a forge origin that names no single repo, or any other error</td>
 </tr>
 <tr>
 <td>Exit codes</td>
@@ -27916,7 +27927,7 @@ security-signal job: it files no issue and posts nothing.</p>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>Run in a full-history clone whose <code>origin</code> is the repo; the trusted-authors configuration, naming one human; a token that can move the markers (the admin role or the org automation App)</td>
+<td>Run in a full-history clone whose <code>origin</code> is the repo; the trusted-authors configuration, naming one human; a token that can move the markers (the admin role or the org automation App); not in a clone whose <code>origin</code> is on the local forge, where both forms refuse by name before any GitHub call (the audit reads GitHub, which has no forge path yet)</td>
 </tr>
 <tr>
 <td>Failure mode</td>
