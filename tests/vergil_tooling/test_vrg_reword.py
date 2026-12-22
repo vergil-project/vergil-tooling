@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,7 +19,7 @@ from vergil_tooling.bin.vrg_reword import (
     main,
     parse_args,
 )
-from vergil_tooling.lib import pr_path
+from vergil_tooling.lib import forge_pr_flow, github, pr_path, trust
 from vergil_tooling.lib.pr_workflow import engine
 from vergil_tooling.lib.pr_workflow.freeze import FreezeCheck
 from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
@@ -26,7 +27,6 @@ from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Iterator
-    from pathlib import Path
 
 _MOD = "vergil_tooling.bin.vrg_reword"
 
@@ -439,7 +439,100 @@ def test_reword_on_branch_with_no_pr_pushes_as_today() -> None:
     ):
         rc = vrg_reword._maybe_push("feature/1-x", no_push=False)
     assert rc == 0
-    lookup.assert_called_once_with("feature/1-x")
+    lookup.assert_called_once_with("feature/1-x", judge_untrusted=True)
+    path_push.assert_not_called()
+    run.assert_called_once_with("push", "--force-with-lease", "origin", "feature/1-x")
+
+
+def test_reword_refuses_branch_with_open_untrusted_pr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    refusal = pr_path.UntrustedOpenPRError(
+        "PR #9 on o/r is open into develop on feature/1-x and its author is untrusted: "
+        "the one PR path does not accept it"
+    )
+    with (
+        patch(f"{_MOD}._rev_parse", side_effect=_SHAS.get),
+        patch(f"{_MOD}.pr_path.open_develop_pr_url", side_effect=refusal),
+        patch(f"{_MOD}.pr_path.closed_develop_pr_url") as closed,
+        patch(f"{_MOD}.pr_path.push_to_open_pr") as path_push,
+        patch(f"{_MOD}.git.run") as run,
+    ):
+        rc = vrg_reword._maybe_push("feature/1-x", no_push=False)
+    # Refused, not plain-pushed: the remote branch stays as it was.
+    assert rc == 1
+    closed.assert_not_called()
+    path_push.assert_not_called()
+    run.assert_not_called()
+    err = capsys.readouterr().err
+    assert "feature/1-x was not pushed" in err
+    assert "the one PR path refuses it: PR #9 on o/r is open into develop" in err
+
+
+@pytest.fixture
+def github_branch_prs(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A GitHub clone whose branch lookup is the trust layer's, with its skip records."""
+    monkeypatch.setattr(forge_pr_flow, "on_forge", lambda: False)
+    monkeypatch.setattr(pr_path, "_here", lambda: (Path("/clone"), "o/r"))
+    yield
+
+
+@pytest.mark.parametrize(
+    ("skip", "reason"),
+    [
+        (
+            trust.Skipped(
+                "o/r", 9, "pr", "forker", "2026-12-01T10:00:00Z", "head", "cross-repository"
+            ),
+            "its head is cross-repository",
+        ),
+        (
+            trust.Skipped("o/r", 9, "pr", "rando", "2026-12-01T10:00:00Z", "author", "untrusted"),
+            "its author is untrusted",
+        ),
+    ],
+    ids=["fork", "untrusted-author"],
+)
+def test_reword_refuses_github_branch_with_open_fork_or_untrusted_pr(
+    github_branch_prs: None,
+    skip: trust.Skipped,
+    reason: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The open PR is judged by the trust layer's skip record and its base, never its body.
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    answer = {"baseRefName": "develop", "state": "OPEN"}
+    monkeypatch.setattr(github, "read_json", lambda *_a: answer)
+    with (
+        patch(f"{_MOD}._rev_parse", side_effect=_SHAS.get),
+        patch(f"{_MOD}.pr_path.push_to_open_pr") as path_push,
+        patch(f"{_MOD}.git.run") as run,
+    ):
+        rc = vrg_reword._maybe_push("feature/1-x", no_push=False)
+    assert rc == 1
+    path_push.assert_not_called()
+    run.assert_not_called()
+    err = capsys.readouterr().err
+    assert "feature/1-x was not pushed" in err
+    assert f"PR #9 on o/r is open into develop on feature/1-x and {reason}" in err
+
+
+def test_reword_on_github_branch_with_fork_pr_into_other_base_pushes_as_today(
+    github_branch_prs: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skip = trust.Skipped(
+        "o/r", 9, "pr", "forker", "2026-12-01T10:00:00Z", "head", "cross-repository"
+    )
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: {"baseRefName": "main", "state": "OPEN"})
+    with (
+        patch(f"{_MOD}._rev_parse", side_effect=_SHAS.get),
+        patch(f"{_MOD}.pr_path.push_to_open_pr") as path_push,
+        patch(f"{_MOD}.git.run") as run,
+    ):
+        rc = vrg_reword._maybe_push("feature/1-x", no_push=False)
+    assert rc == 0
     path_push.assert_not_called()
     run.assert_called_once_with("push", "--force-with-lease", "origin", "feature/1-x")
 
@@ -720,7 +813,7 @@ def test_reword_works_on_implementing_branch_end_to_end(
     monkeypatch.chdir(repo)
     origin_before = _git(origin, "rev-parse", "feature/1-x")
     # A branch with no open PR into develop: the local origin is not GitHub.
-    monkeypatch.setattr(pr_path, "open_develop_pr_url", lambda _branch: None)
+    monkeypatch.setattr(pr_path, "open_develop_pr_url", lambda _branch, **_kwargs: None)
 
     rc = main([sha_b, "--type", "feat", "--scope", "core", "--message", "good B message"])
 

@@ -357,7 +357,7 @@ def test_a_github_clone_success_still_says_auto_merge_stays_on(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(forge_pr_flow, "on_forge", lambda: False)
-    monkeypatch.setattr(pr_path, "open_develop_pr_url", lambda _branch: GITHUB_PR_URL)
+    monkeypatch.setattr(pr_path, "open_develop_pr_url", lambda _branch, **_kwargs: GITHUB_PR_URL)
     monkeypatch.setattr(
         pr_path,
         "push_to_open_pr",

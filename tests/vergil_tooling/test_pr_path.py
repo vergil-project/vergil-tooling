@@ -42,6 +42,7 @@ from vergil_tooling.lib.pr_path import (
     BaseMovedError,
     PRPathError,
     PushResult,
+    UntrustedOpenPRError,
     accepts,
     arm,
     merge_method,
@@ -2117,6 +2118,152 @@ def test_open_develop_pr_url_several_open_prs_raise(
 
     with pytest.raises(PRPathError, match=r"has 2 open PRs into develop \(#7, #8\)"):
         pr_path.open_develop_pr_url(BRANCH)
+
+
+def _skip(number: int, cause: str, field_name: str) -> trust.Skipped:
+    """A skip record for an open PR *number* the trust layer left out of the branch lookup."""
+    return trust.Skipped("o/r", number, "pr", "someone", "2026-12-01T10:00:00Z", field_name, cause)
+
+
+def _base_answer(base: str, state: str = "OPEN") -> dict[str, object]:
+    return {"baseRefName": base, "state": state}
+
+
+@pytest.mark.parametrize(
+    ("skip", "reason"),
+    [
+        (_skip(9, trust.CROSS_REPOSITORY, "head"), "its head is cross-repository"),
+        (_skip(9, trust.UNTRUSTED, "author"), "its author is untrusted"),
+    ],
+    ids=["fork", "untrusted-author"],
+)
+def test_judge_untrusted_refuses_open_pr_into_develop(
+    fake: FakeGitHub,
+    clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    skip: trust.Skipped,
+    reason: str,
+) -> None:
+    reads: list[tuple[str, ...]] = []
+
+    def view(*args: str) -> dict[str, object]:
+        reads.append(args)
+        return _base_answer("develop")
+
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", view)
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(UntrustedOpenPRError, match=f"PR #9 on o/r is open into develop .*{reason}"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+    # Judged by metadata alone: only the base and state are read, never the body.
+    assert reads == [("pr", "view", "9", "--repo", "o/r", "--json", "baseRefName,state")]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_base_answer("main"), _base_answer("develop", state="CLOSED")],
+    ids=["other-base", "not-open"],
+)
+def test_judge_untrusted_passes_skipped_pr_not_open_into_develop(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch, answer: dict[str, object]
+) -> None:
+    skip = _skip(9, trust.CROSS_REPOSITORY, "head")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: answer)
+    monkeypatch.chdir(clone)
+
+    assert pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True) is None
+
+
+def test_judge_untrusted_counts_a_trusted_pr_with_an_untrusted_one(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trusted = trust.PRRef(
+        number=7,
+        url=PR,
+        title="t",
+        head=BRANCH,
+        head_oid=HEAD,
+        base="develop",
+        author_role=trust.Role.AGENTS,
+        state="OPEN",
+    )
+    skip = _skip(9, trust.CROSS_REPOSITORY, "head")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([trusted], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: _base_answer("develop"))
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match=r"has 2 open PRs into develop \(#7, #9\)") as info:
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+    assert not isinstance(info.value, UntrustedOpenPRError)
+
+
+def test_judge_untrusted_base_read_failure_raises(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: str) -> object:
+        raise github.GitHubAPIError(1, ("gh", "pr", "view"), output="", stderr="HTTP 502")
+
+    skip = _skip(9, trust.UNTRUSTED, "author")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", fail)
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match=r"reading the base of PR #9 on o/r failed: [\s\S]*502"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+
+
+def test_judge_untrusted_answer_without_a_base_raises(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skip = _skip(9, trust.UNTRUSTED, "author")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: {"state": "OPEN"})
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match="PR #9 on o/r gave no base:"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+
+
+def test_judge_untrusted_answer_without_a_state_raises(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skip = _skip(9, trust.UNTRUSTED, "author")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: {"baseRefName": "develop"})
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match="PR #9 on o/r gave no state:"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+
+
+def test_judge_untrusted_lookup_failure_raises(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> object:
+        raise trust.TrustReadError("prs_for_branch o/r feature/7-fix", "HTTP 502")
+
+    monkeypatch.setattr(trust, "prs_for_branch", fail)
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match=f"reading the open PRs on {BRANCH} failed: .*502"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+
+
+def test_judge_untrusted_leaves_the_default_lookup_as_it_was(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skip = _skip(9, trust.CROSS_REPOSITORY, "head")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+
+    def never(*_args: str) -> object:
+        raise AssertionError("the default lookup reads no skipped PR")
+
+    monkeypatch.setattr(github, "read_json", never)
+    monkeypatch.chdir(clone)
+
+    assert pr_path.open_develop_pr_url(BRANCH) is None
 
 
 def test_open_develop_pr_url_outside_a_github_clone_raises(
