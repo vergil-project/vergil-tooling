@@ -49,6 +49,7 @@ class Pull:
     *state* is the forge's ``open`` or ``closed``; a merged PR is ``closed`` with
     *merged* true and *merge_sha* its merge commit (``None`` until it has one).
     *same_repo* is true when the head is in the base repository, not a fork.
+    *body* is the PR's description; the forge's null for an empty one is ``""``.
     """
 
     number: int
@@ -63,6 +64,7 @@ class Pull:
     author: str
     created_at: str
     same_repo: bool
+    body: str = ""
 
     @property
     def status(self) -> Literal["merged", "closed", "open"]:
@@ -208,7 +210,18 @@ def _pull(row: object, repo: str) -> Pull:
         author=row_text(row_object(row, "user", repo), "login", repo),
         created_at=row_text(row, "created_at", repo),
         same_repo=head_repo_name is not None and head_repo_name == base_repo_name,
+        body=_body(row, repo),
     )
+
+
+def _body(row: object, repo: str) -> str:
+    """A PR's description: its text, or ``""`` for the forge's null (an empty body)."""
+    value = row_field(row, "body", repo, nullable=True)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ForgejoError(200, "GET", repo, f"the forge row for {repo} has a non-text 'body'")
+    return value
 
 
 def _bool(row: object, key: str, repo: str) -> bool:

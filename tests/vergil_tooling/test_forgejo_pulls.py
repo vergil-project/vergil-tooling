@@ -170,6 +170,17 @@ def test_get_pull_with_a_null_head_repo_is_not_same_repo(fake: ForgeFake) -> Non
     assert pulls.get_pull(ForgejoClient(fake.origin, "t"), _SLUG, 11).same_repo is False
 
 
+def test_get_pull_serves_its_body(fake: ForgeFake) -> None:
+    fake.add_pull(12, head="feature/12-a", body="Closes #12\n")
+    assert pulls.get_pull(ForgejoClient(fake.origin, "t"), _SLUG, 12).body == "Closes #12\n"
+
+
+def test_get_pull_with_a_null_body_has_an_empty_body(fake: ForgeFake) -> None:
+    fake.add_pull(13, head="feature/13-a")
+    fake.pulls[13]["body"] = None
+    assert pulls.get_pull(ForgejoClient(fake.origin, "t"), _SLUG, 13).body == ""
+
+
 def test_get_pull_of_an_unknown_number_is_the_forge_404(fake: ForgeFake) -> None:
     with pytest.raises(ForgejoError) as exc:
         pulls.get_pull(ForgejoClient(fake.origin, "t"), _SLUG, 99)
@@ -188,6 +199,8 @@ _RESHAPED: list[tuple[Callable[[dict[str, Any]], None], str]] = [
     (lambda r: r["head"].__setitem__("sha", None), "null 'sha'"),
     (lambda r: r["base"].__setitem__("repo", None), "null 'repo'"),
     (lambda r: r.__delitem__("html_url"), "'html_url'"),
+    (lambda r: r.__setitem__("body", 4), "non-text 'body'"),
+    (lambda r: r.__delitem__("body"), "'body'"),
 ]
 
 
