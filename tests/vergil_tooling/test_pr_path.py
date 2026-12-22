@@ -2902,21 +2902,17 @@ def test_design_guard_applies_only_with_an_epics_tree(
 
 
 @pytest.mark.parametrize("on_forge", [False, True], ids=["github", "forge"])
-def test_design_guard_refusal_hands_out_the_command_only_off_the_forge(
+def test_design_guard_refusal_hands_out_the_command_on_github_and_the_forge(
     monkeypatch: pytest.MonkeyPatch, on_forge: bool
 ) -> None:
-    """On a forge no approval can be recorded, so the refusal names no command to run."""
+    """The approval command is handed out the same way on the forge: it posts there too."""
     monkeypatch.setattr(trust, "on_forge", lambda: on_forge)
     command = GUARD_COMMAND.format(head="h")
     text = pr_path.design_guard_refusal(
         design_guard.GuardResult(violations=[PLAN_CHANGE], command=command)
     )
     assert text.startswith(f"the design-source guard refuses it: modify {PLAN} needs")
-    if on_forge:
-        assert text.endswith("the design-source approval cannot be recorded on the forge yet")
-        assert "vrg-design-approval" not in text
-    else:
-        assert text.endswith(f"the human runs: {command}")
+    assert text.endswith(f"the human runs: {command}")
 
 
 def test_design_guard_applies_names_a_missing_base(epics_repo: Path) -> None:

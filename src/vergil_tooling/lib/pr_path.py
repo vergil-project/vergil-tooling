@@ -447,19 +447,12 @@ def _has_epics_tree(repo_root: Path, rev: str) -> bool:
     return bool(listing)
 
 
-#: What the design guard says in place of the approval command on a forge clone: no approval can
-#: be recorded there yet (``vrg-design-approval`` refuses), so no command is handed out.
-FORGE_APPROVAL_UNAVAILABLE = "the design-source approval cannot be recorded on the forge yet"
-
-
 def design_approval_step(command: str | None) -> str:
     """The next step the guard gives for a change it holds: the approval command for the human.
 
-    On a forge clone no approval can be recorded yet (``vrg-design-approval`` refuses there),
-    so the command is not handed out; the step says so instead (:data:`FORGE_APPROVAL_UNAVAILABLE`).
+    The same on a forge clone and on GitHub: ``vrg-design-approval`` posts the approval on
+    either, as the human.
     """
-    if trust.on_forge():
-        return FORGE_APPROVAL_UNAVAILABLE
     return f"the human runs: {command}"
 
 

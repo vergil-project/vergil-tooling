@@ -322,8 +322,8 @@ def test_guard_cli_judges_a_forge_home_on_the_forge(
     assert vrg_design_guard.main(["--base", "develop"]) == 3
     out = capsys.readouterr().out
     assert f"modify {PLAN}" in out
-    assert "the design-source approval cannot be recorded on the forge yet" in out
-    assert "vrg-design-approval" not in out
+    assert f"the human runs: vrg-design-approval --base develop --head {repo.head()}" in out
+    assert "cannot be recorded on the forge" not in out
 
 
 def test_guard_cli_passes_an_approved_change_on_a_forge_home(
@@ -367,17 +367,15 @@ def test_guard_cli_json_on_a_forge_home_lists_the_violation(
     assert [v["path"] for v in payload["violations"]] == [PLAN]
 
 
-def test_guard_cli_json_on_a_forge_home_has_no_approval_command(
+def test_guard_cli_json_on_a_forge_home_names_the_approval_command(
     repo: Repo, forge_home: ForgeFake, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """On a forge the JSON carries no approval command, and the note gives the forge wording."""
+    """On a forge the JSON names the approval command, as on GitHub, with no note."""
     _modify_plan(repo)
     assert vrg_design_guard.main(["--base", "develop", "--json"]) == 3
-    out = capsys.readouterr().out
-    assert "vrg-design-approval" not in out
-    payload = json.loads(out)
-    assert payload["command"] is None
-    assert payload["note"] == "the design-source approval cannot be recorded on the forge yet"
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["command"] == f"vrg-design-approval --base develop --head {repo.head()}"
+    assert "note" not in payload
     assert payload["guarded"] is True
     assert [v["path"] for v in payload["violations"]] == [PLAN]
 
