@@ -6,7 +6,7 @@ human**, from the human's own shell. Before posting, each:
 - needs an interactive terminal (:func:`is_interactive`), since the text is
   shown and confirmed at a prompt;
 - refuses unless its credentials post as the one human login
-  (:func:`require_login`);
+  (:func:`require_login`, or :func:`require_forge_login` on a forge clone);
 - prints the text exactly as it will be posted, with its byte length and
   SHA-256 (:func:`show`).
 """
@@ -17,6 +17,8 @@ import hashlib
 import sys
 
 from vergil_tooling.lib import github
+from vergil_tooling.lib.forgejo import account as forge_account
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
 from vergil_tooling.lib.rulings import RulingError
 
 
@@ -45,6 +47,31 @@ def require_login(human: str, prog: str) -> None:
         msg = (
             f"these credentials post as a login other than the human login {human};"
             f" run {prog} in the human's own shell, logged in to gh as {human}"
+        )
+        raise RulingError(msg)
+
+
+def require_forge_login(human: str, prog: str) -> None:
+    """Refuse unless the forge credential in this shell posts as ``human``.
+
+    The forge's counterpart of :func:`require_login`, for a clone whose ``origin``
+    is on the forge: the login is read with ``GET /user`` on the machine's own
+    forge credential (:func:`forge_client`), so an agent guest, whose token is the
+    agent's, is refused. ``prog`` names the command in the refusal. The login
+    found is never echoed.
+    """
+    try:
+        login = forge_account.authenticated_login(forge_client())
+    except (ForgejoError, ForgeCredentialError) as exc:
+        msg = (
+            "cannot read the login these credentials post as (GET /user on the forge failed;"
+            f" run {prog} in the human's own shell, with the human's forge token): {exc}"
+        )
+        raise RulingError(msg) from exc
+    if login != human:
+        msg = (
+            f"these credentials post as a login other than the human login {human};"
+            f" run {prog} in the human's own shell, with the human's forge token as {human}"
         )
         raise RulingError(msg)
 

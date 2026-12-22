@@ -1682,15 +1682,16 @@ refuses in an agent identity mode, without an interactive terminal, and
 unless `gh api user` reports the one human login of the trusted-authors
 configuration. It re-reads each epic before posting and refuses if its
 trusted comments changed while the prompt waited. In a clone whose `origin` is
-on the local forge it refuses by name and posts nothing: an approval is posted
-on GitHub, and the forge has no path for it yet. See the
+on the local forge the home is the one `owner/repo` the origin names, and the
+approval is posted on the forge as the login the human's forge token holds,
+checked against the human login the same way. See the
 [vrg-design-approval reference](dev/design-approval.md).
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_design_approval` (library: `lib/design_approval.py`, `lib/design_guard.py`) |
 | Args | `--base <ref> [--head HEAD]` |
-| Preconditions | The human's own shell (not an agent identity), an interactive terminal, `gh` logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change; not in a clone whose `origin` is on the local forge |
+| Preconditions | The human's own shell (not an agent identity), an interactive terminal, `gh` (or, on a forge clone, the human's forge token) logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change |
 | Failure mode | A refusal, a declined prompt or an error prints the reason on stderr and exits 1. Nothing is posted for an epic whose comment did not land; a failed post is never retried, and the error says whether it landed, did not land (re-running is safe) or cannot be told |
 | Exit codes | 0 every needed approval posted, or none needed; 1 refused, declined or error; 2 bad arguments |
 | Status | Active |
@@ -1706,10 +1707,8 @@ matches. It is read-only: it posts nothing, needs no identity, and is not a
 guard` and exits 0. CI passes `--base origin/$GITHUB_BASE_REF`. The same check
 refuses a submit, an arm and a tooling push that the guard holds. On a clone
 whose `origin` is on the local forge, the epic's state and its approvals are
-read from the forge, so a forge-hosted `.github` is guarded too. A held change
-there says the approval cannot be recorded on the forge yet, since
-`vrg-design-approval` refuses there; its `--json` then has a `null` command and
-a `note` with that wording, and that `note` appears only with violations. See the
+read from the forge, so a forge-hosted `.github` is guarded too, and a held
+change names the same `vrg-design-approval` command there. See the
 [vrg-design-guard reference](dev/design-guard.md).
 
 | Attribute | Value |

@@ -164,8 +164,9 @@ GitHub call and is not refused, so a forge-aware path runs through the forge:
 with no forge path yet (`vrg-epic-*`, `vrg-issue-create`, `vrg-intake-*`,
 `vrg-queue`, `vrg-ruling*`, `vrg-scope-change`, `vrg-design-round` and the rest)
 is refused when it calls GitHub. The error names `vrg-forge-issue` for issues
-and `vrg-forge-pr` for pull requests. `vrg-epic-docs`, `vrg-agent-audit` and
-`vrg-design-approval` refuse by name before any GitHub call instead, and
+and `vrg-forge-pr` for pull requests. `vrg-epic-docs` and `vrg-agent-audit` refuse by name before any GitHub call
+instead, and `vrg-design-approval` posts its approval on the forge through the
+forge client, as the human's forge login;
 `vrg-design-guard` judges a forge-hosted `.github` on the forge. Only `origin` counts, so a `github`
 remote beside a forge `origin` is still refused. The release-time tools read
 GitHub on purpose and stay allowed: `vrg-release` and every `vrg-release-*`

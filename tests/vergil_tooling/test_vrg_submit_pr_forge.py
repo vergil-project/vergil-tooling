@@ -580,7 +580,7 @@ def test_design_guard_at_submit_holds_an_unapproved_change_on_the_forge(
         )
     message = str(exc.value)
     assert "modify epics/12-a/plan.md" in message
-    assert "the design-source approval cannot be recorded on the forge yet" in message
+    assert f"the human runs: vrg-design-approval --base origin/develop --head {head}" in message
     assert "Nothing was pushed and no PR was opened" in message
 
 

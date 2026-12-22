@@ -19,16 +19,15 @@ epic's state is read from the forge, and its approvals through the trust layer,
 so a forge-hosted ``.github`` with an ``epics/`` tree is guarded as a GitHub one
 is. A forge origin that names no single ``owner/repo`` exits 1, since the guard
 cannot tell which repo it is. Any other forge clone is not guarded and exits 0.
-A forge approval cannot be recorded yet (``vrg-design-approval`` refuses on the
-forge), so a violation there says so instead of naming that command. GitHub
-origins are judged as before.
+A violation names the ``vrg-design-approval`` command on the forge as on GitHub,
+since that command posts the approval on either. GitHub origins are judged as
+before.
 
 Exit codes: ``0`` no violation (or nothing to guard), ``3`` violations, listed
 with the ``vrg-design-approval`` command for the human to run, ``1`` any failure,
 which is named (a failed read never passes), ``2`` a usage error. ``--json``
-prints the result as one JSON object on stdout, for CI. On a forge clone with
-violations its ``command`` is ``null`` and a ``note`` gives the forge wording
-instead; a forge clone with no violations has no ``note``.
+prints the result as one JSON object on stdout, for CI, with the same
+``command`` on the forge and on GitHub.
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import design_guard, forge_access, git, github, pr_path, trust
+from vergil_tooling.lib import design_guard, forge_access, git, github, pr_path
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
@@ -143,10 +142,8 @@ def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
 def _payload(result: design_guard.GuardResult | None) -> dict[str, object]:
     """The ``--json`` result: whether the guard ran, each violation and the approval command.
 
-    On a forge clone with violations the command is ``None``, since no approval can be recorded
-    there, and a ``note`` carries the forge wording the text output gives instead. A forge clone
-    with no violations has no ``note``, as the text output prints no forge step then. On GitHub
-    the shape is the same without the ``note``. An unguarded result is the same everywhere.
+    The shape is the same on the forge and on GitHub: the approval command names
+    ``vrg-design-approval``, which posts on either. An unguarded result is the same everywhere.
     """
     if result is None:
         return {"guarded": False, "violations": [], "command": None}
@@ -160,15 +157,11 @@ def _payload(result: design_guard.GuardResult | None) -> dict[str, object]:
         }
         for change in result.violations
     ]
-    payload: dict[str, object] = {
+    return {
         "guarded": True,
         "violations": violations,
         "command": result.command,
     }
-    if violations and trust.on_forge():
-        payload["command"] = None
-        payload["note"] = pr_path.FORGE_APPROVAL_UNAVAILABLE
-    return payload
 
 
 def _report(result: design_guard.GuardResult | None, *, as_json: bool) -> int:
