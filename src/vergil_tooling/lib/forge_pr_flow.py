@@ -12,7 +12,7 @@ import re
 
 from vergil_tooling.lib import forge_access, git, github, trust
 from vergil_tooling.lib.forgejo import pulls
-from vergil_tooling.lib.forgejo.client import forge_client
+from vergil_tooling.lib.forgejo.client import ForgejoClient, ForgejoError, forge_client
 
 
 class ForgeFlowError(Exception):
@@ -79,3 +79,48 @@ def read_pull(pr: str) -> tuple[str, pulls.Pull]:
             raise ForgeFlowError(f"{pr!r} is neither a PR number nor a PR URL on this forge")
         repo, number = parsed
     return repo, pulls.get_pull(forge_client(), repo, number)
+
+
+def open_pull(repo: str, head: str, base: str, title: str, body: str, head_sha: str) -> str:  # noqa: PLR0913
+    """Open the PR of *head* into *base* on *repo* and return its URL.
+
+    One create request, never retried. When it fails, the open PR of *head* into
+    *base* is adopted only if it is this submit's PR: its head commit is *head_sha*,
+    its title is *title*, and its head is in *repo*, not a fork. Any other open PR,
+    or none at all, is a :class:`ForgeFlowError` naming what failed.
+    """
+    c = forge_client()
+    try:
+        number = pulls.create_pull(c, repo, head, base, title, body)
+    except ForgejoError as exc:
+        return _adopt(c, repo, head, base, title, head_sha, exc)
+    return pulls.pull_url(c, repo, number)
+
+
+def _adopt(  # noqa: PLR0913
+    c: ForgejoClient, repo: str, head: str, base: str, title: str, head_sha: str, cause: ForgejoError
+) -> str:
+    """The URL of the open PR of *head* into *base* that a failed create left, when it is ours."""
+    open_prs = [
+        pull
+        for pull in pulls.pulls_for_branch(c, repo, head, state="open")
+        if pull.base == base
+    ]
+    what = f"could not open a PR of {head} into {base} on {repo}: {cause}"
+    if not open_prs:
+        raise ForgeFlowError(what) from cause
+    if len(open_prs) == 1 and _is_this_submit(open_prs[0], head_sha, title):
+        return open_prs[0].url
+    named = "; ".join(
+        f"PR #{pull.number} ({pull.url}) at {pull.head_sha[:12]}, titled {pull.title!r}"
+        for pull in open_prs
+    )
+    raise ForgeFlowError(
+        f"{what}; an open PR of that branch is not this submit's PR (it is at "
+        f"{head_sha[:12]} titled {title!r}), so it is not adopted: {named}"
+    ) from cause
+
+
+def _is_this_submit(pull: pulls.Pull, head_sha: str, title: str) -> bool:
+    """Whether *pull* is the PR a submit opens: at its head commit, titled as it, from this repo."""
+    return pull.head_sha == head_sha and pull.title == title and pull.same_repo

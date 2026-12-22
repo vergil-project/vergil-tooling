@@ -158,3 +158,76 @@ def test_read_pull_propagates_a_forge_read_failure(
     with pytest.raises(ForgejoError) as exc:
         forge_pr_flow.read_pull(f"{ORIGIN}{SLUG}/pulls/99")
     assert exc.value.status == 404  # noqa: PLR2004
+
+
+# -- open_pull ------------------------------------------------------------------
+
+HEAD = "feature/7-a"
+HEAD_SHA = "a" * 40
+CREATE_PATH = f"/api/v1/repos/{SLUG}/pulls"
+
+
+def test_open_pull_makes_one_create_request_and_returns_its_url(fake: ForgeFake) -> None:
+    url = forge_pr_flow.open_pull(SLUG, HEAD, "develop", "T", "the body", HEAD_SHA)
+    assert url == f"{fake.origin}{SLUG}/pulls/100"
+    posts = fake.calls("POST")
+    assert [(path, payload) for _method, path, _auth, payload in posts] == [
+        (CREATE_PATH, {"head": HEAD, "base": "develop", "title": "T", "body": "the body"})
+    ]
+
+
+def test_open_pull_never_asks_for_a_merge(fake: ForgeFake) -> None:
+    forge_pr_flow.open_pull(SLUG, HEAD, "develop", "T", "", HEAD_SHA)
+    assert [path for _method, path, _auth, _payload in fake.calls()] == [CREATE_PATH]
+
+
+def test_open_pull_adopts_the_pr_a_failed_create_left(fake: ForgeFake) -> None:
+    fake.force("POST", CREATE_PATH, 409, {"message": "pull request already exists"})
+    fake.add_pull(7, head=HEAD, title="T", head_sha=HEAD_SHA)
+    url = forge_pr_flow.open_pull(SLUG, HEAD, "develop", "T", "", HEAD_SHA)
+    assert url == f"{fake.origin}{SLUG}/pulls/7"
+
+
+@pytest.mark.parametrize(
+    ("head_sha", "title", "same_repo"),
+    [
+        ("b" * 40, "T", True),
+        (HEAD_SHA, "another title", True),
+        (HEAD_SHA, "T", False),
+    ],
+    ids=["other-head", "other-title", "a-fork"],
+)
+def test_open_pull_refuses_another_open_pr_of_the_branch(
+    fake: ForgeFake, head_sha: str, title: str, same_repo: bool
+) -> None:
+    fake.force("POST", CREATE_PATH, 409, {"message": "pull request already exists"})
+    fake.add_pull(7, head=HEAD, head_sha=head_sha, title=title, same_repo=same_repo)
+    with pytest.raises(forge_pr_flow.ForgeFlowError, match="not this submit's PR") as exc:
+        forge_pr_flow.open_pull(SLUG, HEAD, "develop", "T", "", HEAD_SHA)
+    assert f"PR #7 ({fake.origin}{SLUG}/pulls/7)" in str(exc.value)
+    assert isinstance(exc.value.__cause__, ForgejoError)
+
+
+def test_open_pull_refuses_several_open_prs_of_the_branch(fake: ForgeFake) -> None:
+    fake.force("POST", CREATE_PATH, 409, {"message": "pull request already exists"})
+    fake.add_pull(7, head=HEAD, title="T", head_sha=HEAD_SHA)
+    fake.add_pull(8, head=HEAD, title="T", head_sha=HEAD_SHA)
+    with pytest.raises(forge_pr_flow.ForgeFlowError, match="not this submit's PR") as exc:
+        forge_pr_flow.open_pull(SLUG, HEAD, "develop", "T", "", HEAD_SHA)
+    assert f"PR #7 ({fake.origin}{SLUG}/pulls/7)" in str(exc.value)
+    assert f"PR #8 ({fake.origin}{SLUG}/pulls/8)" in str(exc.value)
+
+
+def test_open_pull_names_the_failed_create_when_no_pr_is_open(fake: ForgeFake) -> None:
+    fake.force("POST", CREATE_PATH, 409, {"message": "pull request already exists"})
+    with pytest.raises(forge_pr_flow.ForgeFlowError, match="could not open a PR of") as exc:
+        forge_pr_flow.open_pull(SLUG, HEAD, "develop", "T", "", HEAD_SHA)
+    assert f"could not open a PR of {HEAD} into develop on {SLUG}" in str(exc.value)
+    assert isinstance(exc.value.__cause__, ForgejoError)
+
+
+def test_open_pull_ignores_an_open_pr_into_another_base(fake: ForgeFake) -> None:
+    fake.force("POST", CREATE_PATH, 409, {"message": "pull request already exists"})
+    fake.add_pull(7, head=HEAD, base="release", title="T", head_sha=HEAD_SHA)
+    with pytest.raises(forge_pr_flow.ForgeFlowError, match="could not open a PR of"):
+        forge_pr_flow.open_pull(SLUG, HEAD, "develop", "T", "", HEAD_SHA)
