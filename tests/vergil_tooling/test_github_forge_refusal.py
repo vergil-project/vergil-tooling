@@ -54,7 +54,19 @@ _REFUSED_TOOLS = (
     "vrg-pr-review-comments",
     "vrg-activity-log",
     "vrg-branch-sweep",
+    "vrg-release-group",
+    "vrg-security-record",
 )
+
+# The refused tools with a tool-specific message (spec section 7.3 and 7.11, G13).
+_SPECIFIC_MESSAGE_WORDING = {
+    "vrg-security-record": (
+        "labelled `security`",
+        "vrg-forge-issue create --label security",
+        "is not rebuilt on the forge",
+    ),
+    "vrg-release-group": ("GitHub-only", "releases are the human's", "run it from a GitHub clone"),
+}
 
 # Refused tools whose first read is the trust layer's, which takes the forge path in a
 # forge clone: they reach no GitHub call before that read, so the refusal fires only if
@@ -63,16 +75,21 @@ _TRUST_FIRST_TOOLS = ("vrg-intake-route", "vrg-non-review-item", "vrg-ruling", "
 # Refused tools that name their refusal before any GitHub call (their own tests check it):
 # vrg-epic-docs refuses at the top of its main, so the GitHub refusal here never fires for it.
 _NAMED_REFUSAL_TOOLS = ("vrg-epic-docs",)
+# vrg-security-record's sync stops at its origin check (not a github.com repo) before
+# any GitHub call, so it has its own tests below rather than the refusal-first test.
+_SECURITY_RECORD_TOOLS = ("vrg-security-record",)
 _CALL_FIRST_TOOLS = tuple(
     tool
     for tool in _REFUSED_TOOLS
-    if tool not in _TRUST_FIRST_TOOLS and tool not in _NAMED_REFUSAL_TOOLS
+    if tool not in _TRUST_FIRST_TOOLS
+    and tool not in _NAMED_REFUSAL_TOOLS
+    and tool not in _SECURITY_RECORD_TOOLS
 )
 
-# The release-time tools that read GitHub on purpose.
+# The release-time tools that read GitHub on purpose. vrg-release-group is refused
+# (a GitHub-only coordinated release group, spec section 7.11 G13), not allowed.
 _ALLOWED_TOOLS = (
     "vrg-release",
-    "vrg-release-group",
     "vrg-release-lock",
     "vrg-release-record",
     "vrg-release-validate-inputs",
@@ -111,6 +128,8 @@ _TOOL_ARGV: dict[str, list[str]] = {
     "vrg-pr-review-comments": ["--repo", _REPO, "--pr", "1"],
     "vrg-activity-log": ["--org", "vergil-project"],
     "vrg-branch-sweep": ["--repo", _REPO],
+    "vrg-release-group": ["list", "--epic", f"{_REPO}#1"],
+    "vrg-security-record": ["sync"],
 }
 
 
@@ -507,4 +526,101 @@ def test_forge_path_tool_that_calls_gh_is_refused_in_a_forge_clone(
         github.run("issue", "list")
     assert str(exc.value.code).startswith("ERROR: vrg-issue-read: ")
     assert "vrg-forge-issue" in str(exc.value.code)
+    assert _gh_calls(spawned) == []
+
+
+# -- the tool-specific refusal messages (spec section 7.3 and 7.11, G13) -------
+
+_GITHUB_ONLY_TOOLS = ("vrg-release-group", "vrg-security-record")
+
+
+@pytest.mark.parametrize("tool", _GITHUB_ONLY_TOOLS)
+def test_github_only_tool_is_not_refused_in_a_github_clone(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spawned: list[list[str]], tool: str
+) -> None:
+    _record_forge_file(home)
+    repo = _clone(tmp_path, _GITHUB_URL)
+    monkeypatch.chdir(repo)
+    _set_tool(monkeypatch, tool)
+    assert github.refuse_in_forge_clone() is None
+    assert _gh_calls(spawned) == []
+
+
+@pytest.mark.parametrize(("tool", "wording"), sorted(_SPECIFIC_MESSAGE_WORDING.items()))
+def test_tool_specific_refusal_message_names_its_forge_path(
+    forge_clone: Path, monkeypatch: pytest.MonkeyPatch, tool: str, wording: tuple[str, ...]
+) -> None:
+    _set_tool(monkeypatch, tool)
+    with pytest.raises(github.ForgeCloneError) as exc:
+        github.refuse_in_forge_clone()
+    message = str(exc.value.code)
+    assert message.startswith(f"ERROR: {tool}: ")
+    assert "vrg-forge-issue" in message
+    assert "vrg-forge-pr" in message
+    for text in wording:
+        assert text in message
+    assert "has no forge path yet" not in message
+
+
+@pytest.mark.parametrize("tool", [t for t in _REFUSED_TOOLS if t not in _SPECIFIC_MESSAGE_WORDING])
+def test_other_refused_tools_keep_the_generic_message(
+    forge_clone: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    _set_tool(monkeypatch, tool)
+    with pytest.raises(github.ForgeCloneError) as exc:
+        github.refuse_in_forge_clone()
+    message = str(exc.value.code)
+    assert message.endswith(f" {tool} has no forge path yet, so it stays refused in a forge clone.")
+    assert "labelled" not in message
+    assert "GitHub-only" not in message
+
+
+def test_release_group_main_refuses_with_its_message_and_spawns_no_gh(
+    forge_clone: Path,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = importlib.import_module("vergil_tooling.bin.vrg_release_group")
+    _set_tool(monkeypatch, "vrg-release-group")
+    with pytest.raises(github.ForgeCloneError) as exc:
+        module.main(_TOOL_ARGV["vrg-release-group"])
+    message = str(exc.value.code)
+    assert message.startswith("ERROR: vrg-release-group: ")
+    assert "GitHub-only" in message
+    assert _gh_calls(spawned) == []
+
+
+def test_security_record_create_refuses_with_its_message_and_spawns_no_gh(
+    forge_clone: Path,
+    trusted: None,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """``create`` reads its files, then reaches its first GitHub call and is refused there."""
+    module = importlib.import_module("vergil_tooling.bin.vrg_security_record")
+    body = tmp_path / "body.md"
+    body.write_text("A neutral body.\n", encoding="utf-8")
+    details = tmp_path / "details.md"
+    details.write_text("A summary line.\n\nThe details.\n", encoding="utf-8")
+    _set_tool(monkeypatch, "vrg-security-record")
+    with pytest.raises(github.ForgeCloneError) as exc:
+        module.main(
+            [
+                "create",
+                "--repo",
+                _REPO,
+                "--title",
+                "A neutral title",
+                "--body-file",
+                str(body),
+                "--details-file",
+                str(details),
+                "--severity",
+                "low",
+            ]
+        )
+    message = str(exc.value.code)
+    assert message.startswith("ERROR: vrg-security-record: ")
+    assert "labelled `security`" in message
     assert _gh_calls(spawned) == []
