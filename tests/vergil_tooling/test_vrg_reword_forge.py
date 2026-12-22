@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from unittest.mock import MagicMock
 
 import pytest
@@ -317,7 +317,9 @@ def test_a_failed_read_of_the_closed_prs_refuses_the_push_and_nothing_is_pushed(
     _pull(forge, state="closed")
     real_pulls_for_branch = forge_pulls.pulls_for_branch
 
-    def read(client: ForgejoClient, repo: str, branch: str, *, state: str) -> object:
+    def read(
+        client: ForgejoClient, repo: str, branch: str, *, state: Literal["open", "all"]
+    ) -> list[forge_pulls.Pull]:
         if state == "all":
             raise ForgejoError(500, "GET", f"/repos/{repo}/pulls", "forge down")
         return real_pulls_for_branch(client, repo, branch, state=state)
