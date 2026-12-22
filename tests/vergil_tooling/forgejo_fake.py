@@ -103,11 +103,13 @@ class ForgeFake:
         merge_sha: str | None = None,
         same_repo: bool = True,
         created_at: str = "2026-01-01T00:00:00Z",
+        body: str = "",
     ) -> None:
         """Add PR *number*; the row is the forge's shape (state ``open`` or ``closed``).
 
         *head_sha* defaults to the PR number, written in hex to forty digits. A fork
-        (``same_repo=False``) has a head repository other than the base's.
+        (``same_repo=False``) has a head repository other than the base's. *body* is
+        the PR's description, served as the row's ``body``.
         """
         head_repo = f"{OWNER}/{REPO}" if same_repo else f"fork-owner/{REPO}"
         self.pulls[number] = {
@@ -125,6 +127,7 @@ class ForgeFake:
             "merge_commit_sha": merge_sha,
             "user": {"login": author},
             "created_at": created_at,
+            "body": body,
         }
 
     def merge_pull(self, number: int, *, merge_sha: str = "f" * 40) -> None:

@@ -1,0 +1,360 @@
+"""Tests for the forge branch of vrg-submit-pr (spec 7.11 G5, vergil-tooling#5951).
+
+A forge clone opens its PR on the fake forge (:class:`ForgeFake`), runs the same
+gates and provenance check, and turns no auto-merge on. Every GitHub read or
+GitHub-only step is replaced by a function that fails the test if a forge clone
+calls it: the release lock, ``gh``, ``pr_path.arm``, the GitHub provenance check
+and the coordinated-release guard.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
+
+import pytest
+
+from tests.vergil_tooling.forgejo_fake import OWNER, REPO, ForgeFake
+from vergil_tooling.bin import vrg_submit_pr as submit
+from vergil_tooling.bin.vrg_submit_pr import (
+    EXIT_NOT_ALL_MERGED,
+    SubmitSummary,
+    _check_coordinated,
+    _check_provenance,
+    _closed_unmerged_ways_on,
+    _create_or_adopt,
+    _finish,
+    _held_back,
+    _reject_if_cross_repo,
+    _run,
+    _Submission,
+    _SubmitFailedError,
+    _SubmitRun,
+    parse_args,
+)
+from vergil_tooling.lib import (
+    coordinated_guard,
+    forge_access,
+    forge_pr_flow,
+    git,
+    github,
+    pr_path,
+    pr_provenance,
+    progress,
+    trust,
+    trusted_authors,
+)
+from vergil_tooling.lib.forgejo.client import ForgejoClient, ForgejoError
+from vergil_tooling.lib.release_lock import status as lock_status
+from vergil_tooling.lib.release_lock import submit_guard
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+SLUG = f"{OWNER}/{REPO}"
+BRANCH = "feature/7-a"
+SHA = "a" * 40
+CREATE_PATH = f"/api/v1/repos/{SLUG}/pulls"
+CONFLICT = {"message": "pull request already exists"}
+HUMAN = "human"
+AGENT = "agent"
+
+
+def _forbid(name: str) -> Callable[..., object]:
+    """A stand-in that fails the test: a forge clone must not reach *name*."""
+
+    def _raise(*_args: object, **_kwargs: object) -> object:
+        msg = f"{name} was called on a forge clone; a forge clone must not reach it"
+        raise AssertionError(msg)
+
+    return _raise
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
+    """This clone is a forge clone on the fake forge, whose origin is the fake's own URL.
+
+    Every GitHub read or GitHub-only step is forbidden; a test that needs one re-patches it.
+    The trusted authors are a fixed set, so no test reads the machine's configuration.
+    """
+    with ForgeFake() as forge:
+        origin = forge.origin
+        monkeypatch.setattr(forge_pr_flow, "forge_client", lambda: ForgejoClient(origin, "t"))
+        monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: origin)
+        monkeypatch.setattr(forge_pr_flow, "on_forge", lambda: True)
+        monkeypatch.setattr(git, "remote_url", lambda remote="origin": f"{origin}{SLUG}.git")
+        monkeypatch.setattr(
+            submit, "load_trusted_authors", lambda: _authors(human=(HUMAN,), agents=(AGENT,))
+        )
+        monkeypatch.setattr(submit, "_run_gates", MagicMock())
+        monkeypatch.setattr(submit, "_require_origin_head", MagicMock())
+        monkeypatch.setattr(submit, "_recheck_batch", MagicMock())
+        for name in ("_lock_gate", "_run_push_mode", "_run_relay", "_run_cli_mode"):
+            monkeypatch.setattr(submit, name, _forbid(name))
+        for name in ("_run_template_mode", "_chain_finalize", "_arm"):
+            monkeypatch.setattr(submit, name, _forbid(name))
+        monkeypatch.setattr(github, "current_repo", _forbid("github.current_repo"))
+        monkeypatch.setattr(github, "create_pr", _forbid("github.create_pr"))
+        monkeypatch.setattr(pr_path, "arm", _forbid("pr_path.arm"))
+        monkeypatch.setattr(pr_path, "describe_state", _forbid("pr_path.describe_state"))
+        monkeypatch.setattr(pr_provenance, "check_pr", _forbid("pr_provenance.check_pr"))
+        monkeypatch.setattr(coordinated_guard, "check", _forbid("coordinated_guard.check"))
+        monkeypatch.setattr(lock_status, "origin_repo", _forbid("lock_status.origin_repo"))
+        monkeypatch.setattr(submit_guard, "clear", _forbid("submit_guard.clear"))
+        yield forge
+
+
+def _authors(*, human: tuple[str, ...], agents: tuple[str, ...]) -> trusted_authors.TrustedAuthors:
+    return trusted_authors.TrustedAuthors(human=human, agents=agents)
+
+
+def _pr_url(fake: ForgeFake, number: int) -> str:
+    return f"{fake.origin}{SLUG}/pulls/{number}"
+
+
+def _submission(**overrides: Any) -> _Submission:
+    fields: dict[str, Any] = {
+        "branch": BRANCH,
+        "base": "develop",
+        "title": "T",
+        "pr_body": "the body",
+        "issue_refs": ["#7"],
+        "links": [("Closes", "#7")],
+        "expected_head": SHA,
+        "push": False,
+        "record_in": None,
+    }
+    fields.update(overrides)
+    return _Submission(**fields)
+
+
+# -- _run: the refusals and the lock gate ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "reason"),
+    [
+        (["--release"], "releases are the human's on a forge"),
+        (["--push"], "push mode is the GitHub one-PR path"),
+        (["--force-with-lease"], "push mode is the GitHub one-PR path"),
+        (["feature/7-a"], "a relay ref is not supported on a forge origin yet"),
+    ],
+    ids=["release", "push", "force-with-lease", "branch-argument"],
+)
+def test_forge_refuses_release_push_and_relay_before_anything(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], argv: list[str], reason: str
+) -> None:
+    assert _run(parse_args(argv)) == 1
+    err = capsys.readouterr().err
+    assert reason in err
+    assert "Nothing was pushed or opened" in err
+    assert fake.calls() == []
+
+
+def test_forge_run_skips_the_release_lock_gate(
+    fake: ForgeFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli_mode = MagicMock(return_value=0)
+    monkeypatch.setattr(submit, "_run_cli_mode", cli_mode)
+    args = parse_args(["--issue", "#7", "--summary", "s", "--title", "t"])
+    assert _run(args) == 0
+    cli_mode.assert_called_once_with(args)
+
+
+# -- _check_coordinated ---------------------------------------------------------
+
+
+def test_coordinated_guard_is_skipped_on_a_forge(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _check_coordinated(_submission())
+    assert (
+        "Coordinated release groups are GitHub-only and are not checked on a forge."
+        in capsys.readouterr().out
+    )
+
+
+# -- _create_or_adopt -----------------------------------------------------------
+
+
+def test_create_opens_one_pr_on_the_forge_and_returns_its_url(fake: ForgeFake) -> None:
+    url = _create_or_adopt(_submission())
+    assert url == _pr_url(fake, 100)
+    [(_method, path, _auth, payload)] = fake.calls("POST")
+    assert path == CREATE_PATH
+    assert payload == {"head": BRANCH, "base": "develop", "title": "T", "body": "the body"}
+    assert [path for _method, path, _auth, _payload in fake.calls()] == [CREATE_PATH]
+
+
+def test_create_adopts_the_pr_a_failed_create_left(fake: ForgeFake) -> None:
+    fake.force("POST", CREATE_PATH, 409, CONFLICT)
+    fake.add_pull(7, head=BRANCH, title="T", head_sha=SHA)
+    assert _create_or_adopt(_submission()) == _pr_url(fake, 7)
+
+
+def test_create_refuses_another_open_pr_of_the_branch(fake: ForgeFake) -> None:
+    fake.force("POST", CREATE_PATH, 409, CONFLICT)
+    fake.add_pull(7, head=BRANCH, title="T", head_sha="b" * 40)
+    with pytest.raises(forge_pr_flow.ForgeFlowError, match="not this submit's PR"):
+        _create_or_adopt(_submission())
+
+
+# -- _check_provenance ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("author", [HUMAN, AGENT])
+def test_provenance_passes_a_same_repo_pr_by_a_trusted_account(
+    fake: ForgeFake, author: str
+) -> None:
+    fake.add_pull(7, head=BRANCH, author=author)
+    _check_provenance(_pr_url(fake, 7))
+
+
+@pytest.mark.parametrize(
+    ("pull", "reason"),
+    [
+        ({"author": "stranger"}, "untrusted"),
+        ({"author": "Ghost"}, "deleted"),
+        ({"author": HUMAN, "same_repo": False}, "a fork"),
+    ],
+    ids=["untrusted", "deleted", "fork"],
+)
+def test_provenance_fails_an_untrusted_deleted_or_forked_pr(
+    fake: ForgeFake, pull: dict[str, Any], reason: str
+) -> None:
+    fake.add_pull(7, head=BRANCH, **pull)
+    with pytest.raises(_SubmitFailedError, match=reason):
+        _check_provenance(_pr_url(fake, 7))
+
+
+def test_provenance_names_a_forge_read_that_fails(fake: ForgeFake) -> None:
+    fake.add_pull(7, head=BRANCH, author=HUMAN)
+    fake.force("GET", f"/api/v1/repos/{SLUG}/pulls/7", 500, {"message": "forge down"})
+    with pytest.raises(_SubmitFailedError, match="could not read") as exc:
+        _check_provenance(_pr_url(fake, 7))
+    assert isinstance(exc.value.__cause__, ForgejoError)
+
+
+def test_provenance_refuses_a_url_that_is_not_on_the_forge(fake: ForgeFake) -> None:
+    with pytest.raises(_SubmitFailedError, match="could not read") as exc:
+        _check_provenance("https://github.com/org/repo/pull/7")
+    assert isinstance(exc.value.__cause__, forge_pr_flow.ForgeFlowError)
+
+
+# -- _SubmitRun: the forge submit -----------------------------------------------
+
+
+def test_forge_submit_opens_the_pr_and_turns_no_auto_merge_on(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    note = MagicMock()
+    monkeypatch.setattr(progress, "note", note)
+    run = _SubmitRun()
+    run.submit(_submission())
+    url = _pr_url(fake, 100)
+    assert run.opened == [url]
+    assert run.failed == []
+    assert run.left_open == []
+    outcome = "opened; there is no auto-merge on the forge, the human merges it"
+    assert f"{url}: {outcome}." in capsys.readouterr().out
+    note.assert_called_once_with(f"PR #100 {outcome}")
+    # One create, then the provenance read of the PR it opened; no arm, merge or auto-merge.
+    requests = [(method, path) for method, path, _auth, _payload in fake.calls()]
+    assert requests == [("POST", CREATE_PATH), ("GET", f"{CREATE_PATH}/100")]
+
+
+def test_forge_refused_open_pr_fails_the_pr_before_it_opens(fake: ForgeFake) -> None:
+    fake.force("POST", CREATE_PATH, 409, CONFLICT)
+    fake.add_pull(7, head=BRANCH, title="T", head_sha="b" * 40)
+    run = _SubmitRun()
+    with pytest.raises(progress.StageFailedError):
+        run.submit(_submission())
+    [(branch, reason)] = run.failed
+    assert branch == BRANCH
+    assert "not this submit's PR" in reason
+    assert run.opened == []
+    assert run.left_open == []
+
+
+def test_forge_provenance_failure_leaves_the_pr_open_and_names_the_step(
+    fake: ForgeFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(submit, "load_trusted_authors", lambda: _authors(human=(HUMAN,), agents=()))
+    run = _SubmitRun()
+    with pytest.raises(progress.StageFailedError):
+        run.submit(_submission())
+    url = _pr_url(fake, 100)
+    assert run.left_open == [url]
+    [(failed_url, reason)] = run.failed
+    assert failed_url == url
+    assert reason.startswith(f"opened at {SHA[:12]}; the provenance check failed: ")
+    assert run.opened == []
+
+
+def test_forge_unexpected_error_names_the_open_pr_and_its_forge_status(
+    fake: ForgeFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(submit, "_check_provenance", MagicMock(side_effect=RuntimeError("boom")))
+    run = _SubmitRun()
+    with pytest.raises(RuntimeError, match="boom") as exc:
+        run.submit(_submission())
+    url = _pr_url(fake, 100)
+    assert exc.value.__notes__ == [
+        f"{url} was opened at {SHA[:12]}; the provenance check failed; the PR is now open."
+    ]
+
+
+def test_forge_state_read_failure_does_not_mask_the_error(
+    fake: ForgeFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(submit, "_check_provenance", MagicMock(side_effect=RuntimeError("boom")))
+    fake.force("GET", f"/api/v1/repos/{SLUG}/pulls/100", 500, {"message": "forge down"})
+    run = _SubmitRun()
+    with pytest.raises(RuntimeError, match="boom") as exc:
+        run.submit(_submission())
+    [note] = exc.value.__notes__
+    assert "the PR is now unknown (its state could not be read: ForgejoError" in note
+
+
+def test_forge_finish_reads_a_left_open_pr_from_the_forge(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_pull(7, head=BRANCH)
+    summary = SubmitSummary(opened=[], failed=[("b", "x")], left_open=[_pr_url(fake, 7)])
+    assert _finish(summary, parse_args([])) == EXIT_NOT_ALL_MERGED
+    assert f"  {_pr_url(fake, 7)}: open" in capsys.readouterr().err
+
+
+# -- forge-neutral wording and forge repo ---------------------------------------
+
+
+def _closed_pr(fake: ForgeFake) -> trust.PRRef:
+    return trust.PRRef(
+        number=21,
+        url=_pr_url(fake, 21),
+        title="T",
+        head=BRANCH,
+        head_oid="h0",
+        base="develop",
+        author_role=trust.Role.AGENTS,
+        state="CLOSED",
+    )
+
+
+def test_closed_pr_names_the_forge_on_a_forge_clone(fake: ForgeFake) -> None:
+    with pytest.raises(SystemExit, match="reopen PR #21 on the forge"):
+        _held_back(_closed_pr(fake))
+    assert "reopen PR #21 on the forge" in _closed_unmerged_ways_on(_closed_pr(fake))
+
+
+def test_closed_pr_names_github_on_a_github_clone(
+    fake: ForgeFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(forge_pr_flow, "on_forge", lambda: False)
+    assert "reopen PR #21 on GitHub" in _closed_unmerged_ways_on(_closed_pr(fake))
+
+
+def test_cross_repo_gate_compares_with_the_forge_repo(fake: ForgeFake) -> None:
+    _reject_if_cross_repo(f"{SLUG}#5")
+    with pytest.raises(SystemExit, match="different repo"):
+        _reject_if_cross_repo("other/repo#5")

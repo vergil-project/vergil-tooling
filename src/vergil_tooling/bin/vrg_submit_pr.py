@@ -188,6 +188,7 @@ from vergil_tooling.lib import (
     design_guard,
     epics,
     finalize_watch,
+    forge_pr_flow,
     git,
     github,
     identity_mode,
@@ -200,6 +201,7 @@ from vergil_tooling.lib import (
     worktrees,
 )
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.forgejo.client import ForgejoError
 from vergil_tooling.lib.identity_mode import IdentityMode
 from vergil_tooling.lib.linkage import (
     ALLOWED_LINKAGES,
@@ -316,8 +318,16 @@ def _run(args: argparse.Namespace) -> int:
     # repository's lock, nothing is pushed or opened. It refuses with exit 7, or with
     # --wait-for-release waits for the lock to clear, within the deadline (exit 6). A
     # dry run pushes nothing, so it is not guarded.
+    # A forge clone has no release lock (releases are the human's on a forge, spec 7.11),
+    # so the gate is skipped there, and the forge's refusals come first.
+    on_forge = forge_pr_flow.on_forge()
+    if on_forge:
+        refusal = _forge_refusal(args)
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return 1
     waited = False
-    if not args.dry_run:
+    if not args.dry_run and not on_forge:
         exit_status, waited = _lock_gate(args)
         if exit_status is not None:
             return exit_status
@@ -585,6 +595,31 @@ def _push_mode_refusal(args: argparse.Namespace) -> str | None:
     named = [name for name, given in others.items() if given]
     if named:
         return f"{_PUSH_PREFIX}: takes no other mode's arguments, got {', '.join(named)}"
+    return None
+
+
+def _forge_refusal(args: argparse.Namespace) -> str | None:
+    """Why a run on a forge clone is refused, or ``None``; a refusal pushes and opens nothing.
+
+    ``--release`` (releases are the human's on a forge), push mode (the GitHub one-PR
+    path; a forge branch is pushed with vrg-git) and the relay path's branch arguments
+    (a relay ref is not read from a forge origin yet) are not supported on a forge.
+    """
+    if args.release:
+        return (
+            "vrg-submit-pr: --release is refused on a forge: releases are the human's on a "
+            "forge. Nothing was pushed or opened; submit without --release, and the human releases."
+        )
+    if args.push or args.force_with_lease:
+        return (
+            "vrg-submit-pr: push mode is the GitHub one-PR path; on a forge push the branch "
+            "with vrg-git, then submit without --push. Nothing was pushed or opened."
+        )
+    if args.branches:
+        return (
+            "vrg-submit-pr: a relay ref is not supported on a forge origin yet, so branch "
+            "arguments are refused. Nothing was pushed or opened; submit from the worktree."
+        )
     return None
 
 
@@ -905,10 +940,26 @@ def _published_pr(branch: str, head_sha: str) -> trust.PRRef | None:
     return None
 
 
+def _host_name() -> str:
+    """Where a PR lives, as a message names it: the forge on a forge clone, else GitHub."""
+    return "the forge" if forge_pr_flow.on_forge() else "GitHub"
+
+
+def _describe_pr(pr_url: str) -> str:
+    """The PR's state as read now: its forge status on a forge, else :func:`pr_path.describe_state`.
+
+    A failed forge read raises, naming what failed, as the forge read does.
+    """
+    if not forge_pr_flow.on_forge():
+        return pr_path.describe_state(pr_url)
+    _repo, pull = forge_pr_flow.read_pull(pr_url)
+    return pull.status
+
+
 def _closed_unmerged_ways_on(pr: trust.PRRef) -> str:
     """The two ways on from a PR closed without merging at the reported head (#5038)."""
     return (
-        f"reopen PR #{pr.number} on GitHub to go on with it, or run "
+        f"reopen PR #{pr.number} on {_host_name()} to go on with it, or run "
         "`vrg-finalize-pr --cleanup-only` to remove the worktree"
     )
 
@@ -934,7 +985,19 @@ def _create_or_adopt(sub: _Submission) -> str:
     :func:`pr_create.create_or_adopt` looks for the open PR after each failed
     attempt and adopts it only when it matches *sub*'s branch, base, title and
     head commit (#4696). Any other open PR fails the submit, naming it.
+
+    On a forge clone the PR is opened on the forge (:func:`forge_pr_flow.open_pull`),
+    which adopts the same way; a refusal there is a :class:`~forge_pr_flow.ForgeFlowError`.
     """
+    if forge_pr_flow.on_forge():
+        return forge_pr_flow.open_pull(
+            forge_pr_flow.current_repo(),
+            sub.branch,
+            sub.base,
+            sub.title,
+            sub.pr_body,
+            sub.expected_head,
+        )
     spec = pr_create.PRSpec(
         head=sub.branch, base=sub.base, title=sub.title, head_oid=sub.expected_head
     )
@@ -1087,6 +1150,8 @@ _PER_PR_ERRORS = (
     trust.TrustReadError,
     pr_path.PRPathError,
     _SubmitFailedError,
+    forge_pr_flow.ForgeFlowError,
+    ForgejoError,
 )
 
 
@@ -1103,7 +1168,7 @@ def _qualified(issue_ref: str) -> str:
     A ref that cannot be qualified is returned as given, and the gates refuse it.
     """
     try:
-        return epics.parse_issue_ref(issue_ref, default_repo=github.current_repo()).slug
+        return epics.parse_issue_ref(issue_ref, default_repo=forge_pr_flow.current_repo()).slug
     except ValueError:
         return issue_ref
 
@@ -1116,7 +1181,7 @@ def _check_whole_groups(sub: _Submission) -> None:
     that cannot be qualified to ``owner/repo#N`` are left to the gate, which refuses
     them (see :func:`_qualified`): the rule cannot name their groups.
     """
-    repo = github.current_repo()
+    repo = forge_pr_flow.current_repo()
     try:
         refs = [epics.parse_issue_ref(_qualified(ref), default_repo=repo) for ref in sub.issue_refs]
     except ValueError:
@@ -1137,7 +1202,10 @@ def _check_coordinated(sub: _Submission) -> None:
     coordinated release line fails closed the same way. The repo is this clone's, as the
     whole-group rule takes it, and every issue is qualified the same way (see :func:`_qualified`).
     """
-    repo = github.current_repo()
+    if forge_pr_flow.on_forge():
+        print("Coordinated release groups are GitHub-only and are not checked on a forge.")
+        return
+    repo = forge_pr_flow.current_repo()
     refs = [_qualified(ref) for ref in sub.issue_refs]
     try:
         coordinated_guard.check(repo, refs)
@@ -1164,7 +1232,7 @@ def _check_design_guard(repo: Path, base: str, head: str, authors: TrustedAuthor
     :class:`_SubmitFailedError` naming the human's approval command, with nothing pushed or
     opened.
     """
-    home = github.current_repo()
+    home = forge_pr_flow.current_repo()
     try:
         if not (pr_path.is_design_home(home) and pr_path.design_guard_applies(repo, base, head)):
             return
@@ -1254,6 +1322,9 @@ def _check_provenance(pr_url: str) -> None:
     A check that cannot run raises too, as :func:`pr_provenance.check_pr`
     does, and auto-merge stays off.
     """
+    if forge_pr_flow.on_forge():
+        _check_forge_provenance(pr_url)
+        return
     result = pr_provenance.check_pr(pr_url)
     if not result.violations:
         return
@@ -1263,6 +1334,31 @@ def _check_provenance(pr_url: str) -> None:
         "Investigate the cause, or fix the classifier if the violation is a false one."
     )
     raise _SubmitFailedError(msg)
+
+
+def _check_forge_provenance(pr_url: str) -> None:
+    """The provenance check on a forge PR: a same-repo PR by a trusted forge account.
+
+    Read from the forge, not GitHub. A fork, or an author whose forge role is not
+    trusted (untrusted, deleted or not accepted), raises :class:`_SubmitFailedError`
+    naming the reason; the author's login is the only account detail named. A failed
+    read raises too, naming the PR.
+    """
+    try:
+        _repo, pull = forge_pr_flow.read_pull(pr_url)
+    except (ForgejoError, forge_pr_flow.ForgeFlowError) as exc:
+        raise _SubmitFailedError(f"the provenance check could not read {pr_url}: {exc}") from exc
+    if not pull.same_repo:
+        raise _SubmitFailedError(
+            f"provenance violation: {pr_url} is from a fork, not this repo; "
+            "the PR was left open and not submitted."
+        )
+    judgement = forge_pr_flow.author_judgement(pull, authors=load_trusted_authors())
+    if judgement.role is None:
+        raise _SubmitFailedError(
+            f"provenance violation: the PR's author {pull.author!r} has no trusted forge "
+            f"role ({judgement.cause}); the PR was left open and not submitted."
+        )
 
 
 def _arm(pr_url: str, head: str) -> pr_path.ArmResult:
@@ -1363,15 +1459,18 @@ class _SubmitRun:
                 submission.record_submission(sub.record_in, pr_url=pr_url)
             step = "the provenance check"
             _check_provenance(pr_url)
-            step = "turning auto-merge on"
-            try:
-                result = _arm(pr_url, sub.expected_head)
-            except pr_path.BaseMovedError as exc:
-                # The base moved through every retry of the path's own arm: the PR is
-                # open and unarmed, and the finalize watch re-arms it (as the merge
-                # watch does, vergil-tooling#5390). Not a failed submit.
-                self._base_moved(pr_url, exc)
-                return
+            # A forge has no auto-merge: the human merges the PR, so nothing is armed.
+            result: pr_path.ArmResult | None = None
+            if not forge_pr_flow.on_forge():
+                step = "turning auto-merge on"
+                try:
+                    result = _arm(pr_url, sub.expected_head)
+                except pr_path.BaseMovedError as exc:
+                    # The base moved through every retry of the path's own arm: the PR is
+                    # open and unarmed, and the finalize watch re-arms it (as the merge
+                    # watch does, vergil-tooling#5390). Not a failed submit.
+                    self._base_moved(pr_url, exc)
+                    return
         except _PER_PR_ERRORS as exc:
             reason = f"opened at {sub.expected_head[:12]}; {step} failed: {_failure_reason(exc)}"
             self.failed.append((pr_url, reason))
@@ -1381,7 +1480,7 @@ class _SubmitRun:
             # The state read runs while the original error is in flight: a read
             # failure must not replace it, so it is named in the note instead.
             try:
-                state = pr_path.describe_state(pr_url)
+                state = _describe_pr(pr_url)
             except Exception as read_exc:
                 failure = f"{type(read_exc).__name__}: {read_exc}"
                 state = f"unknown (its state could not be read: {failure})"
@@ -1391,6 +1490,11 @@ class _SubmitRun:
             )
             raise
         self.opened.append(pr_url)
+        if result is None:
+            outcome = "opened; there is no auto-merge on the forge, the human merges it"
+            print(f"{pr_url}: {outcome}.")
+            progress.note(f"{_pr_label(pr_url)} {outcome}")
+            return
         method = str(result.method).lower()
         if result.outcome == "merged":
             outcome = f"merged directly ({method})"
@@ -1505,9 +1609,7 @@ def _finish(summary: SubmitSummary, args: argparse.Namespace) -> int:
         _print_failed(summary)
         if summary.left_open:
             # Read each PR's state now: nothing is assumed about how the failed step left it.
-            states = "\n".join(
-                f"  {url}: {pr_path.describe_state(url)}" for url in summary.left_open
-            )
+            states = "\n".join(f"  {url}: {_describe_pr(url)}" for url in summary.left_open)
             print(
                 f"\nNothing was finalized: {len(summary.left_open)} PR(s) opened but a later "
                 f"step failed (named above); the PRs stand as follows (read just now):\n{states}",
@@ -1525,7 +1627,7 @@ def _finish(summary: SubmitSummary, args: argparse.Namespace) -> int:
     if rc not in _FINALIZE_OUTCOMES:
         # Read each PR's state now: a finalize that failed may have left one
         # unarmed or merged, so nothing is asserted about it (#5406).
-        states = "\n".join(f"  {url}: {pr_path.describe_state(url)}" for url in summary.opened)
+        states = "\n".join(f"  {url}: {_describe_pr(url)}" for url in summary.opened)
         print(
             f"vrg-submit-pr: vrg-finalize-pr exited {rc}; the PRs stand as follows "
             f"(read just now):\n{states}\n"
@@ -1554,7 +1656,7 @@ def _reject_if_cross_repo(issue_ref: str) -> None:
     downstream validators. The compare is case-insensitive so a differently
     cased spelling of the current repo is not a false refusal.
     """
-    current = github.current_repo()
+    current = forge_pr_flow.current_repo()
     try:
         ref = epics.parse_issue_ref(issue_ref, default_repo=current)
     except ValueError:
@@ -1576,7 +1678,7 @@ def _reject_if_non_task(issue_ref: str) -> None:
     standing epic's per-quarter archive) is refused the same way (#2842).
     Self-scoping: legacy issues are never epics or archives, so they pass.
     """
-    kind = epics.non_task_ref_kind(issue_ref, default_repo=github.current_repo())
+    kind = epics.non_task_ref_kind(issue_ref, default_repo=forge_pr_flow.current_repo())
     if kind is not None:
         raise SystemExit(
             f"vrg-submit-pr: {epics.non_task_refusal_message('--issue', issue_ref, kind)}"
@@ -1593,7 +1695,7 @@ def _reject_if_operational_task(issue_ref: str) -> None:
     ``gh`` call as the epic guard. Self-scoping: plain/legacy tasks are never
     operational, so they pass.
     """
-    if epics.is_operational_task(issue_ref, default_repo=github.current_repo()):
+    if epics.is_operational_task(issue_ref, default_repo=forge_pr_flow.current_repo()):
         kinds = "/".join(sorted(epics.operational_labels()))
         skills = epics.operational_run_skills()
         raise SystemExit(
@@ -1616,7 +1718,7 @@ def _reject_if_queue_item(issue_ref: str) -> None:
     rather than reading as "buildable". Self-scoping: an unparseable ref is
     never a queue item, so it passes.
     """
-    kind = epics.unbuildable_parent_kind(issue_ref, default_repo=github.current_repo())
+    kind = epics.unbuildable_parent_kind(issue_ref, default_repo=forge_pr_flow.current_repo())
     if kind is not None:
         raise SystemExit(f"vrg-submit-pr: {epics.queue_refusal_message(issue_ref, kind)}")
 
@@ -1635,7 +1737,7 @@ def _task_linkage(issue_ref: str, requested: str) -> str:
     is shown in the selection table, so the upgrade is not announced separately.
     """
     try:
-        task = epics.parse_issue_ref(issue_ref, default_repo=github.current_repo())
+        task = epics.parse_issue_ref(issue_ref, default_repo=forge_pr_flow.current_repo())
     except ValueError:
         return requested
     parent = epics.parent_of(task)
@@ -1675,7 +1777,7 @@ def _planning_close(issue_refs: list[str]) -> str | None:
     if len(issue_refs) != 1:
         return None
     try:
-        task = epics.parse_issue_ref(issue_refs[0], default_repo=github.current_repo())
+        task = epics.parse_issue_ref(issue_refs[0], default_repo=forge_pr_flow.current_repo())
     except ValueError:
         return None
     result = planning_close.find(task)
@@ -1734,7 +1836,7 @@ def _recheck_batch(
             f"vrg-submit-pr: could not fetch {', '.join(refs)} from origin to re-check "
             f"the batch: {error_text(exc)}. No PR was opened."
         ) from exc
-    repo = github.current_repo()
+    repo = forge_pr_flow.current_repo()
     try:
         batch_rules.check_hard_rules(issue_refs, repo=repo)
         batch_rules.check_commit_per_issue(issue_refs, base=f"origin/{target}", head=head)
@@ -1850,7 +1952,7 @@ def _ready_worktrees(root: Path) -> list[tuple[worktrees.Worktree, dict[str, str
         if closed:
             lines.append("")
             lines.append(
-                "  Closed without merging (reopen the PR on GitHub, or run "
+                f"  Closed without merging (reopen the PR on {_host_name()}, or run "
                 "`vrg-finalize-pr --cleanup-only`):"
             )
             lines.extend(f"    {entry}" for entry in closed)

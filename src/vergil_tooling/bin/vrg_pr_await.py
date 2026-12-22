@@ -29,6 +29,17 @@ merge from a failure:
   ``held_by_release`` and ``detail`` names the release, its version, its
   stage and its health. This is not a failure: run the same wait again.
 
+On a forge clone (epic vergil-project/.github#2172, spec 7.11) the PR is a
+forge PR: a forge PR URL, or a bare number in this clone's repo. A GitHub URL
+on a GitHub clone keeps the path above, and a forge URL always takes the forge
+branch. The forge branch never reads GitHub or the release lock. It waits with
+the forge's own poll until the PR merges, is closed or the deadline passes, and
+prints the same JSON keys, with ``merge_state_status`` null and the two lists
+empty. Exit 0 is a merge, exit 1 a closed PR (``reason`` ``closed``) or a
+deadline with the PR still open (``timed_out``: the human has not merged it),
+and exit 2 any forge read, credential or configuration failure. Exit 6 is
+never used on a forge: no release lock holds a forge PR.
+
 Under the release lock the wait waits (``lib/release_lock/watch.py``): a
 PR a release holds is reported as held on stderr, never as auto-merge off.
 With no lock held, the wait re-arms its own unarmed PR through the one PR
@@ -64,8 +75,9 @@ import re
 import sys
 import traceback
 
-from vergil_tooling.lib import finalize_watch, github, pr_await
+from vergil_tooling.lib import finalize_watch, forge_pr_flow, github, pr_await
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.forgejo import pulls
 from vergil_tooling.lib.release_lock.watch import LockWatch
 
 #: Exit statuses: merged, cannot merge, any other error, held by release.
@@ -83,7 +95,14 @@ exit status:
   {EXIT_ERROR}  any other error
   {EXIT_HELD_BY_RELEASE}  held by release: the deadline passed while the release lock held
      the PR; run the same wait again
+
+on a forge clone the PR is a forge PR (a forge URL, or a number in this repo):
+  it waits for the human to merge it, with no release lock. Exit 1 is closed
+  (reason closed) or still open at the deadline (reason timed_out); a forge
+  read or credential failure is exit 2. Exit 6 is never used there.
 """
+
+_BARE_NUMBER = re.compile(r"[0-9]+")
 
 _PR_URL_OWNER_RE = re.compile(r"github\.com/([^/]+)/[^/]+/pull/\d+")
 _PR_URL_REPO_RE = re.compile(r"github\.com/([^/]+/[^/]+)/pull/\d+")
@@ -99,6 +118,8 @@ _REMOVED_FLAGS = ("--since-sha", "--since-reviews")
 @cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if on_forge_branch(args.pr):
+        return forge_wait(args.pr)
     try:
         # Mint the App token for the PR's owner, not the cwd org (#3055).
         with github.target_org(pr_owner(args.pr)):
@@ -141,6 +162,77 @@ def main(argv: list[str] | None = None) -> int:
         f"vrg-pr-await: {result.pr} cannot merge ({result.reason}): {result.detail}",
         file=sys.stderr,
     )
+    return EXIT_CANNOT_MERGE
+
+
+def on_forge_branch(pr: str) -> bool:
+    """Whether *pr* takes the forge branch: a forge PR URL, or a bare number on a forge clone.
+
+    A GitHub URL is never the forge branch, on a GitHub clone or a forge one.
+    """
+    if forge_pr_flow.parse_pr_url(pr) is not None:
+        return True
+    return _BARE_NUMBER.fullmatch(pr) is not None and forge_pr_flow.on_forge()
+
+
+def forge_wait(pr: str) -> int:
+    """Wait for the forge PR *pr* to merge, close or reach the deadline; print its outcome.
+
+    The deadline is read before the first forge read, so a malformed
+    ``$VRG_FINALIZE_DEADLINE`` exits 2 with no wait. Nothing here reads GitHub:
+    the human merges the PR on the forge.
+    """
+    try:
+        parsed = forge_pr_flow.parse_pr_url(pr)
+        repo, number = parsed if parsed is not None else (forge_pr_flow.current_repo(), int(pr))
+        deadline = finalize_watch.deadline_secs()
+        client = forge_pr_flow.forge_client()
+        url = pulls.pull_url(client, repo, number)
+        try:
+            pull = pulls.wait_for_merge(
+                client,
+                repo,
+                number,
+                timeout=deadline,
+                interval=forge_pr_flow.FORGE_POLL_SECS,
+            )
+        except pulls.PullAwaitTimeout as exc:
+            detail = (
+                f"still open at the {deadline}s deadline ({finalize_watch.DEADLINE_ENV}); "
+                "the human has not merged it"
+            )
+            return _forge_outcome(url, exc.pull, reason="timed_out", detail=detail)
+        if pull.status != "merged":
+            return _forge_outcome(
+                url, pull, reason="closed", detail="the PR was closed without merging"
+            )
+        if pull.merge_sha is None:
+            msg = f"{url}: the forge reports the PR merged but names no merge commit"
+            raise forge_pr_flow.ForgeFlowError(msg)
+        return _forge_outcome(url, pull, reason=None, detail="")
+    except (*forge_pr_flow.FORGE_READ_ERRORS, ValueError) as exc:
+        print(f"vrg-pr-await: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _forge_outcome(url: str, pull: pulls.Pull, *, reason: str | None, detail: str) -> int:
+    """Print the forge PR's JSON outcome, the GitHub path's keys, and return its exit status."""
+    merged = reason is None
+    payload: dict[str, object] = {
+        "pr": url,
+        "outcome": "merged" if merged else "cannot_merge",
+        "reason": reason,
+        "detail": detail,
+        "head_sha": pull.head_sha,
+        "merge_commit": pull.merge_sha if merged else None,
+        "merge_state_status": None,
+        "failed_checks": [],
+        "orphaned_checks": [],
+    }
+    print(json.dumps(payload, indent=2))
+    if merged:
+        return EXIT_MERGED
+    print(f"vrg-pr-await: {url} cannot merge ({reason}): {detail}", file=sys.stderr)
     return EXIT_CANNOT_MERGE
 
 

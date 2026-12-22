@@ -443,6 +443,25 @@ sweeps automatically.
 
 See the [vrg-finalize-pr reference](../reference/dev/finalize-pr.md).
 
+### On a forge clone
+
+When `origin` is on the local Forgejo forge, the same steps run against the
+forge, and the human merges the PR there:
+
+- **Submit:** `vrg-submit-pr` runs the gates and opens the PR on the forge
+  with no auto-merge. `--release` is refused, and so are push mode and the
+  branch arguments: push the branch with `vrg-git`, then submit it from its
+  worktree.
+- **Merge:** nothing merges by itself. The human merges the PR on the forge,
+  or closes it to stop it.
+- **Finalize:** `vrg-finalize-pr` waits for the human's merge, closes the
+  PR's `Closes` issues that the forge left open, and settles `develop` as
+  above. It skips the security advisory sync, since security records are
+  issues on a forge, and the CD run check, since a forge has no CD workflow run.
+- **Await:** `vrg-pr-await <PR>` waits the same way. Exit 0 is a merge, exit
+  1 is a closed PR or one still open at the deadline, and exit 2 is any
+  error, such as a forge read that failed.
+
 ## Parallel work with worktrees
 
 The main worktree at the project root stays on `develop` and is
