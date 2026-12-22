@@ -181,7 +181,7 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
 - **Call site.** `lib/forgejo/pulls.py:open_pulls` (the push guard `bin/vrg_git.py:_forge_open_pr_refusal` calls
   it) and `pulls_for_branch`.
 - **Assumes.** `GET /repos/{o}/{r}/pulls?state=open` takes `page` and `limit`, sends `X-Total-Count`, and honours
-  `limit`. `open_pulls` keeps only the PRs whose base is `develop`.
+  `limit`. `open_pulls` keeps only the PRs whose base matches its `base` argument (`develop` in the push guard).
 - **Command.** The probe on `GET /repos/vergil-project-trial/<fixture repo>/pulls?state=open&page=1&limit=1`, for
   `X-Total-Count` (the count of all open PRs). Then this snippet, which pages the listing and applies the same
   base filter as `open_pulls`:
