@@ -174,6 +174,13 @@ gh call, so an old gh is refused the same way there too.
 
 ### vrg-submit-pr
 
+**On a forge clone** (`origin` on the local Forgejo forge): the gates run as
+they do on GitHub, and the PR opens on the forge with no auto-merge, so the
+human merges it. No release lock is read and `--release` is refused. Push
+mode (`--push`, `--force-with-lease`) and branch arguments (the relay path) are
+refused before anything is pushed or opened: push the branch with `vrg-git`
+and submit it from its worktree.
+
 Create standards-compliant pull requests. Template mode pushes the
 current branch and opens a PR from `.vergil/pr-workflow.json`. **Relay
 branch mode** (positional `<branch> [<branch> …]`) opens PRs
@@ -257,6 +264,12 @@ the main clone.
 | Status | Active |
 
 ### vrg-pr-workflow
+
+**On a forge clone** the handoff is the same, with the PR on the forge: the
+PR's base, head and `Closes` references that `batch-check` reads come from
+the forge, and the PR that `vrg-submit-pr` opens has no auto-merge, so the
+human merges it. The release lock gate is skipped, since a forge has no
+release lock and releases are the human's there.
 
 Record and manage the PR handoff state in `.vergil/pr-workflow.json` —
 the oracle `vrg-submit-pr` reads. `report-ready` writes the PR metadata
@@ -415,6 +428,15 @@ otherwise.
 | Status | Active |
 
 ### vrg-pr-await
+
+**On a forge clone**, or for a forge PR URL, it waits for the human to merge
+the PR on the forge and reads no GitHub state and no release lock. The PR is a
+forge URL or a number in this clone's repo. It polls every 15 seconds until the
+PR merges, closes or the `$VRG_FINALIZE_DEADLINE` passes, and prints the same
+JSON keys with `merge_state_status` null and the lists empty. Exit 0 is a
+merge; exit 1 is `closed` or `timed_out` (the human has not merged it); exit 2
+is a forge read, credential or configuration failure. Exit 6 is never used on
+a forge.
 
 Block until a pull request submitted with auto-merge on merges, or can no
 longer merge as it stands, then print the outcome as JSON. Used by the
@@ -1008,6 +1030,15 @@ validation or a release. See the
 | Status | Active |
 
 ### vrg-finalize-pr
+
+**On a forge clone** the watch waits for the human to merge each listed PR
+on the forge: there is no auto-merge and no release lock to read, and a PR
+is never merged or re-armed by the tool. The settle phase closes the PR's
+`Closes` issues that the forge left open itself, with a completion comment.
+It skips the security advisory sync (security records are issues on a
+forge, so there is nothing to sync) and the CD run check (a forge has no CD
+workflow run), and `--release` is refused. A PR closed without a merge ends
+`failed: closed`; one still open at the deadline ends `timed out`.
 
 Watch a batch of auto-merging pull requests, then settle `develop` once
 (epic vergil-project/.github#1218). It never merges a PR and never turns

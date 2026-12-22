@@ -20,6 +20,14 @@ The main modules under `src/vergil_tooling/lib/`:
 
 - **`git.py`**: git subprocess wrappers.
 - **`github.py`**: `gh` CLI subprocess wrappers.
+- **`forge_pr_flow.py`**: the forge branch of the PR tools
+  (`vrg-pr-workflow`, `vrg-submit-pr`, `vrg-finalize-pr` and `vrg-pr-await`)
+  on a clone whose `origin` is on the local Forgejo forge
+  (`forge_access.py` and `trust.py` decide that). It names a clone's repo
+  and a PR (a forge URL, or a number in the clone's repo), opens a PR with no
+  auto-merge and adopts the one a failed create left, and watches a PR to its
+  merge, close or deadline on the forge's own poll. The GitHub reads stay in
+  `github.py`, which the forge branch never calls.
 - **`trust.py`**: the trust layer, the one place a behaviour-driving read
   of GitHub content happens (a body, comments, reviews, edit history,
   event actors, closing references, or a PR found by its head branch).
