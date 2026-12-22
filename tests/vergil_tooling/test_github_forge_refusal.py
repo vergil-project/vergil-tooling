@@ -15,10 +15,12 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from vergil_tooling.lib import github
+from tests.vergil_tooling import forgejo_fake
+from vergil_tooling.lib import checkpoint, github, issue_body, trust
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoClient
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 _FORGE = "http://forge.home.arpa:3300/"
 _FORGE_ORIGIN_URL = f"{_FORGE}vergil-project/vergil-tooling.git"
@@ -26,9 +28,12 @@ _GITHUB_URL = "https://github.com/vergil-project/vergil-tooling.git"
 _REAL_RUN = subprocess.run
 _REPO = "vergil-project/vergil-tooling"
 
-# Every tool the issue names as a GitHub item tool, refused in a forge clone.
+# The tools with a forge path (the trust layer, the issue body writes): they run in a
+# forge clone through the forge, and are refused only if they reach GitHub.
+_FORGE_PATH_TOOLS = ("vrg-issue-read", "vrg-checkpoint")
+
+# Every tool the issue names as a GitHub item tool with no forge path yet, refused in a forge clone.
 _REFUSED_TOOLS = (
-    "vrg-issue-read",
     "vrg-epic-create",
     "vrg-epic-link",
     "vrg-epic-move",
@@ -47,10 +52,15 @@ _REFUSED_TOOLS = (
     "vrg-scope-change",
     "vrg-design-round",
     "vrg-pr-review-comments",
-    "vrg-checkpoint",
     "vrg-activity-log",
     "vrg-branch-sweep",
 )
+
+# Refused tools whose first read is the trust layer's, which takes the forge path in a
+# forge clone: they reach no GitHub call before that read, so the refusal fires only if
+# and when they call GitHub. Their test checks the read goes to the forge, not GitHub.
+_TRUST_FIRST_TOOLS = ("vrg-intake-route", "vrg-non-review-item", "vrg-ruling", "vrg-design-round")
+_CALL_FIRST_TOOLS = tuple(tool for tool in _REFUSED_TOOLS if tool not in _TRUST_FIRST_TOOLS)
 
 # The release-time tools that read GitHub on purpose.
 _ALLOWED_TOOLS = (
@@ -74,7 +84,6 @@ _NEEDS_TERMINAL = frozenset({"vrg-ruling-reply", "vrg-scope-change"})
 # A minimal valid argv per tool in _REFUSED_TOOLS, so each one parses and reaches
 # its first GitHub call. The refusal must fire there, before any gh runs.
 _TOOL_ARGV: dict[str, list[str]] = {
-    "vrg-issue-read": [f"{_REPO}#1"],
     "vrg-epic-create": ["--title", "Epic"],
     "vrg-epic-link": ["--epic", f"{_REPO}#1", "--task", f"{_REPO}#2"],
     "vrg-epic-move": ["--task", f"{_REPO}#2", "--epic", f"{_REPO}#1"],
@@ -93,7 +102,6 @@ _TOOL_ARGV: dict[str, list[str]] = {
     "vrg-scope-change": ["--issue", f"{_REPO}#1", "--text", "x"],
     "vrg-design-round": ["orphans", "--issue", f"{_REPO}#1", "--epic", "1", "--worktree", "."],
     "vrg-pr-review-comments": ["--repo", _REPO, "--pr", "1"],
-    "vrg-checkpoint": ["status", "--workflow", "epic-create", f"{_REPO}#1"],
     "vrg-activity-log": ["--org", "vergil-project"],
     "vrg-branch-sweep": ["--repo", _REPO],
 }
@@ -180,20 +188,18 @@ def _set_tool(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
 
 
 def _entry_points() -> dict[str, Callable[[], object]]:
-    """Each lib/github entry point the issue names, called with a plausible argument."""
+    """Each lib/github call that reaches GitHub, called with a plausible argument.
+
+    ``target_org`` is not here: it makes no GitHub call, so a forge-aware path inside
+    it is not refused (see :func:`test_target_org_alone_is_not_refused_in_a_forge_clone`).
+    """
     return {
-        "target_org": lambda: _enter_target_org(),
         "_gh_env": lambda: github._gh_env(),
         "run": lambda: github.run("issue", "list"),
         "graphql": lambda: github.graphql("query { viewer { login } }"),
         "read_output": lambda: github.read_output("issue", "view", "1"),
         "read_json": lambda: github.read_json("issue", "view", "1"),
     }
-
-
-def _enter_target_org() -> None:
-    with github.target_org("vergil-project"):
-        pass
 
 
 # -- a forge clone refuses every GitHub item entry point -----------------------
@@ -233,6 +239,27 @@ def test_forge_clone_refusal_with_no_tool_name_says_this_tool(
     with pytest.raises(github.ForgeCloneError) as exc:
         github.refuse_in_forge_clone()
     assert str(exc.value.code).startswith("ERROR: this tool: ")
+
+
+def test_target_org_alone_is_not_refused_in_a_forge_clone(
+    forge_clone: Path, spawned: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Entering a target_org context makes no GitHub call, so a forge path inside it runs."""
+    _set_tool(monkeypatch, "vrg-checkpoint")
+    with github.target_org("vergil-project"):
+        assert github._target_org.get() == "vergil-project"
+    assert _gh_calls(spawned) == []
+
+
+def test_gh_call_inside_target_org_is_refused_in_a_forge_clone(
+    forge_clone: Path, spawned: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal fires at the first GitHub call made within the target_org block."""
+    _set_tool(monkeypatch, "vrg-epic-create")
+    with pytest.raises(github.ForgeCloneError) as exc, github.target_org("vergil-project"):
+        github.run("issue", "list")
+    assert str(exc.value.code).startswith("ERROR: vrg-epic-create: ")
+    assert _gh_calls(spawned) == []
 
 
 # -- a GitHub clone, a non-repository and a machine with no forge work as before -
@@ -364,7 +391,7 @@ def test_calling_tool_names_the_running_tool(
 # -- per-tool acceptance -------------------------------------------------------
 
 
-@pytest.mark.parametrize("tool", _REFUSED_TOOLS)
+@pytest.mark.parametrize("tool", _CALL_FIRST_TOOLS)
 def test_tool_refuses_in_a_forge_clone_naming_the_forge_tools(
     forge_clone: Path,
     trusted: None,
@@ -385,4 +412,92 @@ def test_tool_refuses_in_a_forge_clone_naming_the_forge_tools(
     assert message.startswith(f"ERROR: {tool}: ")
     assert "vrg-forge-issue" in message
     assert "vrg-forge-pr" in message
+    assert _gh_calls(spawned) == []
+
+
+@pytest.mark.parametrize("tool", _TRUST_FIRST_TOOLS)
+def test_trust_first_tool_reads_the_forge_not_github_in_a_forge_clone(
+    forge_clone: Path,
+    trusted: None,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+) -> None:
+    """The trust layer's first read goes to the forge: no refusal there, and no gh runs."""
+    module = importlib.import_module(f"vergil_tooling.bin.{tool.replace('-', '_')}")
+    _set_tool(monkeypatch, tool)
+    if tool in _IDENTITY_MODE:
+        monkeypatch.setenv("VRG_IDENTITY_MODE", _IDENTITY_MODE[tool])
+    if tool in _NEEDS_TERMINAL:
+        monkeypatch.setattr(module, "_is_interactive", lambda: True)
+    forge_reads: list[str] = []
+
+    def forge_client() -> ForgejoClient:
+        forge_reads.append(tool)
+        msg = "no forge token in this test"
+        raise ForgeCredentialError(msg)
+
+    monkeypatch.setattr(trust, "forge_client", forge_client)
+    module.main(_TOOL_ARGV[tool])
+    assert forge_reads
+    assert _gh_calls(spawned) == []
+
+
+# -- the forge-path tools run in a forge clone through the forge ---------------
+
+_FORGE_SLUG = f"{forgejo_fake.OWNER}/{forgejo_fake.REPO}"
+_FORGE_ARGV: dict[str, list[str]] = {
+    "vrg-issue-read": [f"{_FORGE_SLUG}#1"],
+    "vrg-checkpoint": ["status", "--workflow", "epic-create", f"{_FORGE_SLUG}#1"],
+}
+
+
+@pytest.fixture
+def forge_served(
+    forge_clone: Path, trusted: None, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[forgejo_fake.ForgeFake]:
+    """A fake forge serving the forge clone's reads and writes, over local HTTP."""
+    with forgejo_fake.ForgeFake() as forge:
+
+        def client() -> ForgejoClient:
+            return ForgejoClient(forge.origin, "t")
+
+        monkeypatch.setattr(trust, "forge_client", client)
+        monkeypatch.setattr(issue_body, "forge_client", client)
+        yield forge
+
+
+@pytest.mark.parametrize("tool", _FORGE_PATH_TOOLS)
+def test_forge_path_tool_is_not_refused_in_a_forge_clone(
+    forge_served: forgejo_fake.ForgeFake,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tool: str,
+) -> None:
+    """A tool with a forge path answers from the forge: no refusal, and no gh runs."""
+    module = importlib.import_module(f"vergil_tooling.bin.{tool.replace('-', '_')}")
+    _set_tool(monkeypatch, tool)
+    if tool == "vrg-issue-read":
+        forge_served.add_issue(1, title="t", body="the forge body", author="human")
+        assert module.main(_FORGE_ARGV[tool]) == 0
+        assert "the forge body" in capsys.readouterr().out
+    else:
+        body = "Planning: org/repo#1\n\n" + checkpoint.render("epic-create", ()) + "\n"
+        forge_served.add_issue(1, title="t", body=body, author="human")
+        assert module.main(_FORGE_ARGV[tool]) == 0
+    assert _gh_calls(spawned) == []
+
+
+def test_forge_path_tool_that_calls_gh_is_refused_in_a_forge_clone(
+    forge_served: forgejo_fake.ForgeFake,
+    spawned: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A forge-path tool's GitHub call, outside the forge path, is still refused."""
+    _set_tool(monkeypatch, "vrg-issue-read")
+    with pytest.raises(github.ForgeCloneError) as exc:
+        github.run("issue", "list")
+    assert str(exc.value.code).startswith("ERROR: vrg-issue-read: ")
+    assert "vrg-forge-issue" in str(exc.value.code)
     assert _gh_calls(spawned) == []

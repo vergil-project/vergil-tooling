@@ -852,11 +852,13 @@ class ForgeCloneError(SystemExit):
 def refuse_in_forge_clone() -> None:
     """Refuse a GitHub item operation when the cwd's ``origin`` is on the local forge.
 
-    Called first by :func:`target_org` and :func:`_gh_env`, which every ``gh``
-    wrapper in this module reaches. Only ``origin`` counts, so a ``github``
-    remote beside a forge ``origin`` is still refused. A tool named by
-    :func:`forge_clone_allows` passes. With no forge configured on this
-    machine, or a cwd that is no repository, nothing is refused and no
+    Called first by :func:`_gh_env`, which every ``gh`` wrapper in this module
+    reaches, so the refusal fires at the first GitHub call, not on entering a
+    :func:`target_org` context: a forge-aware path (the trust layer, the issue
+    body writes) makes no GitHub call and is not blocked. Only ``origin``
+    counts, so a ``github`` remote beside a forge ``origin`` is still refused.
+    A tool named by :func:`forge_clone_allows` passes. With no forge configured
+    on this machine, or a cwd that is no repository, nothing is refused and no
     subprocess runs.
 
     Raises:
@@ -885,11 +887,10 @@ def target_org(org: str | None) -> Generator[None]:
     caller can pass a possibly-unset owner uniformly. The context is restored
     on exit, so nesting and reuse are safe.
 
-    The forge-clone check (:func:`refuse_in_forge_clone`) runs on entry, before
-    the org is set: a forge clone refuses a GitHub item operation here with
-    :class:`ForgeCloneError`.
+    This context makes no GitHub call and is not refused in a forge clone: the
+    refusal is at the first GitHub call (:func:`_gh_env`), so a forge-aware
+    caller that reads the forge inside the block is not blocked.
     """
-    refuse_in_forge_clone()
     handle = _target_org.set(org)
     try:
         yield
