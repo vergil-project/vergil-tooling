@@ -984,7 +984,7 @@ def _open_develop_pr(repo: str, branch: str) -> trust.PRRef | forge_pulls.Pull |
 
 
 def _open_forge_develop_pr(repo: str, branch: str) -> forge_pulls.Pull | None | str:
-    """:func:`_open_develop_pr` on a forge: the open PRs into develop on *branch*, from the forge."""
+    """The forge's open PRs into develop on *branch*, for :func:`_open_develop_pr`."""
     try:
         pulls = forge_pulls.pulls_for_branch(
             forge_pr_flow.forge_client(), repo, branch, state="open"
