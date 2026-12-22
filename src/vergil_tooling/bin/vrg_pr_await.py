@@ -215,9 +215,7 @@ def forge_wait(pr: str) -> int:
         return EXIT_ERROR
 
 
-def _forge_outcome(
-    url: str, pull: pulls.Pull, *, reason: str | None, detail: str
-) -> int:
+def _forge_outcome(url: str, pull: pulls.Pull, *, reason: str | None, detail: str) -> int:
     """Print the forge PR's JSON outcome, the GitHub path's keys, and return its exit status."""
     merged = reason is None
     payload: dict[str, object] = {

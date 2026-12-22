@@ -48,7 +48,7 @@ def _forbid(name: str) -> Callable[..., object]:
 
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
-    """This clone is a forge clone of :data:`SLUG`; the forge is the fake, GitHub reads forbidden."""
+    """A forge clone of :data:`SLUG` on the fake forge; GitHub reads are forbidden."""
     with ForgeFake() as forge:
         monkeypatch.setattr(forge_pr_flow, "forge_client", lambda: ForgejoClient(forge.origin, "t"))
         monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: ORIGIN)
