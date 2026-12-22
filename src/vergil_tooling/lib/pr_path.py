@@ -158,6 +158,7 @@ from vergil_tooling.lib import (
     trust,
 )
 from vergil_tooling.lib.develop_clone import clone_url
+from vergil_tooling.lib.forgejo import pulls as forge_pulls
 from vergil_tooling.lib.pr_workflow import batch_rules
 from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.release_groups import pr_check
@@ -959,8 +960,16 @@ def _here() -> tuple[Path, str]:
     return clone, origin
 
 
-def _open_develop_pr(repo: str, branch: str) -> trust.PRRef | None | str:
-    """*branch*'s one open PR into ``develop``, ``None`` for none, or why it cannot be told."""
+def _open_develop_pr(repo: str, branch: str) -> trust.PRRef | forge_pulls.Pull | None | str:
+    """*branch*'s one open PR into ``develop``, ``None`` for none, or why it cannot be told.
+
+    On a forge every open PR into ``develop`` on *branch* is found, whoever opened it and
+    from whichever repository, so that :func:`push_to_open_pr` judges it and refuses a PR
+    the path does not accept: no push reaches such a branch unjudged (the forge's push guard
+    refuses the same pushes). GitHub keeps the trusted, same-repository lookup.
+    """
+    if forge_pr_flow.on_forge():
+        return _open_forge_develop_pr(repo, branch)
     try:
         prs, skipped = trust.prs_for_branch(repo, branch, state="open")
     except _STEP_ERRORS as exc:
@@ -972,6 +981,40 @@ def _open_develop_pr(repo: str, branch: str) -> trust.PRRef | None | str:
         numbers = ", ".join(f"#{pr.number}" for pr in found)
         return f"{branch} has {len(found)} open PRs into {_DEVELOP} ({numbers})"
     return found[0] if found else None
+
+
+def _open_forge_develop_pr(repo: str, branch: str) -> forge_pulls.Pull | None | str:
+    """The forge's open PRs into develop on *branch*, for :func:`_open_develop_pr`."""
+    try:
+        pulls = forge_pulls.pulls_for_branch(
+            forge_pr_flow.forge_client(), repo, branch, state="open"
+        )
+    except _FORGE_STEP_ERRORS as exc:
+        msg = f"push mode: reading the open PRs on {branch} failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    found = [pull for pull in pulls if pull.status == "open" and pull.base == _DEVELOP]
+    if len(found) > 1:
+        numbers = ", ".join(f"#{pull.number}" for pull in found)
+        return f"{branch} has {len(found)} open PRs into {_DEVELOP} ({numbers})"
+    return found[0] if found else None
+
+
+def _closed_forge_develop_pr(repo: str, branch: str) -> forge_pulls.Pull | None:
+    """The closed or merged PR into develop on *branch* with the highest number, or ``None``.
+
+    For a forge branch with no open PR into develop: such a PR is judged by
+    :func:`push_to_open_pr`, which refuses it as not open, instead of being pushed past.
+    A failed read raises :class:`PRPathError`.
+    """
+    try:
+        pulls = forge_pulls.pulls_for_branch(
+            forge_pr_flow.forge_client(), repo, branch, state="all"
+        )
+    except _FORGE_STEP_ERRORS as exc:
+        msg = f"push mode: reading the PRs on {branch} failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    closed = [pull for pull in pulls if pull.status != "open" and pull.base == _DEVELOP]
+    return max(closed, key=lambda pull: pull.number) if closed else None
 
 
 def open_develop_pr_url(branch: str) -> str | None:
@@ -991,6 +1034,22 @@ def open_develop_pr_url(branch: str) -> str | None:
     if isinstance(found, str):
         msg = f"cannot tell the one open PR into {_DEVELOP} on {branch}: {found}"
         raise PRPathError(msg)
+    return None if found is None else found.url
+
+
+def closed_develop_pr_url(branch: str) -> str | None:
+    """The URL of a closed or merged PR into ``develop`` on *branch*, on a forge, else ``None``.
+
+    Called only when :func:`open_develop_pr_url` found no open PR. A forge branch whose PRs
+    into ``develop`` are all closed or merged is not a plain push: its PR is judged by
+    :func:`push_to_open_pr`, which refuses it as not open. GitHub has no such lookup and
+    returns ``None``, so a GitHub push is unchanged. It fails closed as
+    :func:`open_develop_pr_url` does.
+    """
+    if not forge_pr_flow.on_forge():
+        return None
+    _clone, repo = _here()
+    found = _closed_forge_develop_pr(repo, branch)
     return None if found is None else found.url
 
 
@@ -1030,6 +1089,8 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
     found = _open_develop_pr(repo, branch)
     if isinstance(found, str):
         return PushResult(pushed=False, pr_url="", detail=found)
+    if found is None and forge_pr_flow.on_forge():
+        found = _closed_forge_develop_pr(repo, branch)
     if found is None:
         detail = (
             f"{branch} has no open PR into {_DEVELOP}; push mode pushes only to an open PR's branch"

@@ -51,7 +51,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from vergil_tooling.lib import git, pr_path
+from vergil_tooling.lib import forge_pr_flow, git, pr_path
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.commit_message import (
     ALLOWED_TYPES,
@@ -443,6 +443,8 @@ def _maybe_push(branch: str, *, no_push: bool) -> int:
         return 0
     try:
         pr_url = pr_path.open_develop_pr_url(branch)
+        if pr_url is None:
+            pr_url = pr_path.closed_develop_pr_url(branch)
     except pr_path.PRPathError as exc:
         return _not_pushed(
             branch, f"whether it has an open PR into develop could not be told: {exc}"
@@ -487,7 +489,11 @@ def _push_through_path(branch: str, pr_url: str, *, lease: str) -> int:
         return _not_pushed(branch, str(exc))
     if not result.pushed:
         return _not_pushed(branch, f"the one PR path refused it ({pr_url}): {result.detail}")
-    print(f"{result.detail} ({result.pr_url}); auto-merge stays on.")
+    if forge_pr_flow.on_forge():
+        waits = "there is no auto-merge on the forge, so it waits for the human's merge"
+    else:
+        waits = "auto-merge stays on"
+    print(f"{result.detail} ({result.pr_url}); {waits}.")
     return 0
 
 
