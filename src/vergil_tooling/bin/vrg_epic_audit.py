@@ -17,6 +17,7 @@ from vergil_tooling.lib import (
     epic_audit,
     epic_chain,
     epics,
+    forge_epics,
     github,
     identity_mode,
     outsider_report,
@@ -61,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     # (#3415), and the existence check behind it runs under the current repo
     # owner's App token.
     if args.epic is not None:
+        if forge_epics.on_forge():
+            return _forge_epic_listing(args.epic)
         repo = github.current_repo()
         try:
             with github.target_org(repo.split("/", 1)[0]):
@@ -152,6 +155,30 @@ def _outsider_report(args: argparse.Namespace) -> int:
     under_actions = os.environ.get(GITHUB_ACTIONS_ENV) == "true"
     render = outsider_report.render_counts if under_actions else outsider_report.render
     print(render(items, orgs=orgs, since=args.since))
+    return 0
+
+
+def _forge_epic_listing(ref: str) -> int:
+    """Print a forge epic's children as JSON; exit 1 on a read or refusal (spec §7.11).
+
+    The forge's dependency links give the members and their open blockers. The
+    proxy, chain, release-group and GitHub reads of :func:`_epic_listing` do not
+    apply on the forge, so ``containers`` is 1 and no ``primary`` or ``groups``
+    is printed. Nothing here reads GitHub.
+    """
+    try:
+        epic = forge_epics.resolve_epic_ref(ref, repo=forge_epics.current_repo())
+        children = forge_epics.children(epic)
+    except (
+        forge_epics.ForgeEpicError,
+        ValueError,
+        trust.UntrustedContentError,
+        trust.TrustReadError,
+        coordinated_release.GroupError,
+    ) as exc:
+        print(f"vrg-epic-audit: {exc}", file=sys.stderr)
+        return 1
+    print(epic_audit.render_epic_children(epic, children, containers=1))
     return 0
 
 
