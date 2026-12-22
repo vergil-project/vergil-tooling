@@ -946,7 +946,7 @@ def _host_name() -> str:
 
 
 def _describe_pr(pr_url: str) -> str:
-    """The PR's state as read now: its forge status on a forge clone, else :func:`pr_path.describe_state`.
+    """The PR's state as read now: its forge status on a forge, else :func:`pr_path.describe_state`.
 
     A failed forge read raises, naming what failed, as the forge read does.
     """
@@ -1609,9 +1609,7 @@ def _finish(summary: SubmitSummary, args: argparse.Namespace) -> int:
         _print_failed(summary)
         if summary.left_open:
             # Read each PR's state now: nothing is assumed about how the failed step left it.
-            states = "\n".join(
-                f"  {url}: {_describe_pr(url)}" for url in summary.left_open
-            )
+            states = "\n".join(f"  {url}: {_describe_pr(url)}" for url in summary.left_open)
             print(
                 f"\nNothing was finalized: {len(summary.left_open)} PR(s) opened but a later "
                 f"step failed (named above); the PRs stand as follows (read just now):\n{states}",

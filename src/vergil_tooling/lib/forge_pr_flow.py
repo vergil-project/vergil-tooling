@@ -98,13 +98,17 @@ def open_pull(repo: str, head: str, base: str, title: str, body: str, head_sha: 
 
 
 def _adopt(  # noqa: PLR0913
-    c: ForgejoClient, repo: str, head: str, base: str, title: str, head_sha: str, cause: ForgejoError
+    c: ForgejoClient,
+    repo: str,
+    head: str,
+    base: str,
+    title: str,
+    head_sha: str,
+    cause: ForgejoError,
 ) -> str:
     """The URL of the open PR of *head* into *base* that a failed create left, when it is ours."""
     open_prs = [
-        pull
-        for pull in pulls.pulls_for_branch(c, repo, head, state="open")
-        if pull.base == base
+        pull for pull in pulls.pulls_for_branch(c, repo, head, state="open") if pull.base == base
     ]
     what = f"could not open a PR of {head} into {base} on {repo}: {cause}"
     if not open_prs:

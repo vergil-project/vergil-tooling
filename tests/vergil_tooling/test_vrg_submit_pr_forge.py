@@ -203,7 +203,9 @@ def test_create_refuses_another_open_pr_of_the_branch(fake: ForgeFake) -> None:
 
 
 @pytest.mark.parametrize("author", [HUMAN, AGENT])
-def test_provenance_passes_a_same_repo_pr_by_a_trusted_account(fake: ForgeFake, author: str) -> None:
+def test_provenance_passes_a_same_repo_pr_by_a_trusted_account(
+    fake: ForgeFake, author: str
+) -> None:
     fake.add_pull(7, head=BRANCH, author=author)
     _check_provenance(_pr_url(fake, 7))
 
