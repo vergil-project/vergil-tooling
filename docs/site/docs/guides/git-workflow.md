@@ -158,7 +158,9 @@ merge model and token scope are the boundary. See
 **A forge clone refuses GitHub item operations.** When a clone's `origin` is on
 the local forge, the GitHub copy of its repositories is not the live one. The
 refusal is at the first GitHub call, in `_gh_env` in `lib/github.py`, which
-every `gh` wrapper reaches. Entering a `target_org` context alone makes no
+every `gh` wrapper reaches. The two callers that run `gh` without `_gh_env`,
+`vrg-gh` (its `_run_gh`) and the package index collector, run the same check
+first, so they refuse too. Entering a `target_org` context alone makes no
 GitHub call and is not refused, so a forge-aware path runs through the forge:
 `vrg-issue-read` and `vrg-checkpoint` read and write the forge there. A tool
 with no forge path yet (`vrg-epic-*`, `vrg-issue-create`, `vrg-intake-*`,
