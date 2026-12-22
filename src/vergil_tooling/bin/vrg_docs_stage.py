@@ -63,10 +63,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     changelog = args.changelog if args.changelog.is_file() else None
+    # A --repo given from a forge cwd is still forge-hosted, so the cwd decides.
+    forge_hosted = forge_access.forge_origin_for(Path.cwd()) is not None
     try:
         repo = _stage_repo(args.repo)
         # Mint the App token for the repo's owner, not the cwd org (#3220). A
-        # missing installation for that owner fails loudly (cli_main).
+        # missing installation fails loudly (cli_main), except for a forge-hosted
+        # repo, which names the cause instead (#5959).
         with github.target_org(repo.owner):
             count = stage_docs(
                 docs_dir=args.docs_dir,
@@ -76,6 +79,15 @@ def main(argv: list[str] | None = None) -> int:
                 has_evidence_asset=_evidence_resolver(repo.slug),
             )
         _stage_hub_link(args.docs_dir, repo)
+    except github.NoInstallationError as exc:
+        if not forge_hosted:
+            raise
+        emit_error(
+            f"release evidence cannot be read from GitHub for owner '{exc.org}' because "
+            f"the GitHub App has no installation for it. Known installations: "
+            f"{', '.join(exc.known) if exc.known else 'none'}."
+        )
+        return 1
     except GitHubAPIError as exc:
         if _is_auth_error(exc):
             emit_error("GH_TOKEN required for evidence linking; gh is not authenticated")

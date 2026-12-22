@@ -14,6 +14,7 @@ from vergil_tooling.bin.vrg_docs_stage import (
     _is_auth_error,
     main,
 )
+from vergil_tooling.lib import github
 from vergil_tooling.lib.github import GitHubAPIError
 
 if TYPE_CHECKING:
@@ -591,3 +592,90 @@ def test_github_checkout_still_uses_current_repo_with_forge_configured(
     assert rc == 0
     mock_current.assert_called_once_with()
     assert (docs / "repositories.md").is_file()
+
+
+# -- a forge-hosted repo whose owner has no GitHub App installation (#5959) ----
+
+
+def _forge_clone_chdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chdir into a checkout whose origin is on the forge, so the repo is forge-hosted."""
+    clone = _clone_with_origin(
+        tmp_path / "clone", "http://forge.home.arpa:3300/forge-only-org/docs.git"
+    )
+    monkeypatch.chdir(clone)
+
+
+def test_forge_owner_without_installation_names_the_cause(
+    tmp_path: Path,
+    forge_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    docs, argv = _stage_argv(tmp_path)
+    _forge_clone_chdir(tmp_path, monkeypatch)
+    missing = github.NoInstallationError("forge-only-org", ["vergil-project"])
+    with (
+        patch(f"{_MOD}.write_output") as mock_out,
+        patch(f"{_MOD}.github.target_org", side_effect=missing),
+        patch(f"{_MOD}.stage_docs") as mock_stage,
+        patch(f"{_MOD}._evidence_asset_tags") as mock_tags,
+    ):
+        rc = main([*argv, "--repo", "forge-only-org/docs"])
+    assert rc == 1
+    mock_stage.assert_not_called()  # the evidence read never starts
+    mock_tags.assert_not_called()
+    mock_out.assert_not_called()
+    assert not (docs / "repositories.md").exists()
+    err = capsys.readouterr().err
+    assert "release evidence cannot be read from GitHub for owner 'forge-only-org'" in err
+    assert "the GitHub App has no installation for it" in err
+    assert "Known installations: vergil-project." in err
+
+
+def test_forge_owner_with_installation_reads_evidence(
+    tmp_path: Path, forge_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _docs, argv = _stage_argv(tmp_path)
+    _forge_clone_chdir(tmp_path, monkeypatch)
+    with (
+        patch(f"{_MOD}.write_output") as mock_out,
+        patch(f"{_MOD}._evidence_asset_tags", return_value=frozenset()) as mock_tags,
+    ):
+        rc = main([*argv, "--repo", "forge-only-org/docs"])
+    assert rc == 0
+    mock_tags.assert_called_once_with("forge-only-org/docs")
+    mock_out.assert_called_once_with("releases_staged", "1")
+
+
+def test_forge_github_error_still_propagates(
+    tmp_path: Path, forge_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _docs, argv = _stage_argv(tmp_path)
+    _forge_clone_chdir(tmp_path, monkeypatch)
+    err = GitHubAPIError(1, "gh api", stderr="HTTP 500 boom")
+    with (
+        patch(f"{_MOD}.github.read_json", side_effect=err),
+        pytest.raises(GitHubAPIError),
+    ):
+        main([*argv, "--repo", "forge-only-org/docs"])
+
+
+def test_github_hosted_missing_installation_still_propagates(
+    tmp_path: Path,
+    forge_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A GitHub-hosted repo keeps the cli_main failure, with no forge-specific message."""
+    _docs, argv = _stage_argv(tmp_path)
+    clone = _clone_with_origin(tmp_path / "clone", "https://github.com/lonely-org/docs.git")
+    monkeypatch.chdir(clone)
+    missing = github.NoInstallationError("lonely-org", [])
+    with (
+        patch(f"{_MOD}.write_output"),
+        patch(f"{_MOD}.github.target_org", side_effect=missing),
+        pytest.raises(SystemExit) as excinfo,
+    ):
+        main([*argv, "--repo", "lonely-org/docs"])
+    assert excinfo.value.code == 1
+    assert "no App installation for owner 'lonely-org'" in capsys.readouterr().err
