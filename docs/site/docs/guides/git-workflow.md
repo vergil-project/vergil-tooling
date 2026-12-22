@@ -157,15 +157,18 @@ merge model and token scope are the boundary. See
 
 **A forge clone refuses GitHub item operations.** When a clone's `origin` is on
 the local forge, the GitHub copy of its repositories is not the live one. The
-GitHub item tools (`vrg-issue-read`, `vrg-epic-*`, `vrg-issue-create`,
-`vrg-intake-*`, `vrg-queue`, `vrg-ruling*`, `vrg-scope-change`,
-`vrg-design-round`, `vrg-checkpoint` and the rest) refuse there, at the GitHub
-entry points in `lib/github.py` (`target_org` and `_gh_env`). The error names
-`vrg-forge-issue` for issues and `vrg-forge-pr` for pull requests. Only
-`origin` counts, so a `github` remote beside a forge `origin` is still refused.
-The release-time tools read GitHub on purpose and stay allowed: `vrg-release`
-and every `vrg-release-*` tool, `vrg-ci-evidence` and `vrg-docs-stage`
-(`forge_clone_allows` in `lib/github.py` is the allow-list).
+refusal is at the first GitHub call, in `_gh_env` in `lib/github.py`, which
+every `gh` wrapper reaches. Entering a `target_org` context alone makes no
+GitHub call and is not refused, so a forge-aware path runs through the forge:
+`vrg-issue-read` and `vrg-checkpoint` read and write the forge there. A tool
+with no forge path yet (`vrg-epic-*`, `vrg-issue-create`, `vrg-intake-*`,
+`vrg-queue`, `vrg-ruling*`, `vrg-scope-change`, `vrg-design-round` and the rest)
+is refused when it calls GitHub. The error names `vrg-forge-issue` for issues
+and `vrg-forge-pr` for pull requests. Only `origin` counts, so a `github`
+remote beside a forge `origin` is still refused. The release-time tools read
+GitHub on purpose and stay allowed: `vrg-release` and every `vrg-release-*`
+tool, `vrg-ci-evidence` and `vrg-docs-stage` (`forge_clone_allows` in
+`lib/github.py` is the allow-list).
 
 For the hook guard detail, see the
 [Claude Code Hook Guard reference](../reference/hooks/pre-commit.md).
