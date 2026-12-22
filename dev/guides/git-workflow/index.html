@@ -20168,6 +20168,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#on-a-forge-clone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On a forge clone
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -20711,6 +20722,17 @@
     <span class="md-ellipsis">
       
         5. Finalize with vrg-finalize-pr
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#on-a-forge-clone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On a forge clone
       
     </span>
   </a>
@@ -21307,6 +21329,24 @@ is un-gitignored build/validation output, <code>--clean-dirty</code> clears it
 after confirmation; better still, gitignore that output so the worktree
 sweeps automatically.</p>
 <p>See the <a href="../../reference/dev/finalize-pr/">vrg-finalize-pr reference</a>.</p>
+<h3 id="on-a-forge-clone">On a forge clone<a class="headerlink" href="#on-a-forge-clone" title="Permanent link">&para;</a></h3>
+<p>When <code>origin</code> is on the local Forgejo forge, the same steps run against the
+forge, and the human merges the PR there:</p>
+<ul>
+<li><strong>Submit:</strong> <code>vrg-submit-pr</code> runs the gates and opens the PR on the forge
+  with no auto-merge. <code>--release</code> is refused, and so are push mode and the
+  branch arguments: push the branch with <code>vrg-git</code>, then submit it from its
+  worktree.</li>
+<li><strong>Merge:</strong> nothing merges by itself. The human merges the PR on the forge,
+  or closes it to stop it.</li>
+<li><strong>Finalize:</strong> <code>vrg-finalize-pr</code> waits for the human's merge, closes the
+  PR's <code>Closes</code> issues that the forge left open, and settles <code>develop</code> as
+  above. It skips the security advisory sync, since security records are
+  issues on a forge, and the CD run check, since a forge has no CD workflow run.</li>
+<li><strong>Await:</strong> <code>vrg-pr-await &lt;PR&gt;</code> waits the same way. Exit 0 is a merge, exit
+  1 is a closed PR or one still open at the deadline, and exit 2 is any
+  error, such as a forge read that failed.</li>
+</ul>
 <h2 id="parallel-work-with-worktrees">Parallel work with worktrees<a class="headerlink" href="#parallel-work-with-worktrees" title="Permanent link">&para;</a></h2>
 <p>The main worktree at the project root stays on <code>develop</code> and is
 read-only for source; ignored scratch anywhere in the main clone's

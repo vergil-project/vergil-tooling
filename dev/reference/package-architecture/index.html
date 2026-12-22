@@ -20452,6 +20452,14 @@ which is the complete list of entry points. The
 <ul>
 <li><strong><code>git.py</code></strong>: git subprocess wrappers.</li>
 <li><strong><code>github.py</code></strong>: <code>gh</code> CLI subprocess wrappers.</li>
+<li><strong><code>forge_pr_flow.py</code></strong>: the forge branch of the PR tools
+  (<code>vrg-pr-workflow</code>, <code>vrg-submit-pr</code>, <code>vrg-finalize-pr</code> and <code>vrg-pr-await</code>)
+  on a clone whose <code>origin</code> is on the local Forgejo forge
+  (<code>forge_access.py</code> and <code>trust.py</code> decide that). It names a clone's repo
+  and a PR (a forge URL, or a number in the clone's repo), opens a PR with no
+  auto-merge and adopts the one a failed create left, and watches a PR to its
+  merge, close or deadline on the forge's own poll. The GitHub reads stay in
+  <code>github.py</code>, which the forge branch never calls.</li>
 <li><strong><code>trust.py</code></strong>: the trust layer, the one place a behaviour-driving read
   of GitHub content happens (a body, comments, reviews, edit history,
   event actors, closing references, or a PR found by its head branch).
