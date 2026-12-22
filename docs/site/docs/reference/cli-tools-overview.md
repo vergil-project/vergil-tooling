@@ -44,6 +44,8 @@ which cannot reword. It is bounded:
   base branch (`origin/develop`, or `origin/main` for a `release/*` branch)
   and refuses to run on `develop`, `main` or a `release/*` branch, so it
   never rewrites shared or merged history.
+- **Named branch only**: it refuses a detached HEAD, which has no branch to
+  push to, before anything is rewritten or pushed.
 - **Own identity only**: it refuses a commit whose author email differs
   from the current git identity unless `--allow-foreign-author` is passed.
 - **Force-with-lease**: when the branch is already on origin, the rewrite is

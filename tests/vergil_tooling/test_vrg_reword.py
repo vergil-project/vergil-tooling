@@ -202,6 +202,21 @@ def test_validate_rejects_protected_branch() -> None:
     assert sha == ""
 
 
+def test_validate_rejects_detached_head(capsys: pytest.CaptureFixture[str]) -> None:
+    # Refused before any rev-parse, the protected-branch check or the rewrite.
+    with (
+        patch(f"{_MOD}.git.current_branch", return_value="HEAD"),
+        patch(f"{_MOD}._rev_parse") as rev_parse,
+    ):
+        rc, sha, branch = vrg_reword._validate(_args())
+    assert rc == 1
+    assert (sha, branch) == ("", "")
+    rev_parse.assert_not_called()
+    err = capsys.readouterr().err
+    assert "refusing to reword on a detached HEAD." in err
+    assert "Check out the branch first" in err
+
+
 def test_validate_rejects_unknown_sha() -> None:
     with (
         patch(f"{_MOD}.git.current_branch", return_value="feature/1-x"),
@@ -941,6 +956,31 @@ def test_reword_refuses_shared_history_end_to_end(
     assert rc == 1
     # develop's tip is untouched.
     assert _git(repo, "rev-parse", "develop") == base_sha
+
+
+@pytest.mark.parametrize("extra", [["--no-push"], []], ids=["no-push", "push"])
+def test_reword_refuses_detached_head_end_to_end(
+    reword_repo: tuple[Path, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    extra: list[str],
+) -> None:
+    repo, sha_b = reword_repo
+    origin = _publish(repo, tmp_path)
+    _git(repo, "checkout", "-q", "--detach")
+    monkeypatch.chdir(repo)
+    head_before = _git(repo, "rev-parse", "HEAD")
+    origin_before = _git(origin, "rev-parse", "feature/1-x")
+
+    rc = main([sha_b, "--type", "feat", "--scope", "core", "--message", "good B message", *extra])
+
+    assert rc == 1
+    assert "refusing to reword on a detached HEAD." in capsys.readouterr().err
+    # Nothing rewritten locally, nothing pushed, and HEAD is still detached.
+    assert _git(repo, "rev-parse", "HEAD") == head_before
+    assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert _git(origin, "rev-parse", "feature/1-x") == origin_before
 
 
 # --------------------------------------------------------------------------

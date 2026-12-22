@@ -308,6 +308,19 @@ def _validate(args: argparse.Namespace) -> tuple[int, str, str]:
     """
     branch = git.current_branch()
 
+    # A detached HEAD has no branch to push to (`git push origin HEAD` is refused as
+    # "not a full refname") and a rebase would leave the result on no branch, so refuse
+    # it before anything is rewritten or pushed, as vrg-submit-pr --push does.
+    if branch == "HEAD":
+        return (
+            _reject(
+                "refusing to reword on a detached HEAD.",
+                "Check out the branch first, then reword its commits.",
+            ),
+            "",
+            "",
+        )
+
     if _is_protected_branch(branch):
         return (
             _reject(
