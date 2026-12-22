@@ -20,6 +20,9 @@ The main modules under `src/vergil_tooling/lib/`:
 
 - **`git.py`**: git subprocess wrappers.
 - **`github.py`**: `gh` CLI subprocess wrappers.
+- **`github_remote.py`**: the parser of GitHub remote URLs (which URLs are on
+  github.com, and the `owner/repo` each names), a standard-library-only leaf
+  that `github.py` and `forge_access.py` both import, so neither imports the other.
 - **`forge_pr_flow.py`**: the forge branch of the PR tools
   (`vrg-pr-workflow`, `vrg-submit-pr`, `vrg-finalize-pr` and `vrg-pr-await`)
   on a clone whose `origin` is on the local Forgejo forge
