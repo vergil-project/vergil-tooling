@@ -1709,7 +1709,7 @@ whose `origin` is on the local forge, the epic's state and its approvals are
 read from the forge, so a forge-hosted `.github` is guarded too. A held change
 there says the approval cannot be recorded on the forge yet, since
 `vrg-design-approval` refuses there; its `--json` then has a `null` command and
-a `note` with that wording. See the
+a `note` with that wording, and that `note` appears only with violations. See the
 [vrg-design-guard reference](dev/design-guard.md).
 
 | Attribute | Value |
