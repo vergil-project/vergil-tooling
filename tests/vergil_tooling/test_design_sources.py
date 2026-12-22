@@ -8,7 +8,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vergil_tooling.lib import design_sources, epic_chain, epics, proxies, trust
+from vergil_tooling.lib import (
+    design_sources,
+    epic_chain,
+    epics,
+    forge_access,
+    forge_epics,
+    proxies,
+    trust,
+)
 from vergil_tooling.lib.design_sources import (
     DocPath,
     EvolutionLogError,
@@ -19,6 +27,9 @@ from vergil_tooling.lib.design_sources import (
     strip_evolution,
 )
 from vergil_tooling.lib.epics import IssueRef
+from vergil_tooling.lib.forgejo import issues as forge_issues
+from vergil_tooling.lib.forgejo.client import ForgejoError
+from vergil_tooling.lib.forgejo.issues import ForgeIssue
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -28,6 +39,21 @@ PRIMARY = IssueRef("other", ".github", 7)
 PROXY = IssueRef("org", ".github", 40)
 TASK = IssueRef("org", "repo", 42)
 EVO = "## Evolution during execution"
+FORGE = "http://forge.home.arpa:3300/"
+FORGE_HOME = "http://forge.home.arpa:3300/org/.github"
+
+
+def _issue(ref: IssueRef, labels: frozenset[str] = frozenset(), state: str = "open") -> ForgeIssue:
+    return ForgeIssue(
+        ref=ref,
+        title="a title",
+        body="",
+        state=state,
+        labels=labels,
+        author="someone",
+        original_author=None,
+        is_pull=False,
+    )
 
 
 # --- the fixed paths ----------------------------------------------------------
@@ -187,6 +213,21 @@ class _World:
         self.git.remote_url.return_value = "https://github.com/org/.github"
         self.git.blob_bytes.side_effect = lambda sha: self.blobs[sha.removeprefix("sha:")]
         self.read_issue = MagicMock()
+        # The local forge: None means no forge origin (the GitHub path).
+        self.forge: str | None = None
+        self.client = MagicMock(name="forge client")
+        self.forge_client = MagicMock(name="forge_client", return_value=self.client)
+        self.issues: dict[IssueRef, ForgeIssue] = {}
+        self.blockers: dict[IssueRef, list[IssueRef]] = {}
+        self.read_error: Exception | None = None
+
+    def get_issue(self, _client: object, ref: IssueRef) -> ForgeIssue:
+        if self.read_error is not None:
+            raise self.read_error
+        return self.issues[ref]
+
+    def blocks(self, _client: object, ref: IssueRef) -> list[IssueRef]:
+        return self.blockers.get(ref, [])
 
     def _read_output(self, *args: str) -> str:
         if args[0] == "ls-tree":
@@ -212,6 +253,11 @@ def world() -> Generator[_World]:
         patch.object(proxies, "primary_of", side_effect=state.primary_of),
         patch.object(design_sources, "git", state.git),
         patch.object(trust, "read_issue", state.read_issue),
+        patch.object(forge_access, "forge_origin_for", side_effect=lambda _path: state.forge),
+        patch.object(forge_access, "configured_forge_origin", side_effect=lambda: state.forge),
+        patch.object(forge_epics, "forge_client", state.forge_client),
+        patch.object(forge_issues, "get_issue", side_effect=state.get_issue),
+        patch.object(forge_issues, "blocks", side_effect=state.blocks),
     ):
         yield state
 
@@ -269,7 +315,7 @@ def test_rev_origin_of_another_repo_is_a_value_error(world: _World) -> None:
 
 def test_rev_origin_not_on_github_is_a_value_error(world: _World) -> None:
     world.git.remote_url.return_value = "/srv/git/org-github.git"
-    with pytest.raises(ValueError, match="not a github.com remote.*org/.github"):
+    with pytest.raises(ValueError, match="not a github.com or forge remote.*org/.github"):
         design_sources.resolve(TASK.slug, rev="main")
     world.git.read_output.assert_not_called()
 
@@ -409,6 +455,165 @@ def test_fetch_failure_propagates(world: _World) -> None:
     world.git.run.side_effect = subprocess.CalledProcessError(128, ["git"])
     with pytest.raises(subprocess.CalledProcessError):
         design_sources.resolve(TASK.slug)
+
+
+def test_github_path_never_reads_the_forge(world: _World) -> None:
+    world.names = ["epics/12-x/spec.md"]
+    design_sources.resolve(TASK.slug)
+    world.forge_client.assert_not_called()
+    world.git.run.assert_called_once_with(
+        "fetch", "--no-tags", "https://github.com/org/.github", "develop"
+    )
+
+
+# --- resolution on the forge --------------------------------------------------
+
+
+def _forge_task(world: _World, *dependents: tuple[IssueRef, frozenset[str]]) -> None:
+    """Put TASK on the forge, with *dependents* (ref and labels) depending on it."""
+    world.forge = FORGE
+    world.git.remote_url.return_value = FORGE_HOME
+    world.issues[TASK] = _issue(TASK)
+    world.blockers[TASK] = [ref for ref, _ in dependents]
+    for ref, labels in dependents:
+        world.issues[ref] = _issue(ref, labels)
+
+
+def test_forge_home_sources_fetched_from_the_forge(world: _World) -> None:
+    _forge_task(world, (EPIC, frozenset({"epic"})))
+    world.names = ["epics/12-x/spec.md", "epics/12-x/plan.md", "epics/archive/12-old/spec.md"]
+    with patch.object(design_sources.github, "target_org") as target_org:
+        resolution = design_sources.resolve(TASK.slug)
+    assert resolution.epic == EPIC
+    assert resolution.sources == (
+        Source("spec", "epics/12-x/spec.md"),
+        Source("plan", "epics/12-x/plan.md"),
+    )
+    assert resolution.tree == "FETCH_HEAD"
+    world.forge_client.assert_called_once_with()
+    world.git.run.assert_called_once_with(
+        "fetch", "--no-tags", "http://forge.home.arpa:3300/org/.github", "develop"
+    )
+    target_org.assert_not_called()
+    world.read_issue.assert_not_called()
+
+
+def test_forge_rev_accepts_a_forge_origin_of_the_home(world: _World) -> None:
+    _forge_task(world, (EPIC, frozenset({"epic"})))
+    world.names = ["epics/12-x/spec.md", "epics/12-x/plan.md"]
+    resolution = design_sources.resolve(TASK.slug, rev="feature/5934")
+    assert resolution.epic == EPIC
+    assert resolution.tree == "c0ffee"
+    assert [s.path for s in resolution.sources] == ["epics/12-x/spec.md", "epics/12-x/plan.md"]
+    world.git.run.assert_not_called()
+
+
+def test_forge_rev_origin_of_another_repo_is_a_value_error(world: _World) -> None:
+    _forge_task(world, (EPIC, frozenset({"epic"})))
+    world.git.remote_url.return_value = f"{FORGE}other/fork.git"
+    world.names = ["epics/12-x/spec.md"]
+    with pytest.raises(ValueError, match="other/fork.*org/.github"):
+        design_sources.resolve(TASK.slug, rev="main")
+    world.git.run.assert_not_called()
+
+
+def test_forge_rev_origin_naming_no_repo_is_a_value_error(world: _World) -> None:
+    _forge_task(world, (EPIC, frozenset({"epic"})))
+    world.git.remote_url.return_value = f"{FORGE}org/.github/extra"
+    with pytest.raises(ValueError, match="not a github.com or forge remote"):
+        design_sources.resolve(TASK.slug, rev="main")
+
+
+def test_forge_hash_ref_uses_the_origin_repo(world: _World) -> None:
+    _forge_task(world, (EPIC, frozenset({"epic"})))
+    world.git.remote_url.return_value = f"{FORGE}org/repo"
+    world.names = ["epics/12-x/spec.md"]
+    with patch("vergil_tooling.lib.github.current_repo") as current:
+        resolution = design_sources.resolve("#42")
+    current.assert_not_called()
+    assert resolution.epic == EPIC
+
+
+def test_forge_hash_ref_with_no_origin_repo_is_a_value_error(world: _World) -> None:
+    _forge_task(world, (EPIC, frozenset({"epic"})))
+    world.git.remote_url.return_value = f"{FORGE}org/repo/extra"
+    with pytest.raises(ValueError, match="names no repo"):
+        design_sources.resolve("#42")
+    world.forge_client.assert_not_called()
+
+
+def test_forge_task_without_an_epic_dependent_exit_3(world: _World) -> None:
+    _forge_task(world)
+    with pytest.raises(design_sources.NoDesignSourceError, match="has no parent epic"):
+        design_sources.resolve(TASK.slug)
+    world.git.run.assert_not_called()
+
+
+def test_forge_ordering_dependents_are_ignored(world: _World) -> None:
+    blocked = IssueRef("org", "repo", 50)
+    _forge_task(world, (blocked, frozenset()), (EPIC, frozenset({"epic"})))
+    world.names = ["epics/12-x/spec.md"]
+    resolution = design_sources.resolve(TASK.slug)
+    assert resolution.epic == EPIC
+
+
+def test_forge_two_epic_dependents_raise_forge_epic_error(world: _World) -> None:
+    other = IssueRef("org", ".github", 13)
+    _forge_task(world, (EPIC, frozenset({"epic"})), (other, frozenset({"epic"})))
+    with pytest.raises(forge_epics.ForgeEpicError, match="more than one epic") as exc:
+        design_sources.resolve(TASK.slug)
+    assert "org/.github#12" in str(exc.value)
+    assert "org/.github#13" in str(exc.value)
+    world.git.run.assert_not_called()
+
+
+def test_forge_read_failure_raises_forge_epic_error(world: _World) -> None:
+    _forge_task(world, (EPIC, frozenset({"epic"})))
+    world.read_error = ForgejoError(500, "GET", "/api/v1/repos/org/repo/issues/42", "boom")
+    with pytest.raises(forge_epics.ForgeEpicError, match="the forge read of org/repo#42 failed"):
+        design_sources.resolve(TASK.slug)
+    world.git.run.assert_not_called()
+
+
+def test_forge_archive_exit_3(world: _World) -> None:
+    _forge_task(world, (IssueRef("org", ".github", 9), frozenset({"archive"})))
+    with pytest.raises(design_sources.NoDesignSourceError, match="is under an archived epic"):
+        design_sources.resolve(TASK.slug)
+    world.git.run.assert_not_called()
+
+
+def test_forge_ad_hoc_exit_3(world: _World) -> None:
+    _forge_task(world, (IssueRef("org", ".github", 5), frozenset({"epic", "ad-hoc"})))
+    with pytest.raises(design_sources.NoDesignSourceError, match="ad-hoc task"):
+        design_sources.resolve(TASK.slug)
+    world.git.run.assert_not_called()
+
+
+@pytest.mark.parametrize("kind_label", ["proxy", "continuation"])
+def test_forge_proxy_or_continuation_epic_raises_forge_epic_error(
+    world: _World, kind_label: str
+) -> None:
+    _forge_task(world, (IssueRef("org", ".github", 9), frozenset({"epic", kind_label})))
+    with pytest.raises(forge_epics.ForgeEpicError, match="no continuation or proxy epics"):
+        design_sources.resolve(TASK.slug)
+    world.git.run.assert_not_called()
+
+
+def test_forge_task_epic_reads_the_task_state(world: _World) -> None:
+    world.issues[TASK] = _issue(TASK, state="closed")
+    world.blockers[TASK] = []
+    assert forge_epics.task_epic(TASK) == epics.TaskEpic(
+        TASK, None, epics.NO_PARENT_KIND, None, "CLOSED"
+    )
+
+
+def test_forge_task_epic_development_epic(world: _World) -> None:
+    world.issues[TASK] = _issue(TASK, state="open")
+    world.issues[EPIC] = _issue(EPIC, frozenset({"epic"}))
+    world.blockers[TASK] = [EPIC]
+    assert forge_epics.task_epic(TASK) == epics.TaskEpic(
+        TASK, EPIC, epics.DEVELOPMENT_KIND, EPIC, "OPEN"
+    )
 
 
 # --- the sources as written ---------------------------------------------------
