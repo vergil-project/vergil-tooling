@@ -427,7 +427,9 @@ def _maybe_push(branch: str, *, no_push: bool) -> int:
     The branch of an open PR into ``develop`` is pushed through the one PR
     path instead (spec §5.4), with the same lease: the head this clone last
     saw on origin. The open-PR lookup fails closed: when it cannot be told,
-    nothing is pushed.
+    nothing is pushed. On GitHub it also counts an open fork or
+    untrusted-author PR into develop, judged by its metadata, and refuses
+    the push when there is one, as the forge path does.
     """
     if no_push:
         print(
@@ -442,9 +444,11 @@ def _maybe_push(branch: str, *, no_push: bool) -> int:
         print(f"Branch '{branch}' is not on origin yet; nothing to push.")
         return 0
     try:
-        pr_url = pr_path.open_develop_pr_url(branch)
+        pr_url = pr_path.open_develop_pr_url(branch, judge_untrusted=True)
         if pr_url is None:
             pr_url = pr_path.closed_develop_pr_url(branch)
+    except pr_path.UntrustedOpenPRError as exc:
+        return _not_pushed(branch, f"the one PR path refuses it: {exc}")
     except pr_path.PRPathError as exc:
         return _not_pushed(
             branch, f"whether it has an open PR into develop could not be told: {exc}"

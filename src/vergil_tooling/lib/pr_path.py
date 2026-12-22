@@ -216,6 +216,15 @@ class PRPathError(RuntimeError):
     """A step of the one PR path could not be completed; the message names the PR."""
 
 
+class UntrustedOpenPRError(PRPathError):
+    """An open PR into develop on the branch is from a fork or by an untrusted author.
+
+    Raised only by :func:`open_develop_pr_url` with ``judge_untrusted=True``: the path
+    does not accept such a PR, so a push to its branch is refused. The PR was judged by
+    its metadata alone, never read.
+    """
+
+
 class ArmingCollisionError(PRPathError):
     """Another caller held the PR's arming ref, and the PR was still unarmed after the wait."""
 
@@ -1017,7 +1026,64 @@ def _closed_forge_develop_pr(repo: str, branch: str) -> forge_pulls.Pull | None:
     return max(closed, key=lambda pull: pull.number) if closed else None
 
 
-def open_develop_pr_url(branch: str) -> str | None:
+def _skipped_into_develop(repo: str, skipped: trust.Skipped) -> bool:
+    """Whether the skipped open PR *skipped* (a fork or untrusted author) is into ``develop``.
+
+    Judged by metadata only: its base branch and state, read from GitHub. Its body is never
+    read. A read that fails, or an answer without a base and a state, raises :class:`PRPathError`.
+    """
+    try:
+        data = github.read_json(
+            "pr", "view", str(skipped.number), "--repo", repo, "--json", "baseRefName,state"
+        )
+    except _STEP_ERRORS as exc:
+        msg = (
+            f"push mode: reading the base of PR #{skipped.number} on {repo} failed: "
+            f"{error_text(exc)}"
+        )
+        raise PRPathError(msg) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("baseRefName"), str):
+        msg = f"push mode: gh pr view of PR #{skipped.number} on {repo} gave no base: {data!r}"
+        raise PRPathError(msg)
+    if not isinstance(data.get("state"), str):
+        msg = f"push mode: gh pr view of PR #{skipped.number} on {repo} gave no state: {data!r}"
+        raise PRPathError(msg)
+    return data["baseRefName"] == _DEVELOP and data["state"] == _OPEN
+
+
+def _judged_github_open_develop_pr(repo: str, branch: str) -> trust.PRRef | None | str:
+    """*branch*'s one open PR into develop on GitHub, untrusted ones included, judged by metadata.
+
+    :func:`_open_develop_pr` lists only the same-repo PRs with a trusted author, so an open fork
+    or untrusted-author PR into develop would go unseen and the branch be plain-pushed. This
+    counts those too: the trust layer's skip records for the branch's open PRs, each one's base
+    read by :func:`_skipped_into_develop`. More than one open PR into develop is returned as a
+    reason, as :func:`_open_develop_pr` does; one untrusted PR raises
+    :class:`UntrustedOpenPRError`.
+    """
+    try:
+        prs, skipped = trust.prs_for_branch(repo, branch, state="open")
+    except _STEP_ERRORS as exc:
+        msg = f"push mode: reading the open PRs on {branch} failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    trust.report_skipped(skipped, stream=sys.stderr)
+    found = [pr for pr in prs if pr.state == _OPEN and pr.base == _DEVELOP]
+    untrusted = [skip for skip in skipped if _skipped_into_develop(repo, skip)]
+    numbers = [pr.number for pr in found] + [skip.number for skip in untrusted]
+    if len(numbers) > 1:
+        listed = ", ".join(f"#{number}" for number in numbers)
+        return f"{branch} has {len(numbers)} open PRs into {_DEVELOP} ({listed})"
+    if untrusted:
+        skip = untrusted[0]
+        msg = (
+            f"PR #{skip.number} on {repo} is open into {_DEVELOP} on {branch} and its "
+            f"{skip.field} is {skip.cause}: the one PR path does not accept it"
+        )
+        raise UntrustedOpenPRError(msg)
+    return found[0] if found else None
+
+
+def open_develop_pr_url(branch: str, *, judge_untrusted: bool = False) -> str | None:
     """The URL of *branch*'s open PR into ``develop``, or ``None`` when it has none.
 
     Spec §5.4: the tooling's own pushes (``vrg-reword``, report-ready) ask
@@ -1028,9 +1094,20 @@ def open_develop_pr_url(branch: str) -> str | None:
     read, the lookup fails, or the branch has several open PRs into
     ``develop``) it raises :class:`PRPathError`, naming why, and the caller
     refuses the push.
+
+    With *judge_untrusted* on GitHub, every open PR into ``develop`` on the
+    branch counts, a fork or untrusted-author PR included, as on the forge: one
+    such PR raises :class:`UntrustedOpenPRError`, judged by its metadata and never
+    read. A trusted, same-repo PR is found as without the flag. The forge already
+    judges every PR, so the flag changes nothing there.
     """
     _clone, repo = _here()
-    found = _open_develop_pr(repo, branch)
+    if judge_untrusted and not forge_pr_flow.on_forge():
+        found: trust.PRRef | forge_pulls.Pull | None | str = _judged_github_open_develop_pr(
+            repo, branch
+        )
+    else:
+        found = _open_develop_pr(repo, branch)
     if isinstance(found, str):
         msg = f"cannot tell the one open PR into {_DEVELOP} on {branch}: {found}"
         raise PRPathError(msg)
