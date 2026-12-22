@@ -3,8 +3,9 @@
 A retried POST that had already landed would post a duplicate, and a
 duplicate request or reply is a fatal turn violation. So the POST goes through
 :func:`vergil_tooling.lib.github.post_json_once`, bounded by a timeout, and is
-never repeated. After any failure the issue is re-read, up to three times two
-seconds apart:
+never repeated. On a forge clone the POST goes through the forge client
+(:func:`post_forge_comment_once`), with the same rule. After any failure the
+issue is re-read, up to three times two seconds apart:
 
 - a new comment by the posting login whose body is exactly the posted body is
   the post that landed, and its ID is returned;
@@ -22,6 +23,9 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from vergil_tooling.lib import github, trust
+from vergil_tooling.lib.forgejo import issues as forge_issues
+from vergil_tooling.lib.forgejo.client import ForgejoError, forge_client
+from vergil_tooling.lib.issue_ref import IssueRef
 from vergil_tooling.lib.rulings import RulingError, comments
 
 if TYPE_CHECKING:
@@ -108,7 +112,64 @@ def post_comment_after(
         if landed is not None:
             return landed
         failure = RulingError(f"the POST to {where} answered with no comment id")
+    return _settle(
+        repo, issue, body, author=author, before=before, authors=authors, failure=failure
+    )
 
+
+def post_forge_comment_once(
+    repo: str, issue: int, body: str, *, author: str, authors: TrustedAuthors | None = None
+) -> int:
+    """Post ``body`` on the forge's ``repo#issue`` exactly once and return the new comment's ID.
+
+    The forge's counterpart of :func:`post_comment_once`, with the same semantics: the stream is
+    read before the POST (its ``all_ids`` are the comments already there), the POST goes through
+    :func:`forge_client` once and is never retried, and after a failed POST the forge stream is
+    re-read as :func:`post_comment_once` re-reads GitHub. The POST is made as the login the forge
+    credential holds, so the caller checks that login first. Raises :class:`PostNotLanded` or
+    :class:`PostOutcomeUnknown` after a failed POST; a missing or unreadable forge credential
+    (:class:`~vergil_tooling.lib.forgejo.client.ForgeCredentialError`) means nothing was sent and
+    is raised as it is.
+    """
+    owner, name = _split_repo(repo)
+    before = comments.read_stream(repo, issue, authors).all_ids
+    client = forge_client()
+    try:
+        comment_id = forge_issues.comment(client, IssueRef(owner, name, issue), body)
+    except ForgejoError as exc:
+        failure: Exception = exc
+    else:
+        return comment_id
+    return _settle(
+        repo, issue, body, author=author, before=before, authors=authors, failure=failure
+    )
+
+
+def _split_repo(repo: str) -> tuple[str, str]:
+    owner, sep, name = repo.partition("/")
+    if not sep or not owner or not name or "/" in name:
+        msg = f"repo {repo!r} must be <owner>/<repo>"
+        raise ValueError(msg)
+    return owner, name
+
+
+def _settle(
+    repo: str,
+    issue: int,
+    body: str,
+    *,
+    author: str,
+    before: frozenset[int],
+    authors: TrustedAuthors | None,
+    failure: Exception,
+) -> int:
+    """After a failed POST, re-read the stream: the landed comment's ID, or the refusal to raise.
+
+    The re-reads are the same for both posts: up to :data:`REREADS`, :data:`REREAD_DELAY`
+    apart, and a comment is the landed one when it is new (not in *before*), by *author*, with
+    exactly *body*. *failure* is the POST's failure, named in whichever error is raised.
+    """
+    where = f"{repo}#{issue}"
     errors: list[Exception] = []
     read_ok = False
     for _attempt in range(REREADS):
