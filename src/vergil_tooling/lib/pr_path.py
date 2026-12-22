@@ -147,6 +147,7 @@ from vergil_tooling.lib import (
     coordinated_release,
     design_guard,
     finalize_watch,
+    forge_access,
     git,
     github,
     identity_mode,
@@ -918,15 +919,25 @@ class PushResult:
 
 
 def _here() -> tuple[Path, str]:
-    """The clone the push runs from (the current worktree) and its ``origin`` repository."""
+    """The clone the push runs from (the current worktree) and its ``origin`` repository.
+
+    On a forge clone the repository is the forge's ``owner/repo``; on GitHub it is
+    the GitHub one, as it always was.
+    """
     try:
         clone = Path(git.read_output("rev-parse", "--show-toplevel"))
-        origin = github.github_remote_repo(git.remote_url("origin", repo=clone))
+        url = git.remote_url("origin", repo=clone)
     except (subprocess.CalledProcessError, OSError) as exc:
         msg = f"push mode: cannot read the current clone and its origin: {error_text(exc)}"
         raise PRPathError(msg) from exc
+    if trust.on_forge():
+        origin = forge_access.origin_repo(url)
+        kind = "a forge"
+    else:
+        origin = github.github_remote_repo(url)
+        kind = "a GitHub"
     if origin is None:
-        msg = f"push mode: the origin of {clone} is not a GitHub repository"
+        msg = f"push mode: the origin of {clone} is not {kind} repository"
         raise PRPathError(msg)
     return clone, origin
 

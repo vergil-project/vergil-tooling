@@ -89,17 +89,51 @@ class ForgeFake:
             "repository": {"name": repo, "owner": OWNER, "full_name": f"{OWNER}/{repo}"},
         }
 
-    def add_pull(
-        self, number: int, *, head: str, base: str = "develop", state: str = "open"
+    def add_pull(  # noqa: PLR0913
+        self,
+        number: int,
+        *,
+        head: str,
+        base: str = "develop",
+        state: str = "open",
+        title: str = "t",
+        author: str = "agent",
+        head_sha: str = "",
+        merged: bool = False,
+        merge_sha: str | None = None,
+        same_repo: bool = True,
+        created_at: str = "2026-01-01T00:00:00Z",
     ) -> None:
+        """Add PR *number*; the row is the forge's shape (state ``open`` or ``closed``).
+
+        *head_sha* defaults to the PR number, written in hex to forty digits. A fork
+        (``same_repo=False``) has a head repository other than the base's.
+        """
+        head_repo = f"{OWNER}/{REPO}" if same_repo else f"fork-owner/{REPO}"
         self.pulls[number] = {
             "number": number,
             "state": state,
-            "title": "t",
+            "title": title,
             "html_url": f"{self.origin}{OWNER}/{REPO}/pulls/{number}",
-            "head": {"ref": head},
-            "base": {"ref": base},
+            "head": {
+                "ref": head,
+                "sha": head_sha or f"{number:040x}",
+                "repo": {"full_name": head_repo},
+            },
+            "base": {"ref": base, "repo": {"full_name": f"{OWNER}/{REPO}"}},
+            "merged": merged,
+            "merge_commit_sha": merge_sha,
+            "user": {"login": author},
+            "created_at": created_at,
         }
+
+    def merge_pull(self, number: int, *, merge_sha: str = "f" * 40) -> None:
+        """Merge PR *number*: it is ``closed`` with ``merged`` true and a merge commit."""
+        self.pulls[number].update(state="closed", merged=True, merge_commit_sha=merge_sha)
+
+    def close_pull(self, number: int) -> None:
+        """Close PR *number* without a merge."""
+        self.pulls[number].update(state="closed", merged=False, merge_commit_sha=None)
 
     def add_comment(  # noqa: PLR0913
         self,
@@ -201,8 +235,13 @@ class ForgeFake:
             self.pulls[number]["body"] = payload["body"]
             return 201, self.pulls[number]
         if path == f"{base}/pulls" and method == "GET":
-            rows = [p for p in self.pulls.values() if p["state"] == params.get("state", "open")]
+            wanted = params.get("state", "open")  # Forgejo also takes state=all
+            rows = [p for p in self.pulls.values() if wanted in ("all", p["state"])]
             return 200, self._page(rows, params)
+        found_pull = re.fullmatch(rf"{re.escape(base)}/pulls/(\d+)", path)
+        if found_pull is not None and method == "GET":
+            pull = self.pulls.get(int(found_pull.group(1)))
+            return (200, pull) if pull is not None else (404, {"message": "not found"})
         if path == f"{base}/labels" and method == "GET":
             rows = [{"id": i, "name": n} for n, i in self.labels.items()]
             return 200, self._page(rows, params)
