@@ -16,21 +16,23 @@ In order, it:
 
 1. refuses in an agent identity mode (after parsing, so ``--help`` prints
    the full usage to any identity);
-2. refuses unless stdin and stdout are interactive terminals;
-3. refuses unless the login its credentials post as is the one human login of
+2. refuses in a clone whose ``origin`` is on the local forge: an approval is
+   posted on GitHub, and the forge path for it is not built yet;
+3. refuses unless stdin and stdout are interactive terminals;
+4. refuses unless the login its credentials post as is the one human login of
    the trusted-authors configuration;
-4. computes the design-source changes and keeps those that need an approval:
+5. computes the design-source changes and keeps those that need an approval:
    on an open epic, not Evolution-only, and matched by no approval already
    posted (none to approve is a success, nothing posted);
-5. groups them by epic and renders each epic's comment;
-6. refuses, posting nothing, when an epic's exact comment the human posted has
+6. groups them by epic and renders each epic's comment;
+7. refuses, posting nothing, when an epic's exact comment the human posted has
    been edited (an edited comment is never taken as posted), and skips an epic
    whose exact comment the human posted unedited;
-7. prints each comment exactly as it will be posted, with its byte length and
+8. prints each comment exactly as it will be posted, with its byte length and
    SHA-256, and asks once for confirmation;
-8. on yes, reads each epic again and refuses, posting nothing, if its trusted
+9. on yes, reads each epic again and refuses, posting nothing, if its trusted
    comments changed while the prompt waited;
-9. posts each comment exactly as shown, once, and prints each new comment ID.
+10. posts each comment exactly as shown, once, and prints each new comment ID.
 
 Exit codes: ``0`` every needed approval is posted (or none was needed), ``1``
 any refusal or error (a declined prompt included), ``2`` a usage error.
@@ -76,6 +78,11 @@ EXIT_USAGE = 2
 
 _NOUN = "the design-source approval"
 
+_FORGE_REFUSAL = (
+    f"{_PROG}: this clone's origin is on the local forge, and a design-source approval cannot"
+    " be posted on the forge yet; nothing was posted."
+)
+
 _AGENT_REFUSAL = (
     f"{_PROG}: this is a human-only command and cannot run in an agent identity;"
     " the human runs it in their own shell, from the clone that holds the change."
@@ -90,6 +97,9 @@ def main(argv: list[str] | None = None) -> int:
     # any identity.
     if identity_mode.is_agent():
         print(_AGENT_REFUSAL, file=sys.stderr)
+        return EXIT_ERROR
+    if trust.on_forge():
+        print(_FORGE_REFUSAL, file=sys.stderr)
         return EXIT_ERROR
     try:
         if not _is_interactive():

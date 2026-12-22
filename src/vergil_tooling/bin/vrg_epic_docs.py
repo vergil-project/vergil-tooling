@@ -37,6 +37,11 @@ bodies and writes nothing.
 The whole run, reads and writes, happens under the epic owner's App token
 (``github.target_org``). See :mod:`vergil_tooling.lib.epic_docs` for the
 section's format.
+
+In a clone whose ``origin`` is on the local forge, both subcommands refuse with
+a named message and exit 1, before any read or write: the Documents section is
+an epic-body feature of GitHub, and it has no forge path yet. ``--help`` and a
+usage error are answered as usual.
 """
 
 from __future__ import annotations
@@ -59,10 +64,19 @@ if TYPE_CHECKING:
 
 _PROG = "vrg-epic-docs"
 
+_FORGE_REFUSAL = (
+    f"{_PROG}: this clone's origin is on the local forge; the Documents section of an epic"
+    " body has no forge path yet; nothing was edited."
+)
+
 
 @cli_main
 def main(argv: list[str] | None = None) -> int:
+    # Parsing first, so --help and a usage error answer as they always do.
     args = parse_args(argv)
+    if trust.on_forge():
+        print(_FORGE_REFUSAL, file=sys.stderr)
+        return 1
     if args.command == "backfill":
         return _run_backfill(f"{args.org}/.github", apply=args.apply)
     try:
