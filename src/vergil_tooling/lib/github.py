@@ -753,9 +753,14 @@ def is_app_mode() -> bool:
 # The release-time tools that read GitHub on purpose, so they stay allowed in a
 # forge clone: releases and read-only release evidence stay GitHub-side (spec
 # section 7.11 of vergil-project/.github epics/2172-forgejo-migration/spec.md).
-# ``vrg-release`` and every ``vrg-release-*`` tool are allowed too; see
-# :func:`forge_clone_allows`.
+# ``vrg-release`` and every ``vrg-release-*`` tool not in
+# FORGE_CLONE_REFUSED_TOOLS are allowed too; see :func:`forge_clone_allows`.
 FORGE_CLONE_ALLOWED_TOOLS: frozenset[str] = frozenset({"vrg-ci-evidence", "vrg-docs-stage"})
+
+# A ``vrg-release-*`` tool refused in a forge clone (spec section 7.11, G13): a
+# coordinated release group is GitHub-only, because a coordinated release spans
+# orgs that have not moved, and releases are the human's.
+FORGE_CLONE_REFUSED_TOOLS: frozenset[str] = frozenset({"vrg-release-group"})
 
 _FORGE_CLONE_RELEASE_PREFIX = "vrg-release-"
 
@@ -764,9 +769,12 @@ def forge_clone_allows(tool: str) -> bool:
     """Whether *tool* may read or write GitHub from a forge clone.
 
     Allowed: the names in :data:`FORGE_CLONE_ALLOWED_TOOLS`, ``vrg-release``
-    and any ``vrg-release-*`` tool. Every other name is refused, including a
-    near miss such as ``vrg-releasefoo``.
+    and any ``vrg-release-*`` tool except those in
+    :data:`FORGE_CLONE_REFUSED_TOOLS`. Every other name is refused, including
+    a near miss such as ``vrg-releasefoo``.
     """
+    if tool in FORGE_CLONE_REFUSED_TOOLS:
+        return False
     return (
         tool in FORGE_CLONE_ALLOWED_TOOLS
         or tool == "vrg-release"
@@ -796,12 +804,28 @@ class ForgeCloneError(SystemExit):
 
     def __init__(self, tool: str) -> None:
         name = tool or "this tool"
-        super().__init__(
+        head = (
             f"ERROR: {name}: this clone's origin is on the local forge, and the GitHub "
             "copy of its repositories is not the live one, so a GitHub item operation "
             "is refused here. Use vrg-forge-issue for issues and vrg-forge-pr for pull "
-            f"requests. {name} has no forge path yet, so it stays refused in a forge clone."
+            "requests."
         )
+        if tool == "vrg-security-record":
+            tail = (
+                " A security finding is recorded in a forge clone as an ordinary issue "
+                "labelled `security` with its details in the issue (spec section 7.3), "
+                "e.g. vrg-forge-issue create --label security. vrg-security-record is not "
+                "rebuilt on the forge, so it is refused here."
+            )
+        elif tool == "vrg-release-group":
+            tail = (
+                " Coordinated release groups are GitHub-only (a coordinated release spans "
+                "orgs that have not moved), and releases are the human's, so "
+                "vrg-release-group is refused in a forge clone; run it from a GitHub clone."
+            )
+        else:
+            tail = f" {name} has no forge path yet, so it stays refused in a forge clone."
+        super().__init__(head + tail)
 
 
 def refuse_in_forge_clone() -> None:

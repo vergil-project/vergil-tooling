@@ -621,6 +621,9 @@ epic's comments, read only from the `human` and `agents` roles; a conflict,
 an out-of-order revision, an edited record or a malformed one refuses that
 group, and an outsider's edit of an epic comment refuses the whole epic.
 
+In a forge clone (`origin` on the local Forgejo forge) it is refused: a
+coordinated release group is GitHub-only, so run it from a GitHub clone.
+
 - `list --epic <owner>/<repo>#<N>` prints one line per group,
   `G1 rev 3: <ref> <ref>` or `G2 rev 2: dissolved`; `--group <id>` narrows it
   and `--json` prints `{"epic", "groups"}`. Read-only.
@@ -1981,6 +1984,10 @@ vrg-intake-route: <owner>/<repo>#<N> names several advisories (<GHSA-id>, <GHSA-
 See [Security Records](../guides/security-records.md#when-the-issue-moves).
 
 ### vrg-security-record
+
+In a forge clone (`origin` on the local Forgejo forge) it is refused: record the
+finding there as an ordinary issue labelled `security`, with its details in the
+issue (`vrg-forge-issue create --label security`, spec section 7.3).
 
 Record a security finding as a private draft advisory in `<org>/.github`
 paired with a neutral `security`-labelled intake issue (epic
