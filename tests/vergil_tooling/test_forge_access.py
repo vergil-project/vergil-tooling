@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import ast
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from vergil_tooling.lib import forge_access
+from vergil_tooling.lib import forge_access, github, github_remote
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 
 def test_paths_are_under_the_vergil_config_directory(
@@ -296,3 +301,39 @@ def test_origin_repo_names_a_forge_remote_once_a_forge_is_configured(home: Path)
 def test_origin_repo_is_none_for_a_url_that_names_no_forge_repo(home: Path, url: str) -> None:
     _write_origin(home)
     assert forge_access.origin_repo(url) is None
+
+
+# -- import graph (#5979) -------------------------------------------------------
+
+
+def _module_level_imports(module: ModuleType) -> set[str]:
+    """The modules *module* imports at load time: each ``import`` and ``from`` target.
+
+    Only top-level statements are read, so an import inside a function is not
+    counted. A ``from pkg import name`` contributes both ``pkg`` and ``pkg.name``,
+    since ``name`` may be a submodule.
+    """
+    tree = ast.parse(Path(str(module.__file__)).read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return names
+
+
+def test_forge_access_and_github_do_not_import_each_other() -> None:
+    assert "vergil_tooling.lib.github" not in _module_level_imports(forge_access)
+    assert "vergil_tooling.lib.forge_access" in _module_level_imports(github)
+
+
+def test_github_remote_is_a_leaf_of_the_import_graph() -> None:
+    imports = _module_level_imports(github_remote)
+    assert not any(name.split(".")[0] == "vergil_tooling" for name in imports)
+
+
+def test_github_reexports_the_remote_parser() -> None:
+    assert github.github_remote_repo is github_remote.github_remote_repo
+    assert github.is_github_url is github_remote.is_github_url
