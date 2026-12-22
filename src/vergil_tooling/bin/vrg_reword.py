@@ -443,6 +443,8 @@ def _maybe_push(branch: str, *, no_push: bool) -> int:
         return 0
     try:
         pr_url = pr_path.open_develop_pr_url(branch)
+        if pr_url is None:
+            pr_url = pr_path.closed_develop_pr_url(branch)
     except pr_path.PRPathError as exc:
         return _not_pushed(
             branch, f"whether it has an open PR into develop could not be told: {exc}"

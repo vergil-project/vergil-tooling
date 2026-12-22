@@ -246,23 +246,49 @@ def test_a_gate_refusal_refuses_the_reworded_head_and_nothing_is_pushed(
     pushes.assert_not_called()
 
 
-def test_a_closed_forge_pr_has_no_open_pr_so_the_reword_pushes_plainly_as_before(
+@pytest.mark.parametrize(
+    ("overrides", "status"),
+    [
+        ({"state": "closed"}, "closed"),
+        ({"state": "closed", "merged": True, "merge_sha": "f" * 40}, "merged"),
+    ],
+    ids=["closed", "merged"],
+)
+def test_a_reword_to_a_forge_pr_that_is_not_open_is_refused_and_nothing_pushed(
     forge: ForgeFake,
     pushes: MagicMock,
     gates: MagicMock,
     capsys: pytest.CaptureFixture[str],
+    overrides: dict[str, Any],
+    status: str,
 ) -> None:
-    """The lookup finds only open PRs, so a closed PR is no open PR: the reword pushes plainly.
+    """A PR that is closed or merged is judged by its state, as ``vrg-submit-pr --push`` judges it.
 
-    This is what the code does, as on GitHub: reword pushes with the lease and no judgement,
-    where ``vrg-submit-pr --push`` would refuse for want of an open PR.
+    The reword is refused, not plain-pushed: the branch's PR into develop is still on the forge.
     """
-    _pull(forge, state="closed")
-    assert vrg_reword._maybe_push(BRANCH, no_push=False) == 0
-    pushes.assert_called_once_with("push", "--force-with-lease", "origin", BRANCH)
+    _pull(forge, **overrides)
+    assert vrg_reword._maybe_push(BRANCH, no_push=False) == 1
+    err = capsys.readouterr().err
+    assert f"{BRANCH} was not pushed: the one PR path refused it ({_pr_url(forge)})" in err
+    assert f"the one PR path does not accept it: it is {status}, not open" in err
+    assert "origin is unchanged" in err
+    pushes.assert_not_called()
     gates.assert_not_called()
-    out = capsys.readouterr().out
-    assert out == f"Updating origin/{BRANCH} with --force-with-lease...\n"
+
+
+def test_a_closed_forge_pr_with_an_open_pr_beside_it_pushes_through_the_open_one(
+    forge: ForgeFake,
+    pushes: MagicMock,
+    gates: MagicMock,
+) -> None:
+    """A branch with a closed PR and an open PR into develop is judged by the open PR."""
+    _pull(forge, number=6, state="closed")
+    _pull(forge)
+    assert vrg_reword._maybe_push(BRANCH, no_push=False) == 0
+    pushes.assert_called_once_with(
+        "push", f"--force-with-lease={BRANCH}:{LEASE}", "origin", f"{HEAD}:refs/heads/{BRANCH}"
+    )
+    gates.assert_not_called()
 
 
 def test_two_open_forge_prs_on_the_branch_refuse_the_push_and_nothing_is_pushed(
