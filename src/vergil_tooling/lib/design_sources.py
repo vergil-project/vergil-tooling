@@ -34,7 +34,6 @@ from vergil_tooling.lib import (
     forge_epics,
     git,
     github,
-    in_flight,
     proxies,
     trust,
 )
@@ -276,7 +275,7 @@ def _org_scope(org: str, on_forge: bool) -> AbstractContextManager[None]:
 
 def _origin_repo() -> str:
     """The ``owner/repo`` this clone's ``origin`` names, for ``#N`` on the forge."""
-    slug = in_flight.remote_slug(git.remote_url("origin"))
+    slug = forge_access.origin_repo(git.remote_url("origin"))
     if slug is None:
         raise ValueError(
             "this clone's origin names no repo, so #N has no repo here; use owner/repo#N"
@@ -298,7 +297,7 @@ def _check_origin(home: epics.IssueRef, rev: str) -> None:
     echoed, since it can carry credentials.
     """
     home_repo = f"{home.owner}/{home.repo}"
-    origin = in_flight.remote_slug(git.remote_url("origin"))
+    origin = forge_access.origin_repo(git.remote_url("origin"))
     if origin is None:
         raise ValueError(
             f"--rev {rev!r} reads this clone, whose origin is not a github.com or forge remote, "

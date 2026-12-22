@@ -268,19 +268,27 @@ def test_strict_forge_origin_is_forge_remote(home: Path, tmp_path: Path) -> None
 
 def test_origin_repo_names_a_github_remote_with_no_forge_configured(home: Path) -> None:
     assert forge_access.origin_repo("https://github.com/org/repo.git") == "org/repo"
+    assert forge_access.origin_repo("git@github.com:Org/Plugin.git") == "Org/Plugin"
     assert forge_access.origin_repo("http://elsewhere.example/org/repo") is None
+
+
+def test_origin_repo_forge_url_with_no_forge_configured_is_none(home: Path) -> None:
+    assert forge_access.origin_repo(f"{_FORGE}org/repo.git") is None
 
 
 def test_origin_repo_names_a_forge_remote_once_a_forge_is_configured(home: Path) -> None:
     _write_origin(home)
     assert forge_access.origin_repo(f"{_FORGE}org/repo.git") == "org/repo"
     assert forge_access.origin_repo(f"{_FORGE}org/repo.git\n") == "org/repo"
+    assert forge_access.origin_repo(f" {_FORGE}org/repo \n") == "org/repo"
 
 
 @pytest.mark.parametrize(
     "url",
     [
         "http://elsewhere.example/org/repo",
+        "https://gitlab.com/org/repo.git",
+        "http://forge.home.arpa:3301/org/repo.git",  # a different port is another host
         f"{_FORGE}org",  # one segment names no repository
         f"{_FORGE}org/repo/extra",
     ],
