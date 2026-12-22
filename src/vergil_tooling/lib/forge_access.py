@@ -12,7 +12,9 @@ It also says whether a repository's ``origin`` is on the forge
 (:func:`forge_remote`) and which repository a forge URL names
 (:func:`forge_repo`), the two tests ``vrg-git`` applies to a forge clone.
 
-This module is an import-graph leaf: it uses only the standard library.
+This module imports only the standard library and
+:mod:`vergil_tooling.lib.github_remote` (itself standard-library only).
+:mod:`vergil_tooling.lib.github` imports this module, not the reverse (#5979).
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from vergil_tooling.lib import github
+from vergil_tooling.lib import github_remote
 
 # The port the services host publishes the forge on when it has recorded no
 # origin yet (``FORGE_PORT`` in its ``config.env``).
@@ -183,13 +185,13 @@ def forge_repo(url: str, forge_origin: str) -> str | None:
 def origin_repo(url: str) -> str | None:
     """The ``owner/repo`` a clone's origin *url* names, on GitHub or on the local forge.
 
-    A github.com URL goes through :func:`github.github_remote_repo`; otherwise a
+    A github.com URL goes through :func:`github_remote.github_remote_repo`; otherwise a
     URL on the forge this machine records goes through :func:`forge_repo`. Any
     other URL, and every URL on a machine with no forge configured, is ``None``.
     A forge URL naming no single repository is ``None``. Never echoes *url*,
     which can carry credentials.
     """
-    slug = github.github_remote_repo(url)
+    slug = github_remote.github_remote_repo(url)
     if slug is not None:
         return slug
     forge = configured_forge_origin()
