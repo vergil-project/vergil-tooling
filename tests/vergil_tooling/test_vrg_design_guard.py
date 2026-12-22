@@ -367,6 +367,21 @@ def test_guard_cli_json_on_a_forge_home_lists_the_violation(
     assert [v["path"] for v in payload["violations"]] == [PLAN]
 
 
+def test_guard_cli_json_on_a_forge_home_has_no_approval_command(
+    repo: Repo, forge_home: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """On a forge the JSON carries no approval command, and the note gives the forge wording."""
+    _modify_plan(repo)
+    assert vrg_design_guard.main(["--base", "develop", "--json"]) == 3
+    out = capsys.readouterr().out
+    assert "vrg-design-approval" not in out
+    payload = json.loads(out)
+    assert payload["command"] is None
+    assert payload["note"] == "the design-source approval cannot be recorded on the forge yet"
+    assert payload["guarded"] is True
+    assert [v["path"] for v in payload["violations"]] == [PLAN]
+
+
 def test_guard_cli_passes_forge_home_without_epics_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

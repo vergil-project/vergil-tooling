@@ -81,6 +81,12 @@ With `--json`, the result is one object:
 }
 ```
 
+On a clone whose `origin` is on the local forge, `command` is `null` instead,
+since no approval can be recorded there yet, and a `note` key holds the same
+wording the text gives in its place: `the design-source approval cannot be
+recorded on the forge yet`. No `vrg-design-approval` command appears in that
+output.
+
 `guarded` is `false`, with an empty `violations` list and a `null` command, when
 the repository is not guarded. A failure is never printed as a result: it goes
 to stderr, prefixed `design-guard:`, and the exit code is 1.

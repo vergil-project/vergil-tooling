@@ -26,7 +26,8 @@ origins are judged as before.
 Exit codes: ``0`` no violation (or nothing to guard), ``3`` violations, listed
 with the ``vrg-design-approval`` command for the human to run, ``1`` any failure,
 which is named (a failed read never passes), ``2`` a usage error. ``--json``
-prints the result as one JSON object on stdout, for CI.
+prints the result as one JSON object on stdout, for CI. On a forge clone its
+``command`` is ``null`` and a ``note`` gives the forge wording instead.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import design_guard, forge_access, git, github, pr_path
+from vergil_tooling.lib import design_guard, forge_access, git, github, pr_path, trust
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
@@ -139,10 +140,15 @@ def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
 
 
 def _payload(result: design_guard.GuardResult | None) -> dict[str, object]:
-    """The ``--json`` result: whether the guard ran, each violation and the approval command."""
+    """The ``--json`` result: whether the guard ran, each violation and the approval command.
+
+    On a forge clone the command is ``None``, since no approval can be recorded there, and a
+    ``note`` carries the forge wording the text output gives instead. On GitHub the shape is the
+    same without the ``note``. An unguarded result is the same everywhere.
+    """
     if result is None:
         return {"guarded": False, "violations": [], "command": None}
-    return {
+    payload: dict[str, object] = {
         "guarded": True,
         "violations": [
             {
@@ -156,6 +162,10 @@ def _payload(result: design_guard.GuardResult | None) -> dict[str, object]:
         ],
         "command": result.command,
     }
+    if trust.on_forge():
+        payload["command"] = None
+        payload["note"] = pr_path.FORGE_APPROVAL_UNAVAILABLE
+    return payload
 
 
 def _report(result: design_guard.GuardResult | None, *, as_json: bool) -> int:
