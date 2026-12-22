@@ -22,12 +22,12 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import security_records
 from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.forgejo import issues
-from vergil_tooling.lib.forgejo.client import ForgejoError
+from vergil_tooling.lib.forgejo.account import authenticated_login
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -92,19 +92,6 @@ class _Counts:
     present: int = 0
 
 
-def _folding_account(c: ForgejoClient) -> str:
-    """The login of the authenticated forge user, the account a fold posts as.
-
-    Raises:
-        ForgejoError: the user read did not return an object with a login.
-    """
-    value = c.request("GET", "/user")
-    login = cast("dict[str, object]", value).get("login") if isinstance(value, dict) else None
-    if not isinstance(login, str) or not login:
-        raise ForgejoError(200, "GET", "/user", "the user read did not name a login")
-    return login
-
-
 def _is_marker(comment: issues.ForgeComment, first_line: str, account: str) -> bool:
     """Whether *comment* opens with *first_line* and was posted by *account*, without case."""
     return (
@@ -153,7 +140,7 @@ def fold(c: ForgejoClient, org: str, forge_org: str, *, close: bool) -> FoldSumm
         ForgejoError: the forge refused a read or a write, or the user read did
             not name a login.
     """
-    account = _folding_account(c)
+    account = authenticated_login(c)
     home = security_records.advisory_home(org)
     counts = _Counts()
     refused: list[str] = []
