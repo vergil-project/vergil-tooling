@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import checkpoint, epics, github, issue_body, trust
 from vergil_tooling.lib.cli import cli_main
-from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
@@ -131,7 +131,7 @@ def _write(ref: epics.IssueRef, old: str, new: str) -> bool:
         issue_body.write_body(ref.owner, ref.repo, ref.number, new)
     except github.MissingGitHubTokenError:
         raise
-    except (github.GitHubAPIError, ForgejoError) as exc:
+    except issue_body.WRITE_ERRORS as exc:
         print(
             f"{_PROG}: {ref.slug}: the edit may not have been applied ({exc}); "
             "re-run status to confirm",
@@ -347,7 +347,7 @@ def _reconcile(ref: epics.IssueRef, args: argparse.Namespace) -> int:
     print(_next_line(pairs))
     try:
         issue_body.post_comment(ref.owner, ref.repo, ref.number, comment)
-    except (github.GitHubAPIError, ForgejoError, ForgeCredentialError) as exc:
+    except issue_body.WRITE_ERRORS as exc:
         # A missing token included: the block is already written, so the
         # comment text must reach the human whatever stopped the post.
         print(

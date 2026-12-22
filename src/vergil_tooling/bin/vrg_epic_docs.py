@@ -47,7 +47,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import design_sources, epic_docs, epics, github, trust
+from vergil_tooling.lib import design_sources, epic_docs, epics, github, issue_body, trust
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
@@ -164,14 +164,14 @@ def _set(epic: epics.IssueRef, paths: dict[str, design_sources.DocPath | None]) 
         epic_docs.write_body(epic.owner, epic.repo, epic.number, new_body)
     except github.MissingGitHubTokenError:
         raise
-    except github.GitHubAPIError as exc:
+    except issue_body.WRITE_ERRORS as exc:
         _report_failed_write(epic.slug, exc)
         return 1
     print(f"{epic.slug}: {'changed' if current is not None else 'added'} the Documents section")
     return 0
 
 
-def _report_failed_write(slug: str, exc: github.GitHubAPIError) -> None:
+def _report_failed_write(slug: str, exc: Exception) -> None:
     """Name a failed body write. The client retries, so the edit may have landed."""
     print(
         f"{_PROG}: {slug}: the edit may not have been applied ({exc}); re-run to confirm",
@@ -315,7 +315,7 @@ def _backfill_one(  # noqa: PLR0913 - the run's shared lookups, passed rather th
         return outcome
     try:
         epic_docs.write_body(owner, repo, number, new_body)
-    except github.GitHubAPIError as exc:
+    except issue_body.WRITE_ERRORS as exc:
         if isinstance(exc, github.MissingGitHubTokenError):
             raise
         _report_failed_write(slug, exc)
