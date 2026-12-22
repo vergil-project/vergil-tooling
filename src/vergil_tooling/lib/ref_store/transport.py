@@ -13,9 +13,11 @@ with :func:`build` (:func:`github_transport.one_file_commit`), on the repo's ori
 Every operation runs in its own scratch bare repository whose ``origin`` is the
 URL its caller names, so it needs no clone and never touches the caller's HEAD,
 index, working tree or refs. The transport names no host: which repository a
-store's refs live on is the store's decision, passed in as that URL. The pushes go through ``lib.git``, which retries a
-transient failure; a push whose first attempt landed but whose response was
-lost then comes back as a lease rejection. So :func:`write_ref` reconciles
+store's refs live on is the store's decision, passed in as that URL.
+
+The pushes go through ``lib.git``, which retries a transient failure; a push
+whose first attempt landed but whose response was lost then comes back as a
+lease rejection. So :func:`write_ref` reconciles
 every failed push by re-reading the ref before it reports: the write's own
 sha (or, for a delete, an absent ref) is a success, a value other than the
 expected one is a mismatch, and a ref still at the expected value means the

@@ -130,7 +130,7 @@ def delete_owner(repo: str, *, expected: str) -> DeleteOutcome:
     removed here). A failure that leaves the ref held raises :class:`OwnerWriteError`.
     """
     with _scratch(repo, OwnerWriteError) as where:
-        now =transport.remote_sha(where, OWNER_REF, read_error=OwnerWriteError)
+        now = transport.remote_sha(where, OWNER_REF, read_error=OwnerWriteError)
         if now is None:
             return DeleteOutcome.ABSENT
         if now != expected:

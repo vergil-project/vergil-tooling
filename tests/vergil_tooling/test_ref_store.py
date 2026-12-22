@@ -7,7 +7,7 @@ Exercised against a local bare repository served as ``origin``; see
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -108,8 +108,9 @@ def test_scratch_origin_is_exactly_the_one_it_is_given(origin: Origin) -> None:
 
 
 def test_scratch_requires_an_origin() -> None:
+    without_origin: Any = transport.scratch
     with pytest.raises(TypeError, match="origin"):
-        transport.scratch(REPO, _WriteError)  # type: ignore[call-arg]
+        without_origin(REPO, _WriteError)
 
 
 class _UnknownError(_WriteError):
