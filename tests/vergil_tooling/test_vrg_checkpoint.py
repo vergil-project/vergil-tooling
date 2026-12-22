@@ -594,6 +594,19 @@ def test_forge_write_failure_exits_1_and_says_it_may_have_landed(
     assert "nothing was written" not in err
 
 
+def test_forge_credential_failure_on_write_exits_1(
+    fake: _Fake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.write_body.side_effect = ForgeCredentialError(
+        "the human forge token /h/forge-human-token holds no token"
+    )
+    assert main(["init", REF, "--workflow", EC]) == 1
+    err = capsys.readouterr().err
+    assert "the edit may not have been applied" in err
+    assert "holds no token" in err
+    assert "Traceback" not in err
+
+
 def test_forge_write_failure_in_reconcile_gives_the_comment_text(
     fake: _Fake, capsys: pytest.CaptureFixture[str]
 ) -> None:

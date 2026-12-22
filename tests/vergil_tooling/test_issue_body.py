@@ -10,7 +10,7 @@ import pytest
 
 from tests.vergil_tooling.forgejo_fake import OWNER, REPO, ForgeFake
 from vergil_tooling.lib import forge_access, github, issue_body
-from vergil_tooling.lib.forgejo.client import ForgejoClient, ForgejoError
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoClient, ForgejoError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -52,6 +52,13 @@ def test_write_body_in_a_forge_clone_is_never_retried(fake: ForgeFake) -> None:
     with pytest.raises(ForgejoError, match="500"):
         issue_body.write_body(OWNER, REPO, 7, "new")
     assert len(fake.calls("PATCH")) == 1
+
+
+def test_write_errors_name_the_github_error_and_the_forge_errors() -> None:
+    assert issue_body.FORGE_WRITE_ERRORS == (ForgejoError, ForgeCredentialError)
+    assert issue_body.WRITE_ERRORS == (github.GitHubAPIError, ForgejoError, ForgeCredentialError)
+    # A missing GitHub token is a GitHubAPIError, so a caller re-raises it before the catch.
+    assert issubclass(github.MissingGitHubTokenError, issue_body.WRITE_ERRORS)
 
 
 def test_post_comment_in_a_forge_clone_posts_on_the_forge(fake: ForgeFake) -> None:

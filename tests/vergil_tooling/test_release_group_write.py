@@ -18,6 +18,7 @@ import pytest
 
 from vergil_tooling.lib import epic_audit, epics, git, github, issue_body, proxies, trust
 from vergil_tooling.lib.epics import BlockerState, IssueRef, TaskEpic
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.release_groups import record, rules, write
 from vergil_tooling.lib.release_groups.record import Group, GroupLog, GroupRecordError
 from vergil_tooling.lib.release_groups.rules import Holder
@@ -564,6 +565,21 @@ def test_failed_post_names_what_may_have_landed(world: World) -> None:
     world.post_error = github.GitHubAPIError(1, ["gh", "issue", "comment"], output="HTTP 502")
     message = _refused(lambda: _set([ref(1)]))
     assert "could not post G1 rev 1 on org/repo#40" in message
+    assert "may have landed" in message
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ForgejoError(502, "POST", "/repos/org/repo/issues/40/comments", "bad gateway"),
+        ForgeCredentialError("the forge token /h/forge-token holds no token"),
+    ],
+)
+def test_failed_forge_post_names_what_may_have_landed(world: World, exc: Exception) -> None:
+    world.post_error = exc
+    message = _refused(lambda: _set([ref(1)]))
+    assert "could not post G1 rev 1 on org/repo#40" in message
+    assert str(exc) in message
     assert "may have landed" in message
 
 
