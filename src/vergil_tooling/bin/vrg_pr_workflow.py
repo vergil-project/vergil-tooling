@@ -495,7 +495,12 @@ def _refuse_open_pr_branch(branch: str) -> None:
     lookup fails closed: when it cannot be told, nothing is pushed.
     """
     try:
-        pr_url = pr_path.open_develop_pr_url(branch)
+        pr_url = pr_path.open_develop_pr_url(branch, judge_untrusted=True)
+    except pr_path.UntrustedOpenPRError as exc:
+        raise WorkflowError(
+            f"report-ready: {branch} has an open untrusted-author or fork PR into develop "
+            f"({exc}); report-ready is refused, so nothing was pushed or recorded."
+        ) from exc
     except pr_path.PRPathError as exc:
         raise WorkflowError(
             f"report-ready: could not tell whether {branch} has an open PR into develop "
