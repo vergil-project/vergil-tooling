@@ -20452,6 +20452,9 @@ which is the complete list of entry points. The
 <ul>
 <li><strong><code>git.py</code></strong>: git subprocess wrappers.</li>
 <li><strong><code>github.py</code></strong>: <code>gh</code> CLI subprocess wrappers.</li>
+<li><strong><code>github_remote.py</code></strong>: the parser of GitHub remote URLs (which URLs are on
+  github.com, and the <code>owner/repo</code> each names), a standard-library-only leaf
+  that <code>github.py</code> and <code>forge_access.py</code> both import, so neither imports the other.</li>
 <li><strong><code>forge_pr_flow.py</code></strong>: the forge branch of the PR tools
   (<code>vrg-pr-workflow</code>, <code>vrg-submit-pr</code>, <code>vrg-finalize-pr</code> and <code>vrg-pr-await</code>)
   on a clone whose <code>origin</code> is on the local Forgejo forge
