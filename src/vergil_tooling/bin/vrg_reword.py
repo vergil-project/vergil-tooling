@@ -445,16 +445,19 @@ def _maybe_push(branch: str, *, no_push: bool) -> int:
         return 0
     try:
         pr_url = pr_path.open_develop_pr_url(branch, judge_untrusted=True)
+        open_pr = pr_url is not None
         if pr_url is None:
             pr_url = pr_path.closed_develop_pr_url(branch)
     except pr_path.UntrustedOpenPRError as exc:
-        return _not_pushed(branch, f"the one PR path refuses it: {exc}")
+        return _not_pushed(branch, f"the one PR path refuses it: {exc}", open_pr=True)
     except pr_path.PRPathError as exc:
         return _not_pushed(
-            branch, f"whether it has an open PR into develop could not be told: {exc}"
+            branch,
+            f"whether it has an open PR into develop could not be told: {exc}",
+            open_pr=None,
         )
     if pr_url is not None:
-        return _push_through_path(branch, pr_url, lease=remote_sha)
+        return _push_through_path(branch, pr_url, lease=remote_sha, open_pr=open_pr)
     print(f"Updating origin/{branch} with --force-with-lease...")
     try:
         git.run("push", "--force-with-lease", "origin", branch)
@@ -469,30 +472,62 @@ def _maybe_push(branch: str, *, no_push: bool) -> int:
     return 0
 
 
-def _not_pushed(branch: str, reason: str) -> int:
-    """Report that the reworded *branch* was not pushed, and why; return 1."""
+def _not_pushed(branch: str, reason: str, *, open_pr: bool | None) -> int:
+    """Report that the reworded *branch* was not pushed, and why; return 1.
+
+    *open_pr* says what the branch's PR into develop is. ``True``: an open PR.
+    ``vrg-git`` refuses every push to such a branch, so only the one PR path is
+    named for it. ``False``: the PR is closed or merged, so the branch has no
+    open PR. ``vrg-submit-pr --push`` refuses a closed or merged PR, and
+    ``vrg-git`` allows the plain push, so only that push is named. ``None``
+    means the lookup failed and nothing is known, so both paths are named, each
+    with its condition.
+    """
+    if open_pr is None:
+        retry = (
+            "  `vrg-submit-pr --push --force-with-lease` (the branch of an open PR into develop)\n"
+            f"  or `vrg-git push --force-with-lease origin {branch}` (a branch with no open PR).\n"
+        )
+    elif open_pr:
+        retry = (
+            "  `vrg-submit-pr --push --force-with-lease` (the branch of an open PR into develop).\n"
+        )
+    else:
+        retry = (
+            f"  `vrg-git push --force-with-lease origin {branch}` (its PR into develop is closed "
+            "or merged, so it has no open PR).\n"
+        )
     print(
         f"vrg-reword: the reword succeeded locally, but {branch} was not pushed: {reason}.\n"
         "  origin is unchanged. Once the cause is fixed, push the rewritten head with\n"
-        "  `vrg-submit-pr --push --force-with-lease` (the branch of an open PR into develop)\n"
-        f"  or `vrg-git push --force-with-lease origin {branch}`.",
+        f"{retry}",
         file=sys.stderr,
     )
     return 1
 
 
-def _push_through_path(branch: str, pr_url: str, *, lease: str) -> int:
-    """Push the reworded *branch*, whose open PR into develop is *pr_url*, through the path."""
+def _push_through_path(branch: str, pr_url: str, *, lease: str, open_pr: bool) -> int:
+    """Push the reworded *branch*, whose PR into develop is *pr_url*, through the path.
+
+    *open_pr* is whether that PR is open. A closed or merged PR is routed here too, and
+    the path refuses it, so the refusal names the plain push instead (see :func:`_not_pushed`).
+    """
     head = _rev_parse(f"refs/heads/{branch}")
     if head is None:
-        return _not_pushed(branch, f"its local head refs/heads/{branch} could not be read")
+        return _not_pushed(
+            branch, f"its local head refs/heads/{branch} could not be read", open_pr=open_pr
+        )
     print(f"Updating origin/{branch} ({pr_url}) through the one PR path, with its lease...")
     try:
         result = pr_path.push_to_open_pr(branch, head=head, lease=lease)
     except pr_path.PRPathError as exc:
-        return _not_pushed(branch, str(exc))
+        return _not_pushed(branch, str(exc), open_pr=open_pr)
     if not result.pushed:
-        return _not_pushed(branch, f"the one PR path refused it ({pr_url}): {result.detail}")
+        return _not_pushed(
+            branch,
+            f"the one PR path refused it ({pr_url}): {result.detail}",
+            open_pr=open_pr,
+        )
     if forge_pr_flow.on_forge():
         waits = "there is no auto-merge on the forge, so it waits for the human's merge"
     else:

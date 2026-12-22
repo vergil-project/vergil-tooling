@@ -428,6 +428,49 @@ def test_reword_refused_head_not_pushed(
     assert reason in err
     assert "the reword succeeded locally" in err
     assert "vrg-submit-pr --push --force-with-lease" in err
+    # vrg-git refuses every push to an open PR's branch: its push is never offered here.
+    assert "vrg-git push" not in err
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pr_path.PushResult(pushed=False, pr_url=_PR_URL, detail="it is closed, not open"),
+        pr_path.PRPathError(f"{_PR_URL}: reading the PR failed: HTTP 502"),
+    ],
+    ids=["refused", "path-error"],
+)
+def test_reword_on_closed_pr_branch_names_only_the_plain_push(
+    result: pr_path.PushResult | Exception, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A closed or merged PR is routed through the path, which refuses it: vrg-submit-pr
+    # refuses a closed PR, so the hint names the plain push alone, which vrg-git allows.
+    path_push = MagicMock()
+    if isinstance(result, Exception):
+        path_push.side_effect = result
+    else:
+        path_push.return_value = result
+    with (
+        patch(f"{_MOD}._rev_parse", side_effect=_SHAS.get),
+        patch(f"{_MOD}.pr_path.open_develop_pr_url", return_value=None),
+        patch(f"{_MOD}.pr_path.closed_develop_pr_url", return_value=_PR_URL),
+        patch(f"{_MOD}.pr_path.push_to_open_pr", path_push),
+        patch(f"{_MOD}.git.run") as run,
+    ):
+        rc = vrg_reword._maybe_push("feature/1-x", no_push=False)
+    assert rc == 1
+    path_push.assert_called_once_with("feature/1-x", head="localsha", lease="remotesha")
+    # Nothing pushed around the path: the remote branch stays as it was.
+    run.assert_not_called()
+    err = capsys.readouterr().err
+    reason = result.detail if isinstance(result, pr_path.PushResult) else str(result)
+    assert "feature/1-x was not pushed" in err
+    assert reason in err
+    assert (
+        "`vrg-git push --force-with-lease origin feature/1-x` (its PR into develop is closed "
+        "or merged, so it has no open PR)" in err
+    )
+    assert "vrg-submit-pr" not in err
 
 
 def test_reword_on_branch_with_no_pr_pushes_as_today() -> None:
@@ -467,6 +510,8 @@ def test_reword_refuses_branch_with_open_untrusted_pr(
     err = capsys.readouterr().err
     assert "feature/1-x was not pushed" in err
     assert "the one PR path refuses it: PR #9 on o/r is open into develop" in err
+    assert "`vrg-submit-pr --push --force-with-lease`" in err
+    assert "vrg-git push" not in err
 
 
 @pytest.fixture
@@ -553,6 +598,11 @@ def test_open_pr_lookup_failure_refuses_push(capsys: pytest.CaptureFixture[str])
     err = capsys.readouterr().err
     assert "HTTP 502" in err
     assert "feature/1-x was not pushed" in err
+    # The PR state is unknown, so both paths are named, each with its condition.
+    assert (
+        "`vrg-submit-pr --push --force-with-lease` (the branch of an open PR into develop)" in err
+    )
+    assert "`vrg-git push --force-with-lease origin feature/1-x` (a branch with no open PR)" in err
 
 
 # --------------------------------------------------------------------------
