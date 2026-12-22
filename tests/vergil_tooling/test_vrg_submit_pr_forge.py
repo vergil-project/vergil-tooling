@@ -154,7 +154,9 @@ def test_forge_refuses_release_and_relay_before_anything(
     assert fake.calls() == []
 
 
-@pytest.mark.parametrize("argv", [["--push"], ["--push", "--force-with-lease"]], ids=["push", "lease"])
+@pytest.mark.parametrize(
+    "argv", [["--push"], ["--push", "--force-with-lease"]], ids=["push", "lease"]
+)
 def test_forge_push_mode_is_not_refused_and_skips_the_release_lock(
     fake: ForgeFake, monkeypatch: pytest.MonkeyPatch, argv: list[str]
 ) -> None:
@@ -205,8 +207,10 @@ def test_forge_push_refusal_exits_1_and_names_the_forge_pr(
 ) -> None:
     url = _pr_url(fake, 7)
     _run_forge_push(
-        monkeypatch, detail="the one PR path does not accept it: it is closed, not open",
-        pr_url=url, pushed=False,
+        monkeypatch,
+        detail="the one PR path does not accept it: it is closed, not open",
+        pr_url=url,
+        pushed=False,
     )
     assert _run(parse_args(["--push"])) == 1
     assert f"refused ({url}): the one PR path does not accept it" in capsys.readouterr().err

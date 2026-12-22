@@ -83,7 +83,7 @@ def _pr_url(fake: ForgeFake, number: int = PR_NUMBER) -> str:
 
 
 def _pull(fake: ForgeFake, **overrides: Any) -> None:
-    """Add the open PR 7 of :data:`BRANCH` by a human, linking task 7; *overrides* replace fields."""
+    """Add open PR 7 of :data:`BRANCH`, by a human, linking task 7; *overrides* replace fields."""
     fields: dict[str, Any] = {"head": BRANCH, "body": "Closes #7", "author": "human"}
     fields.update(overrides)
     fake.add_pull(PR_NUMBER, **fields)
@@ -303,9 +303,7 @@ def test_a_whole_group_breach_refuses_the_push(
     )
     result = pr_path.push_to_open_pr(BRANCH, head=HEAD, lease=None)
     assert not result.pushed
-    assert result.detail == (
-        "the whole-group rule refuses it: epic E misses #8; it was not pushed"
-    )
+    assert result.detail == ("the whole-group rule refuses it: epic E misses #8; it was not pushed")
     pushes.assert_not_called()
 
 
@@ -368,14 +366,18 @@ def test_a_design_source_refusal_refuses_the_head(
     _pull(forge, body="Closes #7")
     monkeypatch.setattr(pr_path, "is_design_home", lambda _repo: True)
     monkeypatch.setattr(pr_path, "design_guard_applies", lambda *_args: True)
-    violation = SimpleNamespace(op="modify", path="epics/x.md")
-    monkeypatch.setattr(
-        design_guard,
-        "check",
-        lambda *_args, **_kwargs: design_guard.GuardResult(
-            violations=[violation], command="vrg-design-approval --base o --head h"
-        ),
+    change = design_guard.Change(
+        op="modify",
+        path="epics/x.md",
+        old_path=None,
+        base_blob="b" * 40,
+        head_blob="c" * 40,
+        evolution_only=False,
     )
+    result_of_check = design_guard.GuardResult(
+        violations=[change], command="vrg-design-approval --base o --head h"
+    )
+    monkeypatch.setattr(design_guard, "check", lambda *_args, **_kwargs: result_of_check)
     result = pr_path.push_to_open_pr(BRANCH, head=HEAD, lease=None)
     assert not result.pushed
     assert "the design-source guard refuses it: modify epics/x.md" in result.detail
