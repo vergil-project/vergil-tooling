@@ -15,7 +15,6 @@ from tests.vergil_tooling import forge_epic_world
 from tests.vergil_tooling.forgejo_fake import OWNER, REPO, ForgeFake
 from vergil_tooling.lib.forgejo import issues as forge_issues
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoClient, ForgejoError
-from vergil_tooling.lib.issue_ref import IssueRef
 from vergil_tooling.lib.rulings import comments, post
 from vergil_tooling.lib.rulings.post import (
     REREAD_DELAY,
@@ -27,6 +26,8 @@ from vergil_tooling.lib.rulings.post import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from vergil_tooling.lib.issue_ref import IssueRef
 
 AUTHORS = forge_epic_world.AUTHORS
 REPO_SLUG = forge_epic_world.REPO_SLUG
@@ -52,6 +53,7 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
 def forge(_world: ForgeFake, monkeypatch: pytest.MonkeyPatch) -> ForgeFake:
     """The fake forge, with issue 12 open, and the forge reads and the POST pointed at it."""
     _world.add_issue(12, created_at=AT)
+    _world.login = HUMAN  # the forge credential posts as the human, so the landed comment is theirs
     monkeypatch.setattr(post, "forge_client", lambda: ForgejoClient(_world.origin, "token-value"))
     return _world
 

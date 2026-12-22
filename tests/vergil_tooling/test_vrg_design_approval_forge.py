@@ -78,15 +78,24 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 
 @pytest.fixture
-def forge(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
-    """The fake forge as the epics' home: the clone's origin names it, in the human's shell."""
+def _wired(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
+    yield from forge_epic_world.wired_forge(monkeypatch)
+
+
+@pytest.fixture
+def forge(_wired: ForgeFake, monkeypatch: pytest.MonkeyPatch) -> ForgeFake:
+    """The fake forge as the epics' home: the clone's origin names it, in the human's shell.
+
+    Set after :func:`forge_epic_world.wired_forge`, which points the remote at the epic repo
+    ``org/repo``; this home is ``org/.github``, the repo the design guard watches.
+    """
     monkeypatch.setattr(git, "remote_url", lambda *_a, **_k: f"{ORIGIN}{HOME}.git")
     for module in (vrg_design_approval, vrg_design_guard):
         monkeypatch.setattr(module, "load_trusted_authors", lambda: AUTHORS)
     monkeypatch.setattr(vrg_design_approval, "_is_interactive", lambda: True)
     monkeypatch.setattr(identity_mode, "is_agent", lambda: False)
     monkeypatch.setattr(confirm, "confirm", lambda *_a, **_k: True)
-    yield from forge_epic_world.wired_forge(monkeypatch)
+    return _wired
 
 
 @pytest.fixture
