@@ -4718,7 +4718,7 @@ hub: the overrides directory `overrides.staged/` beside the site's
 | Source | `vergil_tooling.bin.vrg_docs_stage` |
 | Args | `--docs-dir` (required), `--releases-dir`, `--changelog`, `--repo OWNER/NAME` (the repo; its owner selects the org, and the repo's name `docs` in an org with a hub selects the hub) |
 | Preconditions | The docs directory exists; GitHub credentials for evidence linking; a member site has its `mkdocs.yml` beside the docs directory |
-| Failure mode | Exit 1 when the docs directory is missing, `gh` is not authenticated, or a member site has no `mkdocs.yml` to stage the hub link beside |
+| Failure mode | Exit 1 when the docs directory is missing, `gh` is not authenticated, a member site has no `mkdocs.yml` to stage the hub link beside, or a forge-hosted repo's owner has no GitHub App installation (the release evidence cannot be read from GitHub for that owner; nothing is staged) |
 | Exit codes | 0 success, 1 error |
 | Status | Active |
 
