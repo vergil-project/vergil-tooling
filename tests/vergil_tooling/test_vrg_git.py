@@ -1302,7 +1302,7 @@ def test_push_to_branch_with_open_untrusted_pr_refused(
     for argv in (["push", "origin", "feature/1-a"], ["push", "-u", "origin", "HEAD"]):
         err = _refused(argv, open_prs, capsys)
         assert "open untrusted-author or fork PR into develop" in err, reason
-        assert "PR #9 on o/r is open into develop on feature/1-a" in err
+        assert "PR #9 on org/repo is open into develop on feature/1-a" in err
         assert "Nothing was pushed" in err
     assert open_prs.lookups == ["feature/1-a", "feature/1-a"]
 
