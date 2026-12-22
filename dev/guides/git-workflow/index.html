@@ -21077,8 +21077,12 @@ forge client, as the human's forge login;
 <code>vrg-design-guard</code> judges a forge-hosted <code>.github</code> on the forge. Only <code>origin</code> counts, so a <code>github</code>
 remote beside a forge <code>origin</code> is still refused. The release-time tools read
 GitHub on purpose and stay allowed: <code>vrg-release</code> and every <code>vrg-release-*</code>
-tool, <code>vrg-ci-evidence</code> and <code>vrg-docs-stage</code> (<code>forge_clone_allows</code> in
-<code>lib/github.py</code> is the allow-list).</p>
+tool except <code>vrg-release-group</code>, <code>vrg-ci-evidence</code> and <code>vrg-docs-stage</code>
+(<code>forge_clone_allows</code> in <code>lib/github.py</code> is the allow-list). <code>vrg-release-group</code>
+is refused, since a coordinated release group is GitHub-only (spec section 7.11,
+G13), and <code>vrg-security-record</code> is refused with a message that names the forge
+record instead: an ordinary issue labelled <code>security</code>, created with
+<code>vrg-forge-issue create --label security</code> (spec section 7.3).</p>
 <p>For the hook guard detail, see the
 <a href="../../reference/hooks/pre-commit/">Claude Code Hook Guard reference</a>.
 For every check and where it runs, see the

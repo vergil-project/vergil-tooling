@@ -23683,6 +23683,8 @@ A group's membership is the latest <code>release-group &lt;id&gt; rev &lt;n&gt;<
 epic's comments, read only from the <code>human</code> and <code>agents</code> roles; a conflict,
 an out-of-order revision, an edited record or a malformed one refuses that
 group, and an outsider's edit of an epic comment refuses the whole epic.</p>
+<p>In a forge clone (<code>origin</code> on the local Forgejo forge) it is refused: a
+coordinated release group is GitHub-only, so run it from a GitHub clone.</p>
 <ul>
 <li><code>list --epic &lt;owner&gt;/&lt;repo&gt;#&lt;N&gt;</code> prints one line per group,
   <code>G1 rev 3: &lt;ref&gt; &lt;ref&gt;</code> or <code>G2 rev 2: dissolved</code>; <code>--group &lt;id&gt;</code> narrows it
@@ -25681,6 +25683,9 @@ can't be inferred:</p>
 </code></pre></div>
 <p>See <a href="../../guides/security-records/#when-the-issue-moves">Security Records</a>.</p>
 <h3 id="vrg-security-record">vrg-security-record<a class="headerlink" href="#vrg-security-record" title="Permanent link">&para;</a></h3>
+<p>In a forge clone (<code>origin</code> on the local Forgejo forge) it is refused: record the
+finding there as an ordinary issue labelled <code>security</code>, with its details in the
+issue (<code>vrg-forge-issue create --label security</code>, spec section 7.3).</p>
 <p>Record a security finding as a private draft advisory in <code>&lt;org&gt;/.github</code>
 paired with a neutral <code>security</code>-labelled intake issue (epic
 vergil-project/.github#517). <code>create</code> makes the pair (or attaches an
