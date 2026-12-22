@@ -25093,6 +25093,8 @@ continuation is reported under the chain's head, with the head's kind. One
 line, <code>&lt;epic ref&gt; &lt;kind&gt;</code>; <code>--json</code> adds the native parent as <code>container</code>.
 A task with no native parent prints <code>none</code>, a plain-issue parent
 <code>&lt;parent ref&gt; not-epic</code>, and an archive <code>&lt;archive ref&gt; archive</code>. Read-only.
+On a forge clone, a bare <code>#N</code> is in the forge repository <code>origin</code> names, and
+the epic is the one epic or archive that depends on the task.
 See <a href="../dev/epic-parent/">vrg-epic-parent</a>.</p>
 <table>
 <thead>
@@ -27074,6 +27076,9 @@ repository and is not changed by this tool.</p>
 </tbody>
 </table>
 <h3 id="vrg-epic-audit">vrg-epic-audit<a class="headerlink" href="#vrg-epic-audit" title="Permanent link">&para;</a></h3>
+<p>On a forge clone (<code>origin</code> on the forge), <code>--epic</code> lists the epic's members
+from its dependency links, as the same JSON with <code>containers</code> 1 and no proxy,
+chain or release-group reads; the drift audit still reads GitHub.</p>
 <p>Report epic/task drift and invariant violations for an org, as Markdown on
 stdout. It is read-only by default. <strong>Drift</strong> is a task still open although
 a merged PR that links it landed within the last <code>--window-days</code> days (a
