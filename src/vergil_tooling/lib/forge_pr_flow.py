@@ -296,6 +296,6 @@ def gates_refusal(
     each qualified ``owner/repo#N``. A fetch that fails, or a judgement that cannot be made, raises.
     """
     refs = [ref.slug for ref in push_task_refs(pull, repo)]
-    base = fetch_develop_for_gates(clone, head)
+    base = finalize_watch.fetch_develop_for_gates(clone, head)
     result = agent_gates.evaluate(clone, base=base, head=head, issue_refs=refs, authors=authors)
     return "" if result.ok else "; ".join(result.reasons)
