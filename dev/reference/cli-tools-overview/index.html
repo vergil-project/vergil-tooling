@@ -22893,6 +22893,8 @@ which cannot reword. It is bounded:</p>
   base branch (<code>origin/develop</code>, or <code>origin/main</code> for a <code>release/*</code> branch)
   and refuses to run on <code>develop</code>, <code>main</code> or a <code>release/*</code> branch, so it
   never rewrites shared or merged history.</li>
+<li><strong>Named branch only</strong>: it refuses a detached HEAD, which has no branch to
+  push to, before anything is rewritten or pushed.</li>
 <li><strong>Own identity only</strong>: it refuses a commit whose author email differs
   from the current git identity unless <code>--allow-foreign-author</code> is passed.</li>
 <li><strong>Force-with-lease</strong>: when the branch is already on origin, the rewrite is
