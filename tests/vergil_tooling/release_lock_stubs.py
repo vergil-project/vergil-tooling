@@ -1,7 +1,7 @@
 """Shared helpers for the release-lock ref tests: a local bare origin and a flaky push.
 
 The lock, history and arming refs are written to a throwaway bare repository
-served as the repo's ``origin`` (``transport.origin_url`` is pointed at it), from a
+served as the release lock's origin (``refs.github_origin_url`` is pointed at it), from a
 working directory that is not a clone, so nothing depends on the CWD.
 :class:`FlakyPush` stands in for a transport whose first push lands (or not)
 and then reports a transient failure, so ``lib.git``'s retry meets a lease
@@ -15,7 +15,7 @@ import subprocess
 from typing import TYPE_CHECKING, Any
 
 from vergil_tooling.lib import retry
-from vergil_tooling.lib.ref_store import transport
+from vergil_tooling.lib.release_lock import refs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -84,8 +84,11 @@ class Origin:
         hook.chmod(0o755)
 
 
-def make_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
-    """A fresh bare origin for :data:`REPO`, with no global or system git config."""
+def make_bare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
+    """A fresh bare repository, with no global or system git config and no clone as CWD.
+
+    Nothing is pointed at it: the caller names it as the origin it serves.
+    """
     (tmp_path / "gitconfig").write_text("")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -94,8 +97,14 @@ def make_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
     elsewhere = tmp_path / "not-a-clone"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    monkeypatch.setattr(transport, "origin_url", lambda repo: str(bare))
     return Origin(bare)
+
+
+def make_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
+    """A fresh bare origin for :data:`REPO`, served as the release lock's GitHub origin."""
+    origin = make_bare(tmp_path, monkeypatch)
+    monkeypatch.setattr(refs, "github_origin_url", lambda repo: str(origin.path))
+    return origin
 
 
 class FlakyPush:

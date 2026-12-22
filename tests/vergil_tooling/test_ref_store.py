@@ -7,7 +7,7 @@ Exercised against a local bare repository served as ``origin``; see
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -39,7 +39,9 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
     return make_origin(tmp_path, monkeypatch)
 
 
-def _history() -> AppendedHistory:
+def _history(origin: Origin, origin_url: str | None = None) -> AppendedHistory:
+    """The test history, whose origin is *origin*'s bare repository (or *origin_url*, if given)."""
+    url = str(origin.path) if origin_url is None else origin_url
     return AppendedHistory(
         REF,
         FILE,
@@ -48,24 +50,22 @@ def _history() -> AppendedHistory:
         "vergil: test",
         read_error=_ReadError,
         write_error=_WriteError,
+        origin_url=lambda _repo: url,
     )
 
 
 def test_appended_history_refuses_unknown_action(origin: Origin) -> None:
-    del origin
     with pytest.raises(ValueError, match="action"):
-        _history().append(REPO, {"action": "break", "who": "human"})
+        _history(origin).append(REPO, {"action": "break", "who": "human"})
 
 
 def test_appended_history_refuses_a_field_set_other_than_its_own(origin: Origin) -> None:
-    del origin
     with pytest.raises(ValueError, match="fields"):
-        _history().append(REPO, {"action": "take", "who": "human", "extra": "x"})
+        _history(origin).append(REPO, {"action": "take", "who": "human", "extra": "x"})
 
 
 def test_appended_history_round_trip(origin: Origin) -> None:
-    del origin
-    hist = _history()
+    hist = _history(origin)
     hist.append(REPO, {"action": "take", "who": "human"})
     hist.append(REPO, {"action": "give-up", "who": "agent"})
     assert hist.read(REPO) == [
@@ -77,8 +77,7 @@ def test_appended_history_round_trip(origin: Origin) -> None:
 def test_appended_history_concurrent_both_kept(
     origin: Origin, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    del origin
-    hist = _history()
+    hist = _history(origin)
     # Another writer's append lands in the gap of the first push, so this
     # append's lease is stale: it is rebuilt on the new tip, and both entries stay.
     FlakyPush(
@@ -94,14 +93,24 @@ def test_appended_history_concurrent_both_kept(
 
 
 def test_appended_history_read_failure_raises_the_read_class(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    make_origin(tmp_path, monkeypatch)
     monkeypatch.setattr(retry, "compute_delay", lambda attempt: 0.0)
     missing = str(tmp_path / "no-such-origin.git")
-    monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
     with pytest.raises(_ReadError, match="reading"):
-        _history().read(REPO)
+        _history(origin, origin_url=missing).read(REPO)
+
+
+def test_scratch_origin_is_exactly_the_one_it_is_given(origin: Origin) -> None:
+    given = str(origin.path)
+    with transport.scratch(REPO, _WriteError, origin=given) as where:
+        assert git.read_output("-C", str(where), "remote", "get-url", "origin") == given
+
+
+def test_scratch_requires_an_origin() -> None:
+    without_origin: Any = transport.scratch
+    with pytest.raises(TypeError, match="origin"):
+        without_origin(REPO, _WriteError)
 
 
 class _UnknownError(_WriteError):
@@ -128,9 +137,8 @@ _NEW = "1" * 40
 def test_write_ref_outcome_failed_push_and_reread_raise_unknown(
     origin: Origin, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    del origin
     _fail_push_and_listing(monkeypatch)
-    with transport.scratch(REPO, _WriteError) as where:
+    with transport.scratch(REPO, _WriteError, origin=str(origin.path)) as where:
         with pytest.raises(_UnknownError, match="push broke") as caught:
             transport.write_ref_outcome(
                 where,
@@ -159,10 +167,9 @@ def test_write_ref_outcome_failed_push_and_reread_raise_unknown(
 def test_write_ref_failed_push_and_reread_default_raise_write_error(
     origin: Origin, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    del origin
     _fail_push_and_listing(monkeypatch)
     with (
-        transport.scratch(REPO, _WriteError) as where,
+        transport.scratch(REPO, _WriteError, origin=str(origin.path)) as where,
         pytest.raises(_WriteError, match="push broke") as caught,
     ):
         transport.write_ref(

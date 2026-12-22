@@ -13,7 +13,7 @@ import pytest
 
 from tests.vergil_tooling import reported_stubs as stubs
 from tests.vergil_tooling.repo_owner_stubs import make_origins
-from vergil_tooling.lib import github, trust
+from vergil_tooling.lib import develop_clone, github, trust
 from vergil_tooling.lib.pr_workflow import reported
 from vergil_tooling.lib.ref_store import transport
 
@@ -102,7 +102,7 @@ def test_reported_ready_reads_every_relay_before_it_answers(
     stubs.write_relay(REPO, stubs.relay_ref(BRANCH), stubs.relay_state([TASK]))
     other = stubs.relay_ref("feature/20-other")
     stubs.write_relay(REPO, other, stubs.relay_state(["org/tooling#20"]))
-    with transport.scratch(REPO, RuntimeError) as where:
+    with transport.scratch(REPO, RuntimeError, origin=develop_clone.clone_url(REPO)) as where:
         other_sha = transport.remote_sha(where, other, read_error=RuntimeError)
     assert other_sha is not None
     github_answers.by_oid[other_sha] = stubs.OUTSIDER

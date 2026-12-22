@@ -33,6 +33,7 @@ from vergil_tooling.lib.release_lock.model import (
 )
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
 LOCK_REF = "refs/vergil/release-lock"
@@ -41,8 +42,21 @@ ARMING_PREFIX = "refs/vergil/release-lock-arming/"
 LOCK_FILE = "release-lock.json"
 _LOCK_MESSAGE = "vergil: release lock"
 
-origin_url = transport.origin_url
-scratch = transport.scratch
+
+def github_origin_url(repo: str) -> str:
+    """The GitHub clone URL the release lock's refs are read from and written to.
+
+    The release lock and its history and arming refs live on GitHub for as long
+    as releases do (spec §7.7 and §7.11), whatever the clone's own origin is, so
+    this names GitHub directly and never follows the clone's origin or a forge.
+    They move only when releases move.
+    """
+    return f"https://github.com/{repo}.git"
+
+
+def scratch(repo: str, error: type[Exception]) -> AbstractContextManager[Path]:
+    """A scratch repository whose origin is the release lock's GitHub URL for *repo*."""
+    return transport.scratch(repo, error, origin=github_origin_url(repo))
 
 
 def list_remote(where: Path, pattern: str) -> dict[str, str]:

@@ -10,11 +10,14 @@ with :func:`build` (:func:`github_transport.one_file_commit`), on the repo's ori
 - **Reading it** takes the ref as written, with no trusted-author check: a ref
   records no pusher, and a commit's author is whatever its writer set.
 
-Every operation runs in its own scratch bare repository whose ``origin`` is
-the repo, so it needs no clone and never touches the caller's HEAD, index,
-working tree or refs. The pushes go through ``lib.git``, which retries a
-transient failure; a push whose first attempt landed but whose response was
-lost then comes back as a lease rejection. So :func:`write_ref` reconciles
+Every operation runs in its own scratch bare repository whose ``origin`` is the
+URL its caller names, so it needs no clone and never touches the caller's HEAD,
+index, working tree or refs. The transport names no host: which repository a
+store's refs live on is the store's decision, passed in as that URL.
+
+The pushes go through ``lib.git``, which retries a transient failure; a push
+whose first attempt landed but whose response was lost then comes back as a
+lease rejection. So :func:`write_ref` reconciles
 every failed push by re-reading the ref before it reports: the write's own
 sha (or, for a delete, an absent ref) is a success, a value other than the
 expected one is a mismatch, and a ref still at the expected value means the
@@ -36,7 +39,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import git
-from vergil_tooling.lib.develop_clone import clone_url
 from vergil_tooling.lib.pr_workflow.github_transport import one_file_commit
 from vergil_tooling.lib.process_errors import error_text
 
@@ -58,14 +60,13 @@ _SHA = re.compile(r"(?!0+$)(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _LEASE_REJECTED = re.compile(r"^\s*! \[rejected\]\s.*\(stale info\)\s*$", re.MULTILINE)
 
 
-def origin_url(repo: str) -> str:
-    """The URL the refs of *repo* (``<owner>/<repo>``) are read from and pushed to."""
-    return clone_url(repo)
-
-
 @contextlib.contextmanager
-def scratch(repo: str, error: _Failure) -> Generator[Path]:
-    """A throwaway bare repository whose ``origin`` is *repo*; *error* if it cannot be made."""
+def scratch(repo: str, error: _Failure, *, origin: str) -> Generator[Path]:
+    """A throwaway bare repository whose ``origin`` is *origin*; *error* if it cannot be made.
+
+    *repo* (``<owner>/<repo>``) is validated and named in the error message; *origin*
+    is the URL the caller chose for the refs, given explicitly with no default.
+    """
     if not _REPO.fullmatch(repo):
         msg = f"not an <owner>/<repo>: {repo!r}"
         raise ValueError(msg)
@@ -73,7 +74,7 @@ def scratch(repo: str, error: _Failure) -> Generator[Path]:
         where = Path(tmp)
         try:
             git.read_output("init", "--quiet", "--bare", str(where))
-            git.read_output("-C", tmp, "remote", "add", "origin", origin_url(repo))
+            git.read_output("-C", tmp, "remote", "add", "origin", origin)
             for key, value in (*_IDENTITY, ("commit.gpgSign", "false")):
                 git.read_output("-C", tmp, "config", key, value)
         except (subprocess.CalledProcessError, OSError) as exc:

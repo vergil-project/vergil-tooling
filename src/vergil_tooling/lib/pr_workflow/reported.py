@@ -29,7 +29,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, Any
 
-from vergil_tooling.lib import epics, github, pending_release, pr_body, trust
+from vergil_tooling.lib import develop_clone, epics, github, pending_release, pr_body, trust
 from vergil_tooling.lib.pr_workflow.errors import WorkflowError
 from vergil_tooling.lib.pr_workflow.state import WorkflowState
 from vergil_tooling.lib.ref_store import transport
@@ -84,7 +84,7 @@ def reported_ready(repo: str, issue: str) -> WorkflowState | None:
     read (see the module docstring).
     """
     task = _task(repo, issue)
-    with transport.scratch(repo, ReportError) as where:
+    with transport.scratch(repo, ReportError, origin=develop_clone.clone_url(repo)) as where:
         listing = transport.list_remote(where, f"{RELAY_PREFIX}*", read_error=ReportError)
         found: WorkflowState | None = None
         for ref in sorted(listing):
