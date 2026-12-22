@@ -464,9 +464,11 @@ When `origin` is on the local Forgejo forge, the same steps run against the
 forge, and the human merges the PR there:
 
 - **Submit:** `vrg-submit-pr` runs the gates and opens the PR on the forge
-  with no auto-merge. `--release` is refused, and so are push mode and the
-  branch arguments: push the branch with `vrg-git`, then submit it from its
-  worktree.
+  with no auto-merge. `--release` and the branch arguments are refused. A new
+  branch is pushed with `vrg-git`, then submitted from its worktree. A fix to
+  an open PR's branch goes through `vrg-submit-pr --push` from its worktree,
+  judged the same way as on GitHub, except that the coordinated-release guard
+  is GitHub-only (see [Push mode](../reference/dev/submit-pr.md#push-mode-a-new-head-for-an-open-pr)).
 - **Merge:** nothing merges by itself. The human merges the PR on the forge,
   or closes it to stop it.
 - **Finalize:** `vrg-finalize-pr` waits for the human's merge, closes the
