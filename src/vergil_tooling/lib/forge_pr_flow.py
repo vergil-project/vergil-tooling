@@ -13,7 +13,16 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import finalize_watch, forge_access, git, github, trust
+from vergil_tooling.lib import (
+    agent_gates,
+    epics,
+    finalize_watch,
+    forge_access,
+    git,
+    github,
+    linkage,
+    trust,
+)
 from vergil_tooling.lib.forgejo import pulls
 from vergil_tooling.lib.forgejo.client import (
     ForgeCredentialError,
@@ -24,6 +33,7 @@ from vergil_tooling.lib.forgejo.client import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
@@ -233,3 +243,79 @@ def _adopt(  # noqa: PLR0913
 def _is_this_submit(pull: pulls.Pull, head_sha: str, title: str) -> bool:
     """Whether *pull* is the PR a submit opens: at its head commit, titled as it, from this repo."""
     return pull.head_sha == head_sha and pull.title == title and pull.same_repo
+
+
+# --- the forge push (epic vergil-project/.github#2172, vergil-tooling#5977) ----
+
+_DEVELOP = "develop"
+_DEVELOP_TRACKING = f"refs/remotes/origin/{_DEVELOP}"
+
+
+def push_refusal(pull: pulls.Pull, branch: str, *, authors: TrustedAuthors) -> str | None:
+    """Why the forge push path does not accept the PR *pull* of *branch*, ``None`` when it does.
+
+    It accepts an open PR into ``develop`` from this repo (not a fork), whose head ref is
+    *branch* and whose author holds a trusted forge role. A head ref that is not *branch*,
+    such as Forgejo's ``refs/pull/<N>/head`` once the head branch is deleted, is refused by name.
+    """
+    if pull.status != "open":
+        return f"it is {pull.status}, not open"
+    if pull.base != _DEVELOP:
+        return f"its base is {pull.base}, not {_DEVELOP}"
+    if not pull.same_repo:
+        return "it is from a fork, not this repo"
+    if pull.head != branch:
+        return f"its head branch is {pull.head}, not {branch}"
+    judgement = author_judgement(pull, authors=authors)
+    if judgement.role is None:
+        return f"its author {pull.author!r} has no trusted forge role ({judgement.cause})"
+    return None
+
+
+def push_task_refs(pull: pulls.Pull, repo: str) -> list[epics.IssueRef]:
+    """The task issues *pull*'s body links (``Ref`` or ``Closes`` lines), in body order.
+
+    A bare ``#N`` is in *repo*. A ref that cannot be parsed raises :class:`ValueError`.
+    """
+    return [
+        epics.parse_issue_ref(ref, default_repo=repo)
+        for _keyword, ref in linkage.extract_tracking_refs(pull.body)
+    ]
+
+
+def gates_required(pull: pulls.Pull, *, pusher_is_agent: bool, authors: TrustedAuthors) -> bool:
+    """Whether a push of a new head to *pull* is gated: an agent pushes it, or an agent wrote it."""
+    return pusher_is_agent or author_judgement(pull, authors=authors).role is trust.Role.AGENTS
+
+
+def fetch_develop_for_gates(clone: Path, head: str) -> str:
+    """Fetch ``develop`` into *clone*, which must already hold *head*; the fetched develop's SHA.
+
+    Only ``origin/develop`` moves: the PR branch's remote-tracking ref is the lease a push is
+    made under, so it is never fetched here. A *head* missing from *clone* raises.
+    """
+    where = str(clone)
+    git.read_output(
+        "-C",
+        where,
+        "fetch",
+        "--no-write-fetch-head",
+        "origin",
+        f"+refs/heads/{_DEVELOP}:{_DEVELOP_TRACKING}",
+    )
+    git.read_output("-C", where, "cat-file", "-e", f"{head}^{{commit}}")
+    return git.read_output("-C", where, "rev-parse", "--verify", f"{_DEVELOP_TRACKING}^{{commit}}")
+
+
+def gates_refusal(
+    clone: Path, pull: pulls.Pull, repo: str, head: str, *, authors: TrustedAuthors
+) -> str:
+    """Why *head*, a commit of *clone* about to be pushed to *pull*, fails the agent gates.
+
+    ``""`` when it passes. The gates judge ``origin/develop...head`` for the PR's task issues,
+    each qualified ``owner/repo#N``. A fetch that fails, or a judgement that cannot be made, raises.
+    """
+    refs = [ref.slug for ref in push_task_refs(pull, repo)]
+    base = fetch_develop_for_gates(clone, head)
+    result = agent_gates.evaluate(clone, base=base, head=head, issue_refs=refs, authors=authors)
+    return "" if result.ok else "; ".join(result.reasons)

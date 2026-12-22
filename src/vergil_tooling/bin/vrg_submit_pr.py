@@ -601,19 +601,14 @@ def _push_mode_refusal(args: argparse.Namespace) -> str | None:
 def _forge_refusal(args: argparse.Namespace) -> str | None:
     """Why a run on a forge clone is refused, or ``None``; a refusal pushes and opens nothing.
 
-    ``--release`` (releases are the human's on a forge), push mode (the GitHub one-PR
-    path; a forge branch is pushed with vrg-git) and the relay path's branch arguments
-    (a relay ref is not read from a forge origin yet) are not supported on a forge.
+    ``--release`` (releases are the human's on a forge) and the relay path's branch arguments
+    (a relay ref is not read from a forge origin yet) are not supported on a forge. Push mode
+    is supported: it pushes a fix to the open forge PR's branch (vergil-tooling#5977).
     """
     if args.release:
         return (
             "vrg-submit-pr: --release is refused on a forge: releases are the human's on a "
             "forge. Nothing was pushed or opened; submit without --release, and the human releases."
-        )
-    if args.push or args.force_with_lease:
-        return (
-            "vrg-submit-pr: push mode is the GitHub one-PR path; on a forge push the branch "
-            "with vrg-git, then submit without --push. Nothing was pushed or opened."
         )
     if args.branches:
         return (
@@ -730,11 +725,46 @@ def _hold_note() -> str:
     return f" (held for release {state.record.version})"
 
 
+def _forge_read_failure(exc: BaseException) -> str:
+    """What a failed forge read says, without the forge's own message.
+
+    A :class:`ForgejoError`'s message is the forge's error text, or the raw response body
+    when that body is not JSON, so it can carry issue or comment text. Only its type, method,
+    API path and HTTP status are shown; status 0 means no HTTP response came back. A
+    :class:`ForgeCredentialError` names a token file's path, never the token, and a
+    :class:`ForgeFlowError` names the PR it was given, so both are shown whole.
+    """
+    if isinstance(exc, ForgejoError):
+        where = "no HTTP response" if exc.status == 0 else f"HTTP {exc.status}"
+        return (
+            f"{type(exc).__name__}: {exc.method} {exc.path} ({where}); "
+            "the forge's message is not shown, as it can carry response content"
+        )
+    return f"{type(exc).__name__}: {exc}"
+
+
 def _push_state(pr_url: str) -> str:
     """The PR's state as read now; with auto-merge off, the release holding its lock.
 
-    Every state is read through :func:`pr_path.describe_state`, never assumed.
+    On a forge the state is read from the forge and the PR waits for the human's merge: a
+    forge has no auto-merge and no release lock. The push has happened by now, so a failed
+    forge read is not raised: it is named on stderr, and the state line says the state was
+    not read. Every GitHub state is read through :func:`pr_path.describe_state`, never assumed.
     """
+    if forge_pr_flow.on_forge():
+        try:
+            state = _describe_pr(pr_url)
+        except forge_pr_flow.FORGE_READ_ERRORS as exc:
+            print(
+                f"{_PUSH_PREFIX}: the state of {pr_url} could not be read from the forge "
+                f"after the push: {_forge_read_failure(exc)}",
+                file=sys.stderr,
+            )
+            return (
+                "not read (see the error above); there is no auto-merge on the forge, so it "
+                "waits for the human's merge"
+            )
+        return f"{state}; there is no auto-merge on the forge, so it waits for the human's merge"
     text = pr_path.describe_state(pr_url)
     if text.endswith("auto-merge off"):
         return text + _hold_note()

@@ -9,6 +9,7 @@ and the coordinated-release guard.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -25,8 +26,10 @@ from vergil_tooling.bin.vrg_submit_pr import (
     _create_or_adopt,
     _finish,
     _held_back,
+    _push_state,
     _reject_if_cross_repo,
     _run,
+    _run_push_mode,
     _Submission,
     _SubmitFailedError,
     _SubmitRun,
@@ -44,7 +47,8 @@ from vergil_tooling.lib import (
     trust,
     trusted_authors,
 )
-from vergil_tooling.lib.forgejo.client import ForgejoClient, ForgejoError
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoClient, ForgejoError
+from vergil_tooling.lib.pr_workflow import freeze
 from vergil_tooling.lib.release_lock import status as lock_status
 from vergil_tooling.lib.release_lock import submit_guard
 
@@ -135,13 +139,12 @@ def _submission(**overrides: Any) -> _Submission:
     ("argv", "reason"),
     [
         (["--release"], "releases are the human's on a forge"),
-        (["--push"], "push mode is the GitHub one-PR path"),
-        (["--force-with-lease"], "push mode is the GitHub one-PR path"),
         (["feature/7-a"], "a relay ref is not supported on a forge origin yet"),
+        (["--push", "feature/7-a"], "a relay ref is not supported on a forge origin yet"),
     ],
-    ids=["release", "push", "force-with-lease", "branch-argument"],
+    ids=["release", "branch-argument", "push-with-branch-argument"],
 )
-def test_forge_refuses_release_push_and_relay_before_anything(
+def test_forge_refuses_release_and_relay_before_anything(
     fake: ForgeFake, capsys: pytest.CaptureFixture[str], argv: list[str], reason: str
 ) -> None:
     assert _run(parse_args(argv)) == 1
@@ -149,6 +152,168 @@ def test_forge_refuses_release_push_and_relay_before_anything(
     assert reason in err
     assert "Nothing was pushed or opened" in err
     assert fake.calls() == []
+
+
+@pytest.mark.parametrize(
+    "argv", [["--push"], ["--push", "--force-with-lease"]], ids=["push", "lease"]
+)
+def test_forge_push_mode_is_not_refused_and_skips_the_release_lock(
+    fake: ForgeFake, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    push_mode = MagicMock(return_value=0)
+    monkeypatch.setattr(submit, "_run_push_mode", push_mode)
+    args = parse_args(argv)
+    assert _run(args) == 0
+    push_mode.assert_called_once_with(args, waited=False)
+
+
+def _run_forge_push(
+    monkeypatch: pytest.MonkeyPatch, *, detail: str, pr_url: str, pushed: bool = True
+) -> None:
+    """Run the real push mode on a forge clone whose one PR path call returns *pushed*/*detail*."""
+    monkeypatch.setattr(submit, "_run_push_mode", _run_push_mode)
+    monkeypatch.setattr(git, "read_output", lambda *args, **_kw: _rev_parse(args))
+    monkeypatch.setattr(git, "current_branch", lambda: BRANCH)
+    monkeypatch.setattr(
+        freeze,
+        "check_worktree",
+        lambda _root, *, action: SimpleNamespace(read_error=None, frozen=False, message=""),
+    )
+    result = pr_path.PushResult(pushed=pushed, pr_url=pr_url, detail=detail)
+    monkeypatch.setattr(pr_path, "push_to_open_pr", MagicMock(return_value=result))
+
+
+def _rev_parse(args: tuple[str, ...]) -> str:
+    if args == ("rev-parse", "--show-toplevel"):
+        return "/forge-worktree"
+    return SHA
+
+
+def test_forge_push_reports_the_pr_waits_for_the_human_merge(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.add_pull(7, head=BRANCH)
+    url = _pr_url(fake, 7)
+    _run_forge_push(monkeypatch, detail=f"pushed {SHA[:12]} to {BRANCH}", pr_url=url)
+    assert _run(parse_args(["--push"])) == 0
+    out = capsys.readouterr().out
+    assert f"pushed {SHA[:12]} to {BRANCH} ({url}); the PR is now open; " in out
+    assert "there is no auto-merge on the forge, so it waits for the human's merge." in out
+    assert fake.calls("POST") == []
+
+
+def test_forge_push_refusal_exits_1_and_names_the_forge_pr(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = _pr_url(fake, 7)
+    _run_forge_push(
+        monkeypatch,
+        detail="the one PR path does not accept it: it is closed, not open",
+        pr_url=url,
+        pushed=False,
+    )
+    assert _run(parse_args(["--push"])) == 1
+    assert f"refused ({url}): the one PR path does not accept it" in capsys.readouterr().err
+
+
+# -- _push_state on a forge -------------------------------------------------------
+
+
+def test_push_state_reads_the_forge_and_names_the_human_merge(fake: ForgeFake) -> None:
+    fake.add_pull(7, head=BRANCH)
+    assert _push_state(_pr_url(fake, 7)) == (
+        "open; there is no auto-merge on the forge, so it waits for the human's merge"
+    )
+
+
+def test_push_state_names_a_forge_read_that_fails_on_stderr(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_pull(7, head=BRANCH)
+    fake.force("GET", f"{CREATE_PATH}/7", 500, {"message": "SECRET ISSUE TEXT"})
+    url = _pr_url(fake, 7)
+    state = _push_state(url)
+    err = capsys.readouterr().err
+    unread = f"the state of {url} could not be read from the forge after the push"
+    assert err == (
+        f"vrg-submit-pr --push: {unread}: ForgejoError: GET /repos/{SLUG}/pulls/7 (HTTP 500); "
+        "the forge's message is not shown, as it can carry response content\n"
+    )
+    assert state == (
+        "not read (see the error above); there is no auto-merge on the forge, so it waits "
+        "for the human's merge"
+    )
+    assert "unknown" not in state
+    assert "SECRET ISSUE TEXT" not in err
+
+
+def test_push_state_failure_shows_no_response_body_or_token(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "TOKEN-SENTINEL-4f9e"
+    origin = fake.origin
+    monkeypatch.setattr(forge_pr_flow, "forge_client", lambda: ForgejoClient(origin, token))
+    fake.add_pull(7, head=BRANCH)
+    fake.force("GET", f"{CREATE_PATH}/7", 502, b"<html>comment text with a secret</html>")
+    _push_state(_pr_url(fake, 7))
+    err = capsys.readouterr().err
+    assert "ForgejoError: GET /repos/" in err
+    assert "HTTP 502" in err
+    assert "comment text" not in err
+    assert "<html>" not in err
+    assert token not in err
+
+
+@pytest.mark.parametrize(
+    ("exc", "shown"),
+    [
+        (
+            ForgejoError(0, "GET", f"/repos/{SLUG}/pulls/7", "request failed: refused"),
+            f"ForgejoError: GET /repos/{SLUG}/pulls/7 (no HTTP response); the forge's message "
+            "is not shown, as it can carry response content",
+        ),
+        (
+            ForgejoError(404, "GET", f"/repos/{SLUG}/pulls/7", "pull request does not exist"),
+            f"ForgejoError: GET /repos/{SLUG}/pulls/7 (HTTP 404); the forge's message is not "
+            "shown, as it can carry response content",
+        ),
+        (
+            forge_pr_flow.ForgeFlowError(f"{SLUG}/pulls/7 is neither"),
+            f"ForgeFlowError: {SLUG}/pulls/7 is neither",
+        ),
+        (
+            ForgeCredentialError("the forge token /home/u/.token is unreadable: denied"),
+            "ForgeCredentialError: the forge token /home/u/.token is unreadable: denied",
+        ),
+    ],
+    ids=["no-response", "http-status", "flow", "credential"],
+)
+def test_forge_read_failure_shows_only_its_safe_parts(exc: Exception, shown: str) -> None:
+    assert submit._forge_read_failure(exc) == shown
+
+
+def test_forge_push_names_a_state_read_that_fails_and_exits_0(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "TOKEN-SENTINEL-4f9e"
+    origin = fake.origin
+    monkeypatch.setattr(forge_pr_flow, "forge_client", lambda: ForgejoClient(origin, token))
+    fake.add_pull(7, head=BRANCH)
+    fake.force("GET", f"{CREATE_PATH}/7", 500, {"message": "SECRET ISSUE TEXT"})
+    url = _pr_url(fake, 7)
+    _run_forge_push(monkeypatch, detail=f"pushed {SHA[:12]} to {BRANCH}", pr_url=url)
+    assert _run(parse_args(["--push"])) == 0
+    captured = capsys.readouterr()
+    unread = f"the state of {url} could not be read from the forge after the push"
+    assert captured.err.startswith(f"vrg-submit-pr --push: {unread}: ForgejoError: GET /repos/")
+    assert f"pushed {SHA[:12]} to {BRANCH} ({url}); " in captured.out
+    assert "the PR is now not read (see the error above); " in captured.out
+    assert "there is no auto-merge on the forge, so it waits for the human's merge." in captured.out
+    assert "unknown" not in captured.out
+    for leaked in (token, "SECRET ISSUE TEXT"):
+        assert leaked not in captured.out
+        assert leaked not in captured.err
+    assert fake.calls("POST") == []
 
 
 def test_forge_run_skips_the_release_lock_gate(
