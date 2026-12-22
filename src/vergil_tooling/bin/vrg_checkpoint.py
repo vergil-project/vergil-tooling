@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import checkpoint, epics, github, issue_body, trust
 from vergil_tooling.lib.cli import cli_main
-from vergil_tooling.lib.forgejo.client import ForgeCredentialError
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
@@ -131,7 +131,9 @@ def _write(ref: epics.IssueRef, old: str, new: str) -> bool:
         issue_body.write_body(ref.owner, ref.repo, ref.number, new)
     except github.MissingGitHubTokenError:
         raise
-    except issue_body.WRITE_ERRORS as exc:
+    except (github.GitHubAPIError, ForgejoError) as exc:
+        # A forge credential refused before the request is not a failed write:
+        # it propagates to main's "nothing was written" handler.
         print(
             f"{_PROG}: {ref.slug}: the edit may not have been applied ({exc}); "
             "re-run status to confirm",
