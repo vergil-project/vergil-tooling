@@ -3,11 +3,14 @@ from __future__ import annotations
 import ast
 import subprocess
 from pathlib import Path
-from types import ModuleType
+from typing import TYPE_CHECKING
 
 import pytest
 
 from vergil_tooling.lib import forge_access, github, github_remote
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 
 def test_paths_are_under_the_vergil_config_directory(

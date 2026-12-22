@@ -251,6 +251,31 @@ def _load_app_config() -> tuple[str, Path] | None:
     return app_id, key_file
 
 
+def detect_org(*, cwd: str | Path | None = None) -> str | None:
+    """Detect the GitHub org from a checkout's ``origin`` remote.
+
+    *cwd* names the checkout to read (default: the current directory), so a
+    caller acting on another clone resolves that clone's org rather than the
+    org of the directory it was started in (#3463). ``None`` when origin
+    cannot be read or is not a repo on github.com (see
+    :func:`github_remote_repo`).
+    """
+    try:
+        result = subprocess.run(  # noqa: S603
+            ["git", "remote", "get-url", "origin"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=cwd,
+        )
+    except subprocess.CalledProcessError, FileNotFoundError:
+        return None
+    repo = github_remote_repo(result.stdout)
+    if repo is None:
+        return None
+    return repo.split("/", 1)[0]
+
+
 def has_github_remote(*, cwd: str | Path) -> bool:
     """True when any remote of the checkout at *cwd* points at github.com.
 
