@@ -21348,9 +21348,11 @@ sweeps automatically.</p>
 forge, and the human merges the PR there:</p>
 <ul>
 <li><strong>Submit:</strong> <code>vrg-submit-pr</code> runs the gates and opens the PR on the forge
-  with no auto-merge. <code>--release</code> is refused, and so are push mode and the
-  branch arguments: push the branch with <code>vrg-git</code>, then submit it from its
-  worktree.</li>
+  with no auto-merge. <code>--release</code> and the branch arguments are refused. A new
+  branch is pushed with <code>vrg-git</code>, then submitted from its worktree. A fix to
+  an open PR's branch goes through <code>vrg-submit-pr --push</code> from its worktree,
+  judged the same way as on GitHub, except that the coordinated-release guard
+  is GitHub-only (see <a href="../../reference/dev/submit-pr/#push-mode-a-new-head-for-an-open-pr">Push mode</a>).</li>
 <li><strong>Merge:</strong> nothing merges by itself. The human merges the PR on the forge,
   or closes it to stop it.</li>
 <li><strong>Finalize:</strong> <code>vrg-finalize-pr</code> waits for the human's merge, closes the
