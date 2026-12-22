@@ -678,4 +678,6 @@ def test_github_hosted_missing_installation_still_propagates(
     ):
         main([*argv, "--repo", "lonely-org/docs"])
     assert excinfo.value.code == 1
-    assert "no App installation for owner 'lonely-org'" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "the GitHub App has no installation for owner 'lonely-org'" in err
+    assert "release evidence cannot be read" not in err
