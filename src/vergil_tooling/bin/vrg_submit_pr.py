@@ -192,6 +192,7 @@ from vergil_tooling.lib import (
     git,
     github,
     identity_mode,
+    open_pr_push,
     planning_close,
     pr_create,
     pr_path,
@@ -215,10 +216,7 @@ from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
 from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.release import gate
 from vergil_tooling.lib.release_groups import pr_check
-from vergil_tooling.lib.release_lock import refs as lock_refs
-from vergil_tooling.lib.release_lock import status as lock_status
 from vergil_tooling.lib.release_lock import submit_guard
-from vergil_tooling.lib.release_lock.model import ReleaseLockError
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
     load_trusted_authors,
@@ -626,23 +624,7 @@ def _lock_gate(args: argparse.Namespace) -> tuple[int | None, bool]:
     names what failed and exits 1 with nothing pushed.
     """
     try:
-        repo = lock_status.origin_repo()
-    except (subprocess.CalledProcessError, OSError) as exc:
-        msg = (
-            "vrg-submit-pr: cannot read origin's URL, so the repository's release lock "
-            f"cannot be checked: {error_text(exc)}; nothing was pushed and no PR was opened."
-        )
-        print(msg, file=sys.stderr)
-        return 1, False
-    if repo is None:
-        print(
-            "vrg-submit-pr: origin does not name a GitHub repository, so the repository's "
-            "release lock cannot be checked; nothing was pushed and no PR was opened.",
-            file=sys.stderr,
-        )
-        return 1, False
-    try:
-        waited = submit_guard.clear(repo, wait=args.wait_for_release)
+        waited = open_pr_push.check_release_lock(wait=args.wait_for_release)
     except submit_guard.LockedByReleaseError as exc:
         print(exc, file=sys.stderr)
         return EXIT_LOCKED_BY_RELEASE, False
@@ -702,73 +684,9 @@ def _rebase_onto_develop() -> bool:
     return True
 
 
-def _hold_note() -> str:
-    """What the release lock says about a PR open with auto-merge off (vergil-tooling#5446).
-
-    Names the release holding the lock. When the lock cannot be read, or no
-    release holds it, says so: the failure is named, never dropped.
-    """
-    try:
-        repo = lock_status.origin_repo()
-    except (subprocess.CalledProcessError, OSError) as exc:
-        return f" (the release lock could not be read: {error_text(exc)})"
-    if repo is None:
-        return " (the release lock could not be read: origin names no GitHub repository)"
-    try:
-        state = lock_refs.read_lock(repo)
-    except ReleaseLockError as exc:
-        return f" (the release lock could not be read: {error_text(exc)})"
-    if not state.held:
-        return " (no release holds the lock)"
-    if state.record is None:
-        return f" (the release lock is held but its record is unreadable: {state.error})"
-    return f" (held for release {state.record.version})"
-
-
-def _forge_read_failure(exc: BaseException) -> str:
-    """What a failed forge read says, without the forge's own message.
-
-    A :class:`ForgejoError`'s message is the forge's error text, or the raw response body
-    when that body is not JSON, so it can carry issue or comment text. Only its type, method,
-    API path and HTTP status are shown; status 0 means no HTTP response came back. A
-    :class:`ForgeCredentialError` names a token file's path, never the token, and a
-    :class:`ForgeFlowError` names the PR it was given, so both are shown whole.
-    """
-    if isinstance(exc, ForgejoError):
-        where = "no HTTP response" if exc.status == 0 else f"HTTP {exc.status}"
-        return (
-            f"{type(exc).__name__}: {exc.method} {exc.path} ({where}); "
-            "the forge's message is not shown, as it can carry response content"
-        )
-    return f"{type(exc).__name__}: {exc}"
-
-
 def _push_state(pr_url: str) -> str:
-    """The PR's state as read now; with auto-merge off, the release holding its lock.
-
-    On a forge the state is read from the forge and the PR waits for the human's merge: a
-    forge has no auto-merge and no release lock. The push has happened by now, so a failed
-    forge read is not raised: it is named on stderr, and the state line says the state was
-    not read. Every GitHub state is read through :func:`pr_path.describe_state`, never assumed.
-    """
-    if forge_pr_flow.on_forge():
-        try:
-            state = _describe_pr(pr_url)
-        except forge_pr_flow.FORGE_READ_ERRORS as exc:
-            print(
-                f"{_PUSH_PREFIX}: the state of {pr_url} could not be read from the forge "
-                f"after the push: {_forge_read_failure(exc)}",
-                file=sys.stderr,
-            )
-            return (
-                "not read (see the error above); there is no auto-merge on the forge, so it "
-                "waits for the human's merge"
-            )
-        return f"{state}; there is no auto-merge on the forge, so it waits for the human's merge"
-    text = pr_path.describe_state(pr_url)
-    if text.endswith("auto-merge off"):
-        return text + _hold_note()
-    return text
+    """The PR's state as read now, for the push's report (:func:`open_pr_push.post_push_state`)."""
+    return open_pr_push.post_push_state(pr_url, prefix=_PUSH_PREFIX)
 
 
 def _run_push_mode(args: argparse.Namespace, *, waited: bool = False) -> int:
@@ -973,17 +891,6 @@ def _published_pr(branch: str, head_sha: str) -> trust.PRRef | None:
 def _host_name() -> str:
     """Where a PR lives, as a message names it: the forge on a forge clone, else GitHub."""
     return "the forge" if forge_pr_flow.on_forge() else "GitHub"
-
-
-def _describe_pr(pr_url: str) -> str:
-    """The PR's state as read now: its forge status on a forge, else :func:`pr_path.describe_state`.
-
-    A failed forge read raises, naming what failed, as the forge read does.
-    """
-    if not forge_pr_flow.on_forge():
-        return pr_path.describe_state(pr_url)
-    _repo, pull = forge_pr_flow.read_pull(pr_url)
-    return pull.status
 
 
 def _closed_unmerged_ways_on(pr: trust.PRRef) -> str:
@@ -1510,7 +1417,7 @@ class _SubmitRun:
             # The state read runs while the original error is in flight: a read
             # failure must not replace it, so it is named in the note instead.
             try:
-                state = _describe_pr(pr_url)
+                state = open_pr_push.describe_pr(pr_url)
             except Exception as read_exc:
                 failure = f"{type(read_exc).__name__}: {read_exc}"
                 state = f"unknown (its state could not be read: {failure})"
@@ -1639,7 +1546,9 @@ def _finish(summary: SubmitSummary, args: argparse.Namespace) -> int:
         _print_failed(summary)
         if summary.left_open:
             # Read each PR's state now: nothing is assumed about how the failed step left it.
-            states = "\n".join(f"  {url}: {_describe_pr(url)}" for url in summary.left_open)
+            states = "\n".join(
+                f"  {url}: {open_pr_push.describe_pr(url)}" for url in summary.left_open
+            )
             print(
                 f"\nNothing was finalized: {len(summary.left_open)} PR(s) opened but a later "
                 f"step failed (named above); the PRs stand as follows (read just now):\n{states}",
@@ -1657,7 +1566,7 @@ def _finish(summary: SubmitSummary, args: argparse.Namespace) -> int:
     if rc not in _FINALIZE_OUTCOMES:
         # Read each PR's state now: a finalize that failed may have left one
         # unarmed or merged, so nothing is asserted about it (#5406).
-        states = "\n".join(f"  {url}: {_describe_pr(url)}" for url in summary.opened)
+        states = "\n".join(f"  {url}: {open_pr_push.describe_pr(url)}" for url in summary.opened)
         print(
             f"vrg-submit-pr: vrg-finalize-pr exited {rc}; the PRs stand as follows "
             f"(read just now):\n{states}\n"

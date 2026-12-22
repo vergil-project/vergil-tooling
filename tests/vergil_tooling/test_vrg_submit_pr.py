@@ -6142,7 +6142,10 @@ class TestPushState:
     def test_origin_that_cannot_be_read_is_named(self) -> None:
         with (
             patch(_MOD + ".pr_path.describe_state", return_value="open, auto-merge off"),
-            patch(_MOD + ".lock_status.origin_repo", side_effect=OSError("git not found")),
+            patch(
+                "vergil_tooling.lib.release_lock.status.origin_repo",
+                side_effect=OSError("git not found"),
+            ),
         ):
             assert _push_state(_PUSH_PR) == (
                 "open, auto-merge off (the release lock could not be read: git not found)"
@@ -6151,7 +6154,7 @@ class TestPushState:
     def test_origin_naming_no_repository_is_named(self) -> None:
         with (
             patch(_MOD + ".pr_path.describe_state", return_value="open, auto-merge off"),
-            patch(_MOD + ".lock_status.origin_repo", return_value=None),
+            patch("vergil_tooling.lib.release_lock.status.origin_repo", return_value=None),
         ):
             assert _push_state(_PUSH_PR) == (
                 "open, auto-merge off (the release lock could not be read: "

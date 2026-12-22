@@ -30,6 +30,7 @@ from text.
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -46,11 +47,44 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 __all__ = [
+    "SUBMIT_WORDING",
     "LockGuardError",
     "LockWaitTimedOutError",
     "LockedByReleaseError",
+    "Wording",
     "clear",
 ]
+
+
+@dataclass(frozen=True)
+class Wording:
+    """How the tool that clears the lock words its messages.
+
+    *tool* is the tool's name, which prefixes each message. *outcome* is the lowercase
+    phrase for what the refused run did not do, with no full stop: ``vrg-submit-pr``
+    pushed nothing and opened no PR. *hint* is the closing line of a refusal for a held
+    lock, or ``""`` for none.
+    """
+
+    tool: str
+    outcome: str
+    hint: str
+
+
+#: vrg-submit-pr's wording: the only tool that can wait for a held lock to clear.
+SUBMIT_WORDING = Wording(
+    tool="vrg-submit-pr",
+    outcome="nothing was pushed and no PR was opened",
+    hint=(
+        "To wait for the lock to clear instead, re-run with --wait-for-release: it waits "
+        "within the deadline ($VRG_FINALIZE_DEADLINE) and then gives up with exit 6."
+    ),
+)
+
+
+def _sentence(outcome: str) -> str:
+    """*outcome* as a sentence: capitalised, with a full stop, its later words unchanged."""
+    return f"{outcome[:1].upper()}{outcome[1:]}."
 
 
 class LockGuardError(Exception):
@@ -79,8 +113,9 @@ def clear(
     sleep: Callable[[float], object] | None = None,
     clock: Callable[[], float] | None = None,
     actor: str | None = None,
+    wording: Wording = SUBMIT_WORDING,
 ) -> bool:
-    """Clear *repo*'s release lock for a submit.
+    """Clear *repo*'s release lock for a push or a submit.
 
     Returns ``True`` when it waited for a held lock to clear, ``False`` when the
     lock was clear.
@@ -88,24 +123,27 @@ def clear(
     *wait* is the ``--wait-for-release`` flag. *report* receives the wait's
     progress lines. *sleep* and *clock* (``time.sleep`` and ``time.monotonic``
     by default) are injectable so a test does not sleep. *actor* names who
-    reclaims a stale lock, as :class:`.watch.LockWatch` does.
+    reclaims a stale lock, as :class:`.watch.LockWatch` does. *wording* is the
+    calling tool's name and closing line in its messages. Waiting is
+    vrg-submit-pr's alone (its wait messages name its flag), so a caller that
+    does not wait passes ``wait=False``.
 
     Raises :class:`LockedByReleaseError` when the lock is held and *wait* is
     false, :class:`LockWaitTimedOutError` when a wait reaches the deadline, and
     :class:`LockGuardError` for any read, judgement or deadline failure.
     """
     lock = watch.LockWatch(actor=actor)
-    reading = _read(repo, lock)
+    reading = _read(repo, lock, wording)
     if reading is None or reading.view.state == "free":
         if reading is not None:
             report(reading.view.detail)
         return False
     if not wait:
-        raise LockedByReleaseError(_refusal(repo, reading))
-    return _wait(repo, lock, reading, report=report, sleep=sleep, clock=clock)
+        raise LockedByReleaseError(_refusal(repo, reading, wording))
+    return _wait(repo, lock, reading, report=report, sleep=sleep, clock=clock, wording=wording)
 
 
-def _read(repo: str, lock: watch.LockWatch) -> watch.HeldLock | None:
+def _read(repo: str, lock: watch.LockWatch, wording: Wording) -> watch.HeldLock | None:
     """The lock of *repo* judged when held, ``None`` when it is free.
 
     A reclaimed stale lock comes back with a ``free`` view, which the caller
@@ -115,8 +153,8 @@ def _read(repo: str, lock: watch.LockWatch) -> watch.HeldLock | None:
         state = refs.read_lock(repo)
     except ReleaseLockError as exc:
         msg = (
-            f"vrg-submit-pr: cannot read the release lock on {repo}, so it cannot be told "
-            f"whether a release holds it: {exc}; nothing was pushed and no PR was opened."
+            f"{wording.tool}: cannot read the release lock on {repo}, so it cannot be told "
+            f"whether a release holds it: {exc}; {wording.outcome}."
         )
         raise LockGuardError(msg) from exc
     if not state.held:
@@ -124,14 +162,14 @@ def _read(repo: str, lock: watch.LockWatch) -> watch.HeldLock | None:
     try:
         return lock.judge_held(repo, state, where=repo, now=datetime.now(UTC))
     except watch.LockWatchError as exc:
-        msg = f"vrg-submit-pr: {exc}; nothing was pushed and no PR was opened."
+        msg = f"{wording.tool}: {exc}; {wording.outcome}."
         raise LockGuardError(msg) from exc
 
 
-def _refusal(repo: str, reading: watch.HeldLock) -> str:
+def _refusal(repo: str, reading: watch.HeldLock, wording: Wording) -> str:
     """The message for a held lock the caller did not ask to wait for."""
     lines = [
-        f"vrg-submit-pr: the repository {repo} is locked by another process, most likely a "
+        f"{wording.tool}: the repository {repo} is locked by another process, most likely a "
         "release, and may stay locked for a long time."
     ]
     state, verdict = reading.state, reading.staleness
@@ -146,11 +184,9 @@ def _refusal(repo: str, reading: watch.HeldLock) -> str:
             rec, judged_issue=verdict.tracking_issue, heartbeat_age_secs=age
         )
         lines.append(f"stale: {'yes' if verdict.stale else 'no'} ({verdict.reason})")
-    lines += [
-        "Nothing was pushed and no PR was opened.",
-        "To wait for the lock to clear instead, re-run with --wait-for-release: it waits "
-        "within the deadline ($VRG_FINALIZE_DEADLINE) and then gives up with exit 6.",
-    ]
+    lines.append(_sentence(wording.outcome))
+    if wording.hint:
+        lines.append(wording.hint)
     return "\n".join(lines)
 
 
@@ -162,12 +198,13 @@ def _wait(
     report: Callable[[str], object],
     sleep: Callable[[float], object] | None,
     clock: Callable[[], float] | None,
+    wording: Wording,
 ) -> bool:
     """Poll *repo*'s held lock until it clears; ``True``, or :class:`LockWaitTimedOutError`."""
     try:
         limit = finalize_watch.deadline_secs()
     except ValueError as exc:
-        msg = f"vrg-submit-pr: {exc}; nothing was pushed and no PR was opened."
+        msg = f"{wording.tool}: {exc}; {wording.outcome}."
         raise LockGuardError(msg) from exc
     pause = time.sleep if sleep is None else sleep
     elapsed = time.monotonic if clock is None else clock
@@ -182,14 +219,14 @@ def _wait(
         left = limit - (elapsed() - start)
         if left <= 0:
             msg = (
-                f"vrg-submit-pr: the release lock on {repo} is still held after waiting "
-                f"{limit}s, the deadline ($VRG_FINALIZE_DEADLINE): {detail}. Nothing was "
-                "pushed and no PR was opened. Re-run with --wait-for-release to wait again."
+                f"{wording.tool}: the release lock on {repo} is still held after waiting "
+                f"{limit}s, the deadline ($VRG_FINALIZE_DEADLINE): {detail}. "
+                f"{_sentence(wording.outcome)} Re-run with --wait-for-release to wait again."
             )
             raise LockWaitTimedOutError(msg)
         pace = BROKEN_WATCH_POLL_SECS if reading.view.slow else SUBMIT_WAIT_POLL_SECS
         pause(min(pace, left))
-        reading = _read(repo, lock)
+        reading = _read(repo, lock, wording)
     report(f"the release lock on {repo} has cleared")
     if reading is not None:
         report(reading.view.detail)

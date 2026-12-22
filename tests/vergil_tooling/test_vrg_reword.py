@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -23,12 +24,29 @@ from vergil_tooling.lib import forge_pr_flow, github, pr_path, trust
 from vergil_tooling.lib.pr_workflow import engine
 from vergil_tooling.lib.pr_workflow.freeze import FreezeCheck
 from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
+from vergil_tooling.lib.release_lock import refs as lock_refs
+from vergil_tooling.lib.release_lock import status as lock_status
+from vergil_tooling.lib.release_lock import submit_guard
 
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Iterator
 
 _MOD = "vergil_tooling.bin.vrg_reword"
+
+
+@pytest.fixture(autouse=True)
+def lock_clear_and_pr_open(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """A GitHub origin whose release lock is clear, and whose PR reads as open, auto-merge on.
+
+    Every test runs with these, so no push reaches the real lock or the real PR. The lock
+    and state tests override them. Returns the lock's clear, for the tests that judge it.
+    """
+    clear = MagicMock(return_value=False)
+    monkeypatch.setattr(lock_status, "origin_repo", lambda: "o/r")
+    monkeypatch.setattr(submit_guard, "clear", clear)
+    monkeypatch.setattr(pr_path, "describe_state", lambda _url: "open, auto-merge on (SQUASH)")
+    return clear
 
 
 # --------------------------------------------------------------------------
@@ -512,6 +530,144 @@ def test_reword_refuses_branch_with_open_untrusted_pr(
     assert "the one PR path refuses it: PR #9 on o/r is open into develop" in err
     assert "`vrg-submit-pr --push --force-with-lease`" in err
     assert "vrg-git push" not in err
+
+
+# --------------------------------------------------------------------------
+# the checks vrg-submit-pr --push makes around the push (vergil_tooling.lib.open_pr_push)
+# --------------------------------------------------------------------------
+
+_PUSHED = pr_path.PushResult(pushed=True, pr_url=_PR_URL, detail="pushed localsha to feature/1-x")
+
+
+def test_reword_refuses_the_push_while_a_release_holds_the_lock(
+    lock_clear_and_pr_open: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lock_clear_and_pr_open.side_effect = submit_guard.LockedByReleaseError(
+        "vrg-reword: the repository o/r is locked by another process, most likely a release, "
+        "and may stay locked for a long time.\nNothing was pushed."
+    )
+    rc, path_push, run = _push_through_path(_PUSHED)
+    assert rc == 1
+    path_push.assert_not_called()
+    run.assert_not_called()
+    err = capsys.readouterr().err
+    assert "most likely a release" in err
+    assert "origin is unchanged" in err
+    assert "`vrg-submit-pr --push --force-with-lease`" in err
+    # vrg-submit-pr's own wait flag is named for the push that can wait, never reword's.
+    assert "add `--wait-for-release`" in err
+
+
+def test_reword_checks_the_lock_without_waiting_and_with_its_own_wording(
+    lock_clear_and_pr_open: MagicMock,
+) -> None:
+    # Reword never waits for a held lock (--wait-for-release is vrg-submit-pr's), so there is
+    # no rebase onto a develop that moved under a wait: the push goes ahead on the lease alone.
+    rc, path_push, _run = _push_through_path(_PUSHED)
+    assert rc == 0
+    lock_clear_and_pr_open.assert_called_once()
+    assert lock_clear_and_pr_open.call_args.args == ("o/r",)
+    assert lock_clear_and_pr_open.call_args.kwargs["wait"] is False
+    assert lock_clear_and_pr_open.call_args.kwargs["wording"] == vrg_reword._LOCK_WORDING
+    path_push.assert_called_once_with("feature/1-x", head="localsha", lease="remotesha")
+
+
+def test_reword_refuses_the_push_when_the_lock_cannot_be_read(
+    lock_clear_and_pr_open: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lock_clear_and_pr_open.side_effect = submit_guard.LockGuardError(
+        "vrg-reword: cannot read the release lock on o/r, so it cannot be told whether a "
+        "release holds it: boom; nothing was pushed."
+    )
+    rc, path_push, run = _push_through_path(_PUSHED)
+    assert rc == 1
+    path_push.assert_not_called()
+    run.assert_not_called()
+    err = capsys.readouterr().err
+    assert "cannot read the release lock on o/r" in err
+    assert "origin is unchanged" in err
+
+
+@pytest.mark.parametrize(
+    ("origin_repo", "reason"),
+    [
+        (
+            OSError("git not found"),
+            "vrg-reword: cannot read origin's URL, so the repository's release lock cannot be "
+            "checked: ",
+        ),
+        (
+            None,
+            "vrg-reword: origin does not name a GitHub repository, so the repository's release "
+            "lock cannot be checked; nothing was pushed.",
+        ),
+    ],
+    ids=["origin-unreadable", "origin-not-github"],
+)
+def test_reword_refuses_the_push_when_origin_names_no_lockable_repository(
+    origin_repo: OSError | None,
+    reason: str,
+    lock_clear_and_pr_open: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def origin() -> str | None:
+        if isinstance(origin_repo, OSError):
+            raise origin_repo
+        return origin_repo
+
+    monkeypatch.setattr(lock_status, "origin_repo", origin)
+    rc, path_push, run = _push_through_path(_PUSHED)
+    assert rc == 1
+    # The lock is unchecked, so nothing can be said to be clear: the push is refused.
+    lock_clear_and_pr_open.assert_not_called()
+    path_push.assert_not_called()
+    run.assert_not_called()
+    assert reason in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("state", "shown"),
+    [
+        ("open, auto-merge on (SQUASH)", "open, auto-merge on (SQUASH)"),
+        ("open, auto-merge off", "open, auto-merge off (held for release 2.1.357)"),
+    ],
+    ids=["auto-merge-on", "auto-merge-off-held"],
+)
+def test_reword_reads_the_pr_state_after_the_push(
+    state: str, shown: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reads = MagicMock(return_value=state)
+    monkeypatch.setattr(pr_path, "describe_state", reads)
+    held = SimpleNamespace(held=True, record=SimpleNamespace(version="2.1.357"), error=None)
+    monkeypatch.setattr(lock_refs, "read_lock", lambda _repo: held)
+    rc, _path_push, _run = _push_through_path(_PUSHED)
+    assert rc == 0
+    reads.assert_called_once_with(_PR_URL)
+    assert capsys.readouterr().out.endswith(
+        f"pushed localsha to feature/1-x ({_PR_URL}); the PR is now {shown}.\n"
+    )
+
+
+def test_reword_no_push_makes_no_lookup_and_no_lock_check(
+    lock_clear_and_pr_open: MagicMock,
+) -> None:
+    # vrg-submit-pr --push's mode-flag refusals do not apply: --no-push, reword's only push
+    # flag, returns before any PR lookup, so no push is selected and nothing is checked.
+    with patch(f"{_MOD}.pr_path.open_develop_pr_url") as lookup:
+        assert vrg_reword._maybe_push("feature/1-x", no_push=True) == 0
+    lookup.assert_not_called()
+    lock_clear_and_pr_open.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "extra", [["--release"], ["origin/feature/1-x"]], ids=["release", "branch"]
+)
+def test_parse_args_refuses_the_forge_only_refusals_arguments(extra: list[str]) -> None:
+    # vrg-submit-pr's forge refusals (--release, relay branch arguments) do not apply: reword
+    # takes neither, so parse_args refuses both.
+    with pytest.raises(SystemExit):
+        parse_args(["HEAD", "--type", "fix", "--scope", "reword", "--message", "m", *extra])
 
 
 @pytest.fixture

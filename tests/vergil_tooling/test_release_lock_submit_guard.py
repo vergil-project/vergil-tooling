@@ -103,6 +103,22 @@ def test_live_release_refuses_naming_what_the_lock_records(
     assert clock.sleeps == []
 
 
+def test_a_refusal_in_another_tools_wording_names_it_and_has_no_wait_hint(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock
+) -> None:
+    # vrg-reword cannot wait, so its refusal names itself and ends at "nothing was pushed",
+    # with no line about --wait-for-release, which is vrg-submit-pr's flag.
+    FakeLock(states=[record()]).install(monkeypatch)
+    reword = submit_guard.Wording(tool="vrg-reword", outcome="nothing was pushed", hint="")
+    with pytest.raises(submit_guard.LockedByReleaseError) as caught:
+        submit_guard.clear(REPO, wait=False, wording=reword, sleep=clock.sleep)
+    text = str(caught.value)
+    assert text.startswith("vrg-reword: the repository o/r is locked by another process")
+    assert text.endswith("\nNothing was pushed.")
+    assert "--wait-for-release" not in text
+    assert "vrg-submit-pr" not in text
+
+
 def test_refusal_reads_the_lock_once(monkeypatch: pytest.MonkeyPatch, clock: FakeClock) -> None:
     lock = FakeLock(states=[record()]).install(monkeypatch)
     with pytest.raises(submit_guard.LockedByReleaseError):
