@@ -177,9 +177,11 @@ gh call, so an old gh is refused the same way there too.
 **On a forge clone** (`origin` on the local Forgejo forge): the gates run as
 they do on GitHub, and the PR opens on the forge with no auto-merge, so the
 human merges it. No release lock is read and `--release` is refused. Push
-mode (`--push`, `--force-with-lease`) and branch arguments (the relay path) are
-refused before anything is pushed or opened: push the branch with `vrg-git`
-and submit it from its worktree.
+mode (`--push`, `--force-with-lease`) pushes a fix to the open forge PR's
+branch, judged as on GitHub (the coordinated-release guard is GitHub-only), and
+the PR keeps waiting for the human's merge. Branch arguments (the relay path)
+are refused before anything is pushed or opened: push a new branch with
+`vrg-git` and submit it from its worktree.
 
 Create standards-compliant pull requests. Template mode pushes the
 current branch and opens a PR from `.vergil/pr-workflow.json`. **Relay
