@@ -75,8 +75,8 @@ _TRUST_FIRST_TOOLS = ("vrg-intake-route", "vrg-non-review-item", "vrg-ruling", "
 # Refused tools that name their refusal before any GitHub call (their own tests check it):
 # vrg-epic-docs refuses at the top of its main, so the GitHub refusal here never fires for it.
 _NAMED_REFUSAL_TOOLS = ("vrg-epic-docs",)
-# vrg-security-record's sync stops at its origin check (not a github.com repo) before
-# any GitHub call, so it has its own tests below rather than the refusal-first test.
+# vrg-security-record refuses first in main, for every subcommand, so it has its own
+# per-subcommand tests below rather than the single-argv call-first test.
 _SECURITY_RECORD_TOOLS = ("vrg-security-record",)
 _CALL_FIRST_TOOLS = tuple(
     tool
@@ -129,7 +129,37 @@ _TOOL_ARGV: dict[str, list[str]] = {
     "vrg-activity-log": ["--org", "vergil-project"],
     "vrg-branch-sweep": ["--repo", _REPO],
     "vrg-release-group": ["list", "--epic", f"{_REPO}#1"],
-    "vrg-security-record": ["sync"],
+}
+
+# A minimal valid argv per vrg-security-record subcommand. The refusal fires in main,
+# before any file is read or any subcommand runs, so the paths need not exist.
+_SECURITY_RECORD_ARGV: dict[str, list[str]] = {
+    "create": [
+        "create",
+        "--repo",
+        _REPO,
+        "--title",
+        "A neutral title",
+        "--body-file",
+        "body.md",
+        "--details-file",
+        "details.md",
+        "--severity",
+        "low",
+    ],
+    "list": ["list"],
+    "show": ["show", f"{_REPO}#1"],
+    "close": ["close", "GHSA-aaaa-bbbb-cccc", "--reason", "x"],
+    "note": ["note", "GHSA-aaaa-bbbb-cccc", "--file", "note.md"],
+    "retarget": [
+        "retarget",
+        "GHSA-aaaa-bbbb-cccc",
+        "--from",
+        f"{_REPO}#1",
+        "--to",
+        f"{_REPO}#2",
+    ],
+    "sync": ["sync"],
 }
 
 
@@ -590,37 +620,21 @@ def test_release_group_main_refuses_with_its_message_and_spawns_no_gh(
     assert _gh_calls(spawned) == []
 
 
-def test_security_record_create_refuses_with_its_message_and_spawns_no_gh(
+@pytest.mark.parametrize("subcommand", sorted(_SECURITY_RECORD_ARGV))
+def test_security_record_subcommand_refuses_with_its_message_and_spawns_no_gh(
     forge_clone: Path,
     trusted: None,
     spawned: list[list[str]],
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+    subcommand: str,
 ) -> None:
-    """``create`` reads its files, then reaches its first GitHub call and is refused there."""
+    """Every ``vrg-security-record`` subcommand refuses in main, naming the forge issue path."""
     module = importlib.import_module("vergil_tooling.bin.vrg_security_record")
-    body = tmp_path / "body.md"
-    body.write_text("A neutral body.\n", encoding="utf-8")
-    details = tmp_path / "details.md"
-    details.write_text("A summary line.\n\nThe details.\n", encoding="utf-8")
     _set_tool(monkeypatch, "vrg-security-record")
     with pytest.raises(github.ForgeCloneError) as exc:
-        module.main(
-            [
-                "create",
-                "--repo",
-                _REPO,
-                "--title",
-                "A neutral title",
-                "--body-file",
-                str(body),
-                "--details-file",
-                str(details),
-                "--severity",
-                "low",
-            ]
-        )
+        module.main(_SECURITY_RECORD_ARGV[subcommand])
     message = str(exc.value.code)
     assert message.startswith("ERROR: vrg-security-record: ")
     assert "labelled `security`" in message
+    assert "vrg-forge-issue create --label security" in message
     assert _gh_calls(spawned) == []
