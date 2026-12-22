@@ -1360,6 +1360,11 @@ existence is not checked. Hand-written document lines elsewhere in the body
 are removed, and a body that is already correct is not edited. The skills run
 it when an epic is created and at each docs PR handoff.
 
+In a clone whose `origin` is on the local forge, both subcommands refuse by
+name and exit 1 before any read or write: the Documents section is an epic-body
+feature of GitHub, and it has no forge path yet. `--help` and a usage error are
+answered as usual.
+
 `backfill --org ORG` writes the section on every epic of the org's
 `.github`, open and closed. It skips the standing
 epics (ad hoc, intake, planning, deferred, hoshin, operations, the retired `standing`
@@ -1676,14 +1681,16 @@ change, a change to a closed epic and a retrospective need no approval. It
 refuses in an agent identity mode, without an interactive terminal, and
 unless `gh api user` reports the one human login of the trusted-authors
 configuration. It re-reads each epic before posting and refuses if its
-trusted comments changed while the prompt waited. See the
+trusted comments changed while the prompt waited. In a clone whose `origin` is
+on the local forge it refuses by name and posts nothing: an approval is posted
+on GitHub, and the forge has no path for it yet. See the
 [vrg-design-approval reference](dev/design-approval.md).
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_design_approval` (library: `lib/design_approval.py`, `lib/design_guard.py`) |
 | Args | `--base <ref> [--head HEAD]` |
-| Preconditions | The human's own shell (not an agent identity), an interactive terminal, `gh` logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change |
+| Preconditions | The human's own shell (not an agent identity), an interactive terminal, `gh` logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change; not in a clone whose `origin` is on the local forge |
 | Failure mode | A refusal, a declined prompt or an error prints the reason on stderr and exits 1. Nothing is posted for an epic whose comment did not land; a failed post is never retried, and the error says whether it landed, did not land (re-running is safe) or cannot be told |
 | Exit codes | 0 every needed approval posted, or none needed; 1 refused, declined or error; 2 bad arguments |
 | Status | Active |
@@ -1697,15 +1704,19 @@ matches. It is read-only: it posts nothing, needs no identity, and is not a
 `vrg-validate` stage. It guards only an org's `.github` (the epics' home) with an
 `epics/` tree; anywhere else it prints `design-guard: no epics tree; nothing to
 guard` and exits 0. CI passes `--base origin/$GITHUB_BASE_REF`. The same check
-refuses a submit, an arm and a tooling push that the guard holds. See the
+refuses a submit, an arm and a tooling push that the guard holds. On a clone
+whose `origin` is on the local forge, the epic's state and its approvals are
+read from the forge, so a forge-hosted `.github` is guarded too. A held change
+there says the approval cannot be recorded on the forge yet, since
+`vrg-design-approval` refuses there. See the
 [vrg-design-guard reference](dev/design-guard.md).
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_design_guard` (library: `lib/design_guard.py`, `lib/pr_path.py`) |
 | Args | `--base <ref> [--head HEAD] [--json]` |
-| Preconditions | Read-only, in any identity mode; `gh` able to read the epic and its approvals (a GitHub token) when the repository is guarded |
-| Failure mode | A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, or any other error |
+| Preconditions | Read-only, in any identity mode; when the repository is guarded, the epic and its approvals readable: on GitHub with a GitHub token (`gh`), on a forge clone with the forge's token |
+| Failure mode | A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, a forge origin that names no single repo, or any other error |
 | Exit codes | 0 no change needs an approval, or nothing guarded; 3 changes need an approval, each listed with the `vrg-design-approval` command; 1 failure; 2 bad arguments |
 | Status | Active |
 
@@ -3702,7 +3713,7 @@ security-signal job: it files no issue and posts nothing.
 |---|---|
 | Source | `vergil_tooling.bin.vrg_agent_audit` |
 | Args | `--repo OWNER/REPO` (required); `--init` creates each missing marker at its branch's tip and audits nothing (repo init and the one-time go-live only) |
-| Preconditions | Run in a full-history clone whose `origin` is the repo; the trusted-authors configuration, naming one human; a token that can move the markers (the admin role or the org automation App) |
+| Preconditions | Run in a full-history clone whose `origin` is the repo; the trusted-authors configuration, naming one human; a token that can move the markers (the admin role or the org automation App); not in a clone whose `origin` is on the local forge, where both forms refuse by name before any GitHub call (the audit reads GitHub, which has no forge path yet) |
 | Failure mode | One finding per line on stdout; one `vrg-agent-audit:` diagnostic on stderr when it cannot start |
 | Exit codes | 0 clean, 1 any finding or read failure, 2 usage error |
 | Status | Active |
