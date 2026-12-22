@@ -149,7 +149,6 @@ def test_status_prints_the_pr_as_one_json_object(
         "author": "human",
         "created_at": "2026-01-01T00:00:00Z",
         "same_repo": True,
-        "body": "",
         "status": "open",
     }
 

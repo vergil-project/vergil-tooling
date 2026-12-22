@@ -124,8 +124,12 @@ def _positive_int(text: str) -> int:
 
 
 def _as_json(pull: pulls.Pull) -> dict[str, object]:
-    """The PR's fields, plus its ``status`` (``merged``, ``closed`` or ``open``)."""
-    return {**dataclasses.asdict(pull), "status": pull.status}
+    """The PR's fields, plus its ``status`` (``merged``, ``closed`` or ``open``).
+
+    The description (``body``) is left out, so the JSON is the same as before it was added.
+    """
+    fields = {k: v for k, v in dataclasses.asdict(pull).items() if k != "body"}
+    return {**fields, "status": pull.status}
 
 
 def _read_body(path: str) -> str:
