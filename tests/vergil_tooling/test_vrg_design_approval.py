@@ -1,8 +1,9 @@
-"""Tests for ``vrg-design-approval``, the human's design-source approval, with GitHub faked."""
+"""Tests for ``vrg-design-approval``, with GitHub and the forge faked."""
 
 from __future__ import annotations
 
 import contextlib
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,13 +13,14 @@ from vergil_tooling.lib import (
     confirm,
     design_approval,
     design_guard,
+    forge_access,
     git,
     github,
     identity_mode,
     trust,
 )
 from vergil_tooling.lib.design_guard import Change, DesignGuardError
-from vergil_tooling.lib.rulings import RulingError, comments
+from vergil_tooling.lib.rulings import RulingError, comments, human_post
 from vergil_tooling.lib.rulings.comments import IssueComment, Stream
 from vergil_tooling.lib.rulings.post import PostNotLanded, PostOutcomeUnknown
 from vergil_tooling.lib.trusted_authors import TrustedAuthors
@@ -31,6 +33,7 @@ HUMAN = "h"
 AGENT = "h-vergil-user"
 AUTHORS = TrustedAuthors(human=(HUMAN,), agents=(AGENT,))
 HOME = "o/.github"
+FORGE_ORIGIN = "http://forge.home.arpa:3300/"
 BASE = "a" * 40
 HEAD = "b" * 40
 PLAN_12 = Change("modify", "epics/12-a/plan.md", None, BASE, HEAD, False)
@@ -54,6 +57,14 @@ class Fake:
         self.then: Callable[[Fake], None] | None = None
         self.login = HUMAN
         self.changes_error: Exception | None = None
+        self.forge_checks: list[str] = []
+
+    def require_forge_login(self, human: str, prog: str) -> None:
+        """The forge's login check, faked: the credentials post as :attr:`login`."""
+        self.forge_checks.append(prog)
+        if self.login != human:
+            msg = f"these credentials post as a login other than the human login {human}"
+            raise RulingError(msg)
 
     def read_stream(self, repo: str, issue: int, authors: object = None, **_kw: object) -> Stream:
         assert repo == HOME
@@ -254,22 +265,72 @@ def test_help_works_in_agent_mode(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> 
     assert "--base" in cli.stdout
 
 
-def test_refuses_in_a_forge_clone_before_any_read(
-    fake: Fake, cli: Cli, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On the forge the approval is not posted, and no design source is read first."""
+def _no_github(*_args: object, **_kwargs: object) -> object:
+    raise AssertionError("a forge clone must not read GitHub")
+
+
+@pytest.fixture
+def forge(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> Fake:
+    """The same world on a forge clone: its origin names ``o/.github`` on the forge.
+
+    The login check and the post are the forge's, and GitHub's current repo is never read.
+    """
     monkeypatch.setattr(trust, "on_forge", lambda: True)
+    monkeypatch.setattr(forge_access, "forge_origin_for", lambda _root, **_kw: FORGE_ORIGIN)
+    monkeypatch.setattr(git, "remote_url", lambda *_a, **_kw: f"{FORGE_ORIGIN}{HOME}.git")
+    monkeypatch.setattr(github, "current_repo", _no_github)
+    monkeypatch.setattr(human_post, "require_forge_login", fake.require_forge_login)
+    monkeypatch.setattr(vrg_design_approval, "post_forge_comment_once", fake.post)
+    return fake
+
+
+def test_forge_posts_once_per_epic_as_the_forge_login(forge: Fake, cli: Cli) -> None:
+    assert cli(*ARGS) == 0
+    assert [(repo, issue) for repo, issue, _ in forge.posted] == [(HOME, 12), (HOME, 13)]
+    assert forge.posted[0][2] == _body(PLAN_12)
+    assert forge.forge_checks == [vrg_design_approval._PROG]
+    assert cli.stdout.endswith("912\n913\n")
+
+
+def test_forge_login_mismatch_refuses_with_nothing_posted(forge: Fake, cli: Cli) -> None:
+    forge.login = AGENT
+    assert cli(*ARGS) == 1
+    assert "login other than the human login" in cli.stderr
+    assert forge.posted == []
+    assert forge.prompts == []
+
+
+def test_forge_post_not_landed_is_a_refusal(forge: Fake, cli: Cli) -> None:
+    forge.post_error = PostNotLanded("the post did not land")
+    assert cli(*ARGS) == 1
+    assert "Re-running" in cli.stderr
+
+
+def test_forge_origin_naming_no_repo_refuses_before_any_read(
+    forge: Fake, cli: Cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An origin that names no single owner/repo refuses before the design sources are read."""
+    monkeypatch.setattr(git, "remote_url", lambda *_a, **_kw: f"{FORGE_ORIGIN}o/.github/x.git")
 
     def no_read(*_args: object) -> list[Change]:
-        raise AssertionError("a forge clone must refuse before reading the design sources")
+        raise AssertionError("a forge origin naming no repo must refuse before any read")
 
     monkeypatch.setattr(design_guard, "changes", no_read)
     assert cli(*ARGS) == 1
-    assert cli.stderr == (
-        "vrg-design-approval: this clone's origin is on the local forge, and a design-source"
-        " approval cannot be posted on the forge yet; nothing was posted.\n"
-    )
-    assert fake.posted == []
+    assert "names no single owner/repo" in cli.stderr
+    assert forge.posted == []
+
+
+def test_forge_origin_that_cannot_be_read_refuses(
+    forge: Fake, cli: Cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> str:
+        raise subprocess.CalledProcessError(128, ["git", "remote", "get-url", "origin"])
+
+    monkeypatch.setattr(forge_access, "forge_origin_for", broken)
+    assert cli(*ARGS) == 1
+    assert "cannot read this clone's origin" in cli.stderr
+    assert forge.posted == []
 
 
 def test_help_works_in_a_forge_clone(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
