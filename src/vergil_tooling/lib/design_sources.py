@@ -220,7 +220,10 @@ def resolve(issue_ref: str, rev: str | None = None) -> Resolution:
     spec or plan yet, and :class:`UndeterminedSourcesError` for a proxy task
     whose primary cannot be resolved or has no spec or plan, an epic with
     more than one directory, or chain drift while resolving the task's epic.
-    A failed read or fetch raises its own error.
+    On the forge, a proxy or continuation epic and a task that is a member of
+    more than one epic also raise :class:`UndeterminedSourcesError`, and a
+    failed forge read raises :class:`ForgejoError`. Any other failed read or
+    fetch raises its own error.
     """
     forge = forge_access.forge_origin_for(Path.cwd())
     on_forge = forge is not None
