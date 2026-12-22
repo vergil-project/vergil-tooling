@@ -1111,6 +1111,8 @@ class _OpenPRs:
 
     def __init__(self) -> None:
         self.prs: dict[str, tuple[str, str]] = {}  # branch -> (state, base)
+        self.skipped: dict[str, trust.Skipped] = {}  # branch -> an untrusted or fork open PR
+        self.skipped_answer: dict[str, object] = {"baseRefName": "develop", "state": "OPEN"}
         self.error: Exception | None = None
         self.lookups: list[str] = []
         self.pushed: list[list[str]] = []
@@ -1123,8 +1125,9 @@ class _OpenPRs:
         self.lookups.append(branch)
         if self.error is not None:
             raise self.error
+        skips = [self.skipped[branch]] if branch in self.skipped else []
         if branch not in self.prs:
-            return [], []
+            return [], skips
         pr_state, base = self.prs[branch]
         ref = trust.PRRef(
             number=7,
@@ -1136,7 +1139,12 @@ class _OpenPRs:
             author_role=trust.Role.AGENTS,
             state=pr_state,
         )
-        return [ref], []
+        return [ref], skips
+
+    def read_json(self, *args: str) -> object:
+        """The base and state of a skipped PR, the only metadata the lookup reads."""
+        assert args[:2] == ("pr", "view")
+        return self.skipped_answer
 
     def run(self, argv: list[str], _env: dict[str, str] | None) -> subprocess.CompletedProcess[str]:
         self.pushed.append(argv)
@@ -1164,6 +1172,7 @@ def open_prs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _OpenPRs:
     monkeypatch.chdir(repo)
     state = _OpenPRs()
     monkeypatch.setattr(vrg_git.pr_path.trust, "prs_for_branch", state.prs_for_branch)
+    monkeypatch.setattr(vrg_git.pr_path.github, "read_json", state.read_json)
     monkeypatch.setattr(vrg_git, "_run_network_with_retry", state.run)
     monkeypatch.setattr(vrg_git.github, "get_installation_token", lambda _org=None: None)
     return state
@@ -1269,6 +1278,46 @@ def test_push_to_branch_with_closed_pr_allowed(open_prs: _OpenPRs) -> None:
 
     assert main(["push", "origin", "feature/1-a"]) == 0
     assert open_prs.pushed == [["push", "origin", "feature/1-a"]]
+
+
+@pytest.mark.parametrize(
+    ("skip", "reason"),
+    [
+        (
+            trust.Skipped("o/r", 9, "pr", "someone", "2026-12-01T10:00:00Z", "head", "cross-repo"),
+            "fork",
+        ),
+        (
+            trust.Skipped("o/r", 9, "pr", "someone", "2026-12-01T10:00:00Z", "author", "untrusted"),
+            "untrusted-author",
+        ),
+    ],
+    ids=["fork", "untrusted-author"],
+)
+def test_push_to_branch_with_open_untrusted_pr_refused(
+    open_prs: _OpenPRs, capsys: pytest.CaptureFixture[str], skip: trust.Skipped, reason: str
+) -> None:
+    # Judged by metadata alone: the PR's base and state, never its body.
+    open_prs.skipped["feature/1-a"] = skip
+    for argv in (["push", "origin", "feature/1-a"], ["push", "-u", "origin", "HEAD"]):
+        err = _refused(argv, open_prs, capsys)
+        assert "open untrusted-author or fork PR into develop" in err, reason
+        assert "PR #9 on o/r is open into develop on feature/1-a" in err
+        assert "Nothing was pushed" in err
+    assert open_prs.lookups == ["feature/1-a", "feature/1-a"]
+
+
+def test_push_to_branch_with_open_untrusted_pr_into_other_base_allowed(
+    open_prs: _OpenPRs,
+) -> None:
+    # An untrusted PR into another base is no bar: only one into develop is.
+    open_prs.skipped["feature/1-a"] = trust.Skipped(
+        "o/r", 9, "pr", "someone", "2026-12-01T10:00:00Z", "author", "untrusted"
+    )
+    open_prs.skipped_answer = {"baseRefName": "main", "state": "OPEN"}
+    argv = ["push", "origin", "feature/1-a"]
+    assert vrg_git.main(argv) == 0
+    assert open_prs.pushed == [argv]
 
 
 def test_push_of_a_tag_makes_no_lookup(open_prs: _OpenPRs) -> None:
