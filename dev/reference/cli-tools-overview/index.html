@@ -29416,15 +29416,30 @@ naming its path; a guest never falls back to the host's credential.</p>
 </tbody>
 </table>
 <h3 id="vrg-forge-pr">vrg-forge-pr<a class="headerlink" href="#vrg-forge-pr" title="Permanent link">&para;</a></h3>
-<p>Open a pull request on the local Forgejo forge (epic
-vergil-project/.github#2172): <code>create --repo &lt;owner&gt;/&lt;repo&gt; --head &lt;branch&gt;
-[--base develop] --title … --body-file &lt;file|-&gt;</code> prints the new PR's URL. It
-never enables auto-merge and has no flag for it: until the forge has a required
-check the human merges each PR by hand. The credential is the machine's own, as
-for <code>vrg-forge-issue</code>: in an agent VM the agent's injected
-<code>~/.config/vergil/forge-token</code>, on the host the human's
+<p>Open and follow pull requests on the local Forgejo forge (epic
+vergil-project/.github#2172):</p>
+<ul>
+<li><code>create --repo &lt;owner&gt;/&lt;repo&gt; --head &lt;branch&gt; [--base develop] --title …
+  --body-file &lt;file|-&gt;</code> prints the new PR's URL.</li>
+<li><code>status --repo &lt;owner&gt;/&lt;repo&gt; --number &lt;N&gt;</code> prints one PR as a JSON object:
+  its number, URL, title, head branch and head commit, base, the forge's
+  <code>state</code>, <code>merged</code>, <code>merge_sha</code>, author, <code>created_at</code> and <code>same_repo</code> (false
+  for a fork), plus a <code>status</code> of <code>merged</code>, <code>closed</code> or <code>open</code>. It exits 0.</li>
+<li><code>await --repo &lt;owner&gt;/&lt;repo&gt; --number &lt;N&gt; [--timeout SECONDS] [--interval
+  SECONDS]</code> waits until the PR is no longer open, polling every <code>--interval</code>
+  (default 30) until <code>--timeout</code> (default 7200), and prints the same JSON
+  once it has stopped. It waits for the human's merge or close; it never merges.</li>
+</ul>
+<p>Nothing enables auto-merge and there is no flag for it: until the forge has a
+required check the human merges each PR by hand. The forge has no required
+check yet, so a PR's merge state is the only gate <code>await</code> reads. The credential
+is the machine's own, as for <code>vrg-forge-issue</code>: in an agent VM the agent's
+injected <code>~/.config/vergil/forge-token</code>, on the host the human's
 <code>~/.config/vergil/forge-human-token</code> (mode 0600). A missing token is an error
 naming its path; a guest never falls back to the host's credential.</p>
+<p>A PR is found by its head branch only while that branch exists: once the branch
+is deleted the forge reports the PR's head as <code>refs/pull/&lt;N&gt;/head</code>, so a
+branch-name lookup cannot find it.</p>
 <table>
 <thead>
 <tr>
@@ -29439,7 +29454,7 @@ naming its path; a guest never falls back to the host's credential.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>create</code> subcommand: <code>--repo</code>, <code>--head</code>, <code>--base</code>, <code>--title</code>, <code>--body-file</code></td>
+<td><code>create</code>: <code>--repo</code>, <code>--head</code>, <code>--base</code>, <code>--title</code>, <code>--body-file</code>; <code>status</code>: <code>--repo</code>, <code>--number</code>; <code>await</code>: <code>--repo</code>, <code>--number</code>, <code>--timeout</code>, <code>--interval</code> (positive numbers of seconds)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -29451,7 +29466,7 @@ naming its path; a guest never falls back to the host's credential.</p>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success, 1 error</td>
+<td><code>create</code> and <code>status</code>: 0 success, 1 error. <code>await</code>: 0 merged, 3 closed without a merge, 6 deadline reached with the PR still open, 1 error</td>
 </tr>
 <tr>
 <td>Status</td>
