@@ -132,6 +132,8 @@ def _write(ref: epics.IssueRef, old: str, new: str) -> bool:
     except github.MissingGitHubTokenError:
         raise
     except (github.GitHubAPIError, ForgejoError) as exc:
+        # A forge credential refused before the request is not a failed write:
+        # it propagates to main's "nothing was written" handler.
         print(
             f"{_PROG}: {ref.slug}: the edit may not have been applied ({exc}); "
             "re-run status to confirm",
@@ -347,7 +349,7 @@ def _reconcile(ref: epics.IssueRef, args: argparse.Namespace) -> int:
     print(_next_line(pairs))
     try:
         issue_body.post_comment(ref.owner, ref.repo, ref.number, comment)
-    except (github.GitHubAPIError, ForgejoError, ForgeCredentialError) as exc:
+    except issue_body.WRITE_ERRORS as exc:
         # A missing token included: the block is already written, so the
         # comment text must reach the human whatever stopped the post.
         print(

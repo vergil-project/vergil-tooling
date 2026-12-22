@@ -13,6 +13,13 @@ separate task. The write and the comment pick their forge by the clone's
 origin: in a clone whose ``origin`` is on the local forge they go to the forge
 (:mod:`vergil_tooling.lib.forgejo.issues`), else to GitHub, as before. A forge
 call is never retried.
+
+A caller that reports a failed write or comment catches :data:`WRITE_ERRORS`,
+which names every error the write and the comment can raise: the GitHub error
+(:class:`~vergil_tooling.lib.github.GitHubAPIError`) and, in a forge clone, the
+forge's :data:`FORGE_WRITE_ERRORS`. A caller that already handles the GitHub
+error alone catches :data:`FORGE_WRITE_ERRORS` as well, so a forge clone gets
+the same named failure.
 """
 
 from __future__ import annotations
@@ -23,11 +30,18 @@ from typing import TYPE_CHECKING
 from vergil_tooling.lib import forge_access, github, trust
 from vergil_tooling.lib.epics import IssueRef
 from vergil_tooling.lib.forgejo import issues as forge_issues
-from vergil_tooling.lib.forgejo.client import forge_client
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError, forge_client
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.forgejo.client import ForgejoClient
     from vergil_tooling.lib.trusted_authors import TrustedAuthors
+
+# The errors a forge clone's write or comment raises: the forge's HTTP error
+# and the forge credential refused before any request was sent.
+FORGE_WRITE_ERRORS: tuple[type[Exception], ...] = (ForgejoError, ForgeCredentialError)
+
+# Every error :func:`write_body` and :func:`post_comment` raise, in either clone.
+WRITE_ERRORS: tuple[type[Exception], ...] = (github.GitHubAPIError, *FORGE_WRITE_ERRORS)
 
 
 def split_lines(body: str) -> list[str]:
@@ -85,7 +99,10 @@ def _forge_client() -> ForgejoClient | None:
 
 
 def write_body(owner: str, repo: str, number: int, body: str) -> None:
-    """Replace issue *owner*/*repo*#*number*'s body with *body*; on the forge in a forge clone."""
+    """Replace issue *owner*/*repo*#*number*'s body with *body*; on the forge in a forge clone.
+
+    A failure raises one of :data:`WRITE_ERRORS` for the caller to report.
+    """
     client = _forge_client()
     if client is None:
         github.write_json("PATCH", _issue_endpoint(owner, repo, number), {"body": body})
@@ -99,9 +116,9 @@ def post_comment(owner: str, repo: str, number: int, body: str) -> None:
     A comment is a create: a failure may hide one that landed, so the POST is
     never retried (:func:`vergil_tooling.lib.github.post_json_once`, or the
     forge's comment call in a forge clone), and a failure raises
-    :class:`~vergil_tooling.lib.github.GitHubAPIError` (or
-    :class:`~vergil_tooling.lib.forgejo.client.ForgejoError` on the forge) for
-    the caller to report.
+    :class:`~vergil_tooling.lib.github.GitHubAPIError` (or one of
+    :data:`FORGE_WRITE_ERRORS` on the forge; together they are
+    :data:`WRITE_ERRORS`) for the caller to report.
     """
     client = _forge_client()
     if client is None:

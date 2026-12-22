@@ -14,6 +14,7 @@ from vergil_tooling.bin.vrg_epic_docs import main, parse_args
 from vergil_tooling.lib import epic_docs, github, trust
 from vergil_tooling.lib.epic_docs import PENDING, DocLink
 from vergil_tooling.lib.epics import IssueRef
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
@@ -335,6 +336,24 @@ def test_set_failed_write(fake: _Fake, capsys: pytest.CaptureFixture[str]) -> No
     assert "o/.github#1: the edit may not have been applied" in err
     assert "re-run to confirm" in err
     assert "nothing was edited" not in err
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ForgejoError(500, "PATCH", "/repos/o/.github/issues/1", "the forge is down"),
+        ForgeCredentialError("the forge token /h/forge-token holds no token"),
+    ],
+)
+def test_set_forge_write_failure_is_named_without_the_body(
+    fake: _Fake, capsys: pytest.CaptureFixture[str], exc: Exception
+) -> None:
+    fake.write_body.side_effect = exc
+    assert main(["set", "--epic", "o/.github#1"]) == 1
+    err = capsys.readouterr().err
+    assert f"o/.github#1: the edit may not have been applied ({exc}); re-run to confirm" in err
+    assert "Epic description." not in err
+    assert "Traceback" not in err
 
 
 @pytest.mark.parametrize("where", ["read_body", "write_body"])
@@ -659,6 +678,21 @@ def test_backfill_failed_write_continues(capsys: pytest.CaptureFixture[str]) -> 
     captured = capsys.readouterr()
     assert "o/.github#1: the edit may not have been applied" in captured.err
     assert "re-run to confirm" in captured.err
+    assert "1 added, 0 changed, 0 no change, 0 need a decision, 1 failed" in captured.out
+
+
+def test_backfill_forge_write_failure_continues(capsys: pytest.CaptureFixture[str]) -> None:
+    home = _Home([_record(1, "One.\n"), _record(2, "Two.\n")], set())
+    home.write_body.side_effect = [
+        ForgejoError(500, "PATCH", "/repos/o/.github/issues/1", "the forge is down"),
+        None,
+    ]
+    assert home.run(["backfill", "--org", "o", "--apply"]) == 1
+    assert home.write_body.call_count == 2
+    captured = capsys.readouterr()
+    assert "o/.github#1: the edit may not have been applied" in captured.err
+    assert "the forge is down" in captured.err
+    assert "One." not in captured.err
     assert "1 added, 0 changed, 0 no change, 0 need a decision, 1 failed" in captured.out
 
 
