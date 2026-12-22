@@ -725,19 +725,45 @@ def _hold_note() -> str:
     return f" (held for release {state.record.version})"
 
 
+def _forge_read_failure(exc: BaseException) -> str:
+    """What a failed forge read says, without the forge's own message.
+
+    A :class:`ForgejoError`'s message is the forge's error text, or the raw response body
+    when that body is not JSON, so it can carry issue or comment text. Only its type, method,
+    API path and HTTP status are shown; status 0 means no HTTP response came back. A
+    :class:`ForgeCredentialError` names a token file's path, never the token, and a
+    :class:`ForgeFlowError` names the PR it was given, so both are shown whole.
+    """
+    if isinstance(exc, ForgejoError):
+        where = "no HTTP response" if exc.status == 0 else f"HTTP {exc.status}"
+        return (
+            f"{type(exc).__name__}: {exc.method} {exc.path} ({where}); "
+            "the forge's message is not shown, as it can carry response content"
+        )
+    return f"{type(exc).__name__}: {exc}"
+
+
 def _push_state(pr_url: str) -> str:
     """The PR's state as read now; with auto-merge off, the release holding its lock.
 
     On a forge the state is read from the forge and the PR waits for the human's merge: a
     forge has no auto-merge and no release lock. The push has happened by now, so a failed
-    forge read is named in the state, not raised. Every GitHub state is read through
-    :func:`pr_path.describe_state`, never assumed.
+    forge read is not raised: it is named on stderr, and the state line says the state was
+    not read. Every GitHub state is read through :func:`pr_path.describe_state`, never assumed.
     """
     if forge_pr_flow.on_forge():
         try:
             state = _describe_pr(pr_url)
         except forge_pr_flow.FORGE_READ_ERRORS as exc:
-            return f"unknown (its state could not be read: {error_text(exc)})"
+            print(
+                f"{_PUSH_PREFIX}: the state of {pr_url} could not be read from the forge "
+                f"after the push: {_forge_read_failure(exc)}",
+                file=sys.stderr,
+            )
+            return (
+                "not read (see the error above); there is no auto-merge on the forge, so it "
+                "waits for the human's merge"
+            )
         return f"{state}; there is no auto-merge on the forge, so it waits for the human's merge"
     text = pr_path.describe_state(pr_url)
     if text.endswith("auto-merge off"):
