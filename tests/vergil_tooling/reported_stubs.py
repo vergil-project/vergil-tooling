@@ -14,7 +14,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from tests.vergil_tooling import trust_stubs
-from vergil_tooling.lib import github, trust
+from vergil_tooling.lib import develop_clone, github, trust
 from vergil_tooling.lib.pr_workflow import reported
 from vergil_tooling.lib.ref_store import transport
 
@@ -108,7 +108,7 @@ def relay_state(
 
 def write_relay(repo: str, ref: str, text: str) -> None:
     """Push relay payload *text* as *ref* on *repo*'s origin, as the relay writes it."""
-    with transport.scratch(repo, RuntimeError) as where:
+    with transport.scratch(repo, RuntimeError, origin=develop_clone.clone_url(repo)) as where:
         sha = transport.build(where, text, PAYLOAD, _MESSAGE, write_error=RuntimeError)
         transport.write_ref(
             where, ref, new=sha, expected=None, read_error=RuntimeError, write_error=RuntimeError

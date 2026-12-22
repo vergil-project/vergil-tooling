@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from vergil_tooling.lib import develop_clone
 from vergil_tooling.lib.ref_store import transport
 from vergil_tooling.lib.repo_owner.model import (
     OwnerParseError,
@@ -32,6 +33,7 @@ from vergil_tooling.lib.repo_owner.model import (
 )
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
 OWNER_REF = "refs/vergil/repo-owner"
@@ -65,7 +67,7 @@ def read_owner(repo: str) -> OwnerState:
     an unparseable ownership as it was. When whether the ref is present cannot
     be told, :class:`OwnerReadError` is raised.
     """
-    with transport.scratch(repo, OwnerReadError) as where:
+    with _scratch(repo, OwnerReadError) as where:
         sha = transport.remote_sha(where, OWNER_REF, read_error=OwnerReadError)
         if sha is None:
             return OwnerState(sha=None, record=None, error="")
@@ -80,6 +82,11 @@ def read_owner(repo: str) -> OwnerState:
             )
 
 
+def _scratch(repo: str, error: type[Exception]) -> AbstractContextManager[Path]:
+    """A scratch repository whose origin is *repo*'s GitHub clone URL, the ownership's origin."""
+    return transport.scratch(repo, error, origin=develop_clone.clone_url(repo))
+
+
 def _build(where: Path, rec: OwnerRecord) -> str:
     return transport.build(
         where, to_json(rec), OWNER_FILE, _OWNER_MESSAGE, write_error=OwnerWriteError
@@ -88,7 +95,7 @@ def _build(where: Path, rec: OwnerRecord) -> str:
 
 def take_owner(repo: str, rec: OwnerRecord) -> str | None:
     """Take *repo*'s ownership with a create-only push: the new sha, or ``None`` if it is held."""
-    with transport.scratch(repo, OwnerWriteError) as where:
+    with _scratch(repo, OwnerWriteError) as where:
         sha = _build(where, rec)
         written = transport.write_ref(
             where,
@@ -122,8 +129,8 @@ def delete_owner(repo: str, *, expected: str) -> DeleteOutcome:
     vanished between the read and the lease push (the lease saw it absent, so nothing was
     removed here). A failure that leaves the ref held raises :class:`OwnerWriteError`.
     """
-    with transport.scratch(repo, OwnerWriteError) as where:
-        now = transport.remote_sha(where, OWNER_REF, read_error=OwnerWriteError)
+    with _scratch(repo, OwnerWriteError) as where:
+        now =transport.remote_sha(where, OWNER_REF, read_error=OwnerWriteError)
         if now is None:
             return DeleteOutcome.ABSENT
         if now != expected:

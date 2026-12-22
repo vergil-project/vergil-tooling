@@ -1,16 +1,16 @@
 """Shared helpers for the repo-owner tests: one local bare origin per repo, and run identities.
 
 Each repo's ownership refs live in their own bare repository, reached through
-``transport.origin_url`` (see :func:`release_lock_stubs.make_origin`), so the
-tests exercise the real ref transport with no network.
+``develop_clone.clone_url`` (the repo-owner stores' GitHub origin), which is pointed
+at that bare repository, so the tests exercise the real ref transport with no network.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from tests.vergil_tooling.release_lock_stubs import Origin, make_origin
-from vergil_tooling.lib.ref_store import transport
+from tests.vergil_tooling.release_lock_stubs import Origin, make_bare
+from vergil_tooling.lib import develop_clone
 from vergil_tooling.lib.repo_owner.model import OwnerRecord, RunIdentity
 
 if TYPE_CHECKING:
@@ -36,9 +36,9 @@ def make_origins(
     for index, repo in enumerate(repos):
         home = tmp_path / f"origin-{index}"
         home.mkdir()
-        origins[repo] = make_origin(home, monkeypatch)
+        origins[repo] = make_bare(home, monkeypatch)
     paths = {repo: str(origin.path) for repo, origin in origins.items()}
-    monkeypatch.setattr(transport, "origin_url", lambda repo: paths[repo])
+    monkeypatch.setattr(develop_clone, "clone_url", lambda repo: paths[repo])
     return origins
 
 

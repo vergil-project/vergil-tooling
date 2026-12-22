@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, cast, get_args
 
+from vergil_tooling.lib import develop_clone
 from vergil_tooling.lib.ref_store.history import AppendedHistory
 from vergil_tooling.lib.repo_owner import refs
 from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerWriteError
@@ -23,6 +24,12 @@ Action = Literal["take", "give-up", "break", "break-not-applied"]
 _ACTIONS: tuple[str, ...] = get_args(Action)
 _FIELDS = ("action", "record", "actor", "at", "reason")
 
+
+def _origin(repo: str) -> str:
+    """The URL *repo*'s ownership history is read from and written to: its GitHub clone URL."""
+    return develop_clone.clone_url(repo)
+
+
 _HISTORY = AppendedHistory(
     refs.HISTORY_REF,
     HISTORY_FILE,
@@ -31,6 +38,7 @@ _HISTORY = AppendedHistory(
     "vergil: repo-owner",
     read_error=OwnerReadError,
     write_error=OwnerWriteError,
+    origin_url=_origin,
 )
 
 

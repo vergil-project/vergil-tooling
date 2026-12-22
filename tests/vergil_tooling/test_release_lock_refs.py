@@ -14,7 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, Origin, make_origin
-from vergil_tooling.lib import git, retry, trust
+from vergil_tooling.lib import forge_access, git, retry, trust
 from vergil_tooling.lib.ref_store import transport
 from vergil_tooling.lib.release_lock import RefReadError, RefWriteError, history, refs
 from vergil_tooling.lib.release_lock.model import (
@@ -28,8 +28,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-#: The real ``origin_url``, kept before the fixture points it at the bare origin.
-_REAL_ORIGIN_URL = transport.origin_url
+#: The real ``github_origin_url``, kept before the fixture points it at the bare origin.
+_REAL_GITHUB_ORIGIN_URL = refs.github_origin_url
+
+
+def _git(where: Path, *args: str) -> str:
+    """Run git in *where*, returning its stdout stripped."""
+    result = subprocess.run(
+        ("git", "-C", str(where), *args), check=True, capture_output=True, text=True
+    )
+    return result.stdout.strip()
 
 
 def _fail_git(monkeypatch: pytest.MonkeyPatch, subcommand: str) -> None:
@@ -212,7 +220,7 @@ def test_transport_failure_raises_not_returns_none(
 ) -> None:
     del origin
     missing = str(tmp_path / "no-such-origin.git")
-    monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
+    monkeypatch.setattr(refs, "github_origin_url", lambda repo: missing)
     monkeypatch.setattr(retry, "compute_delay", lambda attempt: 0.0)
     with pytest.raises(RefWriteError, match="refs/vergil/release-lock"):
         refs.take_lock(REPO, _record())
@@ -534,8 +542,40 @@ def test_history_ancestry_check_failure_raises(
 # --- the shared transport ---------------------------------------------------------
 
 
-def test_origin_url_is_the_github_clone_url() -> None:
-    assert _REAL_ORIGIN_URL("org/repo") == "https://github.com/org/repo.git"
+def test_github_origin_url_is_the_github_clone_url() -> None:
+    assert _REAL_GITHUB_ORIGIN_URL("org/repo") == "https://github.com/org/repo.git"
+
+
+def test_release_lock_origin_is_github_in_a_github_clone(
+    origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del origin
+    clone = tmp_path / "github-clone"
+    _git(tmp_path, "init", "-q", str(clone))
+    _git(clone, "remote", "add", "origin", "https://github.com/org/repo.git")
+    monkeypatch.chdir(clone)
+    monkeypatch.setattr(refs, "github_origin_url", _REAL_GITHUB_ORIGIN_URL)
+    with refs.scratch(REPO, RefReadError) as where:
+        assert _git(where, "remote", "get-url", "origin") == "https://github.com/org/repo.git"
+
+
+def test_release_lock_origin_is_github_in_a_forge_clone(
+    origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A forge clone's origin is on the forge, yet the release lock still names GitHub:
+    # its refs are not the clone's to move (spec 7.7 and 7.11).
+    del origin
+    forge = "http://forge.home.arpa:3300/"
+    clone = tmp_path / "forge-clone"
+    _git(tmp_path, "init", "-q", str(clone))
+    _git(clone, "remote", "add", "origin", f"{forge}org/repo.git")
+    monkeypatch.chdir(clone)
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: forge)
+    monkeypatch.setattr(refs, "github_origin_url", _REAL_GITHUB_ORIGIN_URL)
+    with refs.scratch(REPO, RefReadError) as where:
+        scratch_origin = _git(where, "remote", "get-url", "origin")
+    assert scratch_origin == "https://github.com/org/repo.git"
+    assert not scratch_origin.startswith(forge)
 
 
 def test_scratch_failure_raises_the_callers_error(
@@ -661,7 +701,7 @@ def test_release_lock_error_names_catch_moved_errors(
 ) -> None:
     del origin
     missing = str(tmp_path / "no-such-origin.git")
-    monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
+    monkeypatch.setattr(refs, "github_origin_url", lambda repo: missing)
     monkeypatch.setattr(retry, "compute_delay", lambda attempt: 0.0)
     bogus = "1" * 40
     with refs.scratch(REPO, RefReadError) as where:

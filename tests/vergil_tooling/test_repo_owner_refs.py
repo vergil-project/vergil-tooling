@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, Origin, make_origin
-from vergil_tooling.lib import retry
+from tests.vergil_tooling.release_lock_stubs import REPO, FlakyPush, Origin, make_bare
+from vergil_tooling.lib import develop_clone, retry
 from vergil_tooling.lib.ref_store import transport
 from vergil_tooling.lib.release_lock.model import ReleaseLockError
 from vergil_tooling.lib.repo_owner import history, refs
@@ -43,7 +43,10 @@ def _record(epic: str = "org/repo#1818", token: str = "r1") -> OwnerRecord:  # n
 
 @pytest.fixture
 def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Origin:
-    return make_origin(tmp_path, monkeypatch)
+    """The bare origin the ownership refs are served from: the repo-owner GitHub origin."""
+    bare = make_bare(tmp_path, monkeypatch)
+    monkeypatch.setattr(develop_clone, "clone_url", lambda repo: str(bare.path))
+    return bare
 
 
 def test_take_owner_create_only_second_returns_none(origin: Origin) -> None:
@@ -197,9 +200,9 @@ def test_history_entry_with_a_wrong_typed_field_is_unreadable(origin: Origin) ->
 def test_owner_errors_not_release_lock_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    make_origin(tmp_path, monkeypatch)
+    make_bare(tmp_path, monkeypatch)
     missing = str(tmp_path / "no-such-origin.git")
-    monkeypatch.setattr(transport, "origin_url", lambda repo: missing)
+    monkeypatch.setattr(develop_clone, "clone_url", lambda repo: missing)
     monkeypatch.setattr(retry, "compute_delay", lambda attempt: 0.0)
 
     with pytest.raises(OwnerReadError) as read_failure:
