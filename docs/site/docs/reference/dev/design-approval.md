@@ -102,7 +102,9 @@ A blob that is the same after a rebase still matches.
 
 In order, it:
 
-1. refuses in an agent identity mode, after parsing arguments (so `-h` or
+1. refuses in an agent identity mode, and in a clone whose `origin` is on the
+   local forge (an approval is posted on GitHub, and the forge path for it is
+   not built yet; nothing is posted), after parsing arguments (so `-h` or
    `--help` prints the full usage to any identity, and exits 0);
 2. refuses unless stdin and stdout are both interactive terminals;
 3. refuses unless the trusted-authors configuration lists exactly one human

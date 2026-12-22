@@ -60,7 +60,14 @@ _REFUSED_TOOLS = (
 # forge clone: they reach no GitHub call before that read, so the refusal fires only if
 # and when they call GitHub. Their test checks the read goes to the forge, not GitHub.
 _TRUST_FIRST_TOOLS = ("vrg-intake-route", "vrg-non-review-item", "vrg-ruling", "vrg-design-round")
-_CALL_FIRST_TOOLS = tuple(tool for tool in _REFUSED_TOOLS if tool not in _TRUST_FIRST_TOOLS)
+# Refused tools that name their refusal before any GitHub call (their own tests check it):
+# vrg-epic-docs refuses at the top of its main, so the GitHub refusal here never fires for it.
+_NAMED_REFUSAL_TOOLS = ("vrg-epic-docs",)
+_CALL_FIRST_TOOLS = tuple(
+    tool
+    for tool in _REFUSED_TOOLS
+    if tool not in _TRUST_FIRST_TOOLS and tool not in _NAMED_REFUSAL_TOOLS
+)
 
 # The release-time tools that read GitHub on purpose.
 _ALLOWED_TOOLS = (

@@ -721,6 +721,26 @@ def test_cli_init_refuses_an_absent_branch_whose_marker_is_set(
     assert "o/r has no main branch, but its marker" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("argv", [["--init"], []], ids=["init", "audit"])
+def test_cli_refuses_in_a_forge_clone_before_any_github_call(
+    argv: list[str], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both forms refuse by name in a forge clone, before the first GitHub read or write."""
+    monkeypatch.setattr(trust, "on_forge", lambda: True)
+
+    def no_github(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a forge clone must refuse before any GitHub call")
+
+    monkeypatch.setattr(agent_audit, "init_markers", no_github)
+    monkeypatch.setattr(agent_audit, "audit", no_github)
+    monkeypatch.setattr(github, "target_org", no_github)
+    assert vrg_agent_audit.main(["--repo", REPO, *argv]) == 1
+    assert capsys.readouterr().err == (
+        "vrg-agent-audit: this clone's origin is on the local forge; the audit of agent merges"
+        " reads GitHub and has no forge path yet; nothing was read or changed.\n"
+    )
+
+
 def test_cli_audit_reports_a_skipped_branch_and_exits_0(
     origin: Origin, cli: Path, gh: FakeGitHub, gates: Gates, capsys: pytest.CaptureFixture[str]
 ) -> None:

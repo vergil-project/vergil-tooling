@@ -254,6 +254,35 @@ def test_help_works_in_agent_mode(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> 
     assert "--base" in cli.stdout
 
 
+def test_refuses_in_a_forge_clone_before_any_read(
+    fake: Fake, cli: Cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On the forge the approval is not posted, and no design source is read first."""
+    monkeypatch.setattr(trust, "on_forge", lambda: True)
+
+    def no_read(*_args: object) -> list[Change]:
+        raise AssertionError("a forge clone must refuse before reading the design sources")
+
+    monkeypatch.setattr(design_guard, "changes", no_read)
+    assert cli(*ARGS) == 1
+    assert cli.stderr == (
+        "vrg-design-approval: this clone's origin is on the local forge, and a design-source"
+        " approval cannot be posted on the forge yet; nothing was posted.\n"
+    )
+    assert fake.posted == []
+
+
+def test_help_works_in_a_forge_clone(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trust, "on_forge", lambda: True)
+    assert cli("--help") == 0
+    assert "--base" in cli.stdout
+
+
+def test_usage_error_in_a_forge_clone_is_2(cli: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trust, "on_forge", lambda: True)
+    assert cli("--head", "feature") == 2
+
+
 def test_requires_interactive(fake: Fake, cli: Cli, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(vrg_design_approval, "_is_interactive", lambda: False)
     assert cli(*ARGS) == 1

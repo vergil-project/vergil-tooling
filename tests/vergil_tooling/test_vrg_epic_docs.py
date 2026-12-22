@@ -78,6 +78,40 @@ def test_set_seeds_pending_section(fake: _Fake) -> None:
     fake.default_branch.assert_not_called()
 
 
+_FORGE_REFUSAL = (
+    "vrg-epic-docs: this clone's origin is on the local forge; the Documents section of an epic"
+    " body has no forge path yet; nothing was edited.\n"
+)
+
+
+@pytest.mark.parametrize(
+    "argv", [["set", "--epic", "o/.github#1"], ["backfill", "--org", "o"]], ids=["set", "backfill"]
+)
+def test_refuses_in_a_forge_clone_before_any_read_or_write(
+    fake: _Fake,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+) -> None:
+    monkeypatch.setattr(trust, "on_forge", lambda: True)
+    assert main(argv) == 1
+    assert capsys.readouterr().err == _FORGE_REFUSAL
+    fake.labels.assert_not_called()
+    fake.read_body.assert_not_called()
+    fake.write_body.assert_not_called()
+    fake.default_branch.assert_not_called()
+
+
+def test_help_and_usage_errors_work_in_a_forge_clone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trust, "on_forge", lambda: True)
+    with pytest.raises(SystemExit) as help_exit:
+        main(["--help"])
+    assert help_exit.value.code == 0
+    with pytest.raises(SystemExit) as usage_exit:
+        main(["set"])
+    assert usage_exit.value.code == 2
+
+
 def test_set_updates_named_entries_only(fake: _Fake) -> None:
     retro = DocLink("o", ".github", "epics/1-x/retrospective.md", "develop")
     fake.body = epic_docs.render(

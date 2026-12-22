@@ -14,16 +14,21 @@ Anywhere else it prints ``design-guard: no epics tree; nothing to guard`` and
 exits 0. Its comparison is with the merge base of ``--base`` and ``--head``, so
 a base that has moved on does not change the result.
 
-A clone whose ``origin`` is on the local forge is judged without GitHub. Its
-approvals are on GitHub, so it fails closed rather than passing: a forge origin
-that names no single ``owner/repo`` exits 1, as does a forge-hosted ``.github``
-with an ``epics/`` tree (the guard applies there). Any other forge clone
-is not guarded and exits 0. GitHub origins are judged as before.
+A clone whose ``origin`` is on the local forge is judged on the forge: the
+epic's state is read from the forge, and its approvals through the trust layer,
+so a forge-hosted ``.github`` with an ``epics/`` tree is guarded as a GitHub one
+is. A forge origin that names no single ``owner/repo`` exits 1, since the guard
+cannot tell which repo it is. Any other forge clone is not guarded and exits 0.
+A forge approval cannot be recorded yet (``vrg-design-approval`` refuses on the
+forge), so a violation there says so instead of naming that command. GitHub
+origins are judged as before.
 
 Exit codes: ``0`` no violation (or nothing to guard), ``3`` violations, listed
 with the ``vrg-design-approval`` command for the human to run, ``1`` any failure,
 which is named (a failed read never passes), ``2`` a usage error. ``--json``
-prints the result as one JSON object on stdout, for CI.
+prints the result as one JSON object on stdout, for CI. On a forge clone with
+violations its ``command`` is ``null`` and a ``note`` gives the forge wording
+instead; a forge clone with no violations has no ``note``.
 """
 
 from __future__ import annotations
@@ -34,7 +39,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import design_guard, forge_access, git, github, pr_path
+from vergil_tooling.lib import design_guard, forge_access, git, github, pr_path, trust
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
@@ -104,8 +109,8 @@ def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
     """The guard's judgment of *base* to *rev* here, or ``None`` when it is not guarded.
 
     A forge origin is never reported as not guarded when it might be a design home:
-    an origin that names no single repo, or a forge-hosted ``.github`` with an epics
-    tree, fails the guard, because its approvals are read from GitHub only.
+    an origin that names no single repo fails the guard. A forge-hosted ``.github``
+    is judged on the forge, with no GitHub target org (the forge mints no token).
     """
     root = git.repo_root()
     forge = forge_access.forge_origin_for(root, strict=True)
@@ -120,13 +125,10 @@ def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
             raise design_guard.DesignGuardError(msg)
         if not pr_path.is_design_home(repo):
             return None
-        if pr_path.design_guard_applies(root, base, _head(root, rev)):
-            msg = (
-                f"{repo} is a forge-hosted .github, whose design-source approvals live on "
-                "GitHub, which the guard cannot read for it; the change is refused, not passed"
-            )
-            raise design_guard.DesignGuardError(msg)
-        return None
+        head = _head(root, rev)
+        if not pr_path.design_guard_applies(root, base, head):
+            return None
+        return design_guard.check(repo, root, base, head, authors=load_trusted_authors())
     home = _origin_repo(root)
     if home is None or not pr_path.is_design_home(home):
         return None
@@ -139,23 +141,34 @@ def _judge(base: str, rev: str) -> design_guard.GuardResult | None:
 
 
 def _payload(result: design_guard.GuardResult | None) -> dict[str, object]:
-    """The ``--json`` result: whether the guard ran, each violation and the approval command."""
+    """The ``--json`` result: whether the guard ran, each violation and the approval command.
+
+    On a forge clone with violations the command is ``None``, since no approval can be recorded
+    there, and a ``note`` carries the forge wording the text output gives instead. A forge clone
+    with no violations has no ``note``, as the text output prints no forge step then. On GitHub
+    the shape is the same without the ``note``. An unguarded result is the same everywhere.
+    """
     if result is None:
         return {"guarded": False, "violations": [], "command": None}
-    return {
+    violations = [
+        {
+            "op": change.op,
+            "path": change.path,
+            "old_path": change.old_path,
+            "base_blob": change.base_blob,
+            "head_blob": change.head_blob,
+        }
+        for change in result.violations
+    ]
+    payload: dict[str, object] = {
         "guarded": True,
-        "violations": [
-            {
-                "op": change.op,
-                "path": change.path,
-                "old_path": change.old_path,
-                "base_blob": change.base_blob,
-                "head_blob": change.head_blob,
-            }
-            for change in result.violations
-        ],
+        "violations": violations,
         "command": result.command,
     }
+    if violations and trust.on_forge():
+        payload["command"] = None
+        payload["note"] = pr_path.FORGE_APPROVAL_UNAVAILABLE
+    return payload
 
 
 def _report(result: design_guard.GuardResult | None, *, as_json: bool) -> int:
@@ -169,7 +182,7 @@ def _report(result: design_guard.GuardResult | None, *, as_json: bool) -> int:
         lines = [
             f"design-guard: {len(violations)} design-source change(s) need the human's approval:",
             *(f"  {change.op} {change.path}" for change in violations),
-            f"the human runs: {result.command}",
+            pr_path.design_approval_step(result.command),
         ]
         print("\n".join(lines))
     else:
