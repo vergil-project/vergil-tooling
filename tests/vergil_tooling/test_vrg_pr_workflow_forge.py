@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import subprocess
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -89,7 +89,7 @@ def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture()
 def forge_clone(clone: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The clone on the forge: its origin is the forge's repo, and this machine's forge is ORIGIN."""
+    """The clone on the forge: its origin is the forge's repo; this machine's forge is ORIGIN."""
     monkeypatch.setattr(forge_pr_flow, "on_forge", lambda: True)
     monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: ORIGIN)
     _origin_url(monkeypatch, FORGE_CLONE)
@@ -116,7 +116,7 @@ def forge(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
 
 
 @pytest.fixture()
-def read_issue() -> Iterator[MagicMock]:
+def read_issue() -> Iterator[MagicMock | AsyncMock]:
     """The trust layer's read of a PR's body (a forge issue), faked."""
     with patch("vergil_tooling.lib.trust.read_issue") as fake:
         yield fake

@@ -117,7 +117,8 @@ def test_read_pull_of_a_url_reads_that_pr(fake: ForgeFake, monkeypatch: pytest.M
     fake.add_pull(7, head="feature/7-a", head_sha="a" * 40, body="Closes #7")
     repo, pull = forge_pr_flow.read_pull(f"{ORIGIN}{SLUG}/pulls/7")
     assert repo == SLUG
-    assert (pull.number, pull.base, pull.head_sha, pull.body) == (7, "develop", "a" * 40, "Closes #7")
+    assert (pull.number, pull.base, pull.head_sha) == (7, "develop", "a" * 40)
+    assert pull.body == "Closes #7"
     assert fake.calls("GET")[0][1] == f"/api/v1/repos/{SLUG}/pulls/7"
 
 
