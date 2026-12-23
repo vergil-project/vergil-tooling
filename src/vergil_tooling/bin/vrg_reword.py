@@ -527,16 +527,28 @@ def _not_pushed(branch: str, reason: str, *, open_pr: bool | None) -> int:
     return 1
 
 
-def _lock_refused(exc: Exception) -> int:
+def _lock_refused(exc: Exception, branch: str, *, open_pr: bool) -> int:
     """Report that the release lock refused the push, and why; return 1.
 
     *exc* is the lock's own message, which names what it found and says nothing was pushed.
+    *open_pr* is whether the branch's PR into develop is open. An open PR is pushed through
+    vrg-submit-pr, which can wait for the lock. A closed or merged PR is refused by
+    vrg-submit-pr, so only the plain push is named for it, as :func:`_not_pushed` does.
     """
+    if open_pr:
+        retry = (
+            "  `vrg-submit-pr --push --force-with-lease` (add `--wait-for-release` to wait for a\n"
+            "  held lock to clear).\n"
+        )
+    else:
+        retry = (
+            f"  `vrg-git push --force-with-lease origin {branch}` (its PR into develop is closed "
+            "or merged, so it has no open PR).\n"
+        )
     print(
         f"{exc}\n"
         "  origin is unchanged. Once the lock is clear, push the rewritten head with\n"
-        "  `vrg-submit-pr --push --force-with-lease` (add `--wait-for-release` to wait for a\n"
-        "  held lock to clear).",
+        f"{retry}",
         file=sys.stderr,
     )
     return 1
@@ -576,7 +588,7 @@ def _push_through_path(branch: str, pr_url: str, *, lease: str, open_pr: bool) -
             submit_guard.LockWaitTimedOutError,
             submit_guard.LockGuardError,
         ) as exc:
-            return _lock_refused(exc)
+            return _lock_refused(exc, branch, open_pr=open_pr)
     head = _rev_parse(f"refs/heads/{branch}")
     if head is None:
         return _not_pushed(
