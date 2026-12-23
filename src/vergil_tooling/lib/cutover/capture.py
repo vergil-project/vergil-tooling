@@ -9,10 +9,13 @@ raises :class:`CaptureError`.
 The links are the org's sub-issues (membership: the epic depends on each task),
 its ``Blocked-by:`` body lines and its native blocked-by links (ordering: the
 blocked task depends on its blocker). A continuation epic's tasks belong to the
-chain's head. Every item the importer brings that holds authored text, and was
-written by an account that is not a fleet account, is listed as an
-:class:`~.graph.OutsideItem`, and a link read from an outside body is marked
-``outside``. An item whose text is empty holds no authored text and is not listed.
+chain's head. Every item the importer brings that holds authored text is listed
+once: one written by an account that is not a fleet account as an
+:class:`~.graph.OutsideItem`, and one written by a fleet account as a
+:class:`~.graph.FleetItem`, which also carries the account's GitHub numeric ID. A
+link read from an outside body is marked ``outside``. An item whose text is empty
+holds no authored text and is not listed. A fleet item with no numeric ID, or whose
+ID differs from the one the accounts file gives its login, is refused, never guessed.
 
 GraphQL types ``Release.author`` as ``User``, so a release written by a bot reads
 as a ``User`` there. A release's author keeps the login GraphQL gives, but its
@@ -37,13 +40,14 @@ from vergil_tooling.lib.cutover.graph import (
     Edge,
     EdgeKind,
     EdgeSource,
+    FleetItem,
     IssueFacts,
     LinkGraph,
     OutsideItem,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +77,8 @@ _BLOCKED_BY_RE = re.compile(
     r"^\s*Blocked-by:\s*([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#(\d+)\s*$", re.MULTILINE
 )
 
-_AUTHOR = "author { login __typename }"
+# An author's login, type and, for a User or a Bot, its numeric database id.
+_AUTHOR = "author { login __typename ... on User { databaseId } ... on Bot { databaseId } }"
 _ISSUE_REF = "number repository { name owner { login } }"
 _PAGE_INFO = "pageInfo { hasNextPage endCursor }"
 _COMMENTS = f"comments(first: 100) {{ nodes {{ databaseId {_AUTHOR} body }} {_PAGE_INFO} }}"
@@ -209,6 +214,7 @@ class CaptureResult:
 class _Author:
     login: str | None
     typename: str | None
+    author_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -365,10 +371,14 @@ def _items(value: object) -> list[Any]:
 
 
 def _author_from(raw: Any) -> _Author:
-    login, typename = raw["login"], raw["typename"]
+    if "author_id" not in raw:
+        msg = "a checkpoint's author has no author_id; delete the checkpoint to start again"
+        raise CheckpointError(msg)
+    login, typename, author_id = raw["login"], raw["typename"], raw["author_id"]
     return _Author(
         None if login is None else _want(login, str),
         None if typename is None else _want(typename, str),
+        None if author_id is None else _want(author_id, int),
     )
 
 
@@ -423,9 +433,12 @@ def _author(node: dict[str, Any], what: str) -> _Author:
         raise CaptureError(f"{what} has no author")
     actor = node["author"]
     if actor is None:
-        return _Author(None, None)
+        return _Author(None, None, None)
     fields = _obj(actor, f"{what}'s author")
-    return _Author(_str(fields, "login", what), _str(fields, "__typename", what))
+    author_id = None
+    if "databaseId" in fields:
+        author_id = _int(fields, "databaseId", f"{what}'s author")
+    return _Author(_str(fields, "login", what), _str(fields, "__typename", what), author_id)
 
 
 def _text(node: dict[str, Any], key: str, what: str) -> _Text:
@@ -538,7 +551,7 @@ def _release_author(
     rest_type = actor.get("type")
     if not isinstance(rest_type, str):
         raise CaptureError(f"{what}'s REST author {graphql.login!r} has no usable type")
-    return _Author(graphql.login, rest_type)
+    return _Author(graphql.login, rest_type, graphql.author_id)
 
 
 def _read_release(
@@ -646,36 +659,74 @@ def _author_name(author: _Author) -> str:
     return _GHOST if author.login is None else bare_login(author.login)
 
 
-def _outside_items(
-    accounts: Accounts,
-    issues: list[_Issue],
-    pulls: list[_Pull],
-    releases: list[_Release],
-) -> list[OutsideItem]:
-    found: list[OutsideItem] = []
-
-    def consider(kind: str, ref: str, item: _Text) -> None:
-        if item.text.strip() and _is_outside(item.author, accounts):
-            found.append(OutsideItem(kind, ref, item.item_id, _author_name(item.author)))
-
+def _authored(
+    issues: list[_Issue], pulls: list[_Pull], releases: list[_Release]
+) -> Iterator[tuple[str, str, _Text]]:
+    """Every item of authored text the importer brings, as its kind, its ref and the text."""
     for issue in issues:
         ref = f"{issue.repo}#{issue.number}"
-        consider("issue-body", ref, issue.body)
+        yield "issue-body", ref, issue.body
         for comment in issue.comments:
-            consider("comment", ref, comment)
+            yield "comment", ref, comment
     for pull in pulls:
         ref = f"{pull.repo}#{pull.number}"
-        consider("pr-body", ref, pull.body)
+        yield "pr-body", ref, pull.body
         for kind, texts in (
             ("comment", pull.comments),
             ("review", pull.reviews),
             ("review-comment", pull.review_comments),
         ):
             for text in texts:
-                consider(kind, ref, text)
+                yield kind, ref, text
     for release in releases:
-        consider("release-note", f"{release.repo}@{release.tag}", release.note)
+        yield "release-note", f"{release.repo}@{release.tag}", release.note
+
+
+def _outside_items(
+    accounts: Accounts,
+    issues: list[_Issue],
+    pulls: list[_Pull],
+    releases: list[_Release],
+) -> list[OutsideItem]:
+    found = [
+        OutsideItem(kind, ref, item.item_id, _author_name(item.author))
+        for kind, ref, item in _authored(issues, pulls, releases)
+        if item.text.strip() and _is_outside(item.author, accounts)
+    ]
     return sorted(set(found), key=lambda i: (i.kind, i.ref, i.item_id, i.author))
+
+
+def _fleet_item(accounts: Accounts, kind: str, ref: str, item: _Text) -> FleetItem:
+    """The fleet item for *item*, a fleet account's text: its login and GitHub numeric ID."""
+    login = _author_name(item.author)
+    author_id = item.author.author_id
+    where = f"{ref}'s {kind} {item.item_id}"
+    if author_id is None:
+        raise CaptureError(f"{where} is by the fleet account {login!r}, which has no GitHub id")
+    expected = accounts.github_ids.get(login)
+    if expected is not None and expected != author_id:
+        raise CaptureError(
+            f"the accounts file gives {login!r} GitHub id {expected}, "
+            f"but {where} is by id {author_id}"
+        )
+    return FleetItem(kind, ref, item.item_id, login, author_id)
+
+
+def _fleet_items(
+    accounts: Accounts,
+    issues: list[_Issue],
+    pulls: list[_Pull],
+    releases: list[_Release],
+) -> list[FleetItem]:
+    found = [
+        _fleet_item(accounts, kind, ref, item)
+        for kind, ref, item in _authored(issues, pulls, releases)
+        if item.text.strip() and not _is_outside(item.author, accounts)
+    ]
+    return sorted(
+        set(found),
+        key=lambda i: (i.kind, i.ref, i.item_id, i.author, i.author_id),
+    )
 
 
 def _heads(org: str, by_ref: dict[str, _Issue]) -> dict[str, str]:
@@ -833,6 +884,7 @@ def _build(
         ),
         continuations=dict(sorted(builder.heads.items())),
         outside_items=_outside_items(accounts, issues, pulls, releases),
+        fleet_items=_fleet_items(accounts, issues, pulls, releases),
     )
     problems = sorted(builder.problems, key=lambda p: (p.kind, p.refs))
     return CaptureResult(graph, problems)

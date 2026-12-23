@@ -11,6 +11,7 @@ import pytest
 from tests.vergil_tooling import trust_stubs
 from vergil_tooling.bin.vrg_checkpoint import main, parse_args
 from vergil_tooling.lib import checkpoint, github, issue_body, trust
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
@@ -574,3 +575,77 @@ def test_runs_under_owner_org(fake: _Fake) -> None:
     fake.body = _with_block()
     assert main(["tick", REF, "--workflow", EC, "bootstrap"]) == 0
     assert fake.orgs == [("read", "o"), ("write", "o")]
+
+
+# --- a forge clone's write and comment ----------------------------------------
+
+_FORGE_DOWN = ForgejoError(500, "PATCH", "/repos/o/.github/issues/7", "the forge is down")
+
+
+def test_forge_write_failure_exits_1_and_says_it_may_have_landed(
+    fake: _Fake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.write_body.side_effect = _FORGE_DOWN
+    assert main(["init", REF, "--workflow", EC]) == 1
+    err = capsys.readouterr().err
+    assert "the edit may not have been applied" in err
+    assert "PATCH /repos/o/.github/issues/7: 500: the forge is down" in err
+    assert "re-run status to confirm" in err
+    assert "nothing was written" not in err
+
+
+def test_forge_write_failure_in_reconcile_gives_the_comment_text(
+    fake: _Fake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.body = _SKEWED
+    fake.write_body.side_effect = _FORGE_DOWN
+    assert main(["reconcile", REF, "--workflow", EC]) == 1
+    fake.post_comment.assert_not_called()
+    err = capsys.readouterr().err
+    assert "the edit may not have been applied" in err
+    assert err.endswith(_COMMENT)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ForgejoError(502, "POST", "/repos/o/.github/issues/7/comments", "bad gateway"),
+        ForgeCredentialError("the human forge token /h/forge-human-token holds no token"),
+    ],
+)
+def test_forge_comment_failure_exits_1_with_the_comment_text(
+    fake: _Fake, capsys: pytest.CaptureFixture[str], exc: Exception
+) -> None:
+    fake.body = _SKEWED
+    fake.post_comment.side_effect = exc
+    assert main(["reconcile", REF, "--workflow", EC]) == 1
+    assert fake.body == _RECONCILED
+    captured = capsys.readouterr()
+    assert _CHANGES in captured.out
+    assert "the block was written" in captured.err
+    assert "post this comment by hand" in captured.err
+    assert captured.err.endswith(_COMMENT)
+    assert "nothing was written" not in captured.err
+
+
+@pytest.mark.parametrize(
+    ("argv", "body"),
+    [
+        (["init", REF, "--workflow", EC], PRE),
+        (["reconcile", REF, "--workflow", EC], _SKEWED),
+    ],
+)
+def test_forge_credential_refused_before_the_write_writes_nothing(
+    fake: _Fake, capsys: pytest.CaptureFixture[str], argv: list[str], body: str
+) -> None:
+    fake.body = body
+    fake.write_body.side_effect = ForgeCredentialError(
+        "the human forge token /h/forge-human-token is mode 0644; it must be 0600"
+    )
+    assert main(argv) == 1
+    fake.post_comment.assert_not_called()
+    err = capsys.readouterr().err
+    assert err == (
+        "vrg-checkpoint: o/.github#7: the human forge token /h/forge-human-token is mode 0644; "
+        "it must be 0600; nothing was written\n"
+    )

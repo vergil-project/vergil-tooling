@@ -447,7 +447,15 @@ def _member(args: argparse.Namespace) -> int:
                         print(f"vrg-repo-owner: refused: {refusal}", file=sys.stderr)
                         return EXIT_REFUSED
                 new_body = _with_line(body, wanted)
-                issue_body.write_body(member.owner, member.repo, member.number, new_body)
+                try:
+                    issue_body.write_body(member.owner, member.repo, member.number, new_body)
+                except issue_body.FORGE_WRITE_ERRORS as exc:
+                    print(
+                        f"vrg-repo-owner: {member.slug}: the line may not have been written"
+                        f" ({exc}); re-read the issue to confirm",
+                        file=sys.stderr,
+                    )
+                    return EXIT_ERROR
                 action = "cleared" if wanted is None else ("replaced" if current else "set")
     except coordinated_release.GroupError as exc:
         print(f"vrg-repo-owner: {exc}", file=sys.stderr)

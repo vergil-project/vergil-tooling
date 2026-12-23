@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 from typing import TYPE_CHECKING
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from tests.vergil_tooling.cutover_graph import CAPTURED_AT, edge, graph
 from tests.vergil_tooling.forgejo_fake import ForgeFake
 from vergil_tooling.bin import vrg_cutover
-from vergil_tooling.lib.cutover.graph import OutsideItem, write_graph
+from vergil_tooling.lib.cutover.graph import FleetItem, OutsideItem, write_graph
 from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoClient
 
 if TYPE_CHECKING:
@@ -139,6 +140,74 @@ def test_replay_does_not_take_after_capture(files: tuple[Path, Path]) -> None:
     assert exc.value.code == 2
 
 
+@pytest.mark.parametrize("bad", ["bad repo", "bad\nrepo", "a/b/c", "../x", "é"])
+def test_verify_refuses_a_malformed_repo_name_naming_it(
+    forge: ForgeFake, files: tuple[Path, Path], capsys: pytest.CaptureFixture[str], bad: str
+) -> None:
+    assert vrg_cutover.main(argv("verify", files, "--repo", bad)) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-cutover: ")
+    assert repr(bad) in err
+    assert "Traceback" not in err
+    assert not forge.calls()
+
+
+def test_verify_refuses_a_malformed_forge_org_naming_it(
+    forge: ForgeFake, files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, accounts = files
+    code = vrg_cutover.main(
+        ["replay", "--graph", str(path), "--forge-org", "a/b", "--accounts", str(accounts)]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-cutover: ")
+    assert "'a/b'" in err
+    assert not forge.calls()
+
+
+@pytest.mark.parametrize("command", ["replay", "verify"])
+@pytest.mark.parametrize("ref", ["bad repo#1", "../x#1", "a/b/c#1"])
+def test_a_graph_ref_with_a_malformed_name_is_refused_naming_it(
+    forge: ForgeFake,
+    files: tuple[Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    ref: str,
+) -> None:
+    _, accounts = files
+    path = tmp_path / "bad-graph.json"
+    write_graph(path, graph([edge(ref, "repo#2")]))
+    assert vrg_cutover.main(argv(command, (path, accounts))) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vrg-cutover: ")
+    assert repr(ref) in err
+    assert "Traceback" not in err
+    assert not forge.calls("POST")
+
+
+@pytest.mark.parametrize("command", ["replay", "verify"])
+@pytest.mark.parametrize(
+    "exc", [ValueError("bad value"), OSError("bad socket"), http.client.InvalidURL("bad url")]
+)
+def test_a_malformed_forge_request_is_shown_not_a_traceback(
+    forge: ForgeFake,
+    files: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    exc: Exception,
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise exc
+
+    monkeypatch.setattr(vrg_cutover, command, refuse)
+    assert vrg_cutover.main(argv(command, files)) == 1
+    err = capsys.readouterr().err
+    assert err == f"vrg-cutover: the forge request was malformed: {exc}\n"
+
+
 @pytest.mark.parametrize("command", ["replay", "verify"])
 @pytest.mark.parametrize("missing", ["--graph", "--forge-org", "--accounts"])
 def test_the_flags_are_required_and_named(
@@ -240,3 +309,20 @@ def test_a_failed_listing_ends_verify_naming_the_repo(
     err = capsys.readouterr().err
     assert err.startswith("vrg-cutover:")
     assert "repos/org/other/issues" in err
+
+
+def test_verify_prints_a_lost_authorship_difference_with_its_detail(
+    forge: ForgeFake, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    accounts = tmp_path / "accounts.toml"
+    accounts.write_text(ACCOUNTS + 'forge_login = "wphillipmoore"\ngithub_id = 3788880\n')
+    path = tmp_path / "graph.json"
+    write_graph(path, graph(fleet=[FleetItem("comment", "repo#1", 9, "wphillipmoore", 3788880)]))
+    forge.add_comment(1, "posted as ghost", author="Ghost")
+    assert vrg_cutover.main(argv("verify", (path, accounts))) == 1
+    shown = capsys.readouterr().out
+    assert (
+        "lost-authorship wphillipmoore: 1 comment(s) not authored by forge account "
+        "wphillipmoore; first repo#1"
+    ) in shown
+    assert "Differences: 1" in shown

@@ -108,6 +108,8 @@ from typing import TYPE_CHECKING
 from vergil_tooling.lib import (
     agent_gates,
     epics,
+    forge_access,
+    forge_pr_flow,
     git,
     github,
     identity_mode,
@@ -117,6 +119,7 @@ from vergil_tooling.lib import (
     trust,
 )
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.linkage import (
     extract_tracking_refs,
     find_linkage_keyword,
@@ -137,6 +140,7 @@ from vergil_tooling.lib.trusted_authors import (
 )
 
 if TYPE_CHECKING:
+    from vergil_tooling.lib.forgejo import pulls
     from vergil_tooling.lib.pr_workflow.state import WorkflowState
 
 
@@ -344,8 +348,8 @@ def _reject_cross_repo_issue(issue_ref: str) -> None:
     current repo is not a false refusal.
     """
     try:
-        current = github.current_repo()
-    except subprocess.CalledProcessError, OSError:
+        current = forge_pr_flow.current_repo()
+    except subprocess.CalledProcessError, OSError, forge_pr_flow.ForgeFlowError:
         return
     if not current:
         return
@@ -373,8 +377,8 @@ def _reject_non_task_issue(issue_ref: str) -> None:
     report-ready.
     """
     try:
-        kind = epics.non_task_ref_kind(issue_ref, default_repo=github.current_repo())
-    except subprocess.CalledProcessError, OSError:
+        kind = epics.non_task_ref_kind(issue_ref, default_repo=forge_pr_flow.current_repo())
+    except subprocess.CalledProcessError, OSError, forge_pr_flow.ForgeFlowError:
         return
     if kind is not None:
         raise WorkflowError(epics.non_task_refusal_message("--issue", issue_ref, kind))
@@ -391,8 +395,10 @@ def _reject_operational_issue(issue_ref: str) -> None:
     blocking report-ready.
     """
     try:
-        is_operational = epics.is_operational_task(issue_ref, default_repo=github.current_repo())
-    except subprocess.CalledProcessError, OSError:
+        is_operational = epics.is_operational_task(
+            issue_ref, default_repo=forge_pr_flow.current_repo()
+        )
+    except subprocess.CalledProcessError, OSError, forge_pr_flow.ForgeFlowError:
         return
     if is_operational:
         kinds = "/".join(sorted(epics.operational_labels()))
@@ -412,7 +418,7 @@ def _planning_close_preview(issue_ref: str) -> dict[str, str] | None:
     reported in the response (``unknown``), never passed over in silence.
     """
     try:
-        task = epics.parse_issue_ref(issue_ref, default_repo=github.current_repo())
+        task = epics.parse_issue_ref(issue_ref, default_repo=forge_pr_flow.current_repo())
         result = planning_close.find(task)
     except (
         subprocess.CalledProcessError,
@@ -422,6 +428,7 @@ def _planning_close_preview(issue_ref: str) -> dict[str, str] | None:
         TrustedAuthorsNotConfiguredError,
         trust.UntrustedContentError,
         trust.TrustReadError,
+        forge_pr_flow.ForgeFlowError,
     ) as exc:
         return {
             "unknown": (
@@ -449,8 +456,8 @@ def _reject_queue_issue(issue_ref: str) -> None:
     but say so on stderr rather than passing silently.
     """
     try:
-        kind = epics.unbuildable_parent_kind(issue_ref, default_repo=github.current_repo())
-    except (subprocess.CalledProcessError, OSError) as exc:
+        kind = epics.unbuildable_parent_kind(issue_ref, default_repo=forge_pr_flow.current_repo())
+    except (subprocess.CalledProcessError, OSError, forge_pr_flow.ForgeFlowError) as exc:
         print(
             f"warning: could not check whether --issue ({issue_ref}) is a queue item or an "
             f"ops issue ({error_text(exc)}); vrg-submit-pr will check it at submit time.",
@@ -488,7 +495,12 @@ def _refuse_open_pr_branch(branch: str) -> None:
     lookup fails closed: when it cannot be told, nothing is pushed.
     """
     try:
-        pr_url = pr_path.open_develop_pr_url(branch)
+        pr_url = pr_path.open_develop_pr_url(branch, judge_untrusted=True)
+    except pr_path.UntrustedOpenPRError as exc:
+        raise WorkflowError(
+            f"report-ready: {branch} has an open untrusted-author or fork PR into develop "
+            f"({exc}); report-ready is refused, so nothing was pushed or recorded."
+        ) from exc
     except pr_path.PRPathError as exc:
         raise WorkflowError(
             f"report-ready: could not tell whether {branch} has an open PR into develop "
@@ -876,8 +888,9 @@ _BATCH_QUALIFIED_RE = re.compile(r"([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([1-9][0-9]
 def _clone_repo() -> str:
     """This clone's ``owner/repo``, read locally from its ``origin`` remote.
 
-    Raises :class:`WrongCloneError` when it cannot be told, so a caller never
-    takes an unknown clone for the right one.
+    On a forge clone it is the forge repo the origin names. Raises
+    :class:`WrongCloneError` when it cannot be told, so a caller never takes an
+    unknown clone for the right one.
     """
     try:
         url = git.remote_url("origin")
@@ -886,6 +899,13 @@ def _clone_repo() -> str:
             f"cannot tell which repo this clone is: its origin remote cannot be read "
             f"({error_text(exc)})"
         ) from exc
+    if forge_pr_flow.on_forge():
+        forge_repo = forge_access.origin_repo(url)
+        if forge_repo is None:
+            raise WrongCloneError(
+                "cannot tell which repo this clone is: its origin remote is not a forge repository"
+            )
+        return forge_repo
     repo = github.github_remote_repo(url)
     if repo is None:
         raise WrongCloneError(
@@ -1065,12 +1085,40 @@ def cmd_batch_show(args: argparse.Namespace, _transport: LocalFileTransport) -> 
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
+def _read_forge_pr(pr: str) -> tuple[str, pulls.Pull]:
+    """The repo and state of forge PR *pr*; a failed read refuses, naming the PR."""
+    try:
+        return forge_pr_flow.read_pull(pr)
+    except (forge_pr_flow.ForgeFlowError, ForgejoError, ForgeCredentialError) as exc:
+        raise WorkflowError(f"batch-check: cannot read PR {pr}: {error_text(exc)}") from exc
+
+
+def _check_forge_pr_fields(pr: str) -> tuple[str, str, str]:
+    """The forge PR's body, base branch and head commit (spec 7.11).
+
+    The base and head come from the forge's PR row, the body only through the
+    trust layer (:func:`_check_body`), which reads a forge issue as it reads a
+    GitHub one. A PR row with no base or no head commit refuses.
+    """
+    repo, pull = _read_forge_pr(pr)
+    if not pull.base:
+        raise WorkflowError(f"batch-check: cannot read PR {pr}: no base in the forge's PR row")
+    if _SHA_RE.fullmatch(pull.head_sha) is None:
+        raise WorkflowError(
+            f"batch-check: cannot read PR {pr}: no head commit in the forge's PR row"
+        )
+    return _check_body(pr, repo, pull.number), pull.base, pull.head_sha
+
+
 def _check_pr_fields(pr: str) -> tuple[str, str, str]:
     """The PR's body, base branch and head commit; a failed or malformed read refuses.
 
-    The base and head are read with ``gh pr view``, the body only through the
-    trust layer (:func:`_check_body`, epic vergil-project/.github#1467).
+    The base and head are read with ``gh pr view`` (on a forge clone, through
+    the forge), the body only through the trust layer (:func:`_check_body`,
+    epic vergil-project/.github#1467).
     """
+    if forge_pr_flow.on_forge():
+        return _check_forge_pr_fields(pr)
     try:
         repo, number = github.pr_repo_and_number(pr, "batch-check")
         info = github.read_json("pr", "view", pr, "--json", "baseRefName,headRefOid")
@@ -1119,8 +1167,10 @@ def _check_closing_refs(pr: str, body: str) -> str:
     *body* is the trusted body :func:`_check_body` read. GitHub's list is
     only compared with it, and any difference refuses: a reference the body
     does not close (a hand link, by anyone) or a ``Closes`` line GitHub does
-    not list.
+    not list. A forge lists no closing references (:func:`_check_forge_closing_refs`).
     """
+    if forge_pr_flow.on_forge():
+        return _check_forge_closing_refs(pr, body)
     try:
         refs = github.pr_closing_references(pr)
     except github.MissingGitHubTokenError:
@@ -1134,6 +1184,28 @@ def _check_closing_refs(pr: str, body: str) -> str:
     except batch_rules.BatchRuleError as exc:
         raise WorkflowError(f"batch-check: PR {refs.ref}: {exc}") from exc
     return refs.repo
+
+
+def _check_forge_closing_refs(pr: str, body: str) -> str:
+    """The forge branch of :func:`_check_closing_refs`: the body is the only source.
+
+    The forge has no API listing a PR's closing references, so the body's own
+    ``Closes`` refs stand in for the list: they are checked for the rules that
+    need no list (each in the PR's repo, each once). One line on stderr says so.
+    Returns the PR's repo.
+    """
+    repo, _pull = _read_forge_pr(pr)
+    print(
+        f"batch-check: PR {pr}: the forge lists no closing references, so the body's "
+        "Closes lines are the only source",
+        file=sys.stderr,
+    )
+    own_refs = [ref for keyword, ref in extract_tracking_refs(body) if keyword == "Closes"]
+    try:
+        batch_rules.check_closing_refs(body, own_refs, repo=repo)
+    except batch_rules.BatchRuleError as exc:
+        raise WorkflowError(f"batch-check: PR {pr}: {exc}") from exc
+    return repo
 
 
 def _check_commits_at(pr: str, base: str, head: str) -> tuple[str, str]:

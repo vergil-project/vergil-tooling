@@ -21,7 +21,11 @@ is not a `vrg-validate` stage. The same check runs in three places:
 
 A refusal names the change and the approval command for the human to run
 (`vrg-design-approval`). An agent cannot run that command, so the change waits
-for the human.
+for the human. The command is the same on the forge as on GitHub: in a clone
+whose `origin` is on the local forge, the epic is read from the forge, and
+`vrg-design-approval` posts the approval there, as the forge login the human's
+own token holds. A judgement of an epic as it stood at a merge time (the
+audit's) is refused on the forge, which keeps no close time.
 
 ## Where it guards
 
@@ -76,6 +80,10 @@ With `--json`, the result is one object:
   "command": "vrg-design-approval --base origin/develop --head <sha>"
 }
 ```
+
+On a clone whose `origin` is on the local forge the shape is the same, and
+`command` names `vrg-design-approval` as it does on GitHub. There is no `note`
+key: the forge needs no different wording, since the approval is posted there.
 
 `guarded` is `false`, with an empty `violations` list and a `null` command, when
 the repository is not guarded. A failure is never printed as a result: it goes

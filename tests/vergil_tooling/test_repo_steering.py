@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from vergil_tooling.lib import repo_config, repo_steering
+from vergil_tooling.lib import forge_access, repo_config, repo_steering
 from vergil_tooling.lib.repo_config import ClaudeMdMarkerError
 
 if TYPE_CHECKING:
@@ -196,6 +196,29 @@ def test_projects_root_resolves_symlinked_launch_dir(tmp_path: Path) -> None:
 def test_session_outside_a_checkout_is_resolve_error(tmp_path: Path) -> None:
     with pytest.raises(repo_steering.SteeringResolveError, match="not in a readable git checkout"):
         repo_steering.session_clone(tmp_path)
+
+
+_FORGE = "http://forge.home.arpa:3300/"
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured unless a test sets one, so the host's origin file is never read."""
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: None)
+
+
+def test_is_origin_true_for_a_forge_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
+    repo = make_repo(tmp_path, "o", "x", origin=None)
+    _git(repo, "remote", "add", "origin", f"{_FORGE}o/x.git")
+    assert repo_steering.is_origin(repo, "o/x")
+    assert not repo_steering.is_origin(repo, "o/other")
+
+
+def test_is_origin_false_for_a_forge_clone_with_no_forge(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, "o", "x", origin=None)
+    _git(repo, "remote", "add", "origin", f"{_FORGE}o/x.git")
+    assert not repo_steering.is_origin(repo, "o/x")
 
 
 def test_is_origin_ignores_case(tmp_path: Path) -> None:

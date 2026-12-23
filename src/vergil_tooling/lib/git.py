@@ -225,36 +225,61 @@ def _needs_token(args: tuple[str, ...]) -> bool:
     return subcommand in _REMOTE_SUBCOMMANDS
 
 
+def _forge_origin_for_args(args: tuple[str, ...]) -> str | None:
+    """The forge origin of the repo *args* run in (``-C <repo>``, else the CWD), or None.
+
+    None when no forge is configured or the repo's ``origin`` is not on it
+    (:func:`forge_access.forge_origin_for`).
+    """
+    repo = _split_repo(args)[0]
+    return forge_access.forge_origin_for(Path(repo) if repo is not None else Path.cwd())
+
+
+def _remote_env(args: tuple[str, ...]) -> dict[str, str]:
+    """Build the env for a remote-capable git invocation, choosing its credential.
+
+    A forge clone (its ``origin`` on the configured forge) is authenticated with
+    the forge credential (:func:`forge_git.auth_env`) and never looks up a GitHub
+    token. Any other repo takes the GitHub token path: a registered token source
+    (``github.set_token_source``) first, in the same header form, with the App
+    mode not consulted (#4496); else the installation token of the repo's org
+    (``github.repo_installation_token`` for ``-C``, ``get_installation_token``
+    for the CWD), and none when there is none.
+    """
+    forge = _forge_origin_for_args(args)
+    if forge is not None:
+        return forge_git.auth_env(os.environ, forge)
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    source_token = github.registered_token()
+    if source_token is not None:
+        return _git_auth_env(source_token)
+    repo = _split_repo(args)[0]
+    token = (
+        github.repo_installation_token(repo)
+        if repo is not None
+        else github.get_installation_token()
+    )
+    if token is not None:
+        env = _git_auth_env(token)
+    return env
+
+
 def _git_env(args: tuple[str, ...]) -> dict[str, str]:
     """Build the env for a git invocation.
 
     GIT_TERMINAL_PROMPT=0 is set unconditionally (#1830): a network op missing
     credentials we did not supply must fail fast, never hang forever on an
     unanswerable interactive prompt (the bug that wedged `git remote prune` in
-    vrg-finalize-pr). For remote-capable subcommands the GitHub installation
-    token is layered on when available — for a ``-C <repo>`` call, the token of
-    that repo's org rather than the CWD's, and none for a repo with no remote on
-    GitHub (``github.repo_installation_token``).
-
-    A registered token source (``github.set_token_source``) comes first: a
-    remote-capable call gets the source's current token in the same header
-    form, and the App mode is not consulted (#4496). The header lives only in
-    the child's environment; no git config file is written.
+    vrg-finalize-pr). For remote-capable subcommands the credential is chosen
+    by :func:`_remote_env`: the forge credential in a forge clone, otherwise
+    the GitHub token (the registered source's, else the installation token of
+    the ``-C <repo>``'s org, or the CWD's), and none for a repo with no remote
+    on GitHub. The header lives only in the child's environment; no git config
+    file is written.
     """
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if _needs_token(args):
-        source_token = github.registered_token()
-        if source_token is not None:
-            env = _git_auth_env(source_token)
-        else:
-            repo = _split_repo(args)[0]
-            token = (
-                github.repo_installation_token(repo)
-                if repo is not None
-                else github.get_installation_token()
-            )
-            if token is not None:
-                env = _git_auth_env(token)
+        env = _remote_env(args)
     if _subcommand(args) == "fetch":
         # Pin the locale so git's ref-lock race message is the English text
         # is_fetch_ref_lock_race matches (#5431).

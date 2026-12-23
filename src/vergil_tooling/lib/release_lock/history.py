@@ -30,6 +30,12 @@ _ACTIONS: tuple[str, ...] = get_args(Action)
 _TEXT_FIELDS = ("action", "old", "actor", "at", "reason")
 _FIELDS = (*_TEXT_FIELDS, "rearmed")
 
+
+def _origin(repo: str) -> str:
+    """The URL the lock history is read from and written to: the release lock's GitHub origin."""
+    return refs.github_origin_url(repo)
+
+
 # The ref primitives come from this package's refs module, so a test that patches
 # refs.write_ref or refs.remote_sha sees the history's writes and reads too.
 _HISTORY = AppendedHistory(
@@ -40,6 +46,7 @@ _HISTORY = AppendedHistory(
     "vergil: release-lock",
     read_error=RefReadError,
     write_error=RefWriteError,
+    origin_url=_origin,
     ops=refs,
 )
 

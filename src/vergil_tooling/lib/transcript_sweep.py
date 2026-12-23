@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Literal
 from vergil_tooling.lib import (
     epics,
     github,
+    planning_home,
     session,
     session_store,
     transcript_archive,
@@ -521,10 +522,14 @@ def sweep(
 ) -> SweepReport:
     """One org's pass over the live transcript store; see the module docstring.
 
+    The org's planning home is checked first, before any read or change: a forge-hosted
+    ``<org>/.github`` (or one whose home cannot be told) raises
+    :class:`~vergil_tooling.lib.planning_home.PlanningHomeError` and nothing is touched.
     The trusted authors are loaded once, here, before any change, unless the caller
     passes them. An absent or symlinked live store raises
     :class:`~vergil_tooling.lib.shared_paths.SharedPathsError` before any change.
     """
+    planning_home.require_github_home(org)
     return _Pass(paths, org, now=now, open_ids=open_ids, authors=_loaded(authors), only=None).run()
 
 
@@ -545,6 +550,7 @@ def archive_item(
     if ref.repo != _GITHUB_REPO:
         msg = f"{ref.slug}: sessions are labelled by issues of {ref.owner}/{_GITHUB_REPO}"
         raise ArchiveRefusedError(msg)
+    planning_home.require_github_home(ref.owner)
     loaded = _loaded(authors)
     with github.target_org(ref.owner):
         named = epics.epic_kind(ref)

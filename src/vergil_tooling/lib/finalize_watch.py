@@ -650,11 +650,12 @@ def _fetch_for_gates(clone: Path, head: str) -> str:
     return _git(clone, "rev-parse", "--verify", f"{tracking}^{{commit}}")
 
 
-def _fetch_develop_for_gates(clone: Path, head: str) -> str:
+def fetch_develop_for_gates(clone: Path, head: str) -> str:
     """Fetch ``develop`` into *clone*, which must already hold *head*; the fetched develop's SHA.
 
-    For a head not yet pushed (:func:`gates_before_push`): only
-    ``origin/develop`` moves, and a head missing from *clone* raises.
+    For a head not yet pushed (:func:`gates_before_push`, and the forge push
+    path's ``gates_refusal``): only ``origin/develop`` moves, and a head
+    missing from *clone* raises.
     """
     tracking = f"refs/remotes/origin/{_DEVELOP}"
     _git(clone, "fetch", "--no-write-fetch-head", "origin", f"+refs/heads/{_DEVELOP}:{tracking}")
@@ -679,7 +680,7 @@ def _gates_at(
         if not pusher_is_agent and not agent_involvement(snap.url, ready, authors):
             return ""
         refs = task_issue_refs(repo, number, ready)
-        fetch = _fetch_for_gates if pushed else _fetch_develop_for_gates
+        fetch = _fetch_for_gates if pushed else fetch_develop_for_gates
         base = fetch(clone, head)
         result = agent_gates.evaluate(clone, base=base, head=head, issue_refs=refs, authors=authors)
     except _RECHECK_ERRORS as exc:

@@ -110,7 +110,12 @@ class GitHubTransport(Transport):
         trusted, in the repo of the current directory's ``origin``: an
         untrusted author raises :class:`trust.UntrustedContentError` and an
         unreadable one :class:`trust.TrustReadError`, both metadata only.
+
+        On a forge origin it raises :class:`trust.TrustReadError` naming the
+        forge origin before anything is fetched: a relay-ref read is not
+        supported there yet.
         """
+        trust.refuse_on_forge(f"read the relay ref {self.ref}")
         if not self._remote_ref_exists():
             return None
         # Fetch into FETCH_HEAD only — a read that never writes a local ref and

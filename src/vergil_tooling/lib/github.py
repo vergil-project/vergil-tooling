@@ -30,7 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from vergil_tooling.lib import gh_version, linkage, retry
+from vergil_tooling.lib import forge_access, gh_version, linkage, retry
+from vergil_tooling.lib.github_remote import github_remote_repo, is_github_url
 from vergil_tooling.lib.process_errors import error_text, failure_detail, failure_message
 from vergil_tooling.lib.ref_refusal import ruleset_hint
 
@@ -250,41 +251,6 @@ def _load_app_config() -> tuple[str, Path] | None:
     return app_id, key_file
 
 
-# The github.com part of a remote URL, in the forms git accepts: a URL
-# (``https``, ``http``, ``ssh``, ``git``, ``git+ssh`` or ``ssh+git``, with an
-# optional user and port) or scp-style ``[user@]github.com:``. The user part
-# excludes ``@``, ``/``, ``?``, ``#``, ``\`` and whitespace, so the host matched
-# is the host a URL parser sees (``https://evil.example#@github.com/o/r`` is on
-# evil.example, not github.com).
-_GITHUB_URL_HOST = r"(?:https?|ssh|git|git\+ssh|ssh\+git)://(?:[^@/?#\\\s]+@)?github\.com(?::\d+)?"
-_GITHUB_SCP_HOST = r"(?:[^@/:?#\\\s]+@)?github\.com:"
-# A remote URL on github.com, whatever its path.
-_GITHUB_HOST_RE = re.compile(rf"^(?:{_GITHUB_URL_HOST}(?:/|$)|{_GITHUB_SCP_HOST})", re.IGNORECASE)
-# A remote URL naming one repo on github.com: the path is exactly
-# ``<owner>/<repo>``, with an optional ``.git`` and trailing slash (and, in the
-# scp form, an optional leading slash, which GitHub serves too).
-_GITHUB_REMOTE_RE = re.compile(
-    rf"^(?:{_GITHUB_URL_HOST}/|{_GITHUB_SCP_HOST}/?)"
-    r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?/?$",
-    re.IGNORECASE,
-)
-
-
-def github_remote_repo(url: str) -> str | None:
-    """``owner/repo`` of a github.com remote *url*, or ``None`` if it names none.
-
-    The one parser of GitHub remote URLs, shared with :func:`is_github_url`
-    (which reads the same host grammar) and used by :func:`detect_org` and
-    ``vrg-promote``, so they agree on which URLs are on github.com. It never
-    echoes *url*, which can carry credentials; a caller refusing a ``None``
-    must not echo it either.
-    """
-    m = _GITHUB_REMOTE_RE.match(url.strip())
-    if m is None:
-        return None
-    return f"{m.group('owner')}/{m.group('repo')}"
-
-
 def detect_org(*, cwd: str | Path | None = None) -> str | None:
     """Detect the GitHub org from a checkout's ``origin`` remote.
 
@@ -308,17 +274,6 @@ def detect_org(*, cwd: str | Path | None = None) -> str | None:
     if repo is None:
         return None
     return repo.split("/", 1)[0]
-
-
-def is_github_url(url: str) -> bool:
-    """True when the remote *url* points at github.com, whatever its path.
-
-    Broader than :func:`github_remote_repo` on purpose: a remote on github.com
-    whose path names no ``owner/repo`` still counts, so :func:`has_github_remote`
-    fails closed on it rather than hand it to ambient auth (#3217). The host
-    grammar is the same, so the two never disagree on the host.
-    """
-    return bool(_GITHUB_HOST_RE.match(url.strip()))
 
 
 def has_github_remote(*, cwd: str | Path) -> bool:
@@ -795,6 +750,106 @@ def is_app_mode() -> bool:
     return token.startswith("ghs_")
 
 
+# The release-time tools that read GitHub on purpose, so they stay allowed in a
+# forge clone: releases and read-only release evidence stay GitHub-side (spec
+# section 7.11 of vergil-project/.github epics/2172-forgejo-migration/spec.md).
+# ``vrg-release`` and every ``vrg-release-*`` tool not in
+# FORGE_CLONE_REFUSED_TOOLS are allowed too; see :func:`forge_clone_allows`.
+FORGE_CLONE_ALLOWED_TOOLS: frozenset[str] = frozenset({"vrg-ci-evidence", "vrg-docs-stage"})
+
+# A ``vrg-release-*`` tool refused in a forge clone (spec section 7.11, G13): a
+# coordinated release group is GitHub-only, because a coordinated release spans
+# orgs that have not moved, and releases are the human's.
+FORGE_CLONE_REFUSED_TOOLS: frozenset[str] = frozenset({"vrg-release-group"})
+
+_FORGE_CLONE_RELEASE_PREFIX = "vrg-release-"
+
+
+def forge_clone_allows(tool: str) -> bool:
+    """Whether *tool* may read or write GitHub from a forge clone.
+
+    Allowed: the names in :data:`FORGE_CLONE_ALLOWED_TOOLS`, ``vrg-release``
+    and any ``vrg-release-*`` tool except those in
+    :data:`FORGE_CLONE_REFUSED_TOOLS`. Every other name is refused, including
+    a near miss such as ``vrg-releasefoo``.
+    """
+    if tool in FORGE_CLONE_REFUSED_TOOLS:
+        return False
+    return (
+        tool in FORGE_CLONE_ALLOWED_TOOLS
+        or tool == "vrg-release"
+        or tool.startswith(_FORGE_CLONE_RELEASE_PREFIX)
+    )
+
+
+def calling_tool() -> str:
+    """The name of the running tool, from ``sys.argv[0]``.
+
+    A ``.py`` suffix is dropped and ``_`` becomes ``-``, so the module run as
+    ``vrg_release.py`` and the console script ``vrg-release`` both give
+    ``vrg-release``.
+    """
+    name = Path(sys.argv[0]).name
+    name = name.removesuffix(".py")
+    return name.replace("_", "-")
+
+
+class ForgeCloneError(SystemExit):
+    """A GitHub item operation refused because the clone's origin is on the local forge.
+
+    A ``SystemExit`` on purpose: it is not an ``Exception``, so no caller's
+    ``except Exception`` handler can swallow it (no silent failure). Uncaught,
+    it prints the message to stderr and exits 1.
+    """
+
+    def __init__(self, tool: str) -> None:
+        name = tool or "this tool"
+        head = (
+            f"ERROR: {name}: this clone's origin is on the local forge, and the GitHub "
+            "copy of its repositories is not the live one, so a GitHub item operation "
+            "is refused here. Use vrg-forge-issue for issues and vrg-forge-pr for pull "
+            "requests."
+        )
+        if tool == "vrg-security-record":
+            tail = (
+                " A security finding is recorded in a forge clone as an ordinary issue "
+                "labelled `security` with its details in the issue (spec section 7.3), "
+                "e.g. vrg-forge-issue create --label security. vrg-security-record is not "
+                "rebuilt on the forge, so it is refused here."
+            )
+        elif tool == "vrg-release-group":
+            tail = (
+                " Coordinated release groups are GitHub-only (a coordinated release spans "
+                "orgs that have not moved), and releases are the human's, so "
+                "vrg-release-group is refused in a forge clone; run it from a GitHub clone."
+            )
+        else:
+            tail = f" {name} has no forge path yet, so it stays refused in a forge clone."
+        super().__init__(head + tail)
+
+
+def refuse_in_forge_clone() -> None:
+    """Refuse a GitHub item operation when the cwd's ``origin`` is on the local forge.
+
+    Called first by :func:`_gh_env`, which every ``gh`` wrapper in this module
+    reaches, so the refusal fires at the first GitHub call, not on entering a
+    :func:`target_org` context: a forge-aware path (the trust layer, the issue
+    body writes) makes no GitHub call and is not blocked. Only ``origin``
+    counts, so a ``github`` remote beside a forge ``origin`` is still refused.
+    A tool named by :func:`forge_clone_allows` passes. With no forge configured
+    on this machine, or a cwd that is no repository, nothing is refused and no
+    subprocess runs.
+
+    Raises:
+        ForgeCloneError: the cwd is a forge clone and the calling tool is not allowed.
+    """
+    if not forge_access.forge_remote(Path.cwd()):
+        return
+    tool = calling_tool()
+    if not forge_clone_allows(tool):
+        raise ForgeCloneError(tool)
+
+
 @contextlib.contextmanager
 def target_org(org: str | None) -> Generator[None]:
     """Scope App-token minting to an explicit target *org* for the block.
@@ -810,6 +865,10 @@ def target_org(org: str | None) -> Generator[None]:
     A *None* org is a no-op (cwd detection, the pre-existing behavior), so a
     caller can pass a possibly-unset owner uniformly. The context is restored
     on exit, so nesting and reuse are safe.
+
+    This context makes no GitHub call and is not refused in a forge clone: the
+    refusal is at the first GitHub call (:func:`_gh_env`), so a forge-aware
+    caller that reads the forge inside the block is not blocked.
     """
     handle = _target_org.set(org)
     try:
@@ -864,9 +923,16 @@ def _gh_env() -> dict[str, str] | None:
     current token is the call's ``GH_TOKEN``, and the App mode is not
     consulted (#4496).
 
+    The forge-clone check (:func:`refuse_in_forge_clone`) runs first: a forge
+    clone refuses with :class:`ForgeCloneError` before gh is checked or a token
+    minted. Every ``gh`` wrapper here reaches this function, directly or
+    through :func:`_gh_env_factory`.
+
     Raises:
+        ForgeCloneError: the cwd is a forge clone and the calling tool is not allowed.
         gh_version.GhVersionError: see :func:`require_gh`.
     """
+    refuse_in_forge_clone()
     require_gh()
     source_token = registered_token()
     if source_token is not None:

@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from vergil_tooling.lib import (
     epics,
+    forge_access,
     git,
     github,
     live_branches,
@@ -140,8 +141,9 @@ def find_clones(repos: Iterable[str], roots: Sequence[Path]) -> dict[str, Path]:
     """Map each ``owner/name`` in *repos* to its main clone under *roots*.
 
     A clone is a repo :func:`live_branches.discover_repos` finds whose
-    ``origin`` is that GitHub repo. A repo with no clone, or with two, raises
-    :class:`InFlightError` naming the repo and the roots searched; a root that
+    ``origin`` is that GitHub or forge repo (:func:`forge_access.origin_repo`). A repo with
+    no clone, or with two, raises :class:`InFlightError` naming the repo and the
+    roots searched; a root that
     does not exist raises :class:`live_branches.RepoSetError`. A discovered
     checkout whose remotes cannot be read raises too, since it might be the
     clone.
@@ -155,7 +157,7 @@ def find_clones(repos: Iterable[str], roots: Sequence[Path]) -> dict[str, Path]:
         try:
             if "origin" not in git.remote_names(checkout):
                 continue
-            slug = github.github_remote_repo(git.remote_url("origin", checkout))
+            slug = forge_access.origin_repo(git.remote_url("origin", checkout))
         except subprocess.CalledProcessError as exc:
             msg = f"cannot read the origin remote of {checkout}: {_detail(exc)}"
             raise InFlightError(msg) from exc

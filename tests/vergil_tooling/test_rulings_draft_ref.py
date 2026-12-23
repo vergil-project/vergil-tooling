@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from vergil_tooling.lib import git, github
+from vergil_tooling.lib import forge_access, git, github
 from vergil_tooling.lib.rulings import RulingError
 from vergil_tooling.lib.rulings.draft_ref import (
     delete_draft_api,
@@ -224,6 +224,113 @@ def test_require_remote_is_refuses_no_push_url(monkeypatch: pytest.MonkeyPatch) 
 def test_require_remote_is_refuses_without_origin(git_repo_with_remote: Clone) -> None:
     _git("remote", "remove", "origin", cwd=git_repo_with_remote.path)
     with pytest.raises(RulingError, match="cannot read the push URL"):
+        require_remote_is("o/r")
+
+
+FORGE = "http://forge.home.arpa:3300/"
+
+
+@pytest.fixture
+def forge(monkeypatch: pytest.MonkeyPatch) -> str:
+    """This machine records the forge origin :data:`FORGE`."""
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: FORGE)
+    return FORGE
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://forge.home.arpa:3300/o/r.git",
+        "http://forge.home.arpa:3300/o/r",
+        "http://forge.home.arpa:3300/o/r/",
+        "http://forge.home.arpa:3300/o/r.git/",
+        "http://forge.home.arpa:3300/O/R.git",
+    ],
+)
+def test_require_remote_is_accepts_the_issue_repo_on_the_forge(
+    git_repo_with_remote: Clone, forge: str, url: str
+) -> None:
+    _git("remote", "set-url", "origin", url, cwd=git_repo_with_remote.path)
+    require_remote_is("o/r")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://forge.home.arpa:3300/o/other.git",
+        "http://forge.home.arpa:3300/x/r.git",
+    ],
+)
+def test_require_remote_is_refuses_another_repo_on_the_forge(
+    git_repo_with_remote: Clone, forge: str, url: str
+) -> None:
+    _git("remote", "set-url", "origin", url, cwd=git_repo_with_remote.path)
+    with pytest.raises(RulingError, match="run vrg-ruling draft in a clone of o/r") as exc:
+        require_remote_is("o/r")
+    assert "forge.home.arpa" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://forge.home.arpa:3300/o/r/extra",
+        "http://forge.home.arpa:3300/o/r?x=1",
+        "http://forge.home.arpa:3300/o/..",
+        "http://forge.home.arpa:3300/./r",
+        "http://forge.home.arpa:3300/",
+        "http://forge.home.arpa:3300/o/r.git?x",
+        "http://forge.home.arpa:4400/o/r.git",
+        "http://forge.home.arpa:33001/o/r.git",
+        "http://other.home.arpa:3300/o/r.git",
+        "https://forge.home.arpa:3300/o/r.git",
+        "https://example.com/o/r.git",
+        "http://user:secret@forge.home.arpa:3300/o/r.git",
+    ],
+)
+def test_require_remote_is_refuses_a_malformed_forge_url(
+    git_repo_with_remote: Clone, forge: str, url: str
+) -> None:
+    _git("remote", "set-url", "origin", url, cwd=git_repo_with_remote.path)
+    with pytest.raises(RulingError, match="is not a github.com or forge repo") as exc:
+        require_remote_is("o/r")
+    assert "secret" not in str(exc.value)
+    assert "forge.home.arpa" not in str(exc.value)
+
+
+def test_require_remote_is_refuses_a_forge_url_when_no_forge_is_configured(
+    git_repo_with_remote: Clone, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: None)
+    url = "http://forge.home.arpa:3300/o/r.git"
+    _git("remote", "set-url", "origin", url, cwd=git_repo_with_remote.path)
+    with pytest.raises(RulingError, match="is not a github.com or forge repo"):
+        require_remote_is("o/r")
+
+
+def test_require_remote_is_checks_each_push_url_github_and_forge(
+    git_repo_with_remote: Clone, forge: str
+) -> None:
+    clone = git_repo_with_remote.path
+    _git("remote", "set-url", "origin", "https://github.com/o/r.git", cwd=clone)
+    _git("remote", "set-url", "--push", "origin", "https://github.com/o/r.git", cwd=clone)
+    mine = "http://forge.home.arpa:3300/o/r.git"
+    _git("remote", "set-url", "--add", "--push", "origin", mine, cwd=clone)
+    require_remote_is("o/r")
+    other = "http://forge.home.arpa:3300/o/other.git"
+    _git("remote", "set-url", "--add", "--push", "origin", other, cwd=clone)
+    with pytest.raises(RulingError, match="pushes to o/other"):
+        require_remote_is("o/r")
+
+
+def test_require_remote_is_refuses_a_malformed_push_url_beside_a_good_one(
+    git_repo_with_remote: Clone, forge: str
+) -> None:
+    clone = git_repo_with_remote.path
+    _git("remote", "set-url", "origin", "https://github.com/o/r.git", cwd=clone)
+    _git("remote", "set-url", "--push", "origin", "https://github.com/o/r.git", cwd=clone)
+    bad = "http://forge.home.arpa:3300/o/r/x"
+    _git("remote", "set-url", "--add", "--push", "origin", bad, cwd=clone)
+    with pytest.raises(RulingError, match="is not a github.com or forge repo"):
         require_remote_is("o/r")
 
 

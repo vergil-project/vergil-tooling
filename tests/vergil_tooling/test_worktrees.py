@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from vergil_tooling.lib import progress
+from vergil_tooling.lib import forge_access, git, github, progress, trust, worktrees
 from vergil_tooling.lib.pr_workflow.state import WorkflowState
 from vergil_tooling.lib.release.context import ReleaseContext, ReleaseError
 from vergil_tooling.lib.release.finalize import teardown_worktree
@@ -1532,3 +1532,61 @@ def test_release_own_teardown_not_blocked(tmp_path: Path) -> None:
     assert ctx.worktree_path is None
     read.assert_not_called()
     listing.assert_not_called()
+
+
+# --- branch_prs on a forge clone ------------------------------------------------
+
+_FORGE = "http://forge.home.arpa:3300/"
+
+
+def _forge_clone(monkeypatch: pytest.MonkeyPatch, origin: str) -> None:
+    monkeypatch.setattr(trust, "on_forge", lambda: True)
+    monkeypatch.setattr(git, "remote_url", lambda remote="origin", repo=None: origin)
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
+
+
+def test_branch_prs_on_a_forge_clone_reads_the_forge_slug_of_its_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forge_clone(monkeypatch, f"{_FORGE}org/repo.git")
+    monkeypatch.setattr(github, "current_repo", _never_asked)
+    seen: list[tuple[str, str, str]] = []
+
+    def prs_for_branch(repo: str, branch: str, *, state: str) -> tuple[list[PRRef], list[object]]:
+        seen.append((repo, branch, state))
+        return [], []
+
+    monkeypatch.setattr(trust, "prs_for_branch", prs_for_branch)
+    assert worktrees.branch_prs("feature/1-a", state="open") == []
+    assert seen == [("org/repo", "feature/1-a", "open")]
+
+
+def test_branch_prs_on_a_forge_clone_whose_origin_names_no_repo_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forge_clone(monkeypatch, "http://elsewhere.example/org/repo")
+    monkeypatch.setattr(trust, "prs_for_branch", _never_asked)
+    with pytest.raises(worktrees.BranchPRError, match="names no forge repository"):
+        worktrees.branch_prs("feature/1-a", state="all")
+
+
+def test_branch_prs_on_a_github_clone_still_reads_the_current_repo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(trust, "on_forge", lambda: False)
+    monkeypatch.setattr(git, "remote_url", _never_asked)
+    monkeypatch.setattr(forge_access, "origin_repo", _never_asked)
+    monkeypatch.setattr(github, "current_repo", lambda **_kwargs: "o/r")
+    seen: list[str] = []
+
+    def prs_for_branch(repo: str, branch: str, *, state: str) -> tuple[list[PRRef], list[object]]:
+        seen.append(repo)
+        return [], []
+
+    monkeypatch.setattr(trust, "prs_for_branch", prs_for_branch)
+    assert worktrees.branch_prs("feature/1-a", state="all") == []
+    assert seen == ["o/r"]
+
+
+def _never_asked(*_args: object, **_kwargs: object) -> object:
+    raise AssertionError("this clone must not reach the call")

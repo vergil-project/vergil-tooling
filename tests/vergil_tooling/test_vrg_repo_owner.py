@@ -42,6 +42,7 @@ from vergil_tooling.lib import (
     proxies,
     trust,
 )
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.repo_owner import refs, run, stale, status, take
 from vergil_tooling.lib.repo_owner.model import OwnerReadError, OwnerRecord, RunIdentity
 
@@ -636,7 +637,9 @@ def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     the org the active ``target_org`` names, and ``io_scopes`` records the scope in effect
     at each body read and write.
     """
-    env = SimpleNamespace(bodies={}, owners={}, groups={}, writes=[], scope=None, io_scopes=[])
+    env = SimpleNamespace(
+        bodies={}, owners={}, groups={}, writes=[], scope=None, io_scopes=[], write_error=None
+    )
 
     @contextlib.contextmanager
     def target_org(org: str | None) -> Generator[None]:
@@ -654,6 +657,8 @@ def members(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     def write_body(owner: str, repo: str, number: int, body: str) -> None:
         env.io_scopes.append(env.scope)
+        if env.write_error is not None:
+            raise env.write_error
         env.bodies[f"{owner}/{repo}#{number}"] = body
         env.writes.append(body)
 
@@ -679,6 +684,31 @@ def test_member_set_writes_line(members: SimpleNamespace) -> None:
     rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
     assert rc == 0
     assert members.writes == [f"Intro\n\n{_LINE}\n"]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ForgejoError(500, "PATCH", "/repos/org/tooling/issues/10", "the forge is down"),
+        ForgeCredentialError("the forge token /h/forge-token holds no token"),
+    ],
+)
+def test_member_forge_write_failure_is_named_without_the_body(
+    members: SimpleNamespace, capsys: pytest.CaptureFixture[str], exc: Exception
+) -> None:
+    members.bodies[_MEMBER] = "Intro\n"
+    members.groups[_GROUP] = _group()
+    members.write_error = exc
+    rc = vrg_repo_owner.main(["member", "--task", _MEMBER, "--set", _GROUP])
+    assert rc == vrg_repo_owner.EXIT_ERROR
+    assert members.writes == []
+    err = capsys.readouterr().err
+    assert (
+        f"vrg-repo-owner: {_MEMBER}: the line may not have been written ({exc}); "
+        "re-read the issue to confirm"
+    ) in err
+    assert "Intro" not in err
+    assert "Traceback" not in err
 
 
 def test_member_clear_removes_line(members: SimpleNamespace) -> None:

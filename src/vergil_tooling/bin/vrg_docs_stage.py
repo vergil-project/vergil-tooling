@@ -7,12 +7,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from vergil_tooling.lib import github
+from vergil_tooling.lib import forge_access, git, github
 from vergil_tooling.lib.ci_evidence import evidence_asset_name
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.docs import (
     DocsStagingError,
     StagedRepo,
+    checkout_repo,
     hub_link_for,
     stage_docs,
     stage_hub_link,
@@ -62,10 +63,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     changelog = args.changelog if args.changelog.is_file() else None
-    repo = StagedRepo.from_slug(args.repo or github.current_repo())
+    # A --repo given from a forge cwd is still forge-hosted, so the cwd decides.
+    forge_hosted = forge_access.forge_origin_for(Path.cwd()) is not None
     try:
+        repo = _stage_repo(args.repo)
         # Mint the App token for the repo's owner, not the cwd org (#3220). A
-        # missing installation for that owner fails loudly (cli_main).
+        # missing installation fails loudly (cli_main), except for a forge-hosted
+        # repo, which names the cause instead (#5959).
         with github.target_org(repo.owner):
             count = stage_docs(
                 docs_dir=args.docs_dir,
@@ -75,6 +79,15 @@ def main(argv: list[str] | None = None) -> int:
                 has_evidence_asset=_evidence_resolver(repo.slug),
             )
         _stage_hub_link(args.docs_dir, repo)
+    except github.NoInstallationError as exc:
+        if not forge_hosted:
+            raise
+        emit_error(
+            f"release evidence cannot be read from GitHub for owner '{exc.org}' because "
+            f"the GitHub App has no installation for it. Known installations: "
+            f"{', '.join(exc.known) if exc.known else 'none'}."
+        )
+        return 1
     except GitHubAPIError as exc:
         if _is_auth_error(exc):
             emit_error("GH_TOKEN required for evidence linking; gh is not authenticated")
@@ -85,6 +98,20 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     write_output("releases_staged", str(count))
     return 0
+
+
+def _stage_repo(repo_arg: str | None) -> StagedRepo:
+    """Return the repo to stage: ``--repo`` when given, else the checkout's origin
+    when it is on the local forge, else the cwd's GitHub remote."""
+    if repo_arg:
+        return StagedRepo.from_slug(repo_arg)
+    if forge_access.forge_origin_for(Path.cwd()) is None:
+        return StagedRepo.from_slug(github.current_repo())
+    found = checkout_repo(git.repo_root())
+    if found is None:
+        msg = "docs staging needs the checkout's origin to name the repo; none found"
+        raise DocsStagingError(msg)
+    return found
 
 
 def _stage_hub_link(docs_dir: Path, repo: StagedRepo) -> None:

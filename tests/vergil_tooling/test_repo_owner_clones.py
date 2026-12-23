@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from vergil_tooling.lib import git, github, in_flight
+from vergil_tooling.lib import forge_access, git, github, in_flight
 from vergil_tooling.lib.repo_owner import clones
 from vergil_tooling.lib.repo_owner.model import RepoOwnerError
 
@@ -27,6 +27,50 @@ def _clone(root: Path, path: str, origin: str) -> Path:
     url = f"https://github.com/{origin}.git"
     git.read_output("-C", str(checkout), "remote", "add", "origin", url)
     return checkout
+
+
+_FORGE = "http://forge.home.arpa:3300/"
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured unless a test sets one, so the host's origin file is never read."""
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: None)
+
+
+def _clone_with_origin(root: Path, path: str, url: str | None) -> Path:
+    """A checkout at ``root/path`` whose origin is *url* (no origin when None)."""
+    checkout = root / path
+    checkout.mkdir(parents=True)
+    git.read_output("init", "--quiet", str(checkout))
+    if url is not None:
+        git.read_output("-C", str(checkout), "remote", "add", "origin", url)
+    return checkout
+
+
+def test_origin_slug_names_a_github_repo(tmp_path: Path) -> None:
+    checkout = _clone(tmp_path, "org/beta", "org/beta")
+    assert clones.origin_slug(checkout) == "org/beta"
+
+
+def test_origin_slug_names_a_forge_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
+    checkout = _clone_with_origin(tmp_path, "org/alpha", f"{_FORGE}org/alpha.git")
+    assert clones.origin_slug(checkout) == "org/alpha"
+
+
+def test_origin_slug_without_an_origin_is_none(tmp_path: Path) -> None:
+    checkout = _clone_with_origin(tmp_path, "org/bare", None)
+    assert clones.origin_slug(checkout) is None
+
+
+def test_forge_origin_clone_found_by_main_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
+    root = tmp_path / "projects"
+    alpha = _clone_with_origin(root, "org1/alpha", f"{_FORGE}org1/alpha.git")
+    assert clones.main_clone("org1/alpha", [root]) == alpha.resolve()
 
 
 def test_clone_found_across_orgs_under_one_projects_root(tmp_path: Path) -> None:

@@ -214,6 +214,16 @@ def test_checkout_with_origin_identity(tmp_path: Path) -> None:
         assert checkout_identity(tmp_path) == ("vergil-project", "vergil-tooling")
 
 
+def test_checkout_identity_from_forge_origin(tmp_path: Path, forge_home: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
+    origin = "http://forge.home.arpa:3300/vergil-project/vergil-tooling.git"
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "remote", "add", "origin", origin],  # noqa: S607
+        check=True,
+    )
+    assert checkout_identity(tmp_path) == ("vergil-project", "vergil-tooling")
+
+
 def test_crawl_ignores_external_and_special_targets() -> None:
     pages = {
         "index.html": (

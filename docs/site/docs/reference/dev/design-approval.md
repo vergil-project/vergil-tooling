@@ -48,6 +48,16 @@ human runs it in their own shell, in the clone of the epics' home that holds
 the change, logged in to `gh` as themselves; never through `!` in an agent
 session, whose shell carries the agent's identity.
 
+On a forge clone, where the epics' home is on the local forge, the command
+works the same way with three differences. The home is the one `owner/repo`
+the clone's `origin` names, and the command refuses when that origin names no
+single repository. The login its credentials post as is read with
+`GET /user` on the human's own forge token (not `gh`), and must be the human
+login; an agent guest's token, whose login is the agent's, is refused. Each
+approval is posted through the forge. The forge keeps no edit history, so an
+approval read there is never edited: the edited-comment refusal below never
+fires on the forge.
+
 ## Usage
 
 ```text
@@ -106,7 +116,8 @@ In order, it:
    `--help` prints the full usage to any identity, and exits 0);
 2. refuses unless stdin and stdout are both interactive terminals;
 3. refuses unless the trusted-authors configuration lists exactly one human
-   login and the login its credentials post as (`gh api user`) is that login;
+   login and the login its credentials post as (`gh api user`, or on a forge
+   clone `GET /user` on the forge token) is that login;
 4. computes the design-source changes from the merge base of `--base` and
    `--head`, and keeps those that need an approval: on an open epic, not
    Evolution-only, and matched by no approval the human has already posted.

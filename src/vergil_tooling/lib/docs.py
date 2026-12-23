@@ -57,8 +57,8 @@ class StagedRepo:
 def checkout_repo(repo_root: Path) -> StagedRepo | None:
     """Return the repo that the checkout at *repo_root* is a clone of, from its origin.
 
-    ``None`` when the checkout has no origin on github.com, so a caller that
-    needs the owner refuses rather than guessing it.
+    ``None`` when the checkout has no origin on github.com or the local forge,
+    so a caller that needs the owner refuses rather than guessing it.
     """
     origin = doc_sites.repo_origin(repo_root)
     return None if origin is None else StagedRepo(owner=origin[0], name=origin[1])

@@ -94,6 +94,7 @@ class _RefusedError(Exception):
 @cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    github.refuse_in_forge_clone()
     try:
         if args.command == "create":
             return _create(args)

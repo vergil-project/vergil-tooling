@@ -12,13 +12,21 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
+from urllib.parse import unquote_plus
 
 OWNER = "org"
 REPO = "repo"
+# The server's cap on ``limit``: Forgejo 17 answers at most this many rows a page.
+SERVER_LIMIT_CAP = 50
 
 
 class ForgeFake:
-    """An HTTP server holding a few issues, comments, labels and dependencies."""
+    """An HTTP server holding a few issues, comments, labels and dependencies.
+
+    A paged list answers ``limit`` capped at :attr:`max_limit` and, unless
+    :attr:`send_total` is off, an ``X-Total-Count`` header of the full row count
+    (:attr:`total_override`, when set, is sent instead, whatever the rows say).
+    """
 
     def __init__(self) -> None:
         self.issues: dict[int, dict[str, Any]] = {}
@@ -29,6 +37,11 @@ class ForgeFake:
         self.pulls: dict[int, dict[str, Any]] = {}
         self.forced: dict[tuple[str, str], tuple[int, Any]] = {}
         self.redirect_to = ""  # where a forced 3xx points
+        self.max_limit = SERVER_LIMIT_CAP
+        self.send_total = True
+        self.total_override: str | None = None
+        self._total: int | None = None  # the row count of the paged list just answered
+        self.login = "agent"  # the authenticated account: its ``GET /user`` and its comments
         self._next_number = 100
         self._next_comment = 1
         self._server = HTTPServer(("127.0.0.1", 0), self._handler())
@@ -71,21 +84,59 @@ class ForgeFake:
             "user": {"login": author},
             "original_author": original_author,
             "created_at": created_at,
+            "comments": len(self.comments.get(number, [])),
             "pull_request": {"merged": False} if pull else None,
             "repository": {"name": repo, "owner": OWNER, "full_name": f"{OWNER}/{repo}"},
         }
 
-    def add_pull(
-        self, number: int, *, head: str, base: str = "develop", state: str = "open"
+    def add_pull(  # noqa: PLR0913
+        self,
+        number: int,
+        *,
+        head: str,
+        base: str = "develop",
+        state: str = "open",
+        title: str = "t",
+        author: str = "agent",
+        head_sha: str = "",
+        merged: bool = False,
+        merge_sha: str | None = None,
+        same_repo: bool = True,
+        created_at: str = "2026-01-01T00:00:00Z",
+        body: str = "",
     ) -> None:
+        """Add PR *number*; the row is the forge's shape (state ``open`` or ``closed``).
+
+        *head_sha* defaults to the PR number, written in hex to forty digits. A fork
+        (``same_repo=False``) has a head repository other than the base's. *body* is
+        the PR's description, served as the row's ``body``.
+        """
+        head_repo = f"{OWNER}/{REPO}" if same_repo else f"fork-owner/{REPO}"
         self.pulls[number] = {
             "number": number,
             "state": state,
-            "title": "t",
+            "title": title,
             "html_url": f"{self.origin}{OWNER}/{REPO}/pulls/{number}",
-            "head": {"ref": head},
-            "base": {"ref": base},
+            "head": {
+                "ref": head,
+                "sha": head_sha or f"{number:040x}",
+                "repo": {"full_name": head_repo},
+            },
+            "base": {"ref": base, "repo": {"full_name": f"{OWNER}/{REPO}"}},
+            "merged": merged,
+            "merge_commit_sha": merge_sha,
+            "user": {"login": author},
+            "created_at": created_at,
+            "body": body,
         }
+
+    def merge_pull(self, number: int, *, merge_sha: str = "f" * 40) -> None:
+        """Merge PR *number*: it is ``closed`` with ``merged`` true and a merge commit."""
+        self.pulls[number].update(state="closed", merged=True, merge_commit_sha=merge_sha)
+
+    def close_pull(self, number: int) -> None:
+        """Close PR *number* without a merge."""
+        self.pulls[number].update(state="closed", merged=False, merge_commit_sha=None)
 
     def add_comment(  # noqa: PLR0913
         self,
@@ -107,6 +158,8 @@ class ForgeFake:
                 "created_at": created_at,
             }
         )
+        if number in self.issues:
+            self.issues[number]["comments"] = len(self.comments[number])
         return comment_id
 
     def force(self, method: str, path: str, status: int, body: Any = None) -> None:
@@ -134,6 +187,7 @@ class ForgeFake:
                     (self.command, path, self.headers.get("Authorization", ""), payload)
                 )
                 forced = fake.forced.get((self.command, path.split("?")[0]))
+                fake._total = None
                 status, out = forced if forced else fake._route(self.command, path, payload)
                 if isinstance(out, bytes):  # a raw body, for a response that is not JSON
                     data = out
@@ -142,6 +196,9 @@ class ForgeFake:
                 self.send_response(status)
                 if 300 <= status < 400:  # noqa: PLR2004
                     self.send_header("Location", fake.redirect_to)
+                if fake._total is not None and fake.send_total:
+                    count = fake._total if fake.total_override is None else fake.total_override
+                    self.send_header("X-Total-Count", str(count))
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -153,10 +210,19 @@ class ForgeFake:
 
     def _route(self, method: str, raw_path: str, payload: Any) -> tuple[int, Any]:  # noqa: C901, PLR0911, PLR0912
         path, _, query = raw_path.partition("?")
-        params = dict(p.split("=") for p in query.split("&") if p)
-        found = re.match(rf"/api/v1/repos/{OWNER}/([^/]+)/", path)
-        repo = found.group(1) if found else REPO
-        base = f"/api/v1/repos/{OWNER}/{repo}"
+        params = {
+            key: unquote_plus(value)
+            for key, _, value in (p.partition("=") for p in query.split("&") if p)
+        }
+        if path == "/api/v1/user" and method == "GET":
+            return 200, {"login": self.login}
+        found = re.match(r"/api/v1/repos/([^/]+)/([^/]+)(?:/|$)", path)
+        owner, repo = (found.group(1), found.group(2)) if found else (OWNER, REPO)
+        base = f"/api/v1/repos/{owner}/{repo}"
+        if path == base and method == "GET":  # the repo read: every repo the fake names is visible
+            return 200, {"name": repo, "full_name": f"{owner}/{repo}"}
+        if owner.lower() != OWNER.lower():  # Forgejo owners match case-insensitively
+            return 404, {"message": "not found"}
         if path == f"{base}/issues" and method == "POST":
             number = self._next_number
             self._next_number += 1
@@ -172,11 +238,22 @@ class ForgeFake:
             self.pulls[number]["body"] = payload["body"]
             return 201, self.pulls[number]
         if path == f"{base}/pulls" and method == "GET":
-            rows = [p for p in self.pulls.values() if p["state"] == params.get("state", "open")]
+            wanted = params.get("state", "open")  # Forgejo also takes state=all
+            rows = [p for p in self.pulls.values() if wanted in ("all", p["state"])]
             return 200, self._page(rows, params)
+        found_pull = re.fullmatch(rf"{re.escape(base)}/pulls/(\d+)", path)
+        if found_pull is not None and method == "GET":
+            pull = self.pulls.get(int(found_pull.group(1)))
+            return (200, pull) if pull is not None else (404, {"message": "not found"})
         if path == f"{base}/labels" and method == "GET":
             rows = [{"id": i, "name": n} for n, i in self.labels.items()]
             return 200, self._page(rows, params)
+        if path == f"{base}/labels" and method == "POST":
+            name = payload["name"]
+            if name in self.labels:
+                return 409, {"message": "label already exists"}
+            self.labels[name] = len(self.labels) + 1
+            return 201, {"id": self.labels[name], "name": name}
         m = re.fullmatch(rf"{re.escape(base)}/issues/(\d+)(?:/(\w+)(?:/(.+))?)?", path)
         if m is None:
             return 404, {"message": "not found"}
@@ -188,14 +265,16 @@ class ForgeFake:
             return 200, issue
         if sub is None and method == "PATCH":
             blockers = [d for d in self.deps.get(number, []) if self.issues[d]["state"] == "open"]
-            if payload["state"] == "closed" and blockers:
+            if payload.get("state") == "closed" and blockers:
                 return 412, {"message": "blocked by open dependencies"}
-            issue["state"] = payload["state"]
+            for key in ("state", "title", "body"):  # a PATCH carries any of these, or only some
+                if key in payload:
+                    issue[key] = payload[key]
             return 201, issue
         if sub == "comments" and method == "GET":  # Forgejo 17 ignores page/limit here
             return 200, self.comments.get(number, [])
         if sub == "comments" and method == "POST":
-            comment_id = self.add_comment(number, payload["body"], author="agent")
+            comment_id = self.add_comment(number, payload["body"], author=self.login)
             return 201, {"id": comment_id}
         if sub == "labels" and method == "POST":
             for name in payload["labels"]:
@@ -207,26 +286,37 @@ class ForgeFake:
             issue["labels"] = [x for x in issue["labels"] if x["id"] != int(tail)]
             return 204, None
         if sub == "dependencies":
-            return self._deps(method, number, payload)
+            return self._deps(method, number, payload, params)
         if sub == "blocks" and method == "GET":
             rows = [self.issues[n] for n, ds in self.deps.items() if number in ds]
             return 200, self._page(rows, params)
         return 404, {"message": "not found"}
 
     def _listed(self, repo: str, params: dict[str, str]) -> list[dict[str, Any]]:
-        """The issues of *repo* a list read asks for, by its ``state`` and ``type``."""
+        """The issues of *repo* a list read asks for: its ``state``, ``type``, ``labels`` and ``q``.
+
+        ``labels`` is comma-separated names, each of which the issue must carry; ``q`` is a
+        case-insensitive substring of the title or the body.
+        """
         state, kind = params.get("state", "open"), params.get("type", "")
+        wanted = [name for name in params.get("labels", "").split(",") if name]
+        query = params.get("q", "").lower()
         return [
             row
             for row in self.issues.values()
             if row["repository"]["name"] == repo
             and state in ("all", row["state"])
             and kind in ("", "pulls" if row["pull_request"] else "issues")
+            and all(name in {x["name"] for x in row["labels"]} for name in wanted)
+            and (not query or query in f"{row['title']}\n{row['body'] or ''}".lower())
         ]
 
-    def _deps(self, method: str, number: int, payload: Any) -> tuple[int, Any]:
+    def _deps(
+        self, method: str, number: int, payload: Any, params: dict[str, str]
+    ) -> tuple[int, Any]:
         if method == "GET":
-            return 200, [self.issues[d] for d in self.deps.get(number, [])]
+            rows = [self.issues[d] for d in self.deps.get(number, [])]
+            return 200, self._page(rows, params)
         target = int(payload["index"])
         if method == "POST":
             self.deps.setdefault(number, []).append(target)
@@ -234,10 +324,10 @@ class ForgeFake:
         self.deps[number].remove(target)
         return 201, self.issues[number]
 
-    @staticmethod
-    def _page(rows: list[Any], params: dict[str, str]) -> list[Any]:
+    def _page(self, rows: list[Any], params: dict[str, str]) -> list[Any]:
         if "page" not in params:
             return rows
-        limit = int(params["limit"])
+        self._total = len(rows)
+        limit = min(int(params["limit"]), self.max_limit)
         start = (int(params["page"]) - 1) * limit
         return rows[start : start + limit]

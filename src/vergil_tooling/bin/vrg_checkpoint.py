@@ -31,7 +31,10 @@ Every operation reads the body through the trust layer
 (:func:`vergil_tooling.lib.issue_body.read_body`): a body whose author or an
 editor holds no role is never parsed or written. Every read and write runs
 under the issue owner's App token (``github.target_org``). A write rewrites
-only the block, and is skipped when the body would not change.
+only the block, and is skipped when the body would not change. In a forge
+clone (its ``origin`` on the local forge) the write and the reconcile comment
+go to the forge instead, through :mod:`vergil_tooling.lib.issue_body`; the
+read stays the trust layer's.
 
 Exit codes: 0 success; 1 failure or refusal; 2 bad arguments; 3 untrusted
 body; 4 block missing; 5 skew (the block's stages are not the workflow's
@@ -48,6 +51,7 @@ from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import checkpoint, epics, github, issue_body, trust
 from vergil_tooling.lib.cli import cli_main
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError, ForgejoError
 from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
 
 if TYPE_CHECKING:
@@ -96,11 +100,13 @@ def main(argv: list[str] | None = None) -> int:
         github.GitHubAPIError,
         trust.TrustReadError,
         TrustedAuthorsNotConfiguredError,
+        ForgeCredentialError,
         ValueError,
     ) as exc:
         # Every failure that reaches here comes before the write (_write
         # reports a failed write itself): an unreadable API answer, a missing
-        # or invalid trusted-author configuration, or a failed read.
+        # or invalid trusted-author configuration, a failed read, or a forge
+        # credential refused before any request was sent.
         print(f"{_PROG}: {ref.slug}: {exc}; nothing was written", file=sys.stderr)
         return EXIT_FAILED
 
@@ -125,7 +131,9 @@ def _write(ref: epics.IssueRef, old: str, new: str) -> bool:
         issue_body.write_body(ref.owner, ref.repo, ref.number, new)
     except github.MissingGitHubTokenError:
         raise
-    except github.GitHubAPIError as exc:
+    except (github.GitHubAPIError, ForgejoError) as exc:
+        # A forge credential refused before the request is not a failed write:
+        # it propagates to main's "nothing was written" handler.
         print(
             f"{_PROG}: {ref.slug}: the edit may not have been applied ({exc}); "
             "re-run status to confirm",
@@ -341,7 +349,7 @@ def _reconcile(ref: epics.IssueRef, args: argparse.Namespace) -> int:
     print(_next_line(pairs))
     try:
         issue_body.post_comment(ref.owner, ref.repo, ref.number, comment)
-    except github.GitHubAPIError as exc:
+    except issue_body.WRITE_ERRORS as exc:
         # A missing token included: the block is already written, so the
         # comment text must reach the human whatever stopped the post.
         print(

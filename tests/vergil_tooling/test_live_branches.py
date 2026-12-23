@@ -149,15 +149,57 @@ def test_origin_off_github_reads_tracking_refs_without_the_network(
         patch(
             _MOD + ".git.remote_tracking_branches", return_value={"feature/4-tracked"}
         ) as m_tracking,
+        patch(_MOD + ".forge_access.forge_origin_for", return_value=None) as m_forge,
     ):
         assert repo_live_branches(tmp_path) == {"main", "feature/4-tracked"}
     m_url.assert_called_once_with("origin", tmp_path)
+    m_forge.assert_called_once_with(tmp_path)
     m_rem.assert_not_called()
     m_tracking.assert_called_once_with("origin", tmp_path)
     err_out = capsys.readouterr().err
     assert f"warning: origin of {tmp_path} is not on GitHub" in err_out
     assert "refs/remotes/origin/*" in err_out
     assert url not in err_out  # a URL may embed credentials
+
+
+_FORGE_ORIGIN = "https://forge.home.arpa/"
+
+
+def test_forge_origin_reads_the_forge_with_ls_remote(tmp_path: Path) -> None:
+    # A forge clone's origin is on the configured forge, not GitHub: it is read
+    # with ls-remote, so a branch deleted on the forge is seen as gone, and
+    # no warning is printed.
+    url = f"{_FORGE_ORIGIN}vergil-project/repo.git"
+    with (
+        patch(_MOD + ".git.local_branches", return_value={"main"}),
+        patch(_MOD + ".git.remote_names", return_value={"origin"}),
+        patch(_MOD + ".git.remote_url", return_value=url),
+        patch(_MOD + ".forge_access.forge_origin_for", return_value=_FORGE_ORIGIN) as m_forge,
+        patch(_MOD + ".git.remote_branches", return_value={"feature/5-live"}) as m_rem,
+        patch(_MOD + ".git.remote_tracking_branches") as m_tracking,
+    ):
+        assert repo_live_branches(tmp_path) == {"main", "feature/5-live"}
+    m_forge.assert_called_once_with(tmp_path)
+    m_rem.assert_called_once_with("origin", tmp_path)
+    m_tracking.assert_not_called()
+
+
+def test_forge_origin_unreadable_falls_back_to_tracking_refs_with_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = subprocess.CalledProcessError(128, ("git", "ls-remote"), stderr="forge down\n")
+    with (
+        patch(_MOD + ".git.local_branches", return_value={"main"}),
+        patch(_MOD + ".git.remote_names", return_value={"origin"}),
+        patch(_MOD + ".git.remote_url", return_value=f"{_FORGE_ORIGIN}vergil-project/repo.git"),
+        patch(_MOD + ".forge_access.forge_origin_for", return_value=_FORGE_ORIGIN),
+        patch(_MOD + ".git.remote_branches", side_effect=err),
+        patch(_MOD + ".git.remote_tracking_branches", return_value={"feature/6-tracked"}),
+    ):
+        assert repo_live_branches(tmp_path) == {"main", "feature/6-tracked"}
+    err_out = capsys.readouterr().err
+    assert f"warning: cannot read origin of {tmp_path}" in err_out
+    assert "forge down" in err_out
 
 
 def test_unreadable_origin_falls_back_to_tracking_refs_with_a_warning(

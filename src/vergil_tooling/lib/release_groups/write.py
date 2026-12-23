@@ -383,7 +383,7 @@ def _post(head: epics.IssueRef, group: str, rev: int, body: str) -> None:
         issue_body.post_comment(head.owner, head.repo, head.number, body)
     except github.MissingGitHubTokenError:
         raise
-    except github.GitHubAPIError as exc:
+    except issue_body.WRITE_ERRORS as exc:
         raise WriteRefusedError(
             [
                 f"could not post {group} rev {rev} on {head.slug}: {error_text(exc)}. The post"

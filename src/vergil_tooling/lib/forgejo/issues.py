@@ -4,15 +4,30 @@ Links are Forgejo issue dependencies. Membership: the epic (or archive)
 *depends on* each of its tasks. Ordering: the blocked task *depends on* its
 blocker. This module only writes the dependency it is told to; telling
 membership from ordering is the caller's, by the dependent issue's labels.
+
+Every row the forge returns is read through the row accessors of
+:mod:`vergil_tooling.lib.forgejo.client`: a row that is reshaped, or lacks or
+nulls a field the tooling needs, is a :class:`ForgejoError` naming its ref and key.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlencode
 
-from vergil_tooling.lib.epics import IssueRef
-from vergil_tooling.lib.forgejo.client import BlockedCloseError, ForgejoError
+from vergil_tooling.lib.forgejo.client import (
+    BlockedCloseError,
+    ForgejoError,
+    as_object,
+    as_rows,
+    row_field,
+    row_int,
+    row_list,
+    row_object,
+    row_text,
+)
+from vergil_tooling.lib.issue_ref import IssueRef
 
 if TYPE_CHECKING:
     from vergil_tooling.lib.forgejo.client import ForgejoClient
@@ -25,8 +40,9 @@ class ForgeIssue:
     ``author`` is the account the forge holds the text under; ``original_author``
     is the GitHub author a migration recorded (``None`` when none was), and
     ``created_at`` is the creation time the forge reports, the original GitHub
-    time for a migrated item (``""`` when it reports none). Content attributed to the
-    migration account is history of unknown authorship.
+    time for a migrated item (``""`` when it reports none). Content posted by Ghost or
+    the migration account with no original author is of unknown authorship (see
+    :func:`is_unknown_author`).
     """
 
     ref: IssueRef
@@ -51,19 +67,25 @@ class ForgeComment:
     created_at: str = ""
 
 
+GHOST_ACCOUNT = "Ghost"
+"""The forge's deleted or unknown user (the account of poster ``-1``)."""
+
+MIGRATION_ACCOUNT = "migrator"
+"""The account a migration posts history under when it records no original author."""
+
+
+def is_unknown_author(author: str, original_author: str | None) -> bool:
+    """Whether a forge item's authorship is unknown: posted by Ghost or the migration account.
+
+    True only when *original_author* is unset (``None`` or empty) and *author* is
+    :data:`GHOST_ACCOUNT` or :data:`MIGRATION_ACCOUNT`. An item that records an
+    original author is attributed to that GitHub author, so it is never unknown.
+    """
+    return not original_author and author in (GHOST_ACCOUNT, MIGRATION_ACCOUNT)
+
+
 def _path(ref: IssueRef, tail: str = "") -> str:
     return f"/repos/{ref.owner}/{ref.repo}/issues/{ref.number}{tail}"
-
-
-def _dict(value: object, what: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise TypeError(f"the forge returned {type(value).__name__} for {what}, not an object")
-    return cast("dict[str, Any]", value)
-
-
-def _rows(value: object, what: str) -> list[dict[str, Any]]:
-    """Every row of a paged read (the client has already checked it is a list)."""
-    return [_dict(row, what) for row in cast("list[object]", value)]
 
 
 def _split_repo(repo: str) -> tuple[str, str]:
@@ -73,19 +95,40 @@ def _split_repo(repo: str) -> tuple[str, str]:
     return owner, name
 
 
-def _ref_of(row: dict[str, Any]) -> IssueRef:
-    owner, name = _split_repo(row["repository"]["full_name"])
-    return IssueRef(owner, name, int(row["number"]))
+def _ref_of(row: dict[str, Any], what: str) -> IssueRef:
+    """The ref of a dependency row: its repository's full name and its number."""
+    full = row_text(row_object(row, "repository", what), "full_name", what)
+    owner, sep, name = full.partition("/")
+    if not sep or not owner or not name or "/" in name:
+        message = f"the forge row for {what} has a malformed 'full_name' {full!r}"
+        raise ForgejoError(200, "GET", what, message)
+    return IssueRef(owner, name, row_int(row, "number", what))
+
+
+def _body(row: dict[str, Any], what: str) -> str:
+    """A row's ``body``: required, though it may be null (read as the empty text)."""
+    if row_field(row, "body", what, nullable=True) is None:
+        return ""
+    return row_text(row, "body", what)
+
+
+def _labels_of(row: dict[str, Any], what: str) -> list[tuple[str, int]]:
+    """The ``(name, id)`` of each label an issue row carries."""
+    return [
+        (row_text(label, "name", what), row_int(label, "id", what))
+        for label in row_list(row, "labels", what)
+    ]
 
 
 def _issue_of(row: dict[str, Any], ref: IssueRef) -> ForgeIssue:
+    what = ref.slug
     return ForgeIssue(
         ref=ref,
-        title=row["title"],
-        body=row["body"] or "",
-        state=row["state"],
-        labels=frozenset(label["name"] for label in row["labels"]),
-        author=row["user"]["login"],
+        title=row_text(row, "title", what),
+        body=_body(row, what),
+        state=row_text(row, "state", what),
+        labels=frozenset(name for name, _ in _labels_of(row, what)),
+        author=row_text(row_object(row, "user", what), "login", what),
         original_author=row.get("original_author") or None,
         is_pull=row.get("pull_request") is not None,
         created_at=row.get("created_at") or "",
@@ -94,39 +137,81 @@ def _issue_of(row: dict[str, Any], ref: IssueRef) -> ForgeIssue:
 
 def get_issue(c: ForgejoClient, ref: IssueRef) -> ForgeIssue:
     """Read one issue or pull request."""
-    return _issue_of(_dict(c.request("GET", _path(ref)), ref.slug), ref)
+    return _issue_of(as_object(c.request("GET", _path(ref)), ref.slug), ref)
 
 
-def list_issues(c: ForgejoClient, repo: str) -> list[ForgeIssue]:
-    """Read every issue and every pull request of *repo* (``owner/repo``), open or closed.
+_STATES = ("open", "closed", "all")
+_KINDS = ("issues", "pulls")
+
+
+def list_issues(  # noqa: PLR0913
+    c: ForgejoClient,
+    repo: str,
+    *,
+    state: str = "all",
+    labels: tuple[str, ...] = (),
+    query: str | None = None,
+    kind: str | None = None,
+) -> list[ForgeIssue]:
+    """Read the issues and pull requests of *repo* (``owner/repo``) the filters pick.
+
+    *state* is ``open``, ``closed`` or ``all`` (the default); *kind* is ``issues``,
+    ``pulls`` or ``None`` for both. *labels* are names an item must all carry, and
+    *query* is text its title or body contains. Any other *state* or *kind* is a
+    :class:`ValueError`, as is a label name holding a comma (the forge reads the
+    labels as a comma-separated list). With no filters every item of the repo is read.
 
     Every page is read; a failure on any page is raised as the client raises it
     (a :class:`ForgejoError` whose path names the repo), never swallowed.
     """
+    if state not in _STATES:
+        raise ValueError(f"state {state!r} must be one of {', '.join(_STATES)}")
+    if kind is not None and kind not in _KINDS:
+        raise ValueError(f"kind {kind!r} must be one of {', '.join(_KINDS)}")
+    if any("," in label for label in labels):
+        raise ValueError(f"a label name cannot hold a comma: {list(labels)!r}")
     owner, name = _split_repo(repo)
-    rows = _rows(c.request("GET", f"/repos/{owner}/{name}/issues?state=all", paged=True), repo)
-    return [_issue_of(row, IssueRef(owner, name, int(row["number"]))) for row in rows]
+    params: list[tuple[str, str]] = [("state", state)]
+    if kind is not None:
+        params.append(("type", kind))
+    if labels:
+        params.append(("labels", ",".join(labels)))
+    if query:
+        params.append(("q", query))
+    path = f"/repos/{owner}/{name}/issues?{urlencode(params)}"
+    rows = as_rows(c.request("GET", path, paged=True), repo)
+    return [_issue_of(row, IssueRef(owner, name, row_int(row, "number", repo))) for row in rows]
 
 
 def list_comments(c: ForgejoClient, ref: IssueRef) -> list[ForgeComment]:
-    """Read every comment of an issue, oldest first, in one unpaged read.
+    """Read every comment of an issue, oldest first, and check the count against the issue.
 
     The issue-comments route takes no ``page``/``limit`` in Forgejo 17: its
     swagger (``templates/swagger/v1_json.tmpl`` in codeberg.org/forgejo/forgejo,
     branch v17.0, commit a6161221d8ee540e12e947f9ce8deca6acde2404; operation
     ``issueGetComments``) lists neither, and the forge returns every comment on
-    each page, so a paged read would never end. A non-list reply is an error.
+    each page, so a paged read would never end. The comments are therefore one
+    unpaged read, and its row count must equal the issue's own ``comments`` count
+    (read from the issue), else the read is incomplete and raises. A non-list
+    reply is an error.
     """
+    expected = row_int(as_object(c.request("GET", _path(ref)), ref.slug), "comments", ref.slug)
     path = _path(ref, "/comments")
     value = c.request("GET", path)
     if not isinstance(value, list):
         raise ForgejoError(200, "GET", path, "the comments read did not return a list")
-    rows = _rows(value, ref.slug)
+    rows = as_rows(value, ref.slug)
+    if len(rows) != expected:
+        message = (
+            f"the comments read of {ref.slug} returned {len(rows)} comments, but the issue "
+            f"says it has {expected}"
+        )
+        raise ForgejoError(200, "GET", path, message)
     return [
         ForgeComment(
-            id=int(row["id"]),
-            body=row["body"] or "",
-            author=row["user"]["login"],
+            id=row_int(row, "id", ref.slug),
+            body=_body(row, ref.slug),
+            author=row_text(row_object(row, "user", ref.slug), "login", ref.slug),
             original_author=row.get("original_author") or None,
             created_at=row.get("created_at") or "",
         )
@@ -135,9 +220,14 @@ def list_comments(c: ForgejoClient, ref: IssueRef) -> list[ForgeComment]:
 
 
 def create_issue(c: ForgejoClient, repo: str, title: str, body: str, labels: list[str]) -> IssueRef:
-    """Create an issue in ``<owner>/<repo>``, with *labels* by name; return its ref."""
+    """Create an issue in ``<owner>/<repo>``, with *labels* by name; return its ref.
+
+    The issue exists once it is created. When labelling then fails, the error
+    keeps the labelling request's status, method and path, and its message names
+    the created ref, so the caller can tell the issue was made.
+    """
     owner, name = _split_repo(repo)
-    row = _dict(
+    row = as_object(
         c.request(
             "POST",
             f"/repos/{owner}/{name}/issues",
@@ -146,18 +236,49 @@ def create_issue(c: ForgejoClient, repo: str, title: str, body: str, labels: lis
         ),
         repo,
     )
-    ref = IssueRef(owner, name, int(row["number"]))
+    ref = IssueRef(owner, name, row_int(row, "number", repo))
     if labels:
-        add_labels(c, ref, labels)
+        try:
+            add_labels(c, ref, labels)
+        except ForgejoError as exc:
+            message = f"{exc.message} (issue {ref.slug} was created, but labelling it failed)"
+            raise ForgejoError(exc.status, exc.method, exc.path, message) from exc
     return ref
 
 
 def comment(c: ForgejoClient, ref: IssueRef, body: str) -> int:
     """Post a comment; return its id."""
-    row = _dict(
+    row = as_object(
         c.request("POST", _path(ref, "/comments"), json={"body": body}, ok=(201,)), ref.slug
     )
-    return int(row["id"])
+    return row_int(row, "id", ref.slug)
+
+
+def edit_body(c: ForgejoClient, ref: IssueRef, body: str) -> None:
+    """Replace an issue's body. A PATCH is not retried, as no other forge write is."""
+    c.request("PATCH", _path(ref), json={"body": body}, ok=(200, 201))
+
+
+def reopen(c: ForgejoClient, ref: IssueRef) -> None:
+    """Reopen a closed issue."""
+    c.request("PATCH", _path(ref), json={"state": "open"}, ok=(200, 201))
+
+
+def ensure_label(
+    c: ForgejoClient, repo: str, name: str, *, color: str = "#ededed", description: str = ""
+) -> bool:
+    """Create the label *name* in *repo* (``owner/repo``) unless it exists; True when created."""
+    owner, repo_name = _split_repo(repo)
+    rows = as_rows(c.request("GET", f"/repos/{owner}/{repo_name}/labels", paged=True), repo)
+    if any(row_text(row, "name", repo) == name for row in rows):
+        return False
+    c.request(
+        "POST",
+        f"/repos/{owner}/{repo_name}/labels",
+        json={"name": name, "color": color, "description": description},
+        ok=(201,),
+    )
+    return True
 
 
 def add_labels(c: ForgejoClient, ref: IssueRef, labels: list[str]) -> None:
@@ -167,8 +288,8 @@ def add_labels(c: ForgejoClient, ref: IssueRef, labels: list[str]) -> None:
 
 def remove_label(c: ForgejoClient, ref: IssueRef, label: str) -> None:
     """Remove a label, by name, from an issue; the issue must carry it."""
-    row = _dict(c.request("GET", _path(ref)), ref.slug)
-    ids = [x["id"] for x in row["labels"] if x["name"] == label]
+    row = as_object(c.request("GET", _path(ref)), ref.slug)
+    ids = [label_id for name, label_id in _labels_of(row, ref.slug) if name == label]
     if not ids:
         raise ForgejoError(
             404, "DELETE", _path(ref, f"/labels/{label}"), "the issue has no such label"
@@ -178,17 +299,14 @@ def remove_label(c: ForgejoClient, ref: IssueRef, label: str) -> None:
 
 def dependencies(c: ForgejoClient, ref: IssueRef) -> list[IssueRef]:
     """The issues *ref* depends on: its blockers, or (for an epic) its member tasks."""
-    return [
-        _ref_of(row)
-        for row in _rows(c.request("GET", _path(ref, "/dependencies"), paged=True), ref.slug)
-    ]
+    rows = as_rows(c.request("GET", _path(ref, "/dependencies"), paged=True), ref.slug)
+    return [_ref_of(row, ref.slug) for row in rows]
 
 
 def blocks(c: ForgejoClient, ref: IssueRef) -> list[IssueRef]:
     """The issues that depend on *ref*."""
-    return [
-        _ref_of(row) for row in _rows(c.request("GET", _path(ref, "/blocks"), paged=True), ref.slug)
-    ]
+    rows = as_rows(c.request("GET", _path(ref, "/blocks"), paged=True), ref.slug)
+    return [_ref_of(row, ref.slug) for row in rows]
 
 
 def _meta(blocker: IssueRef) -> dict[str, object]:
@@ -208,8 +326,8 @@ def remove_dependency(c: ForgejoClient, dependent: IssueRef, blocker: IssueRef) 
 
 
 def _open_blockers(c: ForgejoClient, ref: IssueRef) -> list[IssueRef]:
-    rows = _rows(c.request("GET", _path(ref, "/dependencies"), paged=True), ref.slug)
-    return [_ref_of(row) for row in rows if row["state"] == "open"]
+    rows = as_rows(c.request("GET", _path(ref, "/dependencies"), paged=True), ref.slug)
+    return [_ref_of(row, ref.slug) for row in rows if row_text(row, "state", ref.slug) == "open"]
 
 
 def close(c: ForgejoClient, ref: IssueRef) -> None:

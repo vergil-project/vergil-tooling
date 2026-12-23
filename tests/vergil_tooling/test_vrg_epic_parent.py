@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 
-from tests.vergil_tooling import trust_stubs
+from tests.vergil_tooling import forge_epic_world, trust_stubs
+from tests.vergil_tooling.forge_epic_world import add_task
 from tests.vergil_tooling.subissue_fake import FakeSubIssueGraph
 from vergil_tooling.bin.vrg_epic_parent import _as_line, main
-from vergil_tooling.lib import epics, github
+from vergil_tooling.lib import epics, forge_epics, git, github, trust
 from vergil_tooling.lib.epics import IssueRef
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from tests.vergil_tooling.forgejo_fake import ForgeFake
 
 _MOD = "vergil_tooling.bin.vrg_epic_parent"
 
@@ -215,7 +223,7 @@ def test_head_without_epic_label_exits_1(
 
 def test_head_that_is_a_continuation_raises() -> None:
     with pytest.raises(RuntimeError, match=r"org/\.github#40 is itself a continuation"):
-        epics._head_kind(HEAD, {"epic", epics.CONTINUATION_LABEL})
+        epics.head_kind(HEAD, {"epic", epics.CONTINUATION_LABEL})
 
 
 def test_parent_read_without_parent_field_raises(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -263,3 +271,121 @@ def test_scopes_token_to_task_owner(
         rc, _, _ = _run([TASK.slug], capsys)
     assert rc == 0
     target.assert_called_once_with("org")
+
+
+# --- a forge clone (spec §7.11): the epic is the dependency link, GitHub is never read ---
+
+
+@pytest.fixture
+def forge(monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
+    yield from forge_epic_world.wired_forge(monkeypatch)
+
+
+@pytest.fixture
+def no_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every GitHub read of the parent lookup raises: a forge clone must not make one."""
+
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("a forge clone must not read GitHub")
+
+    monkeypatch.setattr(github, "current_repo", refuse)
+    monkeypatch.setattr(github, "graphql", refuse)
+    monkeypatch.setattr(github, "read_json", refuse)
+
+
+def test_forge_task_line_names_its_epic_and_kind(
+    forge: ForgeFake, no_github: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_task(forge, 1, labels=("epic", "ad-hoc"))
+    add_task(forge, 2)
+    forge.deps[1] = [2]
+
+    rc, out, err = _run(["org/repo#2"], capsys)
+
+    assert (rc, out, err) == (0, "org/repo#1 ad-hoc\n", "")
+
+
+def test_forge_bare_ref_resolves_in_the_origin_repo(
+    forge: ForgeFake, no_github: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_task(forge, 1, labels=("epic",))
+    add_task(forge, 2)
+    forge.deps[1] = [2]
+
+    rc, out, _ = _run(["#2", "--json"], capsys)
+
+    assert rc == 0
+    assert json.loads(out) == {
+        "task": "org/repo#2",
+        "epic": "org/repo#1",
+        "kind": "development",
+        "container": "org/repo#1",
+    }
+
+
+def test_forge_task_with_no_parent_prints_none(
+    forge: ForgeFake, no_github: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_task(forge, 2)
+
+    assert _run(["#2"], capsys) == (0, "none\n", "")
+
+
+def test_forge_bare_ref_without_an_origin_exits_1(
+    forge: ForgeFake,
+    no_github: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def no_origin(*_args: object, **_kwargs: object) -> str:
+        raise subprocess.CalledProcessError(2, ["git", "remote", "get-url", "origin"])
+
+    monkeypatch.setattr(git, "remote_url", no_origin)
+
+    rc, out, err = _run(["#2"], capsys)
+
+    assert (rc, out) == (1, "")
+    assert err.startswith("vrg-epic-parent: ")
+    assert "names no single repository" in err
+
+
+def test_forge_two_parents_exit_1(
+    forge: ForgeFake, no_github: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_task(forge, 1, labels=("epic",))
+    add_task(forge, 10, labels=("epic",))
+    add_task(forge, 2)
+    forge.deps[1] = [2]
+    forge.deps[10] = [2]
+
+    rc, out, err = _run(["org/repo#2", "--json"], capsys)
+
+    assert (rc, out) == (1, "")
+    assert err.startswith("vrg-epic-parent: org/repo#2 is a member of more than one")
+
+
+def test_forge_unreadable_task_exits_1(
+    forge: ForgeFake, no_github: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out, err = _run(["org/repo#999"], capsys)
+
+    assert (rc, out) == (1, "")
+    assert err.startswith("vrg-epic-parent: the forge read of org/repo#999 failed")
+
+
+def test_github_task_never_asks_the_forge(
+    graph: FakeSubIssueGraph, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("a GitHub clone must not ask the forge")
+
+    monkeypatch.setattr(trust, "on_forge", lambda: False)
+    monkeypatch.setattr(forge_epics, "task_epic", refuse)
+    monkeypatch.setattr(forge_epics, "current_repo", refuse)
+    graph.add_issue(HEAD, title="Epic: big", labels=["epic", "epic-development"])
+    graph.add_issue(TASK, title="a task")
+    graph.link(HEAD, TASK)
+
+    rc, out, _ = _run(["org/repo#42"], capsys)
+
+    assert (rc, out) == (0, "org/.github#40 development\n")

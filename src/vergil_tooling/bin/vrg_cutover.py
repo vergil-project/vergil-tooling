@@ -34,6 +34,9 @@ and exits 1 if there is any. A
 replay exits 0 when it wrote or found every link, 1 when it refused or the
 forge failed.
 
+A malformed repo name (a ``--forge-org`` or ``--repo`` name, or a graph ref's repo)
+is refused with exit 1 and a message naming it, before any forge write.
+
 The org is always a flag with no default.
 """
 
@@ -41,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import logging
 import sys
 from collections import Counter
@@ -58,6 +62,7 @@ from vergil_tooling.lib.cutover.graph import GraphFileError, read_graph, write_g
 from vergil_tooling.lib.cutover.replay import (
     DecisionsError,
     ReplayError,
+    check_name,
     read_decisions,
     replay,
 )
@@ -87,6 +92,10 @@ def _on_forge(args: argparse.Namespace) -> int:
         accounts = load_accounts(Path(args.accounts))
         graph = read_graph(Path(args.graph))
         kept = read_decisions(None if args.decisions is None else Path(args.decisions))
+        check_name(args.forge_org, "--forge-org")
+        if args.command == "verify":
+            for repo in args.repo:
+                check_name(repo, "--repo")
         client = forge_client()
         if args.command == "replay":
             return _replay(client, graph, args.forge_org, kept)
@@ -100,6 +109,11 @@ def _on_forge(args: argparse.Namespace) -> int:
         ForgeCredentialError,
     ) as exc:
         print(f"vrg-cutover: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, OSError, http.client.HTTPException) as exc:
+        # A backstop: a request the forge client could not form, not a name the
+        # checks above refuse. The message is shown, never swallowed.
+        print(f"vrg-cutover: the forge request was malformed: {exc}", file=sys.stderr)
         return 1
 
 

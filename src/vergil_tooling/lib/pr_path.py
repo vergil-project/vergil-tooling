@@ -147,6 +147,8 @@ from vergil_tooling.lib import (
     coordinated_release,
     design_guard,
     finalize_watch,
+    forge_access,
+    forge_pr_flow,
     git,
     github,
     identity_mode,
@@ -156,6 +158,7 @@ from vergil_tooling.lib import (
     trust,
 )
 from vergil_tooling.lib.develop_clone import clone_url
+from vergil_tooling.lib.forgejo import pulls as forge_pulls
 from vergil_tooling.lib.pr_workflow import batch_rules
 from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.release_groups import pr_check
@@ -204,8 +207,22 @@ _STEP_ERRORS = (
 )
 
 
+#: The failures of a forge push's steps (its reads, the whole-group rule, the gates) that
+#: :func:`_push_to_forge_pr` turns into a :class:`PRPathError` naming the PR.
+_FORGE_STEP_ERRORS = (*_STEP_ERRORS, *forge_pr_flow.FORGE_READ_ERRORS)
+
+
 class PRPathError(RuntimeError):
     """A step of the one PR path could not be completed; the message names the PR."""
+
+
+class UntrustedOpenPRError(PRPathError):
+    """An open PR into develop on the branch is from a fork or by an untrusted author.
+
+    Raised only by :func:`open_develop_pr_url` with ``judge_untrusted=True``: the path
+    does not accept such a PR, so a push to its branch is refused. The PR was judged by
+    its metadata alone, never read.
+    """
 
 
 class ArmingCollisionError(PRPathError):
@@ -440,24 +457,35 @@ def _has_epics_tree(repo_root: Path, rev: str) -> bool:
     return bool(listing)
 
 
+def design_approval_step(command: str | None) -> str:
+    """The next step the guard gives for a change it holds: the approval command for the human.
+
+    The same on a forge clone and on GitHub: ``vrg-design-approval`` posts the approval on
+    either, as the human.
+    """
+    return f"the human runs: {command}"
+
+
 def design_guard_refusal(result: design_guard.GuardResult) -> str:
-    """The refusal for a change the design-source guard holds: its violations and the command."""
+    """The refusal for a change the design-source guard holds: its violations and the next step."""
     changes = ", ".join(f"{change.op} {change.path}" for change in result.violations)
     return (
         f"the design-source guard refuses it: {changes} needs the human's approval first; "
-        f"the human runs: {result.command}"
+        f"{design_approval_step(result.command)}"
     )
 
 
-def _design_guard_refusal(pr: _PR, clone: Path, head: str, *, head_is_local: bool) -> str | None:
-    """Why the design guard refuses *pr*'s change at *head*, ``None`` when it passes.
+def _design_guard_refusal(
+    repo: str, url: str, clone: Path, head: str, *, head_is_local: bool
+) -> str | None:
+    """Why the design guard refuses PR *url*'s change of *repo* at *head*, ``None`` when it passes.
 
     The guard applies to an epics' home (:func:`is_design_home`) with an ``epics/`` tree, and
     compares *head* with the merge base of ``origin/develop`` and *head*. A push's *head* is a
     commit of *clone* that is not on origin, so only develop is fetched; otherwise the head is
     fetched too. A failure to fetch or to judge raises :class:`PRPathError`, never a pass.
     """
-    if not is_design_home(pr.repo):
+    if not is_design_home(repo):
         return None
     try:
         if head_is_local:
@@ -465,15 +493,15 @@ def _design_guard_refusal(pr: _PR, clone: Path, head: str, *, head_is_local: boo
         else:
             _fetch_develop_and_head(clone, head)
     except subprocess.CalledProcessError as exc:
-        msg = f"{pr.snap.url}: the design-source guard cannot fetch {_DEVELOP}: {error_text(exc)}"
+        msg = f"{url}: the design-source guard cannot fetch {_DEVELOP}: {error_text(exc)}"
         raise PRPathError(msg) from exc
     base = f"origin/{_DEVELOP}"
     try:
         if not design_guard_applies(clone, base, head):
             return None
-        result = design_guard.check(pr.repo, clone, base, head, authors=load_trusted_authors())
+        result = design_guard.check(repo, clone, base, head, authors=load_trusted_authors())
     except (design_guard.DesignGuardError, TrustedAuthorsNotConfiguredError, ValueError) as exc:
-        msg = f"{pr.snap.url}: the design-source guard cannot judge it: {error_text(exc)}"
+        msg = f"{url}: the design-source guard cannot judge it: {error_text(exc)}"
         raise PRPathError(msg) from exc
     if not result.violations:
         return None
@@ -489,10 +517,10 @@ def _design_guard_at_arm(pr: _PR, clone: Path | None, head: str) -> str | None:
     if not is_design_home(pr.repo):
         return None
     if clone is not None:
-        return _design_guard_refusal(pr, clone, head, head_is_local=False)
+        return _design_guard_refusal(pr.repo, pr.snap.url, clone, head, head_is_local=False)
     with tempfile.TemporaryDirectory(prefix="vrg-pr-path-") as tmp:
         fresh = _fresh_clone(Path(tmp), pr.repo)
-        return _design_guard_refusal(pr, fresh, head, head_is_local=False)
+        return _design_guard_refusal(pr.repo, pr.snap.url, fresh, head, head_is_local=False)
 
 
 def _require_clone(clone: Path, pr: _PR) -> None:
@@ -918,21 +946,39 @@ class PushResult:
 
 
 def _here() -> tuple[Path, str]:
-    """The clone the push runs from (the current worktree) and its ``origin`` repository."""
+    """The clone the push runs from (the current worktree) and its ``origin`` repository.
+
+    On a forge clone the repository is the forge's ``owner/repo``; on GitHub it is
+    the GitHub one, as it always was.
+    """
     try:
         clone = Path(git.read_output("rev-parse", "--show-toplevel"))
-        origin = github.github_remote_repo(git.remote_url("origin", repo=clone))
+        url = git.remote_url("origin", repo=clone)
     except (subprocess.CalledProcessError, OSError) as exc:
         msg = f"push mode: cannot read the current clone and its origin: {error_text(exc)}"
         raise PRPathError(msg) from exc
+    if trust.on_forge():
+        origin = forge_access.origin_repo(url)
+        kind = "a forge"
+    else:
+        origin = github.github_remote_repo(url)
+        kind = "a GitHub"
     if origin is None:
-        msg = f"push mode: the origin of {clone} is not a GitHub repository"
+        msg = f"push mode: the origin of {clone} is not {kind} repository"
         raise PRPathError(msg)
     return clone, origin
 
 
-def _open_develop_pr(repo: str, branch: str) -> trust.PRRef | None | str:
-    """*branch*'s one open PR into ``develop``, ``None`` for none, or why it cannot be told."""
+def _open_develop_pr(repo: str, branch: str) -> trust.PRRef | forge_pulls.Pull | None | str:
+    """*branch*'s one open PR into ``develop``, ``None`` for none, or why it cannot be told.
+
+    On a forge every open PR into ``develop`` on *branch* is found, whoever opened it and
+    from whichever repository, so that :func:`push_to_open_pr` judges it and refuses a PR
+    the path does not accept: no push reaches such a branch unjudged (the forge's push guard
+    refuses the same pushes). GitHub keeps the trusted, same-repository lookup.
+    """
+    if forge_pr_flow.on_forge():
+        return _open_forge_develop_pr(repo, branch)
     try:
         prs, skipped = trust.prs_for_branch(repo, branch, state="open")
     except _STEP_ERRORS as exc:
@@ -946,7 +992,98 @@ def _open_develop_pr(repo: str, branch: str) -> trust.PRRef | None | str:
     return found[0] if found else None
 
 
-def open_develop_pr_url(branch: str) -> str | None:
+def _open_forge_develop_pr(repo: str, branch: str) -> forge_pulls.Pull | None | str:
+    """The forge's open PRs into develop on *branch*, for :func:`_open_develop_pr`."""
+    try:
+        pulls = forge_pulls.pulls_for_branch(
+            forge_pr_flow.forge_client(), repo, branch, state="open"
+        )
+    except _FORGE_STEP_ERRORS as exc:
+        msg = f"push mode: reading the open PRs on {branch} failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    found = [pull for pull in pulls if pull.status == "open" and pull.base == _DEVELOP]
+    if len(found) > 1:
+        numbers = ", ".join(f"#{pull.number}" for pull in found)
+        return f"{branch} has {len(found)} open PRs into {_DEVELOP} ({numbers})"
+    return found[0] if found else None
+
+
+def _closed_forge_develop_pr(repo: str, branch: str) -> forge_pulls.Pull | None:
+    """The closed or merged PR into develop on *branch* with the highest number, or ``None``.
+
+    For a forge branch with no open PR into develop: such a PR is judged by
+    :func:`push_to_open_pr`, which refuses it as not open, instead of being pushed past.
+    A failed read raises :class:`PRPathError`.
+    """
+    try:
+        pulls = forge_pulls.pulls_for_branch(
+            forge_pr_flow.forge_client(), repo, branch, state="all"
+        )
+    except _FORGE_STEP_ERRORS as exc:
+        msg = f"push mode: reading the PRs on {branch} failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    closed = [pull for pull in pulls if pull.status != "open" and pull.base == _DEVELOP]
+    return max(closed, key=lambda pull: pull.number) if closed else None
+
+
+def _skipped_into_develop(repo: str, skipped: trust.Skipped) -> bool:
+    """Whether the skipped open PR *skipped* (a fork or untrusted author) is into ``develop``.
+
+    Judged by metadata only: its base branch and state, read from GitHub. Its body is never
+    read. A read that fails, or an answer without a base and a state, raises :class:`PRPathError`.
+    """
+    try:
+        data = github.read_json(
+            "pr", "view", str(skipped.number), "--repo", repo, "--json", "baseRefName,state"
+        )
+    except _STEP_ERRORS as exc:
+        msg = (
+            f"push mode: reading the base of PR #{skipped.number} on {repo} failed: "
+            f"{error_text(exc)}"
+        )
+        raise PRPathError(msg) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("baseRefName"), str):
+        msg = f"push mode: gh pr view of PR #{skipped.number} on {repo} gave no base: {data!r}"
+        raise PRPathError(msg)
+    if not isinstance(data.get("state"), str):
+        msg = f"push mode: gh pr view of PR #{skipped.number} on {repo} gave no state: {data!r}"
+        raise PRPathError(msg)
+    return data["baseRefName"] == _DEVELOP and data["state"] == _OPEN
+
+
+def _judged_github_open_develop_pr(repo: str, branch: str) -> trust.PRRef | None | str:
+    """*branch*'s one open PR into develop on GitHub, untrusted ones included, judged by metadata.
+
+    :func:`_open_develop_pr` lists only the same-repo PRs with a trusted author, so an open fork
+    or untrusted-author PR into develop would go unseen and the branch be plain-pushed. This
+    counts those too: the trust layer's skip records for the branch's open PRs, each one's base
+    read by :func:`_skipped_into_develop`. More than one open PR into develop is returned as a
+    reason, as :func:`_open_develop_pr` does; one untrusted PR raises
+    :class:`UntrustedOpenPRError`.
+    """
+    try:
+        prs, skipped = trust.prs_for_branch(repo, branch, state="open")
+    except _STEP_ERRORS as exc:
+        msg = f"push mode: reading the open PRs on {branch} failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    trust.report_skipped(skipped, stream=sys.stderr)
+    found = [pr for pr in prs if pr.state == _OPEN and pr.base == _DEVELOP]
+    untrusted = [skip for skip in skipped if _skipped_into_develop(repo, skip)]
+    numbers = [pr.number for pr in found] + [skip.number for skip in untrusted]
+    if len(numbers) > 1:
+        listed = ", ".join(f"#{number}" for number in numbers)
+        return f"{branch} has {len(numbers)} open PRs into {_DEVELOP} ({listed})"
+    if untrusted:
+        skip = untrusted[0]
+        msg = (
+            f"PR #{skip.number} on {repo} is open into {_DEVELOP} on {branch} and its "
+            f"{skip.field} is {skip.cause}: the one PR path does not accept it"
+        )
+        raise UntrustedOpenPRError(msg)
+    return found[0] if found else None
+
+
+def open_develop_pr_url(branch: str, *, judge_untrusted: bool = False) -> str | None:
     """The URL of *branch*'s open PR into ``develop``, or ``None`` when it has none.
 
     Spec §5.4: the tooling's own pushes (``vrg-reword``, report-ready) ask
@@ -957,12 +1094,39 @@ def open_develop_pr_url(branch: str) -> str | None:
     read, the lookup fails, or the branch has several open PRs into
     ``develop``) it raises :class:`PRPathError`, naming why, and the caller
     refuses the push.
+
+    With *judge_untrusted* on GitHub, every open PR into ``develop`` on the
+    branch counts, a fork or untrusted-author PR included, as on the forge: one
+    such PR raises :class:`UntrustedOpenPRError`, judged by its metadata and never
+    read. A trusted, same-repo PR is found as without the flag. The forge already
+    judges every PR, so the flag changes nothing there.
     """
     _clone, repo = _here()
-    found = _open_develop_pr(repo, branch)
+    if judge_untrusted and not forge_pr_flow.on_forge():
+        found: trust.PRRef | forge_pulls.Pull | None | str = _judged_github_open_develop_pr(
+            repo, branch
+        )
+    else:
+        found = _open_develop_pr(repo, branch)
     if isinstance(found, str):
         msg = f"cannot tell the one open PR into {_DEVELOP} on {branch}: {found}"
         raise PRPathError(msg)
+    return None if found is None else found.url
+
+
+def closed_develop_pr_url(branch: str) -> str | None:
+    """The URL of a closed or merged PR into ``develop`` on *branch*, on a forge, else ``None``.
+
+    Called only when :func:`open_develop_pr_url` found no open PR. A forge branch whose PRs
+    into ``develop`` are all closed or merged is not a plain push: its PR is judged by
+    :func:`push_to_open_pr`, which refuses it as not open. GitHub has no such lookup and
+    returns ``None``, so a GitHub push is unchanged. It fails closed as
+    :func:`open_develop_pr_url` does.
+    """
+    if not forge_pr_flow.on_forge():
+        return None
+    _clone, repo = _here()
+    found = _closed_forge_develop_pr(repo, branch)
     return None if found is None else found.url
 
 
@@ -993,47 +1157,31 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
     ``pushed=False`` with the reason. A step that cannot be
     completed (a read, the provenance check, the whole-group rule's read, the
     push itself) raises :class:`PRPathError`.
+
+    On a forge clone the same path runs on the forge's PR (:func:`_push_to_forge_pr`): the
+    forge's own acceptance rule, the whole-group rule, the gates and the design-source guard,
+    with no GitHub read and no coordinated-release guard. A forge PR is never armed.
     """
     clone, repo = _here()
     found = _open_develop_pr(repo, branch)
     if isinstance(found, str):
         return PushResult(pushed=False, pr_url="", detail=found)
+    if found is None and forge_pr_flow.on_forge():
+        found = _closed_forge_develop_pr(repo, branch)
     if found is None:
         detail = (
             f"{branch} has no open PR into {_DEVELOP}; push mode pushes only to an open PR's branch"
         )
         return PushResult(pushed=False, pr_url="", detail=detail)
-    pr = _read(found.url)
-    url = pr.snap.url
-
-    def refused(detail: str) -> PushResult:
-        return PushResult(pushed=False, pr_url=url, detail=detail)
-
-    reason = _refusal(pr)
-    if reason is not None:
-        return refused(f"the one PR path does not accept it: {reason}")
-    if pr.branch != branch:
-        return refused(f"its head branch is {pr.branch}, not {branch}")
-    found_violations = _violations(url)
-    if found_violations:
-        return refused(f"provenance violations found ({found_violations})")
-    group = _whole_group_refusal(pr)
-    if group is not None:
-        return refused(f"{group}; it was not pushed")
-    coordinated = _coordinated_refusal(pr)
-    if coordinated is not None:
-        return refused(f"{coordinated}; it was not pushed")
-    try:
-        gates = finalize_watch.gates_before_push(
-            pr.snap, branch, clone, head=head, pusher_is_agent=identity_mode.any_agent_signal()
-        )
-    except finalize_watch.FinalizeWatchError as exc:
-        raise PRPathError(str(exc)) from exc
-    if gates:
-        return refused(f"the gates refused the head {head[:12]}: {gates}; it was not pushed")
-    guard = _design_guard_refusal(pr, clone, head, head_is_local=True)
-    if guard is not None:
-        return refused(f"{guard}; it was not pushed")
+    if forge_pr_flow.on_forge():
+        url = found.url
+        refusal = _judge_forge_pr(clone, repo, branch, url, head=head)
+    else:
+        pr = _read(found.url)
+        url = pr.snap.url
+        refusal = _judge_github_pr(pr, clone, branch, head=head)
+    if refusal is not None:
+        return PushResult(pushed=False, pr_url=url, detail=refusal)
     lease_args = () if lease is None else (f"--force-with-lease={branch}:{lease}",)
     try:
         git.run("push", *lease_args, "origin", f"{head}:refs/heads/{branch}")
@@ -1041,6 +1189,92 @@ def push_to_open_pr(branch: str, *, head: str, lease: str | None) -> PushResult:
         msg = f"{url}: pushing {head[:12]} to {branch} failed: {error_text(exc)}"
         raise PRPathError(msg) from exc
     return PushResult(pushed=True, pr_url=url, detail=f"pushed {head[:12]} to {branch}")
+
+
+def _judge_github_pr(pr: _PR, clone: Path, branch: str, *, head: str) -> str | None:
+    """Why the GitHub judgement refuses *pr*'s push of *head* to *branch*, ``None`` when it passes.
+
+    The rules run in :func:`push_to_open_pr`'s order: the path's acceptance, the head branch,
+    the provenance check, the whole-group rule, the coordinated-release guard, the gates at
+    *head* and the design-source guard. A step that cannot be completed raises :class:`PRPathError`.
+    """
+    url = pr.snap.url
+    reason = _refusal(pr)
+    if reason is not None:
+        return f"the one PR path does not accept it: {reason}"
+    if pr.branch != branch:
+        return f"its head branch is {pr.branch}, not {branch}"
+    found_violations = _violations(url)
+    if found_violations:
+        return f"provenance violations found ({found_violations})"
+    group = _whole_group_refusal(pr)
+    if group is not None:
+        return f"{group}; it was not pushed"
+    coordinated = _coordinated_refusal(pr)
+    if coordinated is not None:
+        return f"{coordinated}; it was not pushed"
+    try:
+        gates = finalize_watch.gates_before_push(
+            pr.snap, branch, clone, head=head, pusher_is_agent=identity_mode.any_agent_signal()
+        )
+    except finalize_watch.FinalizeWatchError as exc:
+        raise PRPathError(str(exc)) from exc
+    if gates:
+        return f"the gates refused the head {head[:12]}: {gates}; it was not pushed"
+    guard = _design_guard_refusal(pr.repo, url, clone, head, head_is_local=True)
+    if guard is not None:
+        return f"{guard}; it was not pushed"
+    return None
+
+
+def _judge_forge_pr(clone: Path, repo: str, branch: str, url: str, *, head: str) -> str | None:
+    """Why the forge judgement refuses the push of *head* to *branch* on the forge PR at *url*.
+
+    ``None`` when it passes. It reads the PR from the forge and refuses unless
+    :func:`forge_pr_flow.push_refusal` accepts it. The whole-group rule runs over the PR body's
+    task refs. The gates run at *head* when an agent pushes or an agent wrote the PR
+    (:func:`forge_pr_flow.gates_required`), and the design-source guard after them. The
+    coordinated-release guard is GitHub-only and is not run, and auto-merge and the release lock
+    are never touched: a forge PR waits for the human's merge.
+    """
+    try:
+        _repo, pull = forge_pr_flow.read_pull(url)
+    except forge_pr_flow.FORGE_READ_ERRORS as exc:
+        msg = f"{url}: reading the PR failed: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+
+    authors = load_trusted_authors()
+    reason = forge_pr_flow.push_refusal(pull, branch, authors=authors)
+    if reason is not None:
+        return f"the one PR path does not accept it: {reason}"
+    try:
+        refs = forge_pr_flow.push_task_refs(pull, repo)
+    except ValueError as exc:
+        msg = f"{url}: its task references cannot be read: {error_text(exc)}"
+        raise PRPathError(msg) from exc
+    try:
+        pr_check.check_whole_groups(refs)
+    except batch_rules.BatchRuleError as exc:
+        return f"the whole-group rule refuses it: {exc.detail}; it was not pushed"
+    except _FORGE_STEP_ERRORS as exc:
+        msg = (
+            f"{url}: the whole-group rule cannot judge it: reading its task issues or group "
+            f"records failed: {error_text(exc)}"
+        )
+        raise PRPathError(msg) from exc
+    pusher_is_agent = identity_mode.any_agent_signal()
+    if forge_pr_flow.gates_required(pull, pusher_is_agent=pusher_is_agent, authors=authors):
+        try:
+            gates = forge_pr_flow.gates_refusal(clone, pull, repo, head, authors=authors)
+        except _FORGE_STEP_ERRORS as exc:
+            msg = f"{url}: the gates could not be checked at {head[:12]}: {error_text(exc)}"
+            raise PRPathError(msg) from exc
+        if gates:
+            return f"the gates refused the head {head[:12]}: {gates}; it was not pushed"
+    guard = _design_guard_refusal(repo, url, clone, head, head_is_local=True)
+    if guard is not None:
+        return f"{guard}; it was not pushed"
+    return None
 
 
 #: The remote-tracking ref of ``develop``, which a held PR is rebased onto.

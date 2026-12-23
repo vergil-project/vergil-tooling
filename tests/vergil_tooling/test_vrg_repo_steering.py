@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from vergil_tooling.bin import vrg_repo_steering
-from vergil_tooling.lib import repo_config, repo_steering
+from vergil_tooling.lib import forge_access, repo_config, repo_steering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -216,6 +216,27 @@ def test_empty_own_text_prints_nothing(tree: Path, capsys: Cap) -> None:
 
 def test_session_repo_prints_nothing(tree: Path, capsys: Cap) -> None:
     code = _dispatch(tree, "O/Sess")
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.out == ""
+    assert captured.err == ""
+
+
+_FORGE = "http://forge.home.arpa:3300/"
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured unless a test sets one, so the host's origin file is never read."""
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: None)
+
+
+def test_session_repo_on_forge_prints_nothing(
+    tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: Cap
+) -> None:
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
+    _git(tree / "o" / "sess", "remote", "set-url", "origin", f"{_FORGE}o/sess.git")
+    code = _dispatch(tree, "o/sess")
     captured = capsys.readouterr()
     assert code == 0
     assert captured.out == ""

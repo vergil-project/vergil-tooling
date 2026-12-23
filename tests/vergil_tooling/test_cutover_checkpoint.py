@@ -107,36 +107,36 @@ def test_an_identity_key_missing_on_one_side_is_named(tmp_path: Path) -> None:
     [
         ("{not json", "cannot be read"),
         ("[]", "not a JSON object"),
-        ({"identity": IDENTITY, "sections": {}}, "not format 1"),
-        ({"format": 2, "identity": IDENTITY, "sections": {}}, "not format 1"),
-        ({"format": True, "identity": IDENTITY, "sections": {}}, "not format 1"),
-        ({"format": 1, "sections": {}}, "no identity object"),
-        ({"format": 1, "identity": "org", "sections": {}}, "no identity object"),
-        ({"format": 1, "identity": IDENTITY}, "no sections object"),
-        ({"format": 1, "identity": IDENTITY, "sections": []}, "no sections object"),
+        ({"identity": IDENTITY, "sections": {}}, "not format 2"),
+        ({"format": 1, "identity": IDENTITY, "sections": {}}, "not format 2"),
+        ({"format": True, "identity": IDENTITY, "sections": {}}, "not format 2"),
+        ({"format": 2, "sections": {}}, "no identity object"),
+        ({"format": 2, "identity": "org", "sections": {}}, "no identity object"),
+        ({"format": 2, "identity": IDENTITY}, "no sections object"),
+        ({"format": 2, "identity": IDENTITY, "sections": []}, "no sections object"),
         (
-            {"format": 1, "identity": IDENTITY, "sections": {"repos": 5}},
+            {"format": 2, "identity": IDENTITY, "sections": {"repos": 5}},
             "section 'repos' is malformed",
         ),
         (
             {
-                "format": 1,
+                "format": 2,
                 "identity": IDENTITY,
                 "sections": {"repos": {"done": True, "after": None}},
             },
             "section 'repos' is malformed",
         ),
         (
-            {"format": 1, "identity": IDENTITY, "sections": {"repos": {"items": 1, "done": True}}},
+            {"format": 2, "identity": IDENTITY, "sections": {"repos": {"items": 1, "done": True}}},
             "section 'repos' is malformed",
         ),
         (
-            {"format": 1, "identity": IDENTITY, "sections": {"repos": {"items": [], "done": 1}}},
+            {"format": 2, "identity": IDENTITY, "sections": {"repos": {"items": [], "done": 1}}},
             "section 'repos' is malformed",
         ),
         (
             {
-                "format": 1,
+                "format": 2,
                 "identity": IDENTITY,
                 "sections": {"repos": {"items": [], "done": True, "after": 3}},
             },
@@ -144,7 +144,7 @@ def test_an_identity_key_missing_on_one_side_is_named(tmp_path: Path) -> None:
         ),
         (
             {
-                "format": 1,
+                "format": 2,
                 "identity": IDENTITY,
                 "sections": {"repos": {"items": [], "done": False, "after": None}},
             },

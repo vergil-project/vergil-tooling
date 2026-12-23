@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from unittest.mock import patch
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.vergil_tooling.forge_machine import GUEST_HEADER, ORIGIN, Machine
 from vergil_tooling.lib import git, github, retry
+from vergil_tooling.lib.forgejo.client import ForgeCredentialError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def _completed(returncode: int = 0, stdout: str = "") -> subprocess.CompletedProcess[str]:
@@ -1240,3 +1246,169 @@ def test_run_worktree_remove_of_a_dirty_worktree_raises_and_keeps_it(
         git.run("worktree", "remove", str(wt))
     assert excinfo.value.returncode == 128
     assert wt.is_dir()
+
+
+# -- the forge credential in a forge clone (#5932) -----------------------------
+
+_FORGE_ORIGIN = "vergil_tooling.lib.git.forge_access.forge_origin_for"
+
+
+@pytest.fixture
+def github_lookups() -> Iterator[dict[str, MagicMock]]:
+    """Patch every GitHub token lookup; a forge clone must reach none of them."""
+    with (
+        patch("vergil_tooling.lib.git.github.get_installation_token") as installation,
+        patch("vergil_tooling.lib.git.github.repo_installation_token") as repo,
+        patch("vergil_tooling.lib.git.github.registered_token", return_value=None) as registered,
+    ):
+        yield {"installation": installation, "repo": repo, "registered": registered}
+
+
+def _assert_no_github_lookup(lookups: dict[str, MagicMock]) -> None:
+    for mock in lookups.values():
+        mock.assert_not_called()
+
+
+def test_forge_clone_fetch_pins_the_locale_and_never_looks_up_a_github_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_lookups: dict[str, MagicMock]
+) -> None:
+    monkeypatch.delenv("LC_ALL", raising=False)
+    Machine(tmp_path, monkeypatch, guest=False)
+    with patch(_FORGE_ORIGIN, return_value=ORIGIN):
+        env = git._git_env(("fetch", "origin"))
+    _assert_no_github_lookup(github_lookups)
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["LC_ALL"] == "C"
+    assert "GIT_CONFIG_KEY_0" not in env
+
+
+def test_forge_clone_push_is_not_given_a_github_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_lookups: dict[str, MagicMock]
+) -> None:
+    monkeypatch.delenv("LC_ALL", raising=False)
+    Machine(tmp_path, monkeypatch, guest=False)
+    with patch(_FORGE_ORIGIN, return_value=ORIGIN):
+        env = git._git_env(("push", "origin", "main"))
+    _assert_no_github_lookup(github_lookups)
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert "LC_ALL" not in env
+    assert "GIT_CONFIG_KEY_0" not in env
+
+
+def test_forge_clone_dash_c_form_checks_the_named_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_lookups: dict[str, MagicMock]
+) -> None:
+    Machine(tmp_path, monkeypatch, guest=False)
+    with patch(_FORGE_ORIGIN, return_value=ORIGIN) as m_origin:
+        env = git._git_env(("-C", "/some/clone", "ls-remote", "--heads", "origin"))
+    m_origin.assert_called_once_with(Path("/some/clone"))
+    _assert_no_github_lookup(github_lookups)
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_forge_clone_without_dash_c_checks_the_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_lookups: dict[str, MagicMock]
+) -> None:
+    Machine(tmp_path, monkeypatch, guest=False)
+    monkeypatch.chdir(tmp_path)
+    with patch(_FORGE_ORIGIN, return_value=ORIGIN) as m_origin:
+        git._git_env(("fetch", "origin"))
+    m_origin.assert_called_once_with(Path.cwd())
+    _assert_no_github_lookup(github_lookups)
+
+
+def test_guest_forge_clone_gets_the_guest_token_as_an_extra_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_lookups: dict[str, MagicMock]
+) -> None:
+    Machine(tmp_path, monkeypatch, guest=True)
+    with patch(_FORGE_ORIGIN, return_value=ORIGIN):
+        env = git._git_env(("fetch", "origin"))
+    _assert_no_github_lookup(github_lookups)
+    assert env["GIT_CONFIG_KEY_0"] == f"http.{ORIGIN}.extraHeader"
+    assert env["GIT_CONFIG_VALUE_0"] == GUEST_HEADER
+    assert env["LC_ALL"] == "C"
+
+
+def test_guest_forge_push_run_passes_the_forge_env_to_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_lookups: dict[str, MagicMock]
+) -> None:
+    Machine(tmp_path, monkeypatch, guest=True)
+    with (
+        patch(_FORGE_ORIGIN, return_value=ORIGIN),
+        patch("vergil_tooling.lib.git.progress") as m_progress,
+    ):
+        git.run("push", "origin", "main")
+    _assert_no_github_lookup(github_lookups)
+    env = m_progress.run.call_args.kwargs["env"]
+    assert env["GIT_CONFIG_VALUE_0"] == GUEST_HEADER
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_guest_forge_ls_remote_read_output_passes_the_forge_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_lookups: dict[str, MagicMock]
+) -> None:
+    Machine(tmp_path, monkeypatch, guest=True)
+    with (
+        patch(_FORGE_ORIGIN, return_value=ORIGIN),
+        patch("vergil_tooling.lib.git.subprocess.run") as mock_run,
+    ):
+        mock_run.return_value = _completed(stdout="")
+        git.read_output("ls-remote", "--heads", "origin")
+    _assert_no_github_lookup(github_lookups)
+    env = mock_run.call_args.kwargs["env"]
+    assert env["GIT_CONFIG_VALUE_0"] == GUEST_HEADER
+
+
+def test_github_clone_still_takes_the_github_token_path(
+    github_lookups: dict[str, MagicMock],
+) -> None:
+    github_lookups["installation"].return_value = "ghs_github"
+    with (
+        patch(_FORGE_ORIGIN, return_value=None),
+        patch("vergil_tooling.lib.git.forge_git.auth_env") as m_forge_env,
+    ):
+        env = git._git_env(("fetch", "origin"))
+    m_forge_env.assert_not_called()
+    github_lookups["installation"].assert_called_once_with()
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    assert "Authorization: Basic" in env["GIT_CONFIG_VALUE_0"]
+
+
+def test_github_clone_dash_c_still_takes_the_repos_github_token(
+    github_lookups: dict[str, MagicMock],
+) -> None:
+    github_lookups["repo"].return_value = "ghs_other"
+    with patch(_FORGE_ORIGIN, return_value=None) as m_origin:
+        env = git._git_env(("-C", "/gh/clone", "push", "origin", "main"))
+    m_origin.assert_called_once_with(Path("/gh/clone"))
+    github_lookups["repo"].assert_called_once_with("/gh/clone")
+    assert "Authorization: Basic" in env["GIT_CONFIG_VALUE_0"]
+
+
+def test_unusable_guest_forge_token_fails_naming_its_path_and_never_looks_up_github(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github_lookups: dict[str, MagicMock]
+) -> None:
+    machine = Machine(tmp_path, monkeypatch, guest=True, token=False)
+    with (
+        patch(_FORGE_ORIGIN, return_value=ORIGIN),
+        patch("vergil_tooling.lib.git.progress") as m_progress,
+        pytest.raises(ForgeCredentialError) as exc,
+    ):
+        git.run("push", "origin", "main")
+    assert str(machine.guest_token_path) in str(exc.value)
+    m_progress.run.assert_not_called()
+    _assert_no_github_lookup(github_lookups)
+    assert machine.human_token_path not in machine.read
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("status",), ("remote", "get-url", "origin"), ("-C", "/r", "log", "-1")],
+)
+def test_local_commands_never_check_for_a_forge_origin(
+    args: tuple[str, ...], github_lookups: dict[str, MagicMock]
+) -> None:
+    with patch(_FORGE_ORIGIN) as m_origin:
+        git._git_env(args)
+    m_origin.assert_not_called()
+    _assert_no_github_lookup(github_lookups)

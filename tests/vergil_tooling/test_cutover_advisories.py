@@ -157,7 +157,7 @@ def test_moved_original_skipped_exit_0(monkeypatch: pytest.MonkeyPatch) -> None:
         calls = fake.requests
     assert summary.skipped_moved == [A]
     assert summary.refused == [] and summary.written == 0 and summary.closed == 0
-    assert not calls
+    assert [r[:2] for r in calls] == [("GET", "/api/v1/user")]
     assert gh.read == []
 
 
@@ -259,6 +259,90 @@ def test_text_read_once_for_several_issues_and_not_when_present(
         _fold(fake)
         _fold(fake)
     assert gh.read == [A]
+
+
+def _marker_comment(ghsa: str, *, author: str, fake: ForgeFake, number: int = 1) -> None:
+    fake.add_comment(number, f"{advisories.marker(ghsa)}\nS\n\nD", author=author)
+
+
+def test_a_marker_posted_by_the_folding_account_is_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        _marker_comment(A, author="agent", fake=fake)
+        summary = _fold(fake)
+        posts = fake.calls("POST")
+    assert (summary.written, summary.present) == (0, 1)
+    assert not posts
+
+
+@pytest.mark.parametrize("poster", ["Ghost", "mallory"])
+def test_a_marker_posted_by_another_account_is_not_present(
+    monkeypatch: pytest.MonkeyPatch, poster: str
+) -> None:
+    _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        _marker_comment(A, author=poster, fake=fake)
+        summary = _fold(fake)
+        bodies = [c["body"] for c in fake.comments[1]]
+    assert (summary.written, summary.present) == (1, 0)
+    assert len(bodies) == 2
+    assert bodies[1].startswith(f"{advisories.marker(A)}\n")
+
+
+def test_a_marker_posted_by_the_folding_account_in_another_case_is_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        _marker_comment(A, author="AGENT", fake=fake)
+        summary = _fold(fake)
+    assert (summary.written, summary.present) == (0, 1)
+
+
+def test_the_folding_account_is_the_forge_user_read_once_per_fold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),)), _adv(B, tracking=(_gh(2),))])
+    with ForgeFake() as fake:
+        fake.login = "robot"
+        fake.add_issue(1)
+        fake.add_issue(2)
+        first = _fold(fake)
+        reads = [r for r in fake.calls("GET") if r[1] == "/api/v1/user"]
+        summary = _fold(fake)
+        reads_after = [r for r in fake.calls("GET") if r[1] == "/api/v1/user"]
+    assert len(reads) == 1
+    assert len(reads_after) == 2
+    assert (first.written, first.present) == (2, 0)
+    assert (summary.written, summary.present) == (0, 2)
+
+
+def test_a_failed_user_read_fails_the_fold(monkeypatch: pytest.MonkeyPatch) -> None:
+    _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.force("GET", "/api/v1/user", 500, {"message": "down"})
+        with pytest.raises(ForgejoError, match="/user"):
+            _fold(fake)
+        assert not fake.calls("POST")
+
+
+@pytest.mark.parametrize("answer", [["agent"], {"id": 1}, {"login": ""}, {"login": 7}])
+def test_a_user_read_without_a_login_fails_the_fold(
+    monkeypatch: pytest.MonkeyPatch, answer: object
+) -> None:
+    _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.force("GET", "/api/v1/user", 200, answer)
+        with pytest.raises(ForgejoError, match="did not name a login"):
+            _fold(fake)
+        assert not fake.calls("POST")
 
 
 def test_forge_org_remaps_refs(monkeypatch: pytest.MonkeyPatch) -> None:

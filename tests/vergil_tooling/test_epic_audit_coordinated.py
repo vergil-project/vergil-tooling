@@ -24,7 +24,7 @@ import pytest
 from tests.vergil_tooling import reported_stubs as stubs
 from tests.vergil_tooling.repo_owner_stubs import make_origins, make_run, record
 from vergil_tooling.bin import vrg_finalize_pr
-from vergil_tooling.lib import epic_audit, epics, github, issue_body, proxies, trust
+from vergil_tooling.lib import develop_clone, epic_audit, epics, github, issue_body, proxies, trust
 from vergil_tooling.lib.pr_workflow import reported, submission
 from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
 from vergil_tooling.lib.pr_workflow.state import WorkflowState
@@ -258,7 +258,7 @@ def test_coordinated_task_unreadable_owner_raises(scenario: _Scenario) -> None:
     # An ownership ref that is present but unreadable is held: the window cannot be told,
     # so the task is never read as not owned.
     scenario.tasks.update(_coord())
-    with transport.scratch(TOOLING, RuntimeError) as where:
+    with transport.scratch(TOOLING, RuntimeError, origin=develop_clone.clone_url(TOOLING)) as where:
         sha = transport.build(
             where, "not json", owner_refs.OWNER_FILE, "vergil: repo owner", write_error=RuntimeError
         )

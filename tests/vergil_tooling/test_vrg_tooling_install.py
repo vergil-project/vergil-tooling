@@ -535,7 +535,7 @@ def test_an_unreadable_export_raises(stubs: Path, monkeypatch: pytest.MonkeyPatc
 def test_main_reports_the_install(stubs: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert vrg_tooling_install.main([_TAG]) == 0
     out = capsys.readouterr().out
-    assert f"vrg-tooling-install: installed {_TAG} (commit {STUB_SHA})" in out
+    assert f"vrg-tooling-install: installed {_TAG} (commit {STUB_SHA}) from GitHub\n" == out
 
 
 def test_main_reports_a_failure(
@@ -587,7 +587,7 @@ def test_main_reports_a_branch_with_its_commit(
     monkeypatch.setenv("STUB_LS_REMOTE", f"{STUB_SHA}\trefs/heads/develop\n")
     assert vrg_tooling_install.main(["develop"]) == 0
     out = capsys.readouterr().out
-    assert f"vrg-tooling-install: installed develop (commit {STUB_SHA})" in out
+    assert f"vrg-tooling-install: installed develop (commit {STUB_SHA}) from GitHub\n" == out
 
 
 def test_main_reports_the_exact_tag_a_line_installs(
@@ -596,7 +596,7 @@ def test_main_reports_the_exact_tag_a_line_installs(
     monkeypatch.setattr(tooling_install, "git_ls_remote", _line_listing(STUB_SHA))
     assert vrg_tooling_install.main(["v2.1"]) == 0
     out = capsys.readouterr().out
-    assert f"vrg-tooling-install: installed {_TAG} (commit {STUB_SHA})" in out
+    assert f"vrg-tooling-install: installed {_TAG} (commit {STUB_SHA}) from GitHub\n" == out
 
 
 # -- --from-forge (epic vergil-project/.github#2172, task 7) ------------------------------------
@@ -645,13 +645,32 @@ def test_main_from_forge_without_an_origin_file_exits(
 
 
 def test_main_without_from_forge_installs_from_github_as_before(
-    stubs: Path, monkeypatch: pytest.MonkeyPatch
+    stubs: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("STUB_LS_REMOTE", f"{STUB_SHA}\trefs/heads/develop\n")
 
     assert vrg_tooling_install.main(["develop"]) == 0
 
     assert all("forge.home.arpa" not in " ".join(call) for call in _calls(stubs, "git"))
+    assert capsys.readouterr().out.endswith(" from GitHub\n")
+
+
+def test_the_success_line_names_the_source_both_ways(
+    stubs: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Every success line names where it came from: GitHub by default, the forge
+    # with --from-forge (the forge line keeps its wording).
+    Machine(stubs.parent, monkeypatch, guest=False)
+    monkeypatch.setenv("STUB_LS_REMOTE", f"{STUB_SHA}\trefs/heads/develop\n")
+
+    assert vrg_tooling_install.main(["develop"]) == 0
+    assert vrg_tooling_install.main(["--from-forge", "develop"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        f"vrg-tooling-install: installed develop (commit {STUB_SHA}) from GitHub",
+        f"vrg-tooling-install: installed develop (commit {STUB_SHA}) from the forge",
+    ]
 
 
 def test_the_help_names_from_forge(capsys: pytest.CaptureFixture[str]) -> None:

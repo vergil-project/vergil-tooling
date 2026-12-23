@@ -20,6 +20,17 @@ The main modules under `src/vergil_tooling/lib/`:
 
 - **`git.py`**: git subprocess wrappers.
 - **`github.py`**: `gh` CLI subprocess wrappers.
+- **`github_remote.py`**: the parser of GitHub remote URLs (which URLs are on
+  github.com, and the `owner/repo` each names), a standard-library-only leaf
+  that `github.py` and `forge_access.py` both import, so neither imports the other.
+- **`forge_pr_flow.py`**: the forge branch of the PR tools
+  (`vrg-pr-workflow`, `vrg-submit-pr`, `vrg-finalize-pr` and `vrg-pr-await`)
+  on a clone whose `origin` is on the local Forgejo forge
+  (`forge_access.py` and `trust.py` decide that). It names a clone's repo
+  and a PR (a forge URL, or a number in the clone's repo), opens a PR with no
+  auto-merge and adopts the one a failed create left, and watches a PR to its
+  merge, close or deadline on the forge's own poll. The GitHub reads stay in
+  `github.py`, which the forge branch never calls.
 - **`trust.py`**: the trust layer, the one place a behaviour-driving read
   of GitHub content happens (a body, comments, reviews, edit history,
   event actors, closing references, or a PR found by its head branch).
@@ -66,6 +77,10 @@ The main modules under `src/vergil_tooling/lib/`:
 - **`proxies.py`**: the proxy epic's link to its primary, read from the
   proxy's `Primary:` body line (from a body the trust layer trusts) and the
   primary's trusted `Proxy:` comments (`epics.is_proxy` is the label test every development-epic check skips).
+- **`forge_epics.py`**: the epic reads on the local forge (spec §7.11): an
+  epic's members are the issues it depends on, and a task's epic is the one
+  `epic` or `archive` issue that depends on it. `epics.task_epic` and
+  `vrg-epic-audit --epic` use it on a forge clone; GitHub clones never do.
 - **`epic_audit.py`**, **`intake_route.py`** and **`queue_view.py`** build
   on `epics.py`: the `vrg-epic-audit` drift report and orphan pass, the
   `vrg-intake-route` mechanics and route table, and the `vrg-queue` views

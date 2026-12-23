@@ -21,7 +21,16 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from vergil_tooling.lib import branch_names, git, github, trust, worktree_log
+from vergil_tooling.lib import (
+    branch_names,
+    forge_access,
+    forge_pr_flow,
+    git,
+    github,
+    trust,
+    worktree_log,
+)
+from vergil_tooling.lib.forgejo import pulls as forge_pulls
 from vergil_tooling.lib.pr_workflow.errors import WorkflowError
 from vergil_tooling.lib.pr_workflow.local_transport import LocalFileTransport
 from vergil_tooling.lib.process_errors import error_text, failure_message
@@ -30,7 +39,10 @@ from vergil_tooling.lib.release.resume import _open_release_issues, _trusted_rel
 from vergil_tooling.lib.release_lock import refs
 from vergil_tooling.lib.release_lock.model import ReleaseLockError
 from vergil_tooling.lib.repo_init import prompt_choice, prompt_multi_choice
-from vergil_tooling.lib.trusted_authors import TrustedAuthorsNotConfiguredError
+from vergil_tooling.lib.trusted_authors import (
+    TrustedAuthorsNotConfiguredError,
+    load_trusted_authors,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -203,10 +215,22 @@ def branch_prs(branch: str, *, state: Literal["open", "all"]) -> list[trust.PRRe
     (GHSA-r4j2-cwcp-xg56): a fork PR on the same branch name, or a PR whose
     author holds no role, never matches. Each one skipped is reported on
     stderr, metadata only. A read failure raises :class:`trust.TrustReadError`.
+    On a forge clone the repo is the forge slug of its origin, and a clone whose
+    origin names no repo raises :class:`BranchPRError`.
     """
-    prs, skipped = trust.prs_for_branch(github.current_repo(), branch, state=state)
+    repo = _forge_slug() if trust.on_forge() else github.current_repo()
+    prs, skipped = trust.prs_for_branch(repo, branch, state=state)
     trust.report_skipped(skipped, stream=sys.stderr)
     return prs
+
+
+def _forge_slug() -> str:
+    """The forge ``owner/repo`` of this clone's ``origin``; none raises :class:`BranchPRError`."""
+    slug = forge_access.origin_repo(git.remote_url("origin"))
+    if slug is None:
+        msg = "the origin of this clone names no forge repository: no PR lookup is possible"
+        raise BranchPRError(msg)
+    return slug
 
 
 def _open_pr_of(branch: str, prs: Iterable[trust.PRRef]) -> trust.PRRef | None:
@@ -234,17 +258,65 @@ def closed_pr_for_branch(branch: str) -> trust.PRRef | None:
 
     Merge evidence for the finalize branch sweep (issue #1445): a fork PR
     closed on the same branch name is no evidence (GHSA-r4j2-cwcp-xg56).
+    The lookup is by branch name only, also on a forge: a forge PR whose head
+    branch is deleted is not found here (see :func:`_resolve_pr_state`).
     """
     return _latest_closed_pr_of(branch_prs(branch, state="all"))
 
 
-def _resolve_pr_state(branch: str) -> tuple[int | None, str | None, str | None]:
+def recorded_pr_number(worktree: Path) -> int | None:
+    """The PR number *worktree*'s ``.vergil/pr-workflow.json`` records as submitted, or ``None``.
+
+    A worktree with no record, or one not yet submitted, has none. A record
+    that cannot be read, or whose ``pr_number`` is not a number, raises
+    :class:`BranchPRError` naming the worktree: it is never taken for "no PR".
+    """
+    try:
+        state = LocalFileTransport(worktree).read()
+    except (WorkflowError, OSError) as exc:
+        msg = f"could not read the PR record of {worktree}: {exc}"
+        raise BranchPRError(msg) from exc
+    if state is None or state.submitted is None:
+        return None
+    number = state.submitted.get("pr_number")
+    if number is None:
+        return None
+    if not isinstance(number, int) or isinstance(number, bool):
+        msg = f"the PR record of {worktree} names no PR number: {number!r}"
+        raise BranchPRError(msg)
+    return number
+
+
+def worktree_of_pr_number(number: int, repo_root: Path) -> Worktree | None:
+    """The one canonical worktree whose PR record says it submitted PR *number*, or ``None``.
+
+    The forge's branch name for a PR whose head branch is deleted is no longer
+    the branch (``refs/pull/<N>/head``), so the number, recorded by submit, is
+    what names the branch. Several worktrees recording *number* raise
+    :class:`BranchPRError`.
+    """
+    found = [wt for wt in list_worktrees(repo_root) if recorded_pr_number(wt.path) == number]
+    if len(found) > 1:
+        paths = ", ".join(str(wt.path) for wt in found)
+        msg = f"more than one worktree records PR #{number}: {paths}"
+        raise BranchPRError(msg)
+    return found[0] if found else None
+
+
+def _resolve_pr_state(
+    branch: str, worktree: Path | None = None
+) -> tuple[int | None, str | None, str | None]:
     """Resolve ``(pr_number, pr_state, pr_head_sha)`` for *branch*.
 
     An open PR wins; otherwise the most recent closed/merged PR, with its
     ``MERGED`` or ``CLOSED`` state; otherwise ``(None, None, None)`` for a
     branch with no PR. Only same-repo PRs with a trusted author count
     (:func:`branch_prs`), and several open PRs raise :class:`BranchPRError`.
+
+    On a forge, a branch whose head is deleted has no PR by name (the forge
+    reports ``refs/pull/<N>/head``), so when *worktree* is given and the
+    name finds no PR, the PR its record names is read instead
+    (:func:`_forge_pr_state_by_number`).
 
     ``pr_head_sha`` is the closed/merged PR's head commit, used to confirm
     the PR actually corresponds to the branch's current tip rather than a
@@ -258,7 +330,38 @@ def _resolve_pr_state(branch: str) -> tuple[int | None, str | None, str | None]:
     closed = _latest_closed_pr_of(prs)
     if closed is not None:
         return closed.number, closed.state, closed.head_oid
+    if worktree is not None and trust.on_forge():
+        return _forge_pr_state_by_number(worktree)
     return None, None, None
+
+
+def _forge_pr_state_by_number(worktree: Path) -> tuple[int | None, str | None, str | None]:
+    """The state of the forge PR *worktree*'s record names, read by its number.
+
+    Only a same-repo PR with a trusted author counts, as the branch lookup
+    counts them: any other is reported and not counted. A failed read raises
+    :class:`BranchPRError` naming the PR.
+    """
+    number = recorded_pr_number(worktree)
+    if number is None:
+        return None, None, None
+    try:
+        pull = forge_pulls.get_pull(forge_pr_flow.forge_client(), _forge_slug(), number)
+        judgement = forge_pr_flow.author_judgement(pull, authors=load_trusted_authors())
+        status = pull.status
+    except forge_pr_flow.FORGE_READ_ERRORS as exc:
+        msg = f"could not read PR #{number} recorded by {worktree}: {exc}"
+        raise BranchPRError(msg) from exc
+    if not pull.same_repo or judgement.role is None:
+        print(
+            f"  PR #{number} recorded by {worktree} is not a same-repo PR with a trusted "
+            "author; it is not counted",
+            file=sys.stderr,
+        )
+        return None, None, None
+    if status == "open":
+        return number, "OPEN", None
+    return number, status.upper(), pull.head_sha
 
 
 def _lookup_failure(exc: Exception) -> str:
@@ -380,7 +483,7 @@ def gather_worktree_status(
 
     detail: str | None = None
     try:
-        pr_number, pr_state, pr_head_sha = _resolve_pr_state(worktree.branch)
+        pr_number, pr_state, pr_head_sha = _resolve_pr_state(worktree.branch, worktree.path)
     except _LOOKUP_ERRORS as exc:
         detail = _lookup_failure(exc)
         return _with_workflow(

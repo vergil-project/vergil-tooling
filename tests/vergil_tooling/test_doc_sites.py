@@ -181,3 +181,49 @@ def test_repo_origin_none_off_github(tmp_path: Path, url: str | None) -> None:
 def test_repo_origin_git_failure_raises(tmp_path: Path) -> None:
     with pytest.raises(subprocess.CalledProcessError):
         doc_sites.repo_org(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "http://forge.home.arpa:3300/vergil-project/vergil-tooling.git",
+            ("vergil-project", "vergil-tooling"),
+        ),
+        (
+            "http://forge.home.arpa:3300/vergil-project/vergil-tooling",
+            ("vergil-project", "vergil-tooling"),
+        ),
+        (
+            "http://forge.home.arpa:3300/Vergil-Project/vergil-tooling/",
+            ("vergil-project", "vergil-tooling"),
+        ),
+    ],
+)
+def test_repo_origin_on_forge(
+    tmp_path: Path, forge_home: Path, url: str, expected: tuple[str, str]
+) -> None:
+    repo = _repo(tmp_path / "clone", url)
+    assert doc_sites.repo_origin(repo) == expected
+    assert doc_sites.repo_org(repo) == expected[0]
+
+
+def test_repo_origin_on_forge_naming_no_repo_raises(tmp_path: Path, forge_home: Path) -> None:
+    repo = _repo(tmp_path / "clone", "http://forge.home.arpa:3300/a/b/c")
+    with pytest.raises(ValueError, match="names no single repository") as excinfo:
+        doc_sites.repo_origin(repo)
+    assert "forge.home.arpa" not in str(excinfo.value)
+    with pytest.raises(ValueError, match="names no single repository"):
+        doc_sites.repo_org(repo)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://other.home.arpa:3300/vergil-project/vergil-tooling.git"],
+)
+def test_repo_origin_none_off_the_forge_and_github(
+    tmp_path: Path, forge_home: Path, url: str
+) -> None:
+    repo = _repo(tmp_path / "clone", url)
+    assert doc_sites.repo_origin(repo) is None
+    assert doc_sites.repo_org(repo) is None

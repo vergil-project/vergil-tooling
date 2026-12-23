@@ -39,6 +39,7 @@ from vergil_tooling.lib.config import CONFIG_FILE
 from vergil_tooling.lib.github import LISTING_LIMIT as LISTING_LIMIT
 from vergil_tooling.lib.github import EpicListTruncatedError as EpicListTruncatedError
 from vergil_tooling.lib.github import refuse_truncated as refuse_truncated
+from vergil_tooling.lib.issue_ref import IssueRef as IssueRef
 from vergil_tooling.lib.labels import ensure_labels
 from vergil_tooling.lib.process_errors import error_text
 
@@ -46,19 +47,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
 log = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class IssueRef:
-    """A cross-repo issue coordinate."""
-
-    owner: str
-    repo: str
-    number: int
-
-    @property
-    def slug(self) -> str:
-        return f"{self.owner}/{self.repo}#{self.number}"
 
 
 @dataclass(frozen=True)
@@ -963,7 +951,7 @@ def _checked_state(raw: object, ref: IssueRef) -> str:
     return str(raw)
 
 
-def _head_kind(head: IssueRef, labels: set[str]) -> str:
+def head_kind(head: IssueRef, labels: set[str]) -> str:
     """The kind of the epic *head*, whose labels are *labels*; no kind is guessed.
 
     A head that lacks ``epic``, is itself a continuation, or carries the
@@ -985,8 +973,11 @@ def _head_kind(head: IssueRef, labels: set[str]) -> str:
 def task_epic(task: IssueRef) -> TaskEpic:
     """*task*'s epic and kind, keyed off its **native** parent and read through the chain.
 
-    The chain-aware form of reading a task's native parent and that parent's
-    labels (epic vergil-project/.github#1609, ``vrg-epic-parent``): a task
+    On a forge clone (:func:`trust.on_forge`) the epic is the one epic or
+    archive issue that depends on the task, read by
+    :func:`forge_epics.task_epic` (spec §7.11); GitHub is never asked then.
+    On GitHub, the chain-aware form of reading a task's native parent and that
+    parent's labels (epic vergil-project/.github#1609, ``vrg-epic-parent``): a task
     linked in a continuation is reported under its chain's head, with the
     head's kind. Like :func:`native_parent_of` and the PR refusal
     (:func:`unbuildable_parent_kind`), it never falls back to a body
@@ -996,6 +987,11 @@ def task_epic(task: IssueRef) -> TaskEpic:
     archive (its ``archive`` label) is :data:`ARCHIVE_KIND`; neither is a
     chain, so neither is walked. Chain drift and failed reads raise.
     """
+    if trust.on_forge():
+        # Lazy: forge_epics imports this module, and the forge path is one clone's choice.
+        from vergil_tooling.lib import forge_epics
+
+        return forge_epics.task_epic(task)
     data: Any = github.graphql(_PARENT_WITH_LABELS_QUERY, id=_node_id(task))
     node = (data or {}).get("node") or {}
     state = _checked_state(node.get("state"), task)
@@ -1021,7 +1017,7 @@ def task_epic(task: IssueRef) -> TaskEpic:
     return TaskEpic(
         task=task,
         epic=head,
-        kind=_head_kind(head, head_labels),
+        kind=head_kind(head, head_labels),
         container=container,
         state=state,
     )
@@ -1062,7 +1058,7 @@ def epic_kind(epic: IssueRef) -> EpicKind:
         return EpicKind(epic, NOT_EPIC_KIND, state)
     head = _chain_head(epic, labels)
     head_labels = labels if head == epic else _labels(head)
-    return EpicKind(head, _head_kind(head, head_labels), state)
+    return EpicKind(head, head_kind(head, head_labels), state)
 
 
 class EpicRefusalError(Exception):

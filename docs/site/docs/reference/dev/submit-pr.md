@@ -320,6 +320,20 @@ that passes is pushed. Push mode never changes the PR's auto-merge: it is left a
 `vrg-finalize-pr` judges no head of an open PR: the path is where every
 new head is judged.
 
+On a forge clone (`origin` is on the local Forgejo forge, see
+[On a forge clone](../../guides/git-workflow.md#on-a-forge-clone)) push mode
+runs the same path against the forge's PR, and the forge's PR is never
+armed. It reads the PR from the forge and refuses unless the PR is open, into
+`develop`, from this repo (not a fork), with its head ref equal to the
+branch and a trusted forge account as its author. The whole-group rule runs
+over the task issues the PR body links. The merge-review gates run when an
+agent pushes or an agent wrote the PR, judging `origin/develop...HEAD` with
+`origin/develop` the only thing fetched, and the design-source guard runs as
+on GitHub. The coordinated-release guard is GitHub-only and is not run. There
+is no auto-merge and no release lock on a forge: the PR keeps waiting for the
+human's merge, and the state the push reports says so. A relay branch
+argument, and `--release`, are still refused on a forge.
+
 The path's gates, here and when it arms a PR, judge a head this way:
 
 - **They refuse another repo's clone.** The gates are judged on local git

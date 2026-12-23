@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.vergil_tooling import forge_epic_world
+from tests.vergil_tooling.forgejo_fake import OWNER, REPO, ForgeFake
 from vergil_tooling.lib import design_approval, design_guard, epics, github, trust
 from vergil_tooling.lib.design_approval import ApprovedChange
 from vergil_tooling.lib.design_guard import Change, DesignGuardError
@@ -21,7 +23,7 @@ from vergil_tooling.lib.rulings.comments import IssueComment, Stream
 from vergil_tooling.lib.trusted_authors import TrustedAuthors
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 HUMAN = "h"
@@ -581,3 +583,77 @@ def test_unapproved_without_open_at_judges_the_epic_as_it_stands_now(
     world.states[12] = "CLOSED"
     assert design_guard.unapproved(HOME, [_CHANGE], authors=AUTHORS) == []
     assert closed_at == {}
+
+
+# --- a forge clone: the epic's state is read from the forge ----------------------------
+
+FORGE_HOME = f"{OWNER}/{REPO}"
+
+
+def _no_github(*_args: object, **_kwargs: object) -> object:
+    raise AssertionError("a forge clone must not read the epic from GitHub")
+
+
+@pytest.fixture
+def forge(world: World, monkeypatch: pytest.MonkeyPatch) -> Iterator[ForgeFake]:
+    """Epic 12 on the fake forge, open, with its approvals on the same fixture's comments.
+
+    GitHub's epic reads are replaced by a failure, so a forge judgement that reached
+    GitHub would show here.
+    """
+    monkeypatch.setattr(epics, "issue_state", _no_github)
+    monkeypatch.setattr(epics, "issue_closed_at", _no_github)
+
+    def read_stream(repo: str, issue: int, authors: object = None, **_kw: object) -> Stream:
+        assert (repo, issue) == (FORGE_HOME, 12)
+        return Stream(comments=list(world.comments), all_ids=frozenset())
+
+    monkeypatch.setattr(comments, "read_stream", read_stream)
+    yield from forge_epic_world.wired_forge(monkeypatch)
+
+
+def _forge_epic(forge: ForgeFake, state: str = "open") -> None:
+    forge.add_issue(12, repo=REPO, labels=("epic",), state=state)
+
+
+def test_forge_open_epic_needs_an_approval(world: World, forge: ForgeFake) -> None:
+    _forge_epic(forge)
+    _modify_plan(world, "# Plan\n\nBody v2\n")
+    found = _changes(world)
+    assert design_guard.unapproved(FORGE_HOME, found, authors=AUTHORS) == found
+
+
+def test_forge_closed_epic_is_not_guarded(world: World, forge: ForgeFake) -> None:
+    _forge_epic(forge, state="closed")
+    _modify_plan(world, "# Plan\n\nBody v2\n")
+    assert design_guard.unapproved(FORGE_HOME, _changes(world), authors=AUTHORS) == []
+
+
+def test_forge_approved_change_passes(world: World, forge: ForgeFake) -> None:
+    _forge_epic(forge)
+    _modify_plan(world, "# Plan\n\nBody v2\n")
+    world.approve(_changes(world))
+    assert design_guard.unapproved(FORGE_HOME, _changes(world), authors=AUTHORS) == []
+
+
+def test_forge_state_read_failure_raises_never_passes(world: World, forge: ForgeFake) -> None:
+    _forge_epic(forge)
+    _modify_plan(world, "# Plan\n\nBody v2\n")
+    forge.force("GET", f"/api/v1/repos/{OWNER}/{REPO}/issues/12", 500, {"message": "boom"})
+    with pytest.raises(DesignGuardError, match=r"the forge read of org/repo#12 failed"):
+        design_guard.unapproved(FORGE_HOME, _changes(world), authors=AUTHORS)
+
+
+def test_forge_unknown_state_raises_never_passes(world: World, forge: ForgeFake) -> None:
+    _forge_epic(forge, state="merged")
+    _modify_plan(world, "# Plan\n\nBody v2\n")
+    with pytest.raises(DesignGuardError, match="'merged'"):
+        design_guard.unapproved(FORGE_HOME, _changes(world), authors=AUTHORS)
+
+
+def test_forge_open_at_is_refused_never_guessed(world: World, forge: ForgeFake) -> None:
+    """The forge keeps no close time, so the audit's judgement at a merge time is refused."""
+    _forge_epic(forge)
+    _modify_plan(world, "# Plan\n\nBody v2\n")
+    with pytest.raises(DesignGuardError, match="the forge keeps no close time"):
+        design_guard.unapproved(FORGE_HOME, _changes(world), authors=AUTHORS, open_at=_MERGED)

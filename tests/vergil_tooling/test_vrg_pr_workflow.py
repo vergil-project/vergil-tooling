@@ -765,7 +765,29 @@ def test_report_ready_push_refused_on_open_pr_branch(
     assert "https://github.com/acme/tools/pull/7" in err
     assert "vrg-submit-pr --push" in err
     assert "nothing was pushed or recorded" in err
-    per_issue["open_pr"].assert_called_once_with("feature/10-batch-x")
+    per_issue["open_pr"].assert_called_once_with("feature/10-batch-x", judge_untrusted=True)
+    _assert_nothing_recorded(ready_clone, relay)
+
+
+def test_report_ready_refuses_branch_with_open_untrusted_pr(
+    ready_clone: Path,
+    rules: MagicMock,
+    relay: MagicMock,
+    per_issue: dict[str, MagicMock],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # An open fork or untrusted-author PR into develop is refused by metadata alone.
+    _branch(ready_clone, "feat: one thing")
+    per_issue["open_pr"].side_effect = pr_path.UntrustedOpenPRError(
+        "PR #9 on acme/tools is open into develop on feature/10-batch-x and its author is "
+        "untrusted: the one PR path does not accept it"
+    )
+    assert _report("10") == 1
+    err = capsys.readouterr().err
+    assert "feature/10-batch-x has an open untrusted-author or fork PR into develop" in err
+    assert "PR #9 on acme/tools" in err
+    assert "nothing was pushed or recorded" in err
+    per_issue["open_pr"].assert_called_once_with("feature/10-batch-x", judge_untrusted=True)
     _assert_nothing_recorded(ready_clone, relay)
 
 

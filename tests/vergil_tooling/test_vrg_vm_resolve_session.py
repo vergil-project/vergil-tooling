@@ -11,10 +11,21 @@ from typing import Any
 
 import pytest
 
+from tests.vergil_tooling.planning_home_world import (
+    configure_forge,
+    forge_hosted_home,
+    no_forge_configured,
+)
 from vergil_tooling.bin import vrg_vm_resolve_session as r
 from vergil_tooling.lib import epics
 
 UTC = datetime.UTC
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured here, so the label check reads GitHub as it always has."""
+    no_forge_configured(monkeypatch)
 
 
 def test_last_activity_reads_last_timestamped_entry(tmp_path: Path) -> None:
@@ -746,6 +757,69 @@ def test_label_refused_launches_nothing(
     assert _resolve("p", label="epic-implement-5") == 1
     assert store.reserved == []
     assert capture_exec == []
+
+
+def _no_github_read(_ref: epics.IssueRef) -> None:
+    msg = "a label whose home cannot be checked must not read GitHub"
+    raise AssertionError(msg)
+
+
+@pytest.mark.parametrize("label", ["epic-implement-5", "epic-create-9"])
+def test_label_check_refuses_a_forge_hosted_home(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+    label: str,
+) -> None:
+    forge_hosted_home(monkeypatch, tmp_path / "roots", "vergil-project")
+    monkeypatch.setattr(epics, "epic_kind", _no_github_read)
+    monkeypatch.setattr(epics, "task_epic", _no_github_read)
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("vergil-project/tooling", label=label) == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    err = capsys.readouterr().err
+    assert f"label {label!r} cannot be checked" in err
+    assert "forge-hosted" in err
+    assert "#5947" in err
+
+
+@pytest.mark.parametrize("label", ["epic-implement-5", "epic-create-9"])
+def test_label_check_refuses_an_undeterminable_home(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capture_exec: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+    label: str,
+) -> None:
+    configure_forge(monkeypatch, [tmp_path / "no-clone-here"])
+    monkeypatch.setattr(epics, "epic_kind", _no_github_read)
+    monkeypatch.setattr(epics, "task_epic", _no_github_read)
+    store = _StubStore(None)
+    monkeypatch.setattr(r, "_store", lambda *_a: store)
+    assert _resolve("vergil-project/tooling", label=label) == 1
+    assert capture_exec == []
+    assert store.reserved == []
+    err = capsys.readouterr().err
+    assert "cannot tell where the home of vergil-project/.github is" in err
+
+
+def test_label_check_passes_a_temporary_label_on_a_forge_hosted_home(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capture_exec: list[list[str]],
+) -> None:
+    # A temporary label names no issue, so the home is never asked about.
+    forge_hosted_home(monkeypatch, tmp_path / "roots", "vergil-project")
+    monkeypatch.setattr(epics, "epic_kind", _no_github_read)
+    monkeypatch.setattr(r, "_store", lambda *_a: _StubStore(None))
+    monkeypatch.setattr(r, "_new_session_id", lambda: "SID")
+    assert _resolve("vergil-project/tooling", label="adhoc-spike") == 0
+    assert capture_exec == [
+        ["claude", "--session-id", "SID", "-n", "adhoc-spike:vergil-project/tooling"]
+    ]
 
 
 # --- plan_resume (seam-based exact-name attach, issue #2607) ---

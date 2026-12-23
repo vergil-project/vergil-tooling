@@ -23,7 +23,7 @@ from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.ref_store import transport
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from contextlib import AbstractContextManager
     from pathlib import Path
 
@@ -35,11 +35,10 @@ class RefOps(Protocol):
     """The ref primitives a history reads and writes through, bound to no error class.
 
     The signatures are those of :mod:`.transport` with its failure classes
-    already given, as a store's own ref module exposes them.
+    already given, as a store's own ref module exposes them. The scratch
+    repository is not among them: the history makes its own, with the origin
+    its caller gave it.
     """
-
-    def scratch(self, repo: str, error: type[Exception]) -> AbstractContextManager[Path]:
-        """A scratch repository whose origin is *repo*."""
 
     def remote_sha(self, where: Path, ref: str) -> str | None:
         """The sha *ref* has on origin, ``None`` when absent."""
@@ -71,9 +70,6 @@ class _BoundTransport:
     def __init__(self, read_error: type[Exception], write_error: type[Exception]) -> None:
         self._read = read_error
         self._write = write_error
-
-    def scratch(self, repo: str, error: type[Exception]) -> AbstractContextManager[Path]:
-        return transport.scratch(repo, error)
 
     def remote_sha(self, where: Path, ref: str) -> str | None:
         return transport.remote_sha(where, ref, read_error=self._read)
@@ -115,6 +111,10 @@ class AppendedHistory:
     raises *read_error* on any failure; an append raises *write_error*. The ref
     primitives come from *ops* (a store's own ref module, so that its patches
     apply here too), or from :mod:`.transport` bound to the two error classes.
+
+    *origin_url* names the URL a repo's history lives on, given the repo
+    (``<owner>/<repo>``). It is required: the history never assumes where its
+    refs are.
     """
 
     def __init__(
@@ -127,6 +127,7 @@ class AppendedHistory:
         *,
         read_error: type[Exception],
         write_error: type[Exception],
+        origin_url: Callable[[str], str],
         ops: RefOps | None = None,
     ) -> None:
         self.ref = ref
@@ -136,7 +137,12 @@ class AppendedHistory:
         self.message_prefix = message_prefix
         self.read_error = read_error
         self.write_error = write_error
+        self._origin_url = origin_url
         self._ops: RefOps = ops if ops is not None else _BoundTransport(read_error, write_error)
+
+    def _scratch(self, repo: str, error: type[Exception]) -> AbstractContextManager[Path]:
+        """A scratch repository whose origin is the one *origin_url* names for *repo*."""
+        return transport.scratch(repo, error, origin=self._origin_url(repo))
 
     def _check(self, entry: Mapping[str, str | list[str]]) -> None:
         if entry.get("action") not in self.actions:
@@ -173,7 +179,7 @@ class AppendedHistory:
 
     def read(self, repo: str) -> list[dict[str, str | list[str]]]:
         """Every entry in *repo*'s history, oldest first; *read_error* on any failure."""
-        with self._ops.scratch(repo, self.read_error) as where:
+        with self._scratch(repo, self.read_error) as where:
             if self._ops.remote_sha(where, self.ref) is None:
                 return []
             tip = self._ops.fetch(where, self.ref)
@@ -219,7 +225,7 @@ class AppendedHistory:
         self._check(entry)
         text = json.dumps(dict(entry), indent=2, sort_keys=True) + "\n"
         message = f"{self.message_prefix} {entry['action']}"
-        with self._ops.scratch(repo, self.write_error) as where:
+        with self._scratch(repo, self.write_error) as where:
             for _attempt in range(_APPEND_ATTEMPTS):
                 tip = self._tip(where)
                 built = self._ops.build(where, text, self.filename, message, parent=tip)

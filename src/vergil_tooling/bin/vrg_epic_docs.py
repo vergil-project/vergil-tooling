@@ -37,6 +37,11 @@ bodies and writes nothing.
 The whole run, reads and writes, happens under the epic owner's App token
 (``github.target_org``). See :mod:`vergil_tooling.lib.epic_docs` for the
 section's format.
+
+In a clone whose ``origin`` is on the local forge, both subcommands refuse with
+a named message and exit 1, before any read or write: the Documents section is
+an epic-body feature of GitHub, and it has no forge path yet. ``--help`` and a
+usage error are answered as usual.
 """
 
 from __future__ import annotations
@@ -47,7 +52,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import design_sources, epic_docs, epics, github, trust
+from vergil_tooling.lib import design_sources, epic_docs, epics, github, issue_body, trust
 from vergil_tooling.lib.cli import cli_main
 from vergil_tooling.lib.trusted_authors import (
     TrustedAuthorsNotConfiguredError,
@@ -59,10 +64,19 @@ if TYPE_CHECKING:
 
 _PROG = "vrg-epic-docs"
 
+_FORGE_REFUSAL = (
+    f"{_PROG}: this clone's origin is on the local forge; the Documents section of an epic"
+    " body has no forge path yet; nothing was edited."
+)
+
 
 @cli_main
 def main(argv: list[str] | None = None) -> int:
+    # Parsing first, so --help and a usage error answer as they always do.
     args = parse_args(argv)
+    if trust.on_forge():
+        print(_FORGE_REFUSAL, file=sys.stderr)
+        return 1
     if args.command == "backfill":
         return _run_backfill(f"{args.org}/.github", apply=args.apply)
     try:
@@ -164,14 +178,14 @@ def _set(epic: epics.IssueRef, paths: dict[str, design_sources.DocPath | None]) 
         epic_docs.write_body(epic.owner, epic.repo, epic.number, new_body)
     except github.MissingGitHubTokenError:
         raise
-    except github.GitHubAPIError as exc:
+    except issue_body.WRITE_ERRORS as exc:
         _report_failed_write(epic.slug, exc)
         return 1
     print(f"{epic.slug}: {'changed' if current is not None else 'added'} the Documents section")
     return 0
 
 
-def _report_failed_write(slug: str, exc: github.GitHubAPIError) -> None:
+def _report_failed_write(slug: str, exc: Exception) -> None:
     """Name a failed body write. The client retries, so the edit may have landed."""
     print(
         f"{_PROG}: {slug}: the edit may not have been applied ({exc}); re-run to confirm",
@@ -315,7 +329,7 @@ def _backfill_one(  # noqa: PLR0913 - the run's shared lookups, passed rather th
         return outcome
     try:
         epic_docs.write_body(owner, repo, number, new_body)
-    except github.GitHubAPIError as exc:
+    except issue_body.WRITE_ERRORS as exc:
         if isinstance(exc, github.MissingGitHubTokenError):
             raise
         _report_failed_write(slug, exc)

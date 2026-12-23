@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from vergil_tooling.lib import (
     epics,
+    planning_home,
     platform_env,
     session_store,
     shared_paths,
@@ -125,6 +126,11 @@ def _run_sweep(
 ) -> int:
     open_ids = session_store.open_session_ids(Path.home() / ".claude")
     now = _now()
+    try:
+        for org in orgs:
+            planning_home.require_github_home(org)
+    except planning_home.PlanningHomeError as exc:
+        return _error(str(exc))
     reports: dict[str, SweepReport] = {}
     for org in orgs:
         try:
@@ -134,7 +140,7 @@ def _run_sweep(
         except transcript_sweep.SweepStopped as stop:
             reports[org] = stop.report
             break
-        except shared_paths.SharedPathsError as exc:
+        except (shared_paths.SharedPathsError, planning_home.PlanningHomeError) as exc:
             return _error(str(exc))
     stopped = next((r.stopped for r in reports.values() if r.stopped is not None), None)
     if args.json:
@@ -164,7 +170,11 @@ def _run_archive(
         )
     except transcript_sweep.SweepStopped as stop:
         report = stop.report
-    except (transcript_sweep.ArchiveRefusedError, shared_paths.SharedPathsError) as exc:
+    except (
+        transcript_sweep.ArchiveRefusedError,
+        shared_paths.SharedPathsError,
+        planning_home.PlanningHomeError,
+    ) as exc:
         return _error(str(exc))
     except transcript_sweep.AUTH_ERRORS:
         raise

@@ -80,7 +80,76 @@ def test_read_json(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
     assert data["ref"] == f"{_SLUG}#1"
     assert data["labels"] == ["a", "b"]
     assert data["original_author"] == "out"
-    assert data["comments"] == [{"id": 1, "body": "c", "author": "agent", "original_author": None}]
+    assert data["comments"] == [
+        {
+            "id": 1,
+            "body": "c",
+            "author": "agent",
+            "original_author": None,
+            "migrated": False,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("author", "original", "migrated"),
+    [
+        ("Ghost", "", True),
+        ("migrator", "", True),
+        ("migrator", "out", False),
+        ("agent", "", False),
+    ],
+)
+def test_read_json_flags_unknown_authorship_of_the_issue(
+    fake: ForgeFake,
+    capsys: pytest.CaptureFixture[str],
+    author: str,
+    original: str,
+    migrated: bool,
+) -> None:
+    fake.add_issue(1, author=author, original_author=original)
+
+    rc, out, _ = _run(["read", f"{_SLUG}#1", "--json"], capsys)
+
+    assert rc == 0
+    assert json.loads(out)["migrated"] is migrated
+
+
+def test_read_json_flags_unknown_authorship_of_each_comment(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1)
+    fake.add_comment(1, "ghost words", author="Ghost")
+    fake.add_comment(1, "migrated words", author="migrator")
+    fake.add_comment(1, "kept words", author="migrator", original_author="stranger")
+    fake.add_comment(1, "fleet words", author="agent")
+
+    _, out, _ = _run(["read", f"{_SLUG}#1", "--json"], capsys)
+
+    comments = json.loads(out)["comments"]
+    assert [cm["migrated"] for cm in comments] == [True, True, False, False]
+    assert [cm["author"] for cm in comments] == ["Ghost", "migrator", "migrator", "agent"]
+
+
+def test_read_text_names_no_author_for_unknown_authorship(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1, body="B", author="Ghost")
+    fake.add_comment(1, "ghost words", author="Ghost")
+    fake.add_comment(1, "migrated words", author="migrator")
+    fake.add_comment(1, "kept words", author="migrator", original_author="stranger")
+    fake.add_comment(1, "fleet words", author="agent")
+
+    rc, out, _ = _run(["read", f"{_SLUG}#1"], capsys)
+
+    assert rc == 0
+    assert "-- body by unknown author (migrated; posted as Ghost)\nB" in out
+    assert "by unknown author (migrated; posted as Ghost)\nghost words" in out
+    assert "by unknown author (migrated; posted as migrator)\nmigrated words" in out
+    assert "by migrator (original author: stranger)\nkept words" in out
+    assert "by agent\nfleet words" in out
+    assert "by Ghost\n" not in out
+    assert "by migrator\n" not in out
 
 
 def test_create_with_epic_adds_membership(
@@ -140,6 +209,43 @@ def test_create_names_the_issue_when_a_later_step_fails(
     assert rc == 1
     assert out == ""
     assert f"created {_SLUG}#100, not finished" in err
+
+
+def test_create_names_the_created_issue_when_its_label_fails(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    fake.force("POST", f"/api/v1/repos/{_SLUG}/issues/100/labels", 422, {"message": "no label"})
+    rc, out, err = _run(
+        ["create", "--repo", _SLUG, "--title", "T", "--body-file", _body(tmp_path),
+         "--label", "nope"],
+        capsys,
+    )  # fmt: skip
+    assert (rc, out) == (1, "")
+    assert "vrg-forge-issue:" in err
+    assert f"issue {_SLUG}#100 was created, but labelling it failed" in err
+
+
+def test_read_of_a_reshaped_row_exits_1_naming_the_field(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1)
+    fake.issues[1]["user"]["login"] = None
+    rc, out, err = _run(["read", f"{_SLUG}#1"], capsys)
+    assert (rc, out) == (1, "")
+    assert "vrg-forge-issue:" in err
+    assert f"{_SLUG}#1" in err
+    assert "null 'login'" in err
+
+
+def test_read_of_a_comment_count_mismatch_exits_1(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1)
+    fake.add_comment(1, "one", author="agent")
+    fake.issues[1]["comments"] = 2
+    rc, out, err = _run(["read", f"{_SLUG}#1"], capsys)
+    assert (rc, out) == (1, "")
+    assert "returned 1 comments, but the issue says it has 2" in err
 
 
 def test_comment(fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
@@ -233,3 +339,207 @@ def test_dep_arguments_are_checked(argv: list[str], capsys: pytest.CaptureFixtur
         vrg_forge_issue.parse_args(argv)
     assert exc.value.code == 2
     assert "dep add and remove take a blocker" in capsys.readouterr().err
+
+
+@pytest.fixture()
+def listed(fake: ForgeFake) -> ForgeFake:
+    """Three items: an open issue, a closed issue and an open pull request."""
+    fake.add_issue(1, title="Alpha fix", labels=("epic",), body="about parsers")
+    fake.add_issue(2, title="Beta", state="closed", labels=("epic", "x"))
+    fake.add_issue(3, title="Gamma pull", pull=True)
+    return fake
+
+
+def test_list_prints_every_item_by_default(
+    listed: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out, err = _run(["list", "--repo", _SLUG], capsys)
+    assert (rc, err) == (0, "")
+    assert out == (
+        f"{_SLUG}#1\topen\tAlpha fix\n{_SLUG}#2\tclosed\tBeta\n{_SLUG}#3\topen\tGamma pull\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "numbers"),
+    [
+        (["--state", "open"], [1, 3]),
+        (["--state", "closed"], [2]),
+        (["--label", "epic"], [1, 2]),
+        (["--label", "epic", "--label", "x"], [2]),
+        (["--search", "PARSERS"], [1]),
+        (["--kind", "pulls"], [3]),
+        (["--kind", "issues", "--state", "closed"], [2]),
+        ([], [1, 2, 3]),
+    ],
+)
+def test_list_applies_its_filters(
+    listed: ForgeFake, capsys: pytest.CaptureFixture[str], extra: list[str], numbers: list[int]
+) -> None:
+    rc, out, _ = _run(["list", "--repo", _SLUG, *extra], capsys)
+    assert rc == 0
+    assert [line.split("\t")[0] for line in out.splitlines()] == [f"{_SLUG}#{n}" for n in numbers]
+
+
+def test_list_json_gives_one_object_per_item(
+    listed: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listed.add_issue(4, title="Delta", author="Ghost", labels=("b", "a"))
+    rc, out, _ = _run(["list", "--repo", _SLUG, "--json", "--kind", "issues"], capsys)
+    assert rc == 0
+    assert json.loads(out) == [
+        {
+            "ref": f"{_SLUG}#1",
+            "title": "Alpha fix",
+            "state": "open",
+            "labels": ["epic"],
+            "author": "agent",
+            "original_author": None,
+            "migrated": False,
+            "is_pull": False,
+        },
+        {
+            "ref": f"{_SLUG}#2",
+            "title": "Beta",
+            "state": "closed",
+            "labels": ["epic", "x"],
+            "author": "agent",
+            "original_author": None,
+            "migrated": False,
+            "is_pull": False,
+        },
+        {
+            "ref": f"{_SLUG}#4",
+            "title": "Delta",
+            "state": "open",
+            "labels": ["a", "b"],
+            "author": "Ghost",
+            "original_author": None,
+            "migrated": True,
+            "is_pull": False,
+        },
+    ]
+
+
+def test_list_json_of_no_items_is_an_empty_list(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out, _ = _run(["list", "--repo", _SLUG, "--json"], capsys)
+    assert (rc, json.loads(out)) == (0, [])
+
+
+def test_list_with_a_bad_repo_exits_1(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
+    rc, out, err = _run(["list", "--repo", "norepo"], capsys)
+    assert (rc, out) == (1, "")
+    assert "must be <owner>/<repo>" in err
+
+
+def test_list_of_a_failed_read_exits_1(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.force("GET", f"/api/v1/repos/{_SLUG}/issues", 500, {"message": "down"})
+    rc, out, err = _run(["list", "--repo", _SLUG], capsys)
+    assert (rc, out) == (1, "")
+    assert "/issues" in err
+    assert "500" in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["list", "--repo", _SLUG, "--state", "merged"],
+        ["list", "--repo", _SLUG, "--kind", "pull"],
+        ["ensure-label", "--repo", _SLUG],
+    ],
+)
+def test_new_subcommand_arguments_are_checked(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        vrg_forge_issue.parse_args(argv)
+    assert exc.value.code == 2
+
+
+def test_edit_replaces_the_body_from_a_file(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    fake.add_issue(1, body="old", labels=("keep",))
+    rc, out, _ = _run(["edit", f"{_SLUG}#1", "--body-file", _body(tmp_path, "new\nbody")], capsys)
+    assert (rc, out) == (0, "")
+    assert fake.issues[1]["body"] == "new\nbody"
+    assert fake.issues[1]["labels"] == [{"name": "keep", "id": 1}]
+
+
+def test_edit_reads_the_body_from_stdin(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.add_issue(1)
+    monkeypatch.setattr("sys.stdin", io.StringIO("from stdin"))
+    assert _run(["edit", f"{_SLUG}#1", "--body-file", "-"], capsys)[0] == 0
+    assert fake.issues[1]["body"] == "from stdin"
+
+
+def test_edit_of_a_missing_issue_exits_1(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    rc, _, err = _run(["edit", f"{_SLUG}#9", "--body-file", _body(tmp_path)], capsys)
+    assert rc == 1
+    assert "/issues/9" in err
+
+
+def test_edit_with_an_unreadable_file_exits_1(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    fake.add_issue(1, body="old")
+    rc, _, err = _run(["edit", f"{_SLUG}#1", "--body-file", str(tmp_path / "none")], capsys)
+    assert rc == 1
+    assert "none" in err
+    assert fake.issues[1]["body"] == "old"
+
+
+def test_reopen_sets_a_closed_issue_open(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1, state="closed")
+    assert _run(["reopen", f"{_SLUG}#1"], capsys) == (0, "", "")
+    assert fake.issues[1]["state"] == "open"
+
+
+def test_reopen_of_a_missing_issue_exits_1(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, out, err = _run(["reopen", f"{_SLUG}#9"], capsys)
+    assert (rc, out) == (1, "")
+    assert "/issues/9" in err
+
+
+def test_ensure_label_says_created_or_exists(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1, labels=("epic",))
+    rc, out, err = _run(["ensure-label", "--repo", _SLUG, "epic", "bug"], capsys)
+    assert (rc, err) == (0, "")
+    assert out == "exists epic\ncreated bug\n"
+    assert fake.calls("POST")[0][3] == {"name": "bug", "color": "#ededed", "description": ""}
+
+
+def test_ensure_label_takes_a_colour_and_description(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["ensure-label", "--repo", _SLUG, "--color", "#00ff00", "--description", "d", "new"]
+    assert _run(argv, capsys)[0] == 0
+    assert fake.calls("POST")[0][3] == {"name": "new", "color": "#00ff00", "description": "d"}
+
+
+def test_ensure_label_of_a_refused_create_exits_1(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.force("POST", f"/api/v1/repos/{_SLUG}/labels", 422, {"message": "bad colour"})
+    rc, out, err = _run(["ensure-label", "--repo", _SLUG, "bug"], capsys)
+    assert (rc, out) == (1, "")
+    assert "vrg-forge-issue:" in err
+    assert "bad colour" in err
+
+
+def test_ensure_label_with_a_bad_repo_exits_1(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc, _, err = _run(["ensure-label", "--repo", "org", "bug"], capsys)
+    assert rc == 1
+    assert "must be <owner>/<repo>" in err

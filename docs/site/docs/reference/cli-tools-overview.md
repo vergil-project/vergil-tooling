@@ -44,6 +44,8 @@ which cannot reword. It is bounded:
   base branch (`origin/develop`, or `origin/main` for a `release/*` branch)
   and refuses to run on `develop`, `main` or a `release/*` branch, so it
   never rewrites shared or merged history.
+- **Named branch only**: it refuses a detached HEAD, which has no branch to
+  push to, before anything is rewritten or pushed.
 - **Own identity only**: it refuses a commit whose author email differs
   from the current git identity unless `--allow-foreign-author` is passed.
 - **Force-with-lease**: when the branch is already on origin, the rewrite is
@@ -92,6 +94,8 @@ the refspecs name (a bare push by its `@{push}` target, else its
 upstream), and every push under `refs/vergil/release-lock` is refused;
 both fail closed and have no bypass (see
 [Push to an Open PR's Branch](../guides/permission-model.md#push-to-an-open-prs-branch)).
+On GitHub, an open fork or untrusted-author PR into `develop` counts as an open PR
+too, judged by its metadata alone.
 It protects origin, not the local checkout: `reset`,
 `clean`, a pathspec `checkout` and `rebase -i --autosquash` run only on a
 branch that is neither protected nor frozen, and fail closed when the
@@ -173,6 +177,15 @@ gh call, so an old gh is refused the same way there too.
 | Status | Active |
 
 ### vrg-submit-pr
+
+**On a forge clone** (`origin` on the local Forgejo forge): the gates run as
+they do on GitHub, and the PR opens on the forge with no auto-merge, so the
+human merges it. No release lock is read and `--release` is refused. Push
+mode (`--push`, `--force-with-lease`) pushes a fix to the open forge PR's
+branch, judged as on GitHub (the coordinated-release guard is GitHub-only), and
+the PR keeps waiting for the human's merge. Branch arguments (the relay path)
+are refused before anything is pushed or opened: push a new branch with
+`vrg-git` and submit it from its worktree.
 
 Create standards-compliant pull requests. Template mode pushes the
 current branch and opens a PR from `.vergil/pr-workflow.json`. **Relay
@@ -257,6 +270,12 @@ the main clone.
 | Status | Active |
 
 ### vrg-pr-workflow
+
+**On a forge clone** the handoff is the same, with the PR on the forge: the
+PR's base, head and `Closes` references that `batch-check` reads come from
+the forge, and the PR that `vrg-submit-pr` opens has no auto-merge, so the
+human merges it. The release lock gate is skipped, since a forge has no
+release lock and releases are the human's there.
 
 Record and manage the PR handoff state in `.vergil/pr-workflow.json` —
 the oracle `vrg-submit-pr` reads. `report-ready` writes the PR metadata
@@ -415,6 +434,15 @@ otherwise.
 | Status | Active |
 
 ### vrg-pr-await
+
+**On a forge clone**, or for a forge PR URL, it waits for the human to merge
+the PR on the forge and reads no GitHub state and no release lock. The PR is a
+forge URL or a number in this clone's repo. It polls every 15 seconds until the
+PR merges, closes or the `$VRG_FINALIZE_DEADLINE` passes, and prints the same
+JSON keys with `merge_state_status` null and the lists empty. Exit 0 is a
+merge; exit 1 is `closed` or `timed_out` (the human has not merged it); exit 2
+is a forge read, credential or configuration failure. Exit 6 is never used on
+a forge.
 
 Block until a pull request submitted with auto-merge on merges, or can no
 longer merge as it stands, then print the outcome as JSON. Used by the
@@ -596,6 +624,9 @@ A group's membership is the latest `release-group <id> rev <n>` record in the
 epic's comments, read only from the `human` and `agents` roles; a conflict,
 an out-of-order revision, an edited record or a malformed one refuses that
 group, and an outsider's edit of an epic comment refuses the whole epic.
+
+In a forge clone (`origin` on the local Forgejo forge) it is refused: a
+coordinated release group is GitHub-only, so run it from a GitHub clone.
 
 - `list --epic <owner>/<repo>#<N>` prints one line per group,
   `G1 rev 3: <ref> <ref>` or `G2 rev 2: dissolved`; `--group <id>` narrows it
@@ -1009,6 +1040,15 @@ validation or a release. See the
 
 ### vrg-finalize-pr
 
+**On a forge clone** the watch waits for the human to merge each listed PR
+on the forge: there is no auto-merge and no release lock to read, and a PR
+is never merged or re-armed by the tool. The settle phase closes the PR's
+`Closes` issues that the forge left open itself, with a completion comment.
+It skips the security advisory sync (security records are issues on a
+forge, so there is nothing to sync) and the CD run check (a forge has no CD
+workflow run), and `--release` is refused. A PR closed without a merge ends
+`failed: closed`; one still open at the deadline ends `timed out`.
+
 Watch a batch of auto-merging pull requests, then settle `develop` once
 (epic vergil-project/.github#1218). It never merges a PR and never turns
 auto-merge off: `vrg-submit-pr` turned auto-merge on, and GitHub
@@ -1224,6 +1264,20 @@ An item from a trusted role left out this way is reported on stderr as
 (not-accepted)`, never as untrusted content; under GitHub Actions it is
 counted on a line of its own.
 
+**On a forge origin:** when the clone's `origin` is on the local forge, one
+item is read from the forge, not from GitHub. Each author is judged by the
+forge account's login alone, compared exactly against the `human` and
+`agents` lists: there is no account-type check, no `[bot]` or `app/` is
+stripped, and there is no automation role. `Ghost`, and a migrated item with
+no recorded original author, are untrusted; the original GitHub author a
+migration recorded never grants trust. The forge keeps no edit history, so no
+edit is judged and no comment is reported as edited. A comment count the
+forge does not confirm is a read failure (exit 1), never a partial read.
+`--pr` and a search or list are not supported on a forge origin yet: each
+exits 1 with an `ERROR:` line and reads nothing. The relay-ref read the PR
+workflow makes is refused there too, naming the origin, because the forge
+carries no GitHub author link to judge by.
+
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_issue_read` |
@@ -1312,6 +1366,11 @@ display only: the design sources are read from the home's tree (see
 existence is not checked. Hand-written document lines elsewhere in the body
 are removed, and a body that is already correct is not edited. The skills run
 it when an epic is created and at each docs PR handoff.
+
+In a clone whose `origin` is on the local forge, both subcommands refuse by
+name and exit 1 before any read or write: the Documents section is an epic-body
+feature of GitHub, and it has no forge path yet. `--help` and a usage error are
+answered as usual.
 
 `backfill --org ORG` writes the section on every epic of the org's
 `.github`, open and closed. It skips the standing
@@ -1444,6 +1503,13 @@ A write rewrites only the block: every other byte of the body is kept, and
 the block takes the line ending the body already uses (GitHub's web editor
 saves `\r\n`). A write that would not change the body is skipped.
 
+In a forge clone, whose `origin` is on the local Forgejo forge, the write and
+the reconcile comment go to the forge, not GitHub: an edit of the issue body,
+and a comment on the issue. The read is still the trust layer's. A forge error on the write is reported as the GitHub
+one is, with the same "the edit may not have been applied" message and exit 1.
+A forge credential refused before any request exits 1 with its path and
+"nothing was written". A forge call is never retried.
+
 Every operation reads the body through the trust layer, and counts it only
 when its author and every editor are trusted. A box a trusted human ticks in
 the web UI is a trusted edit; a body an outsider edited (a ticked box
@@ -1516,8 +1582,11 @@ cross-org link on an open issue, a `Blocked-by:` naming a PR, two issues that
 block each other) and every outside item by kind and author, never by text.
 With `--check` it writes nothing; without it, it writes the link graph file to
 `--out` once no problem remains. The fleet's accounts and their GitHub account
-types come from the `--accounts` TOML file, never from code. The org is a flag
-with no default.
+types come from the `--accounts` TOML file, never from code. An account may also
+give its `forge_login` and GitHub numeric `github_id`, both or neither. The graph
+records each fleet item's author login and numeric ID, and Capture refuses a fleet
+item with no ID or with an ID that differs from the accounts file's. The org is a
+flag with no default.
 
 A read keeps its progress in a state file, `--state` (default: `--out` with
 `.state` appended), saved after each page it reads. A read cut short, by the
@@ -1530,8 +1599,11 @@ rate-limit budget of each page is logged at info level on stderr.
 `vrg-cutover fold-advisories` writes every GitHub security advisory of the org,
 in every state, onto the Forgejo issues it tracks: one comment whose first line
 is `<!-- advisory: <GHSA-id> -->` followed by the advisory's summary and
-description, and the `security` label. An issue that already carries the comment
-is left alone, so the command is safe to run again. The details are held in a
+description, and the `security` label. An issue that already carries that comment
+posted by the authenticated forge account (the poster's login compared without
+case) is left alone, so the command is safe to run again. A marker comment by
+any other account, a migrated `Ghost` comment say, does not count: the command
+writes its own. The details are held in a
 private file outside git and deleted once written. A moved original is skipped;
 an open advisory that tracks nothing, or an issue outside the org, is refused
 and written nowhere; a closed one in that state is listed apart and its in-org
@@ -1542,16 +1614,25 @@ closed on GitHub.
 `vrg-cutover replay` writes the graph's links onto the forge as issue
 dependencies and closes each continuation epic with a pointer to its head. It
 first checks that every issue the links and continuations name exists on the
-forge, and refuses, writing nothing, naming each one that does not. Run again,
+forge, and refuses, writing nothing, naming each one that does not. A 404 on an
+issue is "no such issue" only when the token can see its repo: when it cannot,
+replay refuses naming the repo, and writes nothing. Owners and repos compare
+without case. Run again,
 it leaves a link already there alone, so a run that stopped partway is finished
 by running it again. It writes no link read from outside content unless the
 human has kept the item in the `--decisions` file
 (`keep = [{ ref = "<repo>#<N>", author = "<login>" }]`). `vrg-cutover verify`
 compares the forge with the graph and prints each difference (a missing issue,
-a missing or extra dependency, an edge whose kind does not match the
-dependent's labels, a continuation not closed, and an issue or PR body or
-comment whose original author is outside the fleet and not kept), never any
-text, and exits 1 if there is one. The author check walks every issue and PR,
+a repo the token cannot see (`repo-not-visible`, once per repo, whose issues are
+then not checked and not counted as missing), a missing or extra dependency
+(owners and repos compared without case), an edge whose kind does not match the
+dependent's labels, a continuation not closed, an issue or PR body or comment
+whose original author is outside the fleet and not kept, a fleet account's
+issue and PR bodies and comments that the forge does not show as posted by its
+`forge_login`, counted per account and kind (`lost-authorship`, so a `Ghost`
+poster on a fleet item is one; an account with no `forge_login`, a bot say, is
+not checked), and a fleet item whose GitHub ID differs from the accounts file's
+(`account-id-mismatch`)), never any text, and exits 1 if there is one. The author check walks every issue and PR,
 with their comments, of each repo named by `--repo` (one for each repo of the
 fixed set; nothing lists the org's repos), whether or not the graph names it, so
 an outside item on an issue with no link is reported. A failed page read ends
@@ -1579,6 +1660,8 @@ continuation is reported under the chain's head, with the head's kind. One
 line, `<epic ref> <kind>`; `--json` adds the native parent as `container`.
 A task with no native parent prints `none`, a plain-issue parent
 `<parent ref> not-epic`, and an archive `<archive ref> archive`. Read-only.
+On a forge clone, a bare `#N` is in the forge repository `origin` names, and
+the epic is the one epic or archive that depends on the task.
 See [vrg-epic-parent](dev/epic-parent.md).
 
 | Attribute | Value |
@@ -1605,14 +1688,17 @@ change, a change to a closed epic and a retrospective need no approval. It
 refuses in an agent identity mode, without an interactive terminal, and
 unless `gh api user` reports the one human login of the trusted-authors
 configuration. It re-reads each epic before posting and refuses if its
-trusted comments changed while the prompt waited. See the
+trusted comments changed while the prompt waited. In a clone whose `origin` is
+on the local forge the home is the one `owner/repo` the origin names, and the
+approval is posted on the forge as the login the human's forge token holds,
+checked against the human login the same way. See the
 [vrg-design-approval reference](dev/design-approval.md).
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_design_approval` (library: `lib/design_approval.py`, `lib/design_guard.py`) |
 | Args | `--base <ref> [--head HEAD]` |
-| Preconditions | The human's own shell (not an agent identity), an interactive terminal, `gh` logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change |
+| Preconditions | The human's own shell (not an agent identity), an interactive terminal, `gh` (or, on a forge clone, the human's forge token) logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change |
 | Failure mode | A refusal, a declined prompt or an error prints the reason on stderr and exits 1. Nothing is posted for an epic whose comment did not land; a failed post is never retried, and the error says whether it landed, did not land (re-running is safe) or cannot be told |
 | Exit codes | 0 every needed approval posted, or none needed; 1 refused, declined or error; 2 bad arguments |
 | Status | Active |
@@ -1626,15 +1712,18 @@ matches. It is read-only: it posts nothing, needs no identity, and is not a
 `vrg-validate` stage. It guards only an org's `.github` (the epics' home) with an
 `epics/` tree; anywhere else it prints `design-guard: no epics tree; nothing to
 guard` and exits 0. CI passes `--base origin/$GITHUB_BASE_REF`. The same check
-refuses a submit, an arm and a tooling push that the guard holds. See the
+refuses a submit, an arm and a tooling push that the guard holds. On a clone
+whose `origin` is on the local forge, the epic's state and its approvals are
+read from the forge, so a forge-hosted `.github` is guarded too, and a held
+change names the same `vrg-design-approval` command there. See the
 [vrg-design-guard reference](dev/design-guard.md).
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_design_guard` (library: `lib/design_guard.py`, `lib/pr_path.py`) |
 | Args | `--base <ref> [--head HEAD] [--json]` |
-| Preconditions | Read-only, in any identity mode; `gh` able to read the epic and its approvals (a GitHub token) when the repository is guarded |
-| Failure mode | A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, or any other error |
+| Preconditions | Read-only, in any identity mode; when the repository is guarded, the epic and its approvals readable: on GitHub with a GitHub token (`gh`), on a forge clone with the forge's token |
+| Failure mode | A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, a forge origin that names no single repo, or any other error |
 | Exit codes | 0 no change needs an approval, or nothing guarded; 3 changes need an approval, each listed with the `vrg-design-approval` command; 1 failure; 2 bad arguments |
 | Status | Active |
 
@@ -1899,6 +1988,10 @@ vrg-intake-route: <owner>/<repo>#<N> names several advisories (<GHSA-id>, <GHSA-
 See [Security Records](../guides/security-records.md#when-the-issue-moves).
 
 ### vrg-security-record
+
+In a forge clone (`origin` on the local Forgejo forge) it is refused: record the
+finding there as an ordinary issue labelled `security`, with its details in the
+issue (`vrg-forge-issue create --label security`, spec section 7.3).
 
 Record a security finding as a private draft advisory in `<org>/.github`
 paired with a neutral `security`-labelled intake issue (epic
@@ -2534,7 +2627,8 @@ carries `diff_lines` (and `fix_diff_lines`) for the reviewer's coverage line.
 Before it reads
 or writes anything, with or without `--ensure-dir`, it refuses unless the
 current clone's `origin` is the `--issue` repository (every push URL names
-it on github.com), naming both repositories. It refuses,
+it on github.com, or on the forge when this machine has a forge configured),
+naming both repositories. It refuses,
 naming the reason, unless the worktree is clean and the last `vrg-validate`
 run (its record, `.vergil/vrg-validate-last.json`) was a full run that
 started clean at `HEAD`, exited 0 and passed every stage; the passed stages
@@ -2859,8 +2953,11 @@ only ever appended. Two subcommands:
 
 A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
 because a ledger line has exactly three fields. Both subcommands run in a clone
-(or worktree) of the issue's repository, as `vrg-state-dir` does. Each checks
-the directory level by level, refusing a symlink, a non-directory or a mode
+or worktree of the issue's repository, as `vrg-state-dir` does. Each `--issue`
+reference's owner/repo must match the clone's `origin` repo, on github.com or on
+the forge when this machine has one: a clone of another repository is refused,
+naming both repositories, and so is an `origin` that is neither or none. Each
+checks the directory level by level, refusing a symlink, a non-directory or a mode
 other than 700, and refuses a ledger file that is a symlink or not a regular
 file. The ledger is created mode 600.
 
@@ -2925,6 +3022,10 @@ repository and is not changed by this tool.
 | Status | Active |
 
 ### vrg-epic-audit
+
+On a forge clone (`origin` on the forge), `--epic` lists the epic's members
+from its dependency links, as the same JSON with `containers` 1 and no proxy,
+chain or release-group reads; the drift audit still reads GitHub.
 
 Report epic/task drift and invariant violations for an org, as Markdown on
 stdout. It is read-only by default. **Drift** is a task still open although
@@ -3623,7 +3724,7 @@ security-signal job: it files no issue and posts nothing.
 |---|---|
 | Source | `vergil_tooling.bin.vrg_agent_audit` |
 | Args | `--repo OWNER/REPO` (required); `--init` creates each missing marker at its branch's tip and audits nothing (repo init and the one-time go-live only) |
-| Preconditions | Run in a full-history clone whose `origin` is the repo; the trusted-authors configuration, naming one human; a token that can move the markers (the admin role or the org automation App) |
+| Preconditions | Run in a full-history clone whose `origin` is the repo; the trusted-authors configuration, naming one human; a token that can move the markers (the admin role or the org automation App); not in a clone whose `origin` is on the local forge, where both forms refuse by name before any GitHub call (the audit reads GitHub, which has no forge path yet) |
 | Failure mode | One finding per line on stdout; one `vrg-agent-audit:` diagnostic on stderr when it cannot start |
 | Exit codes | 0 clean, 1 any finding or read failure, 2 usage error |
 | Status | Active |
@@ -3969,7 +4070,7 @@ elsewhere, re-run with its directory **added** to the current roots, as
 the list's hint spells out: `--root` replaces the roots, so naming that
 directory alone would shrink the repo set and let `--apply` remove other
 repos' live images. Origin is read with
-`git ls-remote`, so a branch deleted on GitHub counts as gone. When a
+`git ls-remote`, so a branch deleted on GitHub (or on the forge, for a forge origin) counts as gone. When a
 repo's origin cannot be read (a network error, or an origin repo that no
 longer exists), that repo's local `refs/remotes/origin/*` stand in, with a
 warning naming the repo; stale tracking refs can only keep extra images,
@@ -4169,7 +4270,8 @@ tags, so the next normal install replaces a hand install.
 With `--from-forge` the ref is resolved and fetched from the forge's
 vergil-tooling (`<forge origin>vergil-project/vergil-tooling.git`, the origin in
 `~/.config/vergil/services-forge-origin`) instead of GitHub, and installed the
-same way. Every git and uv command runs with the machine's forge credential: on
+same way. The success line names the source: `... from GitHub` by default, `... from the
+forge` with `--from-forge`. Every git and uv command runs with the machine's forge credential: on
 the Mac nothing is added, so the human's own git credential helper answers; in
 an agent VM the guest token (`~/.config/vergil/forge-token`) is passed as an
 `http.<origin>.extraHeader` in the command's environment. A missing guest token
@@ -4520,10 +4622,18 @@ body and comments, each under its author with `original author: <name>`
 whenever a migration recorded one (content attributed to the migration account
 `migrator` is migrated history of unknown authorship, never fleet-authored);
 `create --repo … --title … --body-file … [--label …]… [--epic <ref>]
-[--blocked-by <ref>]…`; `comment`; `label add|remove`; `close`; and
-`dep add|remove|list`. Links are Forgejo issue dependencies: `--epic` makes the
-epic depend on the new issue (membership) and `--blocked-by` makes the new
-issue depend on its blocker (ordering). The forge refuses a close while a
+[--blocked-by <ref>]…`; `comment`; `label add|remove`; `close`; `reopen`;
+`edit <ref> --body-file <file|->`, which replaces the body; `list --repo …
+[--state open|closed|all] [--label …]… [--search …] [--kind issues|pulls]
+[--json]`, one line per item (`<owner/repo#N>`, state, title) or one JSON list;
+`ensure-label --repo … [--color …] [--description …] <name>…`, which prints
+`created <name>` or `exists <name>` for each name; and `dep add|remove|list`.
+`list` reads every page; `--label` keeps the items that carry every label
+named, and `--search` matches the title or the body case-insensitively. Its
+`--json` objects carry the `migrated` flag `read` does. Links are Forgejo
+issue dependencies: `--epic` makes the epic depend on the new issue
+(membership) and `--blocked-by` makes the new issue depend on its blocker
+(ordering). The forge refuses a close while a
 blocker is open, and the command exits 1 naming the blockers. The credential is
 the machine's own: in an agent VM the agent's injected
 `~/.config/vergil/forge-token`, on the host the human's
@@ -4533,7 +4643,7 @@ naming its path; a guest never falls back to the host's credential.
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_forge_issue` |
-| Args | `read`, `create`, `comment`, `label`, `close`, `dep` subcommands |
+| Args | `read`, `create`, `comment`, `label`, `close`, `reopen`, `edit`, `list`, `ensure-label`, `dep` subcommands |
 | Preconditions | The forge origin file (`~/.config/vergil/services-forge-origin`) and a forge token for this machine |
 | Failure mode | The forge's error (status, method and path) or a credential error on stderr |
 | Exit codes | 0 success, 1 error |
@@ -4541,23 +4651,39 @@ naming its path; a guest never falls back to the host's credential.
 
 ### vrg-forge-pr
 
-Open a pull request on the local Forgejo forge (epic
-vergil-project/.github#2172): `create --repo <owner>/<repo> --head <branch>
-[--base develop] --title … --body-file <file|->` prints the new PR's URL. It
-never enables auto-merge and has no flag for it: until the forge has a required
-check the human merges each PR by hand. The credential is the machine's own, as
-for `vrg-forge-issue`: in an agent VM the agent's injected
-`~/.config/vergil/forge-token`, on the host the human's
+Open and follow pull requests on the local Forgejo forge (epic
+vergil-project/.github#2172):
+
+- `create --repo <owner>/<repo> --head <branch> [--base develop] --title …
+  --body-file <file|->` prints the new PR's URL.
+- `status --repo <owner>/<repo> --number <N>` prints one PR as a JSON object:
+  its number, URL, title, head branch and head commit, base, the forge's
+  `state`, `merged`, `merge_sha`, author, `created_at` and `same_repo` (false
+  for a fork), plus a `status` of `merged`, `closed` or `open`. It exits 0.
+- `await --repo <owner>/<repo> --number <N> [--timeout SECONDS] [--interval
+  SECONDS]` waits until the PR is no longer open, polling every `--interval`
+  (default 30) until `--timeout` (default 7200), and prints the same JSON
+  once it has stopped. It waits for the human's merge or close; it never merges.
+
+Nothing enables auto-merge and there is no flag for it: until the forge has a
+required check the human merges each PR by hand. The forge has no required
+check yet, so a PR's merge state is the only gate `await` reads. The credential
+is the machine's own, as for `vrg-forge-issue`: in an agent VM the agent's
+injected `~/.config/vergil/forge-token`, on the host the human's
 `~/.config/vergil/forge-human-token` (mode 0600). A missing token is an error
 naming its path; a guest never falls back to the host's credential.
+
+A PR is found by its head branch only while that branch exists: once the branch
+is deleted the forge reports the PR's head as `refs/pull/<N>/head`, so a
+branch-name lookup cannot find it.
 
 | Attribute | Value |
 |---|---|
 | Source | `vergil_tooling.bin.vrg_forge_pr` |
-| Args | `create` subcommand: `--repo`, `--head`, `--base`, `--title`, `--body-file` |
+| Args | `create`: `--repo`, `--head`, `--base`, `--title`, `--body-file`; `status`: `--repo`, `--number`; `await`: `--repo`, `--number`, `--timeout`, `--interval` (positive numbers of seconds) |
 | Preconditions | The forge origin file (`~/.config/vergil/services-forge-origin`) and a forge token for this machine |
 | Failure mode | The forge's error (status, method and path) or a credential error on stderr |
-| Exit codes | 0 success, 1 error |
+| Exit codes | `create` and `status`: 0 success, 1 error. `await`: 0 merged, 3 closed without a merge, 6 deadline reached with the PR still open, 1 error |
 | Status | Active |
 
 ### vrg-freeze-refs
@@ -4616,7 +4742,7 @@ hub: the overrides directory `overrides.staged/` beside the site's
 | Source | `vergil_tooling.bin.vrg_docs_stage` |
 | Args | `--docs-dir` (required), `--releases-dir`, `--changelog`, `--repo OWNER/NAME` (the repo; its owner selects the org, and the repo's name `docs` in an org with a hub selects the hub) |
 | Preconditions | The docs directory exists; GitHub credentials for evidence linking; a member site has its `mkdocs.yml` beside the docs directory |
-| Failure mode | Exit 1 when the docs directory is missing, `gh` is not authenticated, or a member site has no `mkdocs.yml` to stage the hub link beside |
+| Failure mode | Exit 1 when the docs directory is missing, `gh` is not authenticated, a member site has no `mkdocs.yml` to stage the hub link beside, or a forge-hosted repo's owner has no GitHub App installation (the release evidence cannot be read from GitHub for that owner; nothing is staged) |
 | Exit codes | 0 success, 1 error |
 | Status | Active |
 
@@ -4649,9 +4775,9 @@ enforcing, so a navigation finding fails the docs stage, the PR CI docs job
 and the docs deploy in those orgs. The same flag makes any docs-link finding
 of the org's own repositories fail those gates. `mq-rest-admin-project` is
 report-only, and so is an org the lists do not know, which gets a notice
-saying so. A checkout with no GitHub origin has no identified org or repo
-(nothing is taken from its directory name), so it is report-only too, with a
-notice saying its org and repo could not be identified. `--report-only` forces
+saying so. A checkout with no origin on github.com or the local forge has no
+identified org or repo (nothing is taken from its directory name), so it is
+report-only too, with a notice saying its org and repo could not be identified. `--report-only` forces
 report-only.
 
 To recover from an enforcing finding that blocks an org's gates, ship a patch

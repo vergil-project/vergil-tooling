@@ -42,6 +42,7 @@ from vergil_tooling.lib.pr_path import (
     BaseMovedError,
     PRPathError,
     PushResult,
+    UntrustedOpenPRError,
     accepts,
     arm,
     merge_method,
@@ -1620,7 +1621,7 @@ def push(monkeypatch: pytest.MonkeyPatch, clone: Path, gates: Gates, pusher: Pus
     """Run the push mode from *clone*, with its pushes recorded and nothing fetched."""
     spy = Pushes()
     monkeypatch.setattr(pr_path.git, "run", spy.run)
-    monkeypatch.setattr(finalize_watch, "_fetch_develop_for_gates", lambda _c, _h: "base-sha")
+    monkeypatch.setattr(finalize_watch, "fetch_develop_for_gates", lambda _c, _h: "base-sha")
     monkeypatch.chdir(clone)
     return spy
 
@@ -2119,6 +2120,152 @@ def test_open_develop_pr_url_several_open_prs_raise(
         pr_path.open_develop_pr_url(BRANCH)
 
 
+def _skip(number: int, cause: str, field_name: str) -> trust.Skipped:
+    """A skip record for an open PR *number* the trust layer left out of the branch lookup."""
+    return trust.Skipped("o/r", number, "pr", "someone", "2026-12-01T10:00:00Z", field_name, cause)
+
+
+def _base_answer(base: str, state: str = "OPEN") -> dict[str, object]:
+    return {"baseRefName": base, "state": state}
+
+
+@pytest.mark.parametrize(
+    ("skip", "reason"),
+    [
+        (_skip(9, trust.CROSS_REPOSITORY, "head"), "its head is cross-repository"),
+        (_skip(9, trust.UNTRUSTED, "author"), "its author is untrusted"),
+    ],
+    ids=["fork", "untrusted-author"],
+)
+def test_judge_untrusted_refuses_open_pr_into_develop(
+    fake: FakeGitHub,
+    clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    skip: trust.Skipped,
+    reason: str,
+) -> None:
+    reads: list[tuple[str, ...]] = []
+
+    def view(*args: str) -> dict[str, object]:
+        reads.append(args)
+        return _base_answer("develop")
+
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", view)
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(UntrustedOpenPRError, match=f"PR #9 on o/r is open into develop .*{reason}"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+    # Judged by metadata alone: only the base and state are read, never the body.
+    assert reads == [("pr", "view", "9", "--repo", "o/r", "--json", "baseRefName,state")]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_base_answer("main"), _base_answer("develop", state="CLOSED")],
+    ids=["other-base", "not-open"],
+)
+def test_judge_untrusted_passes_skipped_pr_not_open_into_develop(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch, answer: dict[str, object]
+) -> None:
+    skip = _skip(9, trust.CROSS_REPOSITORY, "head")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: answer)
+    monkeypatch.chdir(clone)
+
+    assert pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True) is None
+
+
+def test_judge_untrusted_counts_a_trusted_pr_with_an_untrusted_one(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trusted = trust.PRRef(
+        number=7,
+        url=PR,
+        title="t",
+        head=BRANCH,
+        head_oid=HEAD,
+        base="develop",
+        author_role=trust.Role.AGENTS,
+        state="OPEN",
+    )
+    skip = _skip(9, trust.CROSS_REPOSITORY, "head")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([trusted], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: _base_answer("develop"))
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match=r"has 2 open PRs into develop \(#7, #9\)") as info:
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+    assert not isinstance(info.value, UntrustedOpenPRError)
+
+
+def test_judge_untrusted_base_read_failure_raises(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: str) -> object:
+        raise github.GitHubAPIError(1, ("gh", "pr", "view"), output="", stderr="HTTP 502")
+
+    skip = _skip(9, trust.UNTRUSTED, "author")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", fail)
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match=r"reading the base of PR #9 on o/r failed: [\s\S]*502"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+
+
+def test_judge_untrusted_answer_without_a_base_raises(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skip = _skip(9, trust.UNTRUSTED, "author")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: {"state": "OPEN"})
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match="PR #9 on o/r gave no base:"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+
+
+def test_judge_untrusted_answer_without_a_state_raises(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skip = _skip(9, trust.UNTRUSTED, "author")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+    monkeypatch.setattr(github, "read_json", lambda *_a: {"baseRefName": "develop"})
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match="PR #9 on o/r gave no state:"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+
+
+def test_judge_untrusted_lookup_failure_raises(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> object:
+        raise trust.TrustReadError("prs_for_branch o/r feature/7-fix", "HTTP 502")
+
+    monkeypatch.setattr(trust, "prs_for_branch", fail)
+    monkeypatch.chdir(clone)
+
+    with pytest.raises(PRPathError, match=f"reading the open PRs on {BRANCH} failed: .*502"):
+        pr_path.open_develop_pr_url(BRANCH, judge_untrusted=True)
+
+
+def test_judge_untrusted_leaves_the_default_lookup_as_it_was(
+    fake: FakeGitHub, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skip = _skip(9, trust.CROSS_REPOSITORY, "head")
+    monkeypatch.setattr(trust, "prs_for_branch", lambda *_a, **_k: ([], [skip]))
+
+    def never(*_args: str) -> object:
+        raise AssertionError("the default lookup reads no skipped PR")
+
+    monkeypatch.setattr(github, "read_json", never)
+    monkeypatch.chdir(clone)
+
+    assert pr_path.open_develop_pr_url(BRANCH) is None
+
+
 def test_open_develop_pr_url_outside_a_github_clone_raises(
     fake: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2301,7 +2448,7 @@ def held_clone(
         return "o/r" if url == str(origin) else real_remote_repo(url)
 
     monkeypatch.setattr(github, "github_remote_repo", remote_repo)
-    monkeypatch.setattr(finalize_watch, "_fetch_develop_for_gates", lambda _c, _h: "base-sha")
+    monkeypatch.setattr(finalize_watch, "fetch_develop_for_gates", lambda _c, _h: "base-sha")
     monkeypatch.chdir(clone)
     return clone
 
@@ -2516,6 +2663,57 @@ def test_update_held_pr_from_a_clone_whose_origin_is_not_github_is_not_updated(
     assert "update it from its own worktree" in update.detail
     assert _git(held_clone, "rev-parse", "HEAD") == before
     assert pushes.calls == []
+
+
+_FORGE = "http://forge.home.arpa:3300/"
+
+
+def test_here_on_a_forge_clone_names_the_forge_repo(
+    held_clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pr_path.trust, "on_forge", lambda: True)
+    monkeypatch.setattr(
+        pr_path.git,
+        "remote_url",
+        lambda remote="origin", repo=None: f"{_FORGE}org/repo.git",  # noqa: ARG005
+    )
+    monkeypatch.setattr(pr_path.forge_access, "configured_forge_origin", lambda: _FORGE)
+    monkeypatch.setattr(pr_path.github, "github_remote_repo", lambda _url: None)
+
+    _clone, origin = pr_path._here()
+
+    assert origin == "org/repo"
+
+
+def test_here_on_a_forge_clone_whose_origin_names_no_repo_is_refused(
+    held_clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pr_path.trust, "on_forge", lambda: True)
+    monkeypatch.setattr(
+        pr_path.git,
+        "remote_url",
+        lambda remote="origin", repo=None: "http://elsewhere.example/org/repo",  # noqa: ARG005
+    )
+    monkeypatch.setattr(pr_path.forge_access, "configured_forge_origin", lambda: _FORGE)
+
+    with pytest.raises(PRPathError, match="is not a forge repository"):
+        pr_path._here()
+
+
+def test_here_on_a_github_clone_still_names_the_github_repo(
+    held_clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pr_path.trust, "on_forge", lambda: False)
+    monkeypatch.setattr(pr_path.forge_access, "origin_repo", _never_asked)
+    monkeypatch.setattr(pr_path.github, "github_remote_repo", lambda _url: "o/r")
+
+    _clone, origin = pr_path._here()
+
+    assert origin == "o/r"
+
+
+def _never_asked(*_args: object, **_kwargs: object) -> object:
+    raise AssertionError("this clone must not reach the call")
 
 
 def _ordinary_merge_to_develop(tmp_path: Path) -> None:
@@ -2848,6 +3046,20 @@ def test_design_guard_applies_only_with_an_epics_tree(
     _git_at(epics_repo, "commit", "-q", "-m", "add")
 
     assert pr_path.design_guard_applies(epics_repo, "develop", "feature") is applies
+
+
+@pytest.mark.parametrize("on_forge", [False, True], ids=["github", "forge"])
+def test_design_guard_refusal_hands_out_the_command_on_github_and_the_forge(
+    monkeypatch: pytest.MonkeyPatch, on_forge: bool
+) -> None:
+    """The approval command is handed out the same way on the forge: it posts there too."""
+    monkeypatch.setattr(trust, "on_forge", lambda: on_forge)
+    command = GUARD_COMMAND.format(head="h")
+    text = pr_path.design_guard_refusal(
+        design_guard.GuardResult(violations=[PLAN_CHANGE], command=command)
+    )
+    assert text.startswith(f"the design-source guard refuses it: modify {PLAN} needs")
+    assert text.endswith(f"the human runs: {command}")
 
 
 def test_design_guard_applies_names_a_missing_base(epics_repo: Path) -> None:

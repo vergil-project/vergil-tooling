@@ -14,7 +14,7 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
-from vergil_tooling.lib import git, github, in_flight, live_branches
+from vergil_tooling.lib import forge_access, git, github, in_flight, live_branches
 from vergil_tooling.lib.process_errors import error_text
 from vergil_tooling.lib.repo_owner.model import RepoOwnerError
 
@@ -28,11 +28,15 @@ class MissingCloneError(RepoOwnerError):
 
 
 def origin_slug(checkout: Path) -> str | None:
-    """The ``owner/repo`` a checkout's origin names, or ``None`` when it names none on GitHub."""
+    """The ``owner/repo`` a checkout's origin names on GitHub or the forge, else ``None``.
+
+    The one origin slug every clone match uses (:func:`forge_access.origin_repo`),
+    so a forge-origin clone matches like a GitHub one.
+    """
     try:
         if "origin" not in git.remote_names(checkout):
             return None
-        return github.github_remote_repo(git.remote_url("origin", checkout))
+        return forge_access.origin_repo(git.remote_url("origin", checkout))
     except subprocess.CalledProcessError as exc:
         msg = f"cannot read the origin remote of {checkout}: {error_text(exc)}"
         raise RepoOwnerError(msg) from exc

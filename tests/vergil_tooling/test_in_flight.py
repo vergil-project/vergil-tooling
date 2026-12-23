@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from vergil_tooling.lib import (
+    forge_access,
     github,
     in_flight,
     live_branches,
@@ -596,6 +597,39 @@ def test_in_flight_repo_without_clone_is_fatal(roots: Path) -> None:
     # Review Focus 3: the error names the repo and the roots searched.
     with pytest.raises(InFlightError, match=rf"org/missing .*no main clone .*\({roots}\)"):
         in_flight.find_clones(["org/tool", "org/missing"], [roots])
+
+
+@pytest.fixture(autouse=True)
+def _no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No forge is configured unless a test sets one, so the host's origin file is never read."""
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: None)
+
+
+_FORGE = "http://forge.home.arpa:3300/"
+
+
+def test_find_clones_matches_forge_and_github_origins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(forge_access, "configured_forge_origin", lambda: _FORGE)
+    origins = {
+        "tool": f"{_FORGE}org/tool.git",
+        "plugin": "https://github.com/org/plugin.git",
+        "other": "https://gitlab.com/org/other.git",
+    }
+    for name in origins:
+        (tmp_path / "org" / name / ".git").mkdir(parents=True)
+    with (
+        patch(f"{_MOD}.git.remote_names", return_value={"origin"}),
+        patch(f"{_MOD}.git.remote_url", side_effect=lambda _r, repo: origins[repo.name]),
+    ):
+        assert in_flight.find_clones(["org/tool", "org/plugin"], [tmp_path]) == {
+            "org/tool": (tmp_path / "org" / "tool").resolve(),
+            "org/plugin": (tmp_path / "org" / "plugin").resolve(),
+        }
+        # Neither a GitHub nor a forge origin: no clone for org/other.
+        with pytest.raises(InFlightError, match=r"org/other has open ad-hoc tasks but no main"):
+            in_flight.find_clones(["org/other"], [tmp_path])
 
 
 def test_find_clones_refuses_two_clones(roots: Path) -> None:

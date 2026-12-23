@@ -16,6 +16,9 @@ native parent (the head, or the continuation that holds the task).
 
 The task ref is ``owner/repo#N``, or a bare ``#N`` in the current repo.
 Exits 0 with an answer, 1 on a bad ref, a failed read or chain drift.
+In a clone whose ``origin`` is on the forge, a bare ``#N`` is in the forge
+repository the origin names, and the epic is the one epic or archive that
+depends on the task (spec §7.11).
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import argparse
 import json
 import sys
 
-from vergil_tooling.lib import epics, github
+from vergil_tooling.lib import epics, forge_epics, github
 from vergil_tooling.lib.cli import cli_main
 
 
@@ -32,9 +35,13 @@ from vergil_tooling.lib.cli import cli_main
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        default_repo = github.current_repo() if args.task.strip().startswith("#") else ""
+        default_repo = ""
+        if args.task.strip().startswith("#"):
+            default_repo = (
+                forge_epics.current_repo() if forge_epics.on_forge() else github.current_repo()
+            )
         task = epics.parse_issue_ref(args.task, default_repo=default_repo)
-    except ValueError as exc:
+    except (ValueError, forge_epics.ForgeEpicError) as exc:
         print(f"vrg-epic-parent: {exc}", file=sys.stderr)
         return 1
     # A failed read, chain drift (a RuntimeError) and a head with no single kind

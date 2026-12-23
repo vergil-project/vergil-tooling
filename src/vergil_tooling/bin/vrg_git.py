@@ -1420,10 +1420,6 @@ _FORGE_READ_ERRORS = (
     OSError,
 )
 
-# The forge account a migration records unattributed history under: content it
-# holds without an ``original_author`` is of unknown authorship, never trusted.
-_FORGE_MIGRATION_ACCOUNT = "migrator"
-
 
 def _forge_issue_refusal(branch: str, ref: str, reason: str) -> str:
     """The refusal when forge issue *ref* cannot be read to vet *branch*."""
@@ -1471,12 +1467,12 @@ def _check_forge_issue_opener(
 ) -> str | None:
     """Refuse *branch* when forge issue *ref* was not opened by a trusted author.
 
-    The opener is the GitHub author a migration recorded, else the forge
-    account that holds the text; an item the migration account holds with no
-    recorded author is of unknown authorship. The login must be one the
-    trusted-authors configuration names (human, agent, or the org's automation
-    App). The forge reports no account type, so only the login is judged. No
-    configuration to judge by refuses too (fail closed).
+    The opener is judged by the trust layer's forge rule (:func:`trust.forge_role`):
+    the forge account's login alone, against the trusted-authors configuration's
+    human and agent logins. A migrated item the migration account holds with no
+    recorded author is of unknown authorship, and the GitHub author a migration
+    recorded never grants trust. No configuration to judge by refuses too (fail
+    closed).
     """
     try:
         authors = trust.load_trusted_authors()
@@ -1485,17 +1481,11 @@ def _check_forge_issue_opener(
             f"cannot create {branch}: could not confirm who opened forge issue {ref.slug} "
             f"({exc}). A task's branch needs an issue opened by a trusted author."
         )
-    login = trust.normalise_login(found.original_author or found.author)
-    automation = trust.org_config(authors, ref.owner)
-    trusted = login in (*authors.human, *authors.agents) or (
-        automation is not None and login == automation.automation_app
-    )
-    unattributed = found.original_author is None and found.author == _FORGE_MIGRATION_ACCOUNT
-    if trusted and not unattributed:
+    if trust.forge_role(found.author, found.original_author, authors=authors).role is not None:
         return None
     return (
         f"cannot create {branch}: stopped before any write: forge issue {ref.slug} was "
-        f"opened by an untrusted author ({login}). The human decides next."
+        f"opened by an untrusted author ({found.author}). The human decides next."
     )
 
 
@@ -2033,10 +2023,19 @@ def _resolve_destinations(spec: _PushArgs) -> tuple[str | None, list[str]] | str
 
 
 def _open_pr_refusal(branches: set[str]) -> str | None:
-    """Refuse when any of *branches* is the branch of an open PR into ``develop``."""
+    """Refuse when any of *branches* is the branch of an open PR into ``develop``.
+
+    An open fork or untrusted-author PR into ``develop`` counts too, judged by its
+    metadata alone (:class:`pr_path.UntrustedOpenPRError`), so the push is refused.
+    """
     for branch in sorted(branches):
         try:
-            pr_url = pr_path.open_develop_pr_url(branch)
+            pr_url = pr_path.open_develop_pr_url(branch, judge_untrusted=True)
+        except pr_path.UntrustedOpenPRError as exc:
+            return (
+                f"vrg-git: the push is refused: {branch} has an open untrusted-author or fork "
+                f"PR into develop ({exc}). Nothing was pushed."
+            )
         except pr_path.PRPathError as exc:
             return (
                 f"vrg-git: the push is refused: it cannot be told whether {branch} is the "

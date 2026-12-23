@@ -155,6 +155,30 @@ protection, not a security boundary; branch protection, required checks, the
 merge model and token scope are the boundary. See
 [Security Boundaries](security-boundaries.md#the-hook-guard-is-accident-protection).
 
+**A forge clone refuses GitHub item operations.** When a clone's `origin` is on
+the local forge, the GitHub copy of its repositories is not the live one. The
+refusal is at the first GitHub call, in `_gh_env` in `lib/github.py`, which
+every `gh` wrapper reaches. The two callers that run `gh` without `_gh_env`,
+`vrg-gh` (its `_run_gh`) and the package index collector, run the same check
+first, so they refuse too. Entering a `target_org` context alone makes no
+GitHub call and is not refused, so a forge-aware path runs through the forge:
+`vrg-issue-read` and `vrg-checkpoint` read and write the forge there. A tool
+with no forge path yet (`vrg-epic-*`, `vrg-issue-create`, `vrg-intake-*`,
+`vrg-queue`, `vrg-ruling*`, `vrg-scope-change`, `vrg-design-round` and the rest)
+is refused when it calls GitHub. The error names `vrg-forge-issue` for issues
+and `vrg-forge-pr` for pull requests. `vrg-epic-docs` and `vrg-agent-audit` refuse by name before any GitHub call
+instead, and `vrg-design-approval` posts its approval on the forge through the
+forge client, as the human's forge login;
+`vrg-design-guard` judges a forge-hosted `.github` on the forge. Only `origin` counts, so a `github`
+remote beside a forge `origin` is still refused. The release-time tools read
+GitHub on purpose and stay allowed: `vrg-release` and every `vrg-release-*`
+tool except `vrg-release-group`, `vrg-ci-evidence` and `vrg-docs-stage`
+(`forge_clone_allows` in `lib/github.py` is the allow-list). `vrg-release-group`
+is refused, since a coordinated release group is GitHub-only (spec section 7.11,
+G13), and `vrg-security-record` is refused with a message that names the forge
+record instead: an ordinary issue labelled `security`, created with
+`vrg-forge-issue create --label security` (spec section 7.3).
+
 For the hook guard detail, see the
 [Claude Code Hook Guard reference](../reference/hooks/pre-commit.md).
 For every check and where it runs, see the
@@ -442,6 +466,27 @@ after confirmation; better still, gitignore that output so the worktree
 sweeps automatically.
 
 See the [vrg-finalize-pr reference](../reference/dev/finalize-pr.md).
+
+### On a forge clone
+
+When `origin` is on the local Forgejo forge, the same steps run against the
+forge, and the human merges the PR there:
+
+- **Submit:** `vrg-submit-pr` runs the gates and opens the PR on the forge
+  with no auto-merge. `--release` and the branch arguments are refused. A new
+  branch is pushed with `vrg-git`, then submitted from its worktree. A fix to
+  an open PR's branch goes through `vrg-submit-pr --push` from its worktree,
+  judged the same way as on GitHub, except that the coordinated-release guard
+  is GitHub-only (see [Push mode](../reference/dev/submit-pr.md#push-mode-a-new-head-for-an-open-pr)).
+- **Merge:** nothing merges by itself. The human merges the PR on the forge,
+  or closes it to stop it.
+- **Finalize:** `vrg-finalize-pr` waits for the human's merge, closes the
+  PR's `Closes` issues that the forge left open, and settles `develop` as
+  above. It skips the security advisory sync, since security records are
+  issues on a forge, and the CD run check, since a forge has no CD workflow run.
+- **Await:** `vrg-pr-await <PR>` waits the same way. Exit 0 is a merge, exit
+  1 is a closed PR or one still open at the deadline, and exit 2 is any
+  error, such as a forge read that failed.
 
 ## Parallel work with worktrees
 

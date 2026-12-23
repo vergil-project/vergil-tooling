@@ -5,6 +5,66 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.388] - 2026-12-23
+
+### Bug fixes
+
+- read paged lists to the total count and name malformed rows (#5953)
+- fail closed on a forge origin of a .github repo (#5954)
+- accept a forge origin in the remote check, forge-aware ledger issue check (#5957)
+- refuse a malformed repo name with a named error (#5963)
+- match forge-origin clones by one forge-aware origin_slug (#5936) (#5962)
+- resolve the repo identity from a forge origin (#5964)
+- authenticate tool-run git remote commands against the forge in a forge clone (#5965)
+- read a forge origin's live branches and name the tooling install source (G12) (#5971)
+- report a forge write or comment failure as the named failure in every caller (#5981)
+- name the cause when a forge-hosted owner has no GitHub App installation (#5986)
+- judge a forge PR before vrg-reword pushes to it (#5999)
+- refuse vrg-gh and the package index collector in a forge clone (#6002)
+- refuse a reword on a branch with an open untrusted or fork PR on GitHub (#5996)
+- name only the one PR path when a reword's branch has an open PR (#5997)
+- make a push to an open PR check the release lock and read the PR state (#5998)
+- refuse a detached HEAD (#6005)
+- refuse a push or report-ready on a branch with an open untrusted or fork PR (#6006)
+
+### Documentation
+
+- record the forge readiness audit (#5942)
+- list the live checks for the forge behaviours (#5992)
+
+### Features
+
+- verify fleet authorship and harden the forge checks (#5956)
+- mark Ghost and migrator posts as unknown authorship in read (#5955)
+- refuse the session label check and transcript sweep on a forge-hosted .github (#5958)
+- read forge issues and comments through the trust layer (#5967)
+- add the forge issue lifecycle and a forge branch for issue_body (#5968)
+- read a PR's state and branch PRs from the forge (#5973)
+- read epic membership and parentage from forge dependency links (#5974)
+- run the PR tools on a forge clone (#5978)
+- refuse GitHub item operations in a forge clone (#5980)
+- read a forge-homed epic's design sources from the forge (#5982)
+- push a fix to an open forge PR's branch with vrg-submit-pr --push (#5987)
+- give the design-source callers a forge path or a named refusal (#5993)
+- approve a held design change on a forge clone (#5994)
+- refuse vrg-security-record and vrg-release-group in a forge clone (#6000)
+
+### Refactoring
+
+- keep one forge-aware origin parser (#5985)
+- share one fetch-develop-for-gates helper between the forge and GitHub paths (#5990)
+- break the forge_access/github import cycle (#5991)
+- take the ref store's origin explicitly, naming GitHub for the release lock (#5995)
+
+### Styling
+
+- fix yamllint comment spacing in cd.yml (#5970)
+
+### Testing
+
+- pin the run-log clock in the restart summary test (#5920) (#5952)
+- pin the capture clock in the resume test (#5960) (#5969)
+
 ## [2.1.387] - 2026-12-19
 
 ### Chores
