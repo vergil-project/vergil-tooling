@@ -1574,6 +1574,8 @@
       
         
       
+        
+      
     
     
     
@@ -1626,6 +1628,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../releases/v2.1.388/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.388
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20450,6 +20480,10 @@ repo (the org's <code>.github</code>): <code>epics/&lt;N&gt;-&lt;slug&gt;/</code
 tree of the home's <code>develop</code> branch, never from the epic body's Documents
 links, which are display only. A proxy task reads its primary's sources, from
 the primary's home.</p>
+<p>When the home is on the local forge (the clone's <code>origin</code> is the forge), the
+sources are read from the forge instead: the epic is found through the forge's
+dependency links, and <code>develop</code> is fetched from the forge origin. The forge has
+no proxy or continuation epics, so a task of one is undetermined there (exit 4).</p>
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>vrg-design-sources fetch --issue &lt;owner&gt;/&lt;repo&gt;#&lt;N&gt; --out &lt;dir&gt; [--rev &lt;ref&gt;]
 </code></pre></div>
@@ -20471,7 +20505,7 @@ the primary's home.</p>
 </tr>
 <tr>
 <td><code>--rev</code></td>
-<td>Read the sources from <code>&lt;ref&gt;</code>'s tree in the current clone, with no fetch, instead of the home's <code>develop</code>. The clone's <code>origin</code> must be the epic's home</td>
+<td>Read the sources from <code>&lt;ref&gt;</code>'s tree in the current clone, with no fetch, instead of the home's <code>develop</code>. The clone's <code>origin</code> must be the epic's home, on github.com or on the local forge</td>
 </tr>
 </tbody>
 </table>
@@ -20534,13 +20568,20 @@ heading twice is refused with exit 4, since its section is ambiguous.</p>
 </table>
 <p>The sources are fetched into <code>FETCH_HEAD</code> in the current repo, with
 <code>git fetch --no-tags &lt;home&gt; develop</code>, and listed with <code>ls-tree</code>. The archive
-(<code>epics/archive/</code>) is never read.</p>
+(<code>epics/archive/</code>) is never read. On the forge, <code>&lt;home&gt;</code> is the forge origin's
+URL for the home repo (<code>&lt;forge&gt;/&lt;owner&gt;/&lt;repo&gt;</code>), and the epic is read from the
+forge: the one issue that depends on the task and carries the <code>epic</code> or
+<code>archive</code> label. Other dependents are ordering links and are ignored. A task
+with two such dependents is undetermined (exit 4).</p>
 <p>With <code>--rev &lt;ref&gt;</code> nothing is fetched. <code>&lt;ref&gt;</code> is resolved in the current clone
 (<code>git rev-parse --verify --quiet &lt;ref&gt;^{commit}</code>), and the sources are listed and
 read from that commit instead of <code>FETCH_HEAD</code>. The clone's <code>origin</code> must be the
-epic's home, so the sources are read from the home's own tree. Everything else,
-the paths, the names, the JSON listing and the Evolution log, is the same as
-without <code>--rev</code>.</p>
+epic's home, so the sources are read from the home's own tree. The origin may be
+a github.com remote or a forge remote for the home. Everything else, the paths,
+the names, the JSON listing and the Evolution log, is the same as without
+<code>--rev</code>.</p>
+<p>With <code>#N</code> the task's repo is the current clone's <code>origin</code> on the forge, and
+<code>owner/repo#N</code> names it outright.</p>
 <h2 id="exit-codes">Exit codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -20560,11 +20601,11 @@ without <code>--rev</code>.</p>
 </tr>
 <tr>
 <td>4</td>
-<td>The sources cannot be determined, so nothing may be reviewed without them: a proxy task whose primary cannot be resolved (a link that drifted, or a body that cannot be read or is untrusted) or whose primary has no spec or plan, an epic with more than one directory, chain drift while resolving the task's epic (<code>chain drift:</code> on stderr), or a plan with the Evolution heading more than once (the stderr message names the path and the ambiguous Evolution log). The message names which</td>
+<td>The sources cannot be determined, so nothing may be reviewed without them: a proxy task whose primary cannot be resolved (a link that drifted, or a body that cannot be read or is untrusted) or whose primary has no spec or plan, a task of a proxy or continuation epic on the forge (the forge holds neither), a forge task with more than one epic, an epic with more than one directory, chain drift while resolving the task's epic (<code>chain drift:</code> on stderr), or a plan with the Evolution heading more than once (the stderr message names the path and the ambiguous Evolution log). The message names which</td>
 </tr>
 <tr>
 <td>1</td>
-<td>A bad ref, a failed read or fetch, a plan that cannot be read as UTF-8, or a failed write. With <code>--rev</code>: a <code>&lt;ref&gt;</code> that does not resolve to a commit, or a clone whose <code>origin</code> is not the epic's home (the message names both the origin repo and the home)</td>
+<td>A bad ref, a failed read or fetch (a failed forge read included), a plan that cannot be read as UTF-8, or a failed write. With <code>--rev</code>: a <code>&lt;ref&gt;</code> that does not resolve to a commit, or a clone whose <code>origin</code> is not the epic's home (the message names both the origin repo and the home; an origin on neither github.com nor the forge is named as such, without its URL)</td>
 </tr>
 <tr>
 <td>2</td>

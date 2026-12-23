@@ -1574,6 +1574,8 @@
       
         
       
+        
+      
     
     
     
@@ -1626,6 +1628,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.388/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.388
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -20645,7 +20675,9 @@ one repo. A repo workspace is allowed but rare.</p>
 <li><code>--label epic-create-&lt;M&gt;</code> checks that <code>&lt;M&gt;</code> is an open issue in the
   planning queue. <code>--label epic-implement-&lt;N&gt;</code> checks that <code>&lt;N&gt;</code> is an open
   development epic, never a standing epic (a queue epic or an ad-hoc epic).
-  Each check is one GitHub read, and a failed lookup refuses the label.</li>
+  Each check is one GitHub read, and a failed lookup refuses the label.
+  When the org's <code>.github</code> is forge-hosted, or its home cannot be told, the
+  check refuses the label rather than read GitHub.</li>
 <li>A label names a container for the work, not a skill: you decide which
   skill runs in it. One epic can have several <code>epic-implement-&lt;N&gt;-&lt;slug&gt;</code>
   sessions on different boxes under the same label, and all of them belong to
@@ -20728,7 +20760,9 @@ belongs in the archive, which the sweep fills for finished work.</p>
 <p><code>vrg-transcripts sweep</code> makes one pass over the shared transcripts of each
 Vergil org (every org the trusted authors list, unless you name them with
 <code>--org</code>). It covers every repo workspace under <code>&lt;projects_dir&gt;/&lt;org&gt;/</code>,
-<code>.github</code> included. <code>hoshin start</code> runs it daily.</p>
+<code>.github</code> included. <code>hoshin start</code> runs it daily. For an org whose <code>.github</code> is
+forge-hosted, or whose home cannot be told, the sweep refuses before it reads or
+changes anything, since the forge epic tools that would judge it are not built yet.</p>
 <p><strong>Quiet first.</strong> A session of the archived class is acted on only once it is
 not open in this box's roster and has had no activity for 24 hours. Until
 then it is left untouched, with no GitHub read. The 24 hours are also the

@@ -1574,6 +1574,8 @@
       
         
       
+        
+      
     
     
     
@@ -1626,6 +1628,34 @@
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
             
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v2.1.388/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1.388
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
               
             
               
@@ -22893,6 +22923,8 @@ which cannot reword. It is bounded:</p>
   base branch (<code>origin/develop</code>, or <code>origin/main</code> for a <code>release/*</code> branch)
   and refuses to run on <code>develop</code>, <code>main</code> or a <code>release/*</code> branch, so it
   never rewrites shared or merged history.</li>
+<li><strong>Named branch only</strong>: it refuses a detached HEAD, which has no branch to
+  push to, before anything is rewritten or pushed.</li>
 <li><strong>Own identity only</strong>: it refuses a commit whose author email differs
   from the current git identity unless <code>--allow-foreign-author</code> is passed.</li>
 <li><strong>Force-with-lease</strong>: when the branch is already on origin, the rewrite is
@@ -22963,6 +22995,8 @@ the refspecs name (a bare push by its <code>@{push}</code> target, else its
 upstream), and every push under <code>refs/vergil/release-lock</code> is refused;
 both fail closed and have no bypass (see
 <a href="../../guides/permission-model/#push-to-an-open-prs-branch">Push to an Open PR's Branch</a>).
+On GitHub, an open fork or untrusted-author PR into <code>develop</code> counts as an open PR
+too, judged by its metadata alone.
 It protects origin, not the local checkout: <code>reset</code>,
 <code>clean</code>, a pathspec <code>checkout</code> and <code>rebase -i --autosquash</code> run only on a
 branch that is neither protected nor frozen, and fail closed when the
@@ -23089,6 +23123,14 @@ gh call, so an old gh is refused the same way there too.</p>
 </tbody>
 </table>
 <h3 id="vrg-submit-pr">vrg-submit-pr<a class="headerlink" href="#vrg-submit-pr" title="Permanent link">&para;</a></h3>
+<p><strong>On a forge clone</strong> (<code>origin</code> on the local Forgejo forge): the gates run as
+they do on GitHub, and the PR opens on the forge with no auto-merge, so the
+human merges it. No release lock is read and <code>--release</code> is refused. Push
+mode (<code>--push</code>, <code>--force-with-lease</code>) pushes a fix to the open forge PR's
+branch, judged as on GitHub (the coordinated-release guard is GitHub-only), and
+the PR keeps waiting for the human's merge. Branch arguments (the relay path)
+are refused before anything is pushed or opened: push a new branch with
+<code>vrg-git</code> and submit it from its worktree.</p>
 <p>Create standards-compliant pull requests. Template mode pushes the
 current branch and opens a PR from <code>.vergil/pr-workflow.json</code>. <strong>Relay
 branch mode</strong> (positional <code>&lt;branch&gt; [&lt;branch&gt; …]</code>) opens PRs
@@ -23192,6 +23234,11 @@ the main clone.</p>
 </tbody>
 </table>
 <h3 id="vrg-pr-workflow">vrg-pr-workflow<a class="headerlink" href="#vrg-pr-workflow" title="Permanent link">&para;</a></h3>
+<p><strong>On a forge clone</strong> the handoff is the same, with the PR on the forge: the
+PR's base, head and <code>Closes</code> references that <code>batch-check</code> reads come from
+the forge, and the PR that <code>vrg-submit-pr</code> opens has no auto-merge, so the
+human merges it. The release lock gate is skipped, since a forge has no
+release lock and releases are the human's there.</p>
 <p>Record and manage the PR handoff state in <code>.vergil/pr-workflow.json</code> —
 the oracle <code>vrg-submit-pr</code> reads. <code>report-ready</code> writes the PR metadata
 (<code>--issue/--title/--summary/--notes</code>, optional <code>--linkage</code>) and marks the
@@ -23369,6 +23416,14 @@ otherwise.</p>
 </tbody>
 </table>
 <h3 id="vrg-pr-await">vrg-pr-await<a class="headerlink" href="#vrg-pr-await" title="Permanent link">&para;</a></h3>
+<p><strong>On a forge clone</strong>, or for a forge PR URL, it waits for the human to merge
+the PR on the forge and reads no GitHub state and no release lock. The PR is a
+forge URL or a number in this clone's repo. It polls every 15 seconds until the
+PR merges, closes or the <code>$VRG_FINALIZE_DEADLINE</code> passes, and prints the same
+JSON keys with <code>merge_state_status</code> null and the lists empty. Exit 0 is a
+merge; exit 1 is <code>closed</code> or <code>timed_out</code> (the human has not merged it); exit 2
+is a forge read, credential or configuration failure. Exit 6 is never used on
+a forge.</p>
 <p>Block until a pull request submitted with auto-merge on merges, or can no
 longer merge as it stands, then print the outcome as JSON. Used by the
 <code>pr-repair</code> skill. A PR that merged before the wait started counts as merged.
@@ -23662,6 +23717,8 @@ A group's membership is the latest <code>release-group &lt;id&gt; rev &lt;n&gt;<
 epic's comments, read only from the <code>human</code> and <code>agents</code> roles; a conflict,
 an out-of-order revision, an edited record or a malformed one refuses that
 group, and an outsider's edit of an epic comment refuses the whole epic.</p>
+<p>In a forge clone (<code>origin</code> on the local Forgejo forge) it is refused: a
+coordinated release group is GitHub-only, so run it from a GitHub clone.</p>
 <ul>
 <li><code>list --epic &lt;owner&gt;/&lt;repo&gt;#&lt;N&gt;</code> prints one line per group,
   <code>G1 rev 3: &lt;ref&gt; &lt;ref&gt;</code> or <code>G2 rev 2: dissolved</code>; <code>--group &lt;id&gt;</code> narrows it
@@ -24286,6 +24343,14 @@ validation or a release. See the
 </tbody>
 </table>
 <h3 id="vrg-finalize-pr">vrg-finalize-pr<a class="headerlink" href="#vrg-finalize-pr" title="Permanent link">&para;</a></h3>
+<p><strong>On a forge clone</strong> the watch waits for the human to merge each listed PR
+on the forge: there is no auto-merge and no release lock to read, and a PR
+is never merged or re-armed by the tool. The settle phase closes the PR's
+<code>Closes</code> issues that the forge left open itself, with a completion comment.
+It skips the security advisory sync (security records are issues on a
+forge, so there is nothing to sync) and the CD run check (a forge has no CD
+workflow run), and <code>--release</code> is refused. A PR closed without a merge ends
+<code>failed: closed</code>; one still open at the deadline ends <code>timed out</code>.</p>
 <p>Watch a batch of auto-merging pull requests, then settle <code>develop</code> once
 (epic vergil-project/.github#1218). It never merges a PR and never turns
 auto-merge off: <code>vrg-submit-pr</code> turned auto-merge on, and GitHub
@@ -24589,6 +24654,19 @@ An item from a trusted role left out this way is reported on stderr as
 <code>ignored content from a trusted role this reader does not accept: …
 (not-accepted)</code>, never as untrusted content; under GitHub Actions it is
 counted on a line of its own.</p>
+<p><strong>On a forge origin:</strong> when the clone's <code>origin</code> is on the local forge, one
+item is read from the forge, not from GitHub. Each author is judged by the
+forge account's login alone, compared exactly against the <code>human</code> and
+<code>agents</code> lists: there is no account-type check, no <code>[bot]</code> or <code>app/</code> is
+stripped, and there is no automation role. <code>Ghost</code>, and a migrated item with
+no recorded original author, are untrusted; the original GitHub author a
+migration recorded never grants trust. The forge keeps no edit history, so no
+edit is judged and no comment is reported as edited. A comment count the
+forge does not confirm is a read failure (exit 1), never a partial read.
+<code>--pr</code> and a search or list are not supported on a forge origin yet: each
+exits 1 with an <code>ERROR:</code> line and reads nothing. The relay-ref read the PR
+workflow makes is refused there too, naming the origin, because the forge
+carries no GitHub author link to judge by.</p>
 <table>
 <thead>
 <tr>
@@ -24720,6 +24798,10 @@ display only: the design sources are read from the home's tree (see
 existence is not checked. Hand-written document lines elsewhere in the body
 are removed, and a body that is already correct is not edited. The skills run
 it when an epic is created and at each docs PR handoff.</p>
+<p>In a clone whose <code>origin</code> is on the local forge, both subcommands refuse by
+name and exit 1 before any read or write: the Documents section is an epic-body
+feature of GitHub, and it has no forge path yet. <code>--help</code> and a usage error are
+answered as usual.</p>
 <p><code>backfill --org ORG</code> writes the section on every epic of the org's
 <code>.github</code>, open and closed. It skips the standing
 epics (ad hoc, intake, planning, deferred, hoshin, operations, the retired <code>standing</code>
@@ -24862,6 +24944,12 @@ same text, to post once <code>status</code> shows the block reconciled.</p>
 <p>A write rewrites only the block: every other byte of the body is kept, and
 the block takes the line ending the body already uses (GitHub's web editor
 saves <code>\r\n</code>). A write that would not change the body is skipped.</p>
+<p>In a forge clone, whose <code>origin</code> is on the local Forgejo forge, the write and
+the reconcile comment go to the forge, not GitHub: an edit of the issue body,
+and a comment on the issue. The read is still the trust layer's. A forge error on the write is reported as the GitHub
+one is, with the same "the edit may not have been applied" message and exit 1.
+A forge credential refused before any request exits 1 with its path and
+"nothing was written". A forge call is never retried.</p>
 <p>Every operation reads the body through the trust layer, and counts it only
 when its author and every editor are trusted. A box a trusted human ticks in
 the web UI is a trusted edit; a body an outsider edited (a ticked box
@@ -24976,8 +25064,11 @@ cross-org link on an open issue, a <code>Blocked-by:</code> naming a PR, two iss
 block each other) and every outside item by kind and author, never by text.
 With <code>--check</code> it writes nothing; without it, it writes the link graph file to
 <code>--out</code> once no problem remains. The fleet's accounts and their GitHub account
-types come from the <code>--accounts</code> TOML file, never from code. The org is a flag
-with no default.</p>
+types come from the <code>--accounts</code> TOML file, never from code. An account may also
+give its <code>forge_login</code> and GitHub numeric <code>github_id</code>, both or neither. The graph
+records each fleet item's author login and numeric ID, and Capture refuses a fleet
+item with no ID or with an ID that differs from the accounts file's. The org is a
+flag with no default.</p>
 <p>A read keeps its progress in a state file, <code>--state</code> (default: <code>--out</code> with
 <code>.state</code> appended), saved after each page it reads. A read cut short, by the
 GraphQL rate limit say, resumes when the same command is run again with the
@@ -24988,8 +25079,11 @@ rate-limit budget of each page is logged at info level on stderr.</p>
 <p><code>vrg-cutover fold-advisories</code> writes every GitHub security advisory of the org,
 in every state, onto the Forgejo issues it tracks: one comment whose first line
 is <code>&lt;!-- advisory: &lt;GHSA-id&gt; --&gt;</code> followed by the advisory's summary and
-description, and the <code>security</code> label. An issue that already carries the comment
-is left alone, so the command is safe to run again. The details are held in a
+description, and the <code>security</code> label. An issue that already carries that comment
+posted by the authenticated forge account (the poster's login compared without
+case) is left alone, so the command is safe to run again. A marker comment by
+any other account, a migrated <code>Ghost</code> comment say, does not count: the command
+writes its own. The details are held in a
 private file outside git and deleted once written. A moved original is skipped;
 an open advisory that tracks nothing, or an issue outside the org, is refused
 and written nowhere; a closed one in that state is listed apart and its in-org
@@ -24999,16 +25093,25 @@ closed on GitHub.</p>
 <p><code>vrg-cutover replay</code> writes the graph's links onto the forge as issue
 dependencies and closes each continuation epic with a pointer to its head. It
 first checks that every issue the links and continuations name exists on the
-forge, and refuses, writing nothing, naming each one that does not. Run again,
+forge, and refuses, writing nothing, naming each one that does not. A 404 on an
+issue is "no such issue" only when the token can see its repo: when it cannot,
+replay refuses naming the repo, and writes nothing. Owners and repos compare
+without case. Run again,
 it leaves a link already there alone, so a run that stopped partway is finished
 by running it again. It writes no link read from outside content unless the
 human has kept the item in the <code>--decisions</code> file
 (<code>keep = [{ ref = "&lt;repo&gt;#&lt;N&gt;", author = "&lt;login&gt;" }]</code>). <code>vrg-cutover verify</code>
 compares the forge with the graph and prints each difference (a missing issue,
-a missing or extra dependency, an edge whose kind does not match the
-dependent's labels, a continuation not closed, and an issue or PR body or
-comment whose original author is outside the fleet and not kept), never any
-text, and exits 1 if there is one. The author check walks every issue and PR,
+a repo the token cannot see (<code>repo-not-visible</code>, once per repo, whose issues are
+then not checked and not counted as missing), a missing or extra dependency
+(owners and repos compared without case), an edge whose kind does not match the
+dependent's labels, a continuation not closed, an issue or PR body or comment
+whose original author is outside the fleet and not kept, a fleet account's
+issue and PR bodies and comments that the forge does not show as posted by its
+<code>forge_login</code>, counted per account and kind (<code>lost-authorship</code>, so a <code>Ghost</code>
+poster on a fleet item is one; an account with no <code>forge_login</code>, a bot say, is
+not checked), and a fleet item whose GitHub ID differs from the accounts file's
+(<code>account-id-mismatch</code>)), never any text, and exits 1 if there is one. The author check walks every issue and PR,
 with their comments, of each repo named by <code>--repo</code> (one for each repo of the
 fixed set; nothing lists the org's repos), whether or not the graph names it, so
 an outside item on an issue with no link is reported. A failed page read ends
@@ -25059,6 +25162,8 @@ continuation is reported under the chain's head, with the head's kind. One
 line, <code>&lt;epic ref&gt; &lt;kind&gt;</code>; <code>--json</code> adds the native parent as <code>container</code>.
 A task with no native parent prints <code>none</code>, a plain-issue parent
 <code>&lt;parent ref&gt; not-epic</code>, and an archive <code>&lt;archive ref&gt; archive</code>. Read-only.
+On a forge clone, a bare <code>#N</code> is in the forge repository <code>origin</code> names, and
+the epic is the one epic or archive that depends on the task.
 See <a href="../dev/epic-parent/">vrg-epic-parent</a>.</p>
 <table>
 <thead>
@@ -25108,7 +25213,10 @@ change, a change to a closed epic and a retrospective need no approval. It
 refuses in an agent identity mode, without an interactive terminal, and
 unless <code>gh api user</code> reports the one human login of the trusted-authors
 configuration. It re-reads each epic before posting and refuses if its
-trusted comments changed while the prompt waited. See the
+trusted comments changed while the prompt waited. In a clone whose <code>origin</code> is
+on the local forge the home is the one <code>owner/repo</code> the origin names, and the
+approval is posted on the forge as the login the human's forge token holds,
+checked against the human login the same way. See the
 <a href="../dev/design-approval/">vrg-design-approval reference</a>.</p>
 <table>
 <thead>
@@ -25128,7 +25236,7 @@ trusted comments changed while the prompt waited. See the
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>The human's own shell (not an agent identity), an interactive terminal, <code>gh</code> logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change</td>
+<td>The human's own shell (not an agent identity), an interactive terminal, <code>gh</code> (or, on a forge clone, the human's forge token) logged in as the human login; trusted authors list exactly one human login; run in the clone of the epics' home that holds the change</td>
 </tr>
 <tr>
 <td>Failure mode</td>
@@ -25152,7 +25260,10 @@ matches. It is read-only: it posts nothing, needs no identity, and is not a
 <code>vrg-validate</code> stage. It guards only an org's <code>.github</code> (the epics' home) with an
 <code>epics/</code> tree; anywhere else it prints <code>design-guard: no epics tree; nothing to
 guard</code> and exits 0. CI passes <code>--base origin/$GITHUB_BASE_REF</code>. The same check
-refuses a submit, an arm and a tooling push that the guard holds. See the
+refuses a submit, an arm and a tooling push that the guard holds. On a clone
+whose <code>origin</code> is on the local forge, the epic's state and its approvals are
+read from the forge, so a forge-hosted <code>.github</code> is guarded too, and a held
+change names the same <code>vrg-design-approval</code> command there. See the
 <a href="../dev/design-guard/">vrg-design-guard reference</a>.</p>
 <table>
 <thead>
@@ -25172,11 +25283,11 @@ refuses a submit, an arm and a tooling push that the guard holds. See the
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>Read-only, in any identity mode; <code>gh</code> able to read the epic and its approvals (a GitHub token) when the repository is guarded</td>
+<td>Read-only, in any identity mode; when the repository is guarded, the epic and its approvals readable: on GitHub with a GitHub token (<code>gh</code>), on a forge clone with the forge's token</td>
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, or any other error</td>
+<td>A failure is named on stderr and exits 1, and never passes: a base with no merge base with the head, an epic or approvals that cannot be read, a forge origin that names no single repo, or any other error</td>
 </tr>
 <tr>
 <td>Exit codes</td>
@@ -25606,6 +25717,9 @@ can't be inferred:</p>
 </code></pre></div>
 <p>See <a href="../../guides/security-records/#when-the-issue-moves">Security Records</a>.</p>
 <h3 id="vrg-security-record">vrg-security-record<a class="headerlink" href="#vrg-security-record" title="Permanent link">&para;</a></h3>
+<p>In a forge clone (<code>origin</code> on the local Forgejo forge) it is refused: record the
+finding there as an ordinary issue labelled <code>security</code>, with its details in the
+issue (<code>vrg-forge-issue create --label security</code>, spec section 7.3).</p>
 <p>Record a security finding as a private draft advisory in <code>&lt;org&gt;/.github</code>
 paired with a neutral <code>security</code>-labelled intake issue (epic
 vergil-project/.github#517). <code>create</code> makes the pair (or attaches an
@@ -26546,7 +26660,8 @@ carries <code>diff_lines</code> (and <code>fix_diff_lines</code>) for the review
 Before it reads
 or writes anything, with or without <code>--ensure-dir</code>, it refuses unless the
 current clone's <code>origin</code> is the <code>--issue</code> repository (every push URL names
-it on github.com), naming both repositories. It refuses,
+it on github.com, or on the forge when this machine has a forge configured),
+naming both repositories. It refuses,
 naming the reason, unless the worktree is clean and the last <code>vrg-validate</code>
 run (its record, <code>.vergil/vrg-validate-last.json</code>) was a full run that
 started clean at <code>HEAD</code>, exited 0 and passed every stage; the passed stages
@@ -26923,8 +27038,11 @@ only ever appended. Two subcommands:</p>
 </ul>
 <p>A subject that is empty, or holds a tab, CR or newline, cannot be recorded,
 because a ledger line has exactly three fields. Both subcommands run in a clone
-(or worktree) of the issue's repository, as <code>vrg-state-dir</code> does. Each checks
-the directory level by level, refusing a symlink, a non-directory or a mode
+or worktree of the issue's repository, as <code>vrg-state-dir</code> does. Each <code>--issue</code>
+reference's owner/repo must match the clone's <code>origin</code> repo, on github.com or on
+the forge when this machine has one: a clone of another repository is refused,
+naming both repositories, and so is an <code>origin</code> that is neither or none. Each
+checks the directory level by level, refusing a symlink, a non-directory or a mode
 other than 700, and refuses a ledger file that is a symlink or not a regular
 file. The ledger is created mode 600.</p>
 <table>
@@ -27036,6 +27154,9 @@ repository and is not changed by this tool.</p>
 </tbody>
 </table>
 <h3 id="vrg-epic-audit">vrg-epic-audit<a class="headerlink" href="#vrg-epic-audit" title="Permanent link">&para;</a></h3>
+<p>On a forge clone (<code>origin</code> on the forge), <code>--epic</code> lists the epic's members
+from its dependency links, as the same JSON with <code>containers</code> 1 and no proxy,
+chain or release-group reads; the drift audit still reads GitHub.</p>
 <p>Report epic/task drift and invariant violations for an org, as Markdown on
 stdout. It is read-only by default. <strong>Drift</strong> is a task still open although
 a merged PR that links it landed within the last <code>--window-days</code> days (a
@@ -27844,7 +27965,7 @@ security-signal job: it files no issue and posts nothing.</p>
 </tr>
 <tr>
 <td>Preconditions</td>
-<td>Run in a full-history clone whose <code>origin</code> is the repo; the trusted-authors configuration, naming one human; a token that can move the markers (the admin role or the org automation App)</td>
+<td>Run in a full-history clone whose <code>origin</code> is the repo; the trusted-authors configuration, naming one human; a token that can move the markers (the admin role or the org automation App); not in a clone whose <code>origin</code> is on the local forge, where both forms refuse by name before any GitHub call (the audit reads GitHub, which has no forge path yet)</td>
 </tr>
 <tr>
 <td>Failure mode</td>
@@ -28346,7 +28467,7 @@ elsewhere, re-run with its directory <strong>added</strong> to the current roots
 the list's hint spells out: <code>--root</code> replaces the roots, so naming that
 directory alone would shrink the repo set and let <code>--apply</code> remove other
 repos' live images. Origin is read with
-<code>git ls-remote</code>, so a branch deleted on GitHub counts as gone. When a
+<code>git ls-remote</code>, so a branch deleted on GitHub (or on the forge, for a forge origin) counts as gone. When a
 repo's origin cannot be read (a network error, or an origin repo that no
 longer exists), that repo's local <code>refs/remotes/origin/*</code> stand in, with a
 warning naming the repo; stale tracking refs can only keep extra images,
@@ -28653,7 +28774,8 @@ tags, so the next normal install replaces a hand install.</p>
 <p>With <code>--from-forge</code> the ref is resolved and fetched from the forge's
 vergil-tooling (<code>&lt;forge origin&gt;vergil-project/vergil-tooling.git</code>, the origin in
 <code>~/.config/vergil/services-forge-origin</code>) instead of GitHub, and installed the
-same way. Every git and uv command runs with the machine's forge credential: on
+same way. The success line names the source: <code>... from GitHub</code> by default, <code>... from the
+forge</code> with <code>--from-forge</code>. Every git and uv command runs with the machine's forge credential: on
 the Mac nothing is added, so the human's own git credential helper answers; in
 an agent VM the guest token (<code>~/.config/vergil/forge-token</code>) is passed as an
 <code>http.&lt;origin&gt;.extraHeader</code> in the command's environment. A missing guest token
@@ -29325,10 +29447,18 @@ body and comments, each under its author with <code>original author: &lt;name&gt
 whenever a migration recorded one (content attributed to the migration account
 <code>migrator</code> is migrated history of unknown authorship, never fleet-authored);
 <code>create --repo … --title … --body-file … [--label …]… [--epic &lt;ref&gt;]
-[--blocked-by &lt;ref&gt;]…</code>; <code>comment</code>; <code>label add|remove</code>; <code>close</code>; and
-<code>dep add|remove|list</code>. Links are Forgejo issue dependencies: <code>--epic</code> makes the
-epic depend on the new issue (membership) and <code>--blocked-by</code> makes the new
-issue depend on its blocker (ordering). The forge refuses a close while a
+[--blocked-by &lt;ref&gt;]…</code>; <code>comment</code>; <code>label add|remove</code>; <code>close</code>; <code>reopen</code>;
+<code>edit &lt;ref&gt; --body-file &lt;file|-&gt;</code>, which replaces the body; <code>list --repo …
+[--state open|closed|all] [--label …]… [--search …] [--kind issues|pulls]
+[--json]</code>, one line per item (<code>&lt;owner/repo#N&gt;</code>, state, title) or one JSON list;
+<code>ensure-label --repo … [--color …] [--description …] &lt;name&gt;…</code>, which prints
+<code>created &lt;name&gt;</code> or <code>exists &lt;name&gt;</code> for each name; and <code>dep add|remove|list</code>.
+<code>list</code> reads every page; <code>--label</code> keeps the items that carry every label
+named, and <code>--search</code> matches the title or the body case-insensitively. Its
+<code>--json</code> objects carry the <code>migrated</code> flag <code>read</code> does. Links are Forgejo
+issue dependencies: <code>--epic</code> makes the epic depend on the new issue
+(membership) and <code>--blocked-by</code> makes the new issue depend on its blocker
+(ordering). The forge refuses a close while a
 blocker is open, and the command exits 1 naming the blockers. The credential is
 the machine's own: in an agent VM the agent's injected
 <code>~/.config/vergil/forge-token</code>, on the host the human's
@@ -29348,7 +29478,7 @@ naming its path; a guest never falls back to the host's credential.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>read</code>, <code>create</code>, <code>comment</code>, <code>label</code>, <code>close</code>, <code>dep</code> subcommands</td>
+<td><code>read</code>, <code>create</code>, <code>comment</code>, <code>label</code>, <code>close</code>, <code>reopen</code>, <code>edit</code>, <code>list</code>, <code>ensure-label</code>, <code>dep</code> subcommands</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -29369,15 +29499,30 @@ naming its path; a guest never falls back to the host's credential.</p>
 </tbody>
 </table>
 <h3 id="vrg-forge-pr">vrg-forge-pr<a class="headerlink" href="#vrg-forge-pr" title="Permanent link">&para;</a></h3>
-<p>Open a pull request on the local Forgejo forge (epic
-vergil-project/.github#2172): <code>create --repo &lt;owner&gt;/&lt;repo&gt; --head &lt;branch&gt;
-[--base develop] --title … --body-file &lt;file|-&gt;</code> prints the new PR's URL. It
-never enables auto-merge and has no flag for it: until the forge has a required
-check the human merges each PR by hand. The credential is the machine's own, as
-for <code>vrg-forge-issue</code>: in an agent VM the agent's injected
-<code>~/.config/vergil/forge-token</code>, on the host the human's
+<p>Open and follow pull requests on the local Forgejo forge (epic
+vergil-project/.github#2172):</p>
+<ul>
+<li><code>create --repo &lt;owner&gt;/&lt;repo&gt; --head &lt;branch&gt; [--base develop] --title …
+  --body-file &lt;file|-&gt;</code> prints the new PR's URL.</li>
+<li><code>status --repo &lt;owner&gt;/&lt;repo&gt; --number &lt;N&gt;</code> prints one PR as a JSON object:
+  its number, URL, title, head branch and head commit, base, the forge's
+  <code>state</code>, <code>merged</code>, <code>merge_sha</code>, author, <code>created_at</code> and <code>same_repo</code> (false
+  for a fork), plus a <code>status</code> of <code>merged</code>, <code>closed</code> or <code>open</code>. It exits 0.</li>
+<li><code>await --repo &lt;owner&gt;/&lt;repo&gt; --number &lt;N&gt; [--timeout SECONDS] [--interval
+  SECONDS]</code> waits until the PR is no longer open, polling every <code>--interval</code>
+  (default 30) until <code>--timeout</code> (default 7200), and prints the same JSON
+  once it has stopped. It waits for the human's merge or close; it never merges.</li>
+</ul>
+<p>Nothing enables auto-merge and there is no flag for it: until the forge has a
+required check the human merges each PR by hand. The forge has no required
+check yet, so a PR's merge state is the only gate <code>await</code> reads. The credential
+is the machine's own, as for <code>vrg-forge-issue</code>: in an agent VM the agent's
+injected <code>~/.config/vergil/forge-token</code>, on the host the human's
 <code>~/.config/vergil/forge-human-token</code> (mode 0600). A missing token is an error
 naming its path; a guest never falls back to the host's credential.</p>
+<p>A PR is found by its head branch only while that branch exists: once the branch
+is deleted the forge reports the PR's head as <code>refs/pull/&lt;N&gt;/head</code>, so a
+branch-name lookup cannot find it.</p>
 <table>
 <thead>
 <tr>
@@ -29392,7 +29537,7 @@ naming its path; a guest never falls back to the host's credential.</p>
 </tr>
 <tr>
 <td>Args</td>
-<td><code>create</code> subcommand: <code>--repo</code>, <code>--head</code>, <code>--base</code>, <code>--title</code>, <code>--body-file</code></td>
+<td><code>create</code>: <code>--repo</code>, <code>--head</code>, <code>--base</code>, <code>--title</code>, <code>--body-file</code>; <code>status</code>: <code>--repo</code>, <code>--number</code>; <code>await</code>: <code>--repo</code>, <code>--number</code>, <code>--timeout</code>, <code>--interval</code> (positive numbers of seconds)</td>
 </tr>
 <tr>
 <td>Preconditions</td>
@@ -29404,7 +29549,7 @@ naming its path; a guest never falls back to the host's credential.</p>
 </tr>
 <tr>
 <td>Exit codes</td>
-<td>0 success, 1 error</td>
+<td><code>create</code> and <code>status</code>: 0 success, 1 error. <code>await</code>: 0 merged, 3 closed without a merge, 6 deadline reached with the PR still open, 1 error</td>
 </tr>
 <tr>
 <td>Status</td>
@@ -29528,7 +29673,7 @@ hub: the overrides directory <code>overrides.staged/</code> beside the site's
 </tr>
 <tr>
 <td>Failure mode</td>
-<td>Exit 1 when the docs directory is missing, <code>gh</code> is not authenticated, or a member site has no <code>mkdocs.yml</code> to stage the hub link beside</td>
+<td>Exit 1 when the docs directory is missing, <code>gh</code> is not authenticated, a member site has no <code>mkdocs.yml</code> to stage the hub link beside, or a forge-hosted repo's owner has no GitHub App installation (the release evidence cannot be read from GitHub for that owner; nothing is staged)</td>
 </tr>
 <tr>
 <td>Exit codes</td>
@@ -29566,9 +29711,9 @@ enforcing, so a navigation finding fails the docs stage, the PR CI docs job
 and the docs deploy in those orgs. The same flag makes any docs-link finding
 of the org's own repositories fail those gates. <code>mq-rest-admin-project</code> is
 report-only, and so is an org the lists do not know, which gets a notice
-saying so. A checkout with no GitHub origin has no identified org or repo
-(nothing is taken from its directory name), so it is report-only too, with a
-notice saying its org and repo could not be identified. <code>--report-only</code> forces
+saying so. A checkout with no origin on github.com or the local forge has no
+identified org or repo (nothing is taken from its directory name), so it is
+report-only too, with a notice saying its org and repo could not be identified. <code>--report-only</code> forces
 report-only.</p>
 <p>To recover from an enforcing finding that blocks an org's gates, ship a patch
 release of vergil-tooling that sets the affected org's <code>enforcing</code> back to
