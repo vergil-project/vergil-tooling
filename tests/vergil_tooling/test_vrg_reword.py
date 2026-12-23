@@ -573,6 +573,38 @@ def test_reword_refuses_the_push_while_a_release_holds_the_lock(
     assert "add `--wait-for-release`" in err
 
 
+def test_reword_refuses_a_closed_pr_push_while_a_release_holds_the_lock(
+    lock_clear_and_pr_open: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A closed or merged PR is routed through the path too. The held lock is refused with the
+    # plain push, never vrg-submit-pr, which refuses a closed PR.
+    lock_clear_and_pr_open.side_effect = submit_guard.LockedByReleaseError(
+        "vrg-reword: the repository o/r is locked by another process, most likely a release, "
+        "and may stay locked for a long time.\nNothing was pushed."
+    )
+    path_push = MagicMock()
+    with (
+        patch(f"{_MOD}._rev_parse", side_effect=_SHAS.get),
+        patch(f"{_MOD}.pr_path.open_develop_pr_url", return_value=None),
+        patch(f"{_MOD}.pr_path.closed_develop_pr_url", return_value=_PR_URL),
+        patch(f"{_MOD}.pr_path.push_to_open_pr", path_push),
+        patch(f"{_MOD}.git.run") as run,
+    ):
+        rc = vrg_reword._maybe_push("feature/1-x", no_push=False)
+    assert rc == 1
+    path_push.assert_not_called()
+    run.assert_not_called()
+    err = capsys.readouterr().err
+    assert "most likely a release" in err
+    assert "origin is unchanged" in err
+    assert (
+        "`vrg-git push --force-with-lease origin feature/1-x` (its PR into develop is closed "
+        "or merged, so it has no open PR)" in err
+    )
+    assert "vrg-submit-pr" not in err
+    assert "--wait-for-release" not in err
+
+
 def test_reword_checks_the_lock_without_waiting_and_with_its_own_wording(
     lock_clear_and_pr_open: MagicMock,
 ) -> None:
