@@ -173,7 +173,7 @@ class FakeOrg:
             for r in self._repo(repo)["releases"]
         ]
 
-    def _rest_author(self, release: dict[str, Any]) -> dict[str, str] | None:
+    def _rest_author(self, release: dict[str, Any]) -> dict[str, Any] | None:
         actor = release["author"]
         if actor is None:
             return None

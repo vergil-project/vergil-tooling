@@ -134,7 +134,7 @@ class _Walker:
     """A walk over one query's selection sets, checking each field and fragment as it goes."""
 
     def __init__(self, text: str) -> None:
-        self.tokens = _TOKEN.findall(text)
+        self.tokens: list[str] = _TOKEN.findall(text)
         self.pos = 0
 
     def _peek(self) -> str:
@@ -205,7 +205,7 @@ QUERIES = _capture_queries()
 
 
 def test_the_known_capture_queries_are_all_found() -> None:
-    assert KNOWN_QUERIES <= set(QUERIES)
+    assert set(QUERIES) >= KNOWN_QUERIES
 
 
 @pytest.mark.parametrize("name", sorted(QUERIES))

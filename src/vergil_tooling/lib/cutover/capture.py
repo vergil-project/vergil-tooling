@@ -899,7 +899,7 @@ def _build(
 
 
 def _rest_releases(org: str, repo: str) -> list[dict[str, Any]]:
-    """The REST release listing of *org*/*repo*: each release's id and author's login, type and id."""
+    """The REST releases of *org*/*repo*: each id, and its author's login, type and id."""
     return github.json_objects(
         github.read_json_paginated(f"repos/{org}/{repo}/releases", jq=_REST_RELEASES_JQ)
     )
