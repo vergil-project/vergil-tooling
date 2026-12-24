@@ -77,8 +77,13 @@ _BLOCKED_BY_RE = re.compile(
     r"^\s*Blocked-by:\s*([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#(\d+)\s*$", re.MULTILINE
 )
 
-# An author's login, type and, for a User or a Bot, its numeric database id.
+# An author's login, type and, for a User or a Bot, its numeric database id. GraphQL
+# types an Actor's author this way; the spreads are valid only on an Actor.
 _AUTHOR = "author { login __typename ... on User { databaseId } ... on Bot { databaseId } }"
+# A release's author: its login and type only. GraphQL types a release's author as a
+# User, so a ``... on Bot`` spread there is refused. A release's numeric id and account
+# type come from the REST listing (_REST_RELEASES_JQ), as #5902 has it.
+_RELEASE_AUTHOR = "author { login __typename }"
 _ISSUE_REF = "number repository { name owner { login } }"
 _PAGE_INFO = "pageInfo { hasNextPage endCursor }"
 _COMMENTS = f"comments(first: 100) {{ nodes {{ databaseId {_AUTHOR} body }} {_PAGE_INFO} }}"
@@ -134,7 +139,7 @@ _RELEASES_QUERY = f"""
 query CutoverReleases($org: String!, $repo: String!, $after: String) {{
   repository(owner: $org, name: $repo) {{
     releases(first: 50, after: $after) {{
-      nodes {{ databaseId tagName description {_AUTHOR} }}
+      nodes {{ databaseId tagName description {_RELEASE_AUTHOR} }}
       {_PAGE_INFO}
     }}
   }}
@@ -142,10 +147,10 @@ query CutoverReleases($org: String!, $repo: String!, $after: String) {{
 """
 
 # The REST release listing, projected to the fields Capture reads: each release's id
-# (the GraphQL databaseId) and its author's login and account type.
+# (the GraphQL databaseId) and its author's login, account type and numeric id.
 _REST_RELEASES_JQ = (
     "[.[] | {id, author: (if .author == null then null"
-    " else {login: .author.login, type: .author.type} end)}]"
+    " else {login: .author.login, type: .author.type, id: .author.id} end)}]"
 )
 
 _MORE_COMMENTS_QUERY = f"""
@@ -527,11 +532,13 @@ def _rest_releases_by_id(repo: str, releases: list[dict[str, Any]]) -> dict[int,
 def _release_author(
     graphql: _Author, item_id: int, rest: Callable[[], dict[int, dict[str, Any]]], what: str
 ) -> _Author:
-    """A release's author: GraphQL's login with the account type REST records for the release.
+    """A release's author: GraphQL's login with the account type and numeric id REST records.
 
-    A release whose author GraphQL reports as null keeps that ghost author, and
-    the REST listing is read only for a release with an author. Any disagreement
-    between the two reads, or a REST type that is not a string, is refused.
+    GraphQL does not give a release author's numeric id (its author selection is
+    login and type only), so the id comes from REST. A release whose author GraphQL
+    reports as null keeps that ghost author, and the REST listing is read only for a
+    release with an author. Any disagreement between the two reads, or a REST type
+    or id that is not usable, is refused.
     """
     if graphql.login is None:
         return graphql
@@ -551,7 +558,8 @@ def _release_author(
     rest_type = actor.get("type")
     if not isinstance(rest_type, str):
         raise CaptureError(f"{what}'s REST author {graphql.login!r} has no usable type")
-    return _Author(graphql.login, rest_type, graphql.author_id)
+    rest_id = _int(actor, "id", f"{what}'s REST author {graphql.login!r}")
+    return _Author(graphql.login, rest_type, rest_id)
 
 
 def _read_release(
@@ -891,7 +899,7 @@ def _build(
 
 
 def _rest_releases(org: str, repo: str) -> list[dict[str, Any]]:
-    """The REST release listing of *org*/*repo*: each release's id and author, login and type."""
+    """The REST releases of *org*/*repo*: each id, and its author's login, type and id."""
     return github.json_objects(
         github.read_json_paginated(f"repos/{org}/{repo}/releases", jq=_REST_RELEASES_JQ)
     )
