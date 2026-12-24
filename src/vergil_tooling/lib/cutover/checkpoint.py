@@ -8,6 +8,8 @@ org's repos under ``repos``, and each repo's issues, pull requests and releases
 under ``<repo>/issues``, ``<repo>/pulls`` and ``<repo>/releases``. A section is
 done once its last page is read.
 
+The file holds the text of every item read, so it is created at mode 0600.
+
 The file records the identity of the read (the org, a hash of the accounts file
 and the tool version). A file written for another identity is refused, never
 reused. A finished read discards the file, so a later run always starts from
@@ -26,6 +28,9 @@ if TYPE_CHECKING:
 #: The file format's version. Version 2 saves each author's GitHub numeric ID, which
 #: version 1 did not, so a version-1 checkpoint is refused rather than read without it.
 FORMAT_VERSION = 2
+
+#: The file's mode: owner read and write only, as it holds the text Capture reads.
+_MODE = 0o600
 
 
 class CheckpointError(RuntimeError):
@@ -117,14 +122,18 @@ class Checkpoint:
     def _save(self) -> None:
         """Write the file to ``<path>.partial``, then move it over the file.
 
-        A write cut short leaves the previous file in place.
+        A write cut short leaves the previous file in place. The file holds the text
+        of every item read, so it is created owner-only (mode 0600): the mode is set
+        on the open file, so neither the umask nor a leftover partial file can widen it.
         """
         body = json.dumps(
             {"format": FORMAT_VERSION, "identity": self.identity, "sections": self.sections},
             sort_keys=True,
         )
         partial = self.path.with_name(f"{self.path.name}.partial")
-        with partial.open("w", encoding="utf-8") as handle:
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _MODE)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), _MODE)
             handle.write(body)
             handle.flush()
             os.fsync(handle.fileno())
