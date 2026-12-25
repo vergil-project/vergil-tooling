@@ -67,16 +67,17 @@ Create or identify these once, in the trial org, before section 4 runs. Each is 
   used only by L12.
 - **C1, native closed issue**, created by the run and then closed with `vrg-forge-issue close`.
 - **P1, migrated open PR** whose head branch still exists. Find it by reading the forge, and use it read only. Look
-  first in the trial org. If none is there, read a migrated open PR elsewhere on the forge (the run used
-  `vergil-containers#1149`, head `automation/upstream-refresh/51539308295`, read only). If no such PR exists at
-  all, L16 is recorded as "no fixture", not as a pass.
+  first in the trial org. The run used `vergil-project-trial/vergil-containers#1149`, head
+  `automation/upstream-refresh/51539308295`, in the trial org, read only. If no such PR exists at all, L16 is
+  recorded as "no fixture", not as a pass.
 - **B1, slash-named branch** `feature/<O3>-live-check-slash` in the fixture repo, where `<O3>` is O3's issue number
   (so O3 is created first). Push it with `vrg-git push`, with one open PR into `develop`, made by
   `vrg-forge-pr create --repo vergil-project-trial/<fixture repo> --head feature/<O3>-live-check-slash --base develop
   --title "live check slash" --body-file <file>`. `vrg-git` refuses the name `feature/live-check/slash`, so it is
   not used. The branch name keeps a `/` after `feature`, which is what the slash checks need.
 - **X, a repo the token cannot see: not available.** No repo on the trial forge is hidden from a signed-in token,
-  because every repo on the forge is public inside the sealed instance (section 7.4, as the results issue cites it).
+  because every repo on the forge is public inside the sealed instance (`vergil-project/.github`
+  `epics/2172-forgejo-migration/spec.md` section 7.4: every org and repo on the forge is public inside the sealed instance).
   L21 is therefore recorded as "no fixture" (section 4, L21). Nothing is sent to an invisible repo.
 - **Largest trial repo**, `<largest repo>`: the trial repo with the most issues and pull requests, used by L4
   and L15.
@@ -148,7 +149,8 @@ expectation, and the change the code needs if it does not. A result not yet know
 
 A check whose result differs from its expectation files a fix task in vergil-project/vergil-tooling before the
 cutover replay. The fix task needs the human's approval before it is filed. The replay does not start while any
-row is "not run", or while a row differs without an approved fix task.
+row is "not run", or while a row differs without an approved fix task. The owner accepted L1 and L2 as settled
+(section 5, notes), so no fix task is filed for them and they are not held to this rule.
 
 ## 4. The checks
 
@@ -414,8 +416,9 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
   reads `refs/pull/<N>/head` (#5950, data), so this check uses a live branch.
 - **Command.** `vrg-forge-pr status --repo <repo of P1> --number <P1>`, which prints `head`, and the `open_pulls` snippet
   of L3 for the same PR (with `<repo of P1>` in place of the fixture repo). P1 is found by reading, and is only read.
-  The run used `vergil-containers#1149` (head `automation/upstream-refresh/51539308295`), read only, because the fixture
-  repo held no migrated open PR with a live head branch. Its result is recorded in section 5.
+  The run used `vergil-project-trial/vergil-containers#1149` (head `automation/upstream-refresh/51539308295`) in the
+  trial org, read only, because the fixture repo held no migrated open PR with a live head branch. Its result is
+  recorded in section 5.
 - **Expected.** `head` equals the branch name of P1. (Expectation.)
 - **Code that changes if it differs.** A `refs/pull/<N>/head` head on a live branch: `open_pulls` and `pulls_for_branch`
   never match the branch, so `_forge_open_pr_refusal` lets a push to that branch through. The fix is in `_pull` and
@@ -517,7 +520,8 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
 - **Assumes.** Forgejo answers 404 for a repo the token cannot see, the same as for a repo that does not exist (T1 does
   not record it; audit C10).
 - **No fixture (run of 2026-12-25).** There is no repo the token cannot see (3.1, X): every repo on the forge is public
-  inside the sealed instance (section 7.4, as the results issue cites it), so no repo is hidden from a signed-in token.
+  inside the sealed instance (`vergil-project/.github` `epics/2172-forgejo-migration/spec.md` section 7.4: every org and
+  repo on the forge is public inside the sealed instance), so no repo is hidden from a signed-in token.
   The check is recorded as "no fixture", not as a pass. The steps below stay for a forge that does hide a repo.
 - **Command.** The snippet below, with `<invisible owner>`, `<private repo>` and an issue number `<N>`. It only reads.
 
@@ -603,7 +607,8 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
 Filled in from the run of 2026-12-25 on the re-migrated trial org (the T1 re-run, vergil-project/vergil-services#95,
 results in its comments 8066821992 and 8068895911). Every check ran as the human identity (`vrg-whoami` reported
 `human`); L20 used plain `git`, as section 4 says. Status is "not run" until a run records a
-result (section 3.5). A row that differs needs its fix task approved before the cutover replay (section 3.6). The
+result (section 3.5). A row that differs needs its fix task approved before the cutover replay (section 3.6), except
+L1 and L2, which the owner accepted as settled with no fix task (notes below). The
 tooling version is given only where the run records it: 2.1.389 for the first L11 run, and 2.1.390 for its re-run and
 for the two fixes.
 
@@ -612,7 +617,7 @@ for the two fixes.
 | L1 dependencies paging | 2026-12-25 | `limit=1` page 1 gave 1 row (#136), page 2 gave the other (#138); no `X-Total-Count`; `dep list` showed both | no (no header) | none; the client reads by page and stops on an empty page | differs, no fix |
 | L2 blocks paging | 2026-12-25 | `limit=1` page 1 gave 2 rows (`limit` ignored), page 2 gave 0; no `X-Total-Count` | no (`limit` ignored) | none; the read ends on the empty page and keeps both rows | differs, no fix |
 | L3 pulls paging | 2026-12-25 | `X-Total-Count` 1; open rows 1; open into develop 1 (#139) | yes | none | pass |
-| L4 server cap, MAX_RESPONSE_ITEMS | 2026-12-25 | `limit=1000` gave 50 rows of `X-Total-Count` 5987; `limit=10` gave 10; `list_issues` read 5987 rows | yes (cap 50 read from rows) | none | pass (app.ini check still open, see notes) |
+| L4 server cap, MAX_RESPONSE_ITEMS | 2026-12-25 | `limit=1000` gave 50 rows of `X-Total-Count` 5987; `limit=10` gave 10; `list_issues` read 5987 rows; `MAX_RESPONSE_ITEMS` not confirmed (the app.ini read failed, see notes) | yes (observed cap 50, Forgejo's default) | none for the read; confirm the setting in `app.ini` | open: setting not confirmed, observed cap 50 |
 | L5 add_dependency, open and open | 2026-12-25 | exit 0; `depends on:` lists #136 | yes | none | pass |
 | L6 add_dependency, closed dependent | 2026-12-25 | exit 0; the link is listed on #138 | yes | none | pass |
 | L7 add_dependency, closed blocker | 2026-12-25 | exit 0; #138 listed under `depends on:` of #135 | yes | none | pass |
@@ -624,7 +629,7 @@ for the two fixes.
 | L13 close with open blocker, migrated | 2026-12-25 | on #106: close exit 1 naming #140; probe status 412 with the same `message`; close exit 0 once the link was removed; reopen exit 0 | yes | none | pass |
 | L14 archive for a slash ref | 2026-12-25 | ref `feature/137-live-check-slash`: 334651 bytes, gzip True, 2.01 s | yes | none | pass |
 | L15 archive time against 30 s | 2026-12-25 | `vergil-tooling` develop: 6260591 bytes, gzip True, 2.03 s | yes | none | pass |
-| L16 migrated open PR head.ref | 2026-12-25 | read only on `vergil-containers#1149`; `head` is the branch name, `automation/upstream-refresh/51539308295` (per the results issue; no log) | yes | none | pass (no P1 in the fixture repo) |
+| L16 migrated open PR head.ref | 2026-12-25 | read only on `vergil-project-trial/vergil-containers#1149` (trial org); `head` is the branch name, `automation/upstream-refresh/51539308295` (per the results issue; no log) | yes | none | pass (no P1 in the fixture repo) |
 | L17 slash-branch PR head.ref | 2026-12-25 | `head` feature/137-live-check-slash, base develop, state open, `same_repo` True; `pulls_for_branch` matched #139 alone | yes | none | pass |
 | L18 relay refs, refs/vergil/pr-workflow/ | 2026-12-25 | push accepted; `ls-remote` showed S1; `FETCH_HEAD` equal to S1; `vrg-git push --force` denied by the guard; plain `git` force push accepted; delete accepted; `ls-remote` empty | yes (force push by plain git) | none | pass |
 | L19 draft refs, ruling and scope | 2026-12-25 | both pushes and both deletes accepted; `ls-remote` showed both refs, then none | yes | none | pass |
@@ -640,15 +645,17 @@ for the two fixes.
   and L22. `run-2026-12-25-fixtures.log` holds L8, L13 and L23 on #106, with the cleanup. `run-2026-12-25-l11.log`
   holds the L11 re-run on 2.1.390. `l4-app-ini.log` holds the app.ini check. L16 and the PR-with-review half of L23
   have no log here; their results are the results issue's.
-- L4: the `app.ini` check could not read the file on the host the run ran on, so it printed "not set (Forgejo default)".
-  The cap of 50 is read from the rows the probe returns, not from `app.ini`. The human still needs to confirm the
-  `MAX_RESPONSE_ITEMS` value in `app.ini` on the forge host.
+- L4: `MAX_RESPONSE_ITEMS` is not confirmed. The `app.ini` check (`l4-app-ini.log`) gave the path of the file wrongly, so
+  its output proves nothing about the setting, and it is not evidence that the setting is at its default. The
+  evidence is the observed cap of 50 rows, which is Forgejo's default, read from the rows the probe returns. The row
+  stays open until the human reads `MAX_RESPONSE_ITEMS` in the trial forge's `app.ini` on the forge host, at the
+  correct path.
+- L1 and L2 differ from their expectations and stay "differs, no fix". The owner accepted both as settled, so no fix
+  task is filed for either (section 3.6).
 - Noted, not a check: removing a dependency that is not there answers HTTP 500, not 404, and `vrg-forge-issue` reports
   it as an error (exit 1). It came up when a cleanup removed a link already removed by L13.
 - The run's fixtures: F1 `vergil-services#129` and F2 `vergil-services#106` (chosen by number, 3.1), O1 to O3 and C1 as
-  created by the run (numbers in the logs), and B1 as a PR from `feature/<O3>-live-check-slash`. Cleanup left the B1
-  PRs (#139, #144 and #149 across the runs), their branches and the `live-check` label for the owner, because no tool
-  closes a PR or deletes a branch.
+  created by the run (numbers in the logs), and B1 as a PR from `feature/<O3>-live-check-slash`.
 - L20 also ran a compare-and-swap push with `--force-with-lease`, which section 4 does not list. It passed.
 
 ### Order of runs
