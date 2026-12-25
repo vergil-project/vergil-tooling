@@ -100,13 +100,13 @@ def _retry_after(exc: urllib.error.HTTPError) -> int | None:
     return min(int(raw.strip()), _RETRY_AFTER_CAP_SECONDS)
 
 
-def _retry_delay(attempt: int, exc: OSError) -> float:
+def _retry_delay(attempt: int, exc: OSError) -> int:
     """Seconds to wait after failed *attempt*: ``Retry-After`` if sent, else exponential."""
     if isinstance(exc, urllib.error.HTTPError):
         retry_after = _retry_after(exc)
         if retry_after is not None:
             return retry_after
-    return _BACKOFF_BASE_SECONDS * 2 ** (attempt - 1)
+    return _BACKOFF_BASE_SECONDS << (attempt - 1)
 
 
 def _http_fetch(url: str) -> bytes:
@@ -128,7 +128,7 @@ def _http_fetch(url: str) -> bytes:
                 raise OSError(msg) from exc
             delay = _retry_delay(attempt, exc)
             print(
-                f"retrying {url} in {delay:g}s (attempt {attempt + 1} of {_FETCH_ATTEMPTS}) "
+                f"retrying {url} in {delay}s (attempt {attempt + 1} of {_FETCH_ATTEMPTS}) "
                 f"after: {exc}",
                 file=sys.stderr,
             )

@@ -266,14 +266,16 @@ def _ok(body: bytes = b"{}") -> MagicMock:
 
 @pytest.fixture
 def urlopen() -> Iterator[MagicMock]:
-    with patch("vergil_tooling.lib.versions.window.urllib.request.urlopen") as mock:
+    mock = MagicMock()
+    with patch("vergil_tooling.lib.versions.window.urllib.request.urlopen", new=mock):
         yield mock
 
 
 @pytest.fixture
 def sleeps() -> Iterator[MagicMock]:
     # Retries must never really sleep: the backoff sleep is replaced in every test.
-    with patch("vergil_tooling.lib.versions.window.time.sleep") as mock:
+    mock = MagicMock()
+    with patch("vergil_tooling.lib.versions.window.time.sleep", new=mock):
         yield mock
 
 
