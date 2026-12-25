@@ -9,7 +9,7 @@
 > every PR with auto-merge on and never rebases, and one `vrg-finalize-pr`
 > run watches the whole batch, then settles `develop` once. Kept as a record
 > of the earlier implementation.
-
+>
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Let `vrg-submit-pr` and `vrg-finalize-pr` drive a *batch* of PRs through the existing submit → finalize → release pipeline single-threaded, so each expensive CI gate runs exactly once.

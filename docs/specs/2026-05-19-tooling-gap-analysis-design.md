@@ -170,6 +170,7 @@ Scorecard scores.
 | pipdeptree | Dependency visualization | Developer utility | Not a CI gate. Useful for auditing transitive dependency bloat. |
 
 Investigated but not recommended for Python:
+
 - **Bandit**: ruff S rules cover the high-value subset; Semgrep covers the rest.
 - **safety / snyk**: pip-audit already fills this niche (OSV database).
 - **isort**: ruff I rules are equivalent.
@@ -189,6 +190,7 @@ Investigated but not recommended for Python:
 | debride | Dead code | Periodic audit | Similar to vulture for Python. Not a commit gate. |
 
 Investigated but not recommended for Ruby:
+
 - **Brakeman**: Rails-only; not applicable to non-Rails projects.
 - **Sorbet**: Steep + RBS aligns with Ruby core direction; Sorbet's proprietary `sig {}` syntax is a dead end.
 - **Ruzzy**: Linux-only; limited Ruby fuzzing value.
@@ -203,6 +205,7 @@ Investigated but not recommended for Ruby:
 | RUSTDOCFLAGS="-D warnings" | Doc quality | Per-commit (vrg-validate) | Catches broken intra-doc links and missing docs at compile time. |
 
 Investigated but not recommended for Rust:
+
 - **cargo-audit**: Fully subsumed by cargo deny.
 - **cargo-geiger**: Report only, not CI-gatable.
 - **cargo-udeps**: Requires nightly; cargo-machete works on stable.
@@ -221,6 +224,7 @@ Investigated but not recommended for Rust:
 | -trimpath | Build flag | Production builds | Strips build paths from binaries for reproducibility/security. |
 
 Investigated but not recommended for Go:
+
 - **nancy**: govulncheck's reachability analysis is superior.
 - **gosec/staticcheck/errcheck/wrapcheck standalone**: Already in golangci-lint.
 - **gomarkdoc**: Not a quality gate.
@@ -239,6 +243,7 @@ Investigated but not recommended for Go:
 | OWASP dependency-check | Vulnerability audit | Per-commit (vrg-validate) | NVD-based dependency scanning. Requires NVD API key since v9.0. |
 
 Investigated but not recommended for Java:
+
 - **ProGuard / UCDetector**: Awkward for server-side Java; PMD unused-code rules cover practical cases.
 - **Infer (Meta)**: Steeper integration curve; SpotBugs/PMD/Error Prone trio covers the same ground.
 
@@ -301,6 +306,7 @@ toolchain should be configured in the command registry:
 | Documentation | TypeDoc + eslint-plugin-tsdoc | TSDoc comment format enforcement + HTML generation. |
 
 Investigated but not recommended for TypeScript (yet):
+
 - **Biome**: ~85% parity with typescript-eslint type-checked rules. Revisit in 12 months.
 - **Oxlint**: 520+ rules at 50-100x speed, but lint-only (no formatter). Type-aware in preview.
 - **Bun**: 18x faster than npm but ~95% Node.js compatibility. The 5% gap is a risk.

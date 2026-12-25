@@ -74,6 +74,7 @@ before cleanup, leaving the worktree in place.
 ### Task 1: Context and error types
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/update_deps/__init__.py`
 - Create: `src/vergil_tooling/lib/update_deps/context.py`
 - Test: `tests/vergil_tooling/test_update_deps_context.py`
@@ -181,6 +182,7 @@ vrg-git commit -m "feat(update-deps): add pipeline context and error types"
 ### Task 2: Updater interface and registry
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/update_deps/updater.py`
 - Test: `tests/vergil_tooling/test_update_deps_updater.py`
 
@@ -304,6 +306,7 @@ vrg-git commit -m "feat(update-deps): add updater protocol, result type, registr
 ### Task 3: Python/uv updater
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/update_deps/updaters/__init__.py`
 - Create: `src/vergil_tooling/lib/update_deps/updaters/python_uv.py`
 - Test: `tests/vergil_tooling/test_update_deps_python_uv.py`
@@ -426,6 +429,7 @@ vrg-git commit -m "feat(update-deps): add Python/uv language updater"
 ### Task 4: Managed-worktree helper
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/update_deps/worktree.py`
 - Test: `tests/vergil_tooling/test_update_deps_worktree.py`
 
@@ -541,6 +545,7 @@ vrg-git commit -m "feat(update-deps): add managed-worktree create/remove helper"
 ### Task 5: Preflight (clean+synced develop, create worktree, chdir)
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/update_deps/preflight.py`
 - Test: `tests/vergil_tooling/test_update_deps_preflight.py`
 
@@ -710,6 +715,7 @@ vrg-git commit -m "feat(update-deps): add preflight with synced-develop checks a
 ### Task 6: Validation stage
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/update_deps/validate.py`
 - Test: `tests/vergil_tooling/test_update_deps_validate.py`
 
@@ -801,6 +807,7 @@ vrg-git commit -m "feat(update-deps): add single-shot validation stage"
 ### Task 7: PR lifecycle helpers
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/update_deps/pr.py`
 - Test: `tests/vergil_tooling/test_update_deps_pr.py`
 
@@ -983,6 +990,7 @@ vrg-git commit -m "feat(update-deps): add PR create/merge and worktree-cleanup h
 ### Task 8: Orchestrator (stages, state, no-op/abort)
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/update_deps/orchestrator.py`
 - Test: `tests/vergil_tooling/test_update_deps_orchestrator.py`
 
@@ -1228,6 +1236,7 @@ vrg-git commit -m "feat(update-deps): add stage pipeline with no-op/abort and wo
 ### Task 9: CLI entry point, identity gate, console script
 
 **Files:**
+
 - Create: `src/vergil_tooling/bin/vrg_update_deps.py`
 - Modify: `pyproject.toml` (add the console script near the other `vrg-*` entries)
 - Test: `tests/vergil_tooling/test_vrg_update_deps.py`
@@ -1380,6 +1389,7 @@ This is a human verification step, not an automated test.
 ## Self-review
 
 **Spec coverage (Phase 1 slice):**
+
 - Generic driver / stage pipeline → Task 8.
 - Managed-worktree mechanism (create off develop, chdir, remove on finalize, abort leaves it) → Task 4 + preflight (Task 5) + `cleanup_worktree` (Task 7) + `finalize_stage` (Task 8).
 - Preconditions: on develop, clean tree, **in sync with origin/develop** → Task 5.

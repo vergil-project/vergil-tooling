@@ -179,7 +179,7 @@ filesystem.
 
 ### Filesystem layout (mirrors the Mac)
 
-```
+```text
 <nfs-export>/                   (e.g. exported as /srv/vergil)
   projects/<org>/<repo>/        ← shared checkouts (working trees, incl. build cruft)
   claude/projects/<slug>/       ← shared ~/.claude/projects (transcripts + MEMORY)

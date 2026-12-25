@@ -101,7 +101,7 @@ upgrade primitive.
 
 ## Goals and non-goals
 
-**Goals**
+### Goals
 
 - One deterministic, human-run command that updates a single repo's
   dependencies post-release and drives the entire PR lifecycle end-to-end
@@ -117,7 +117,7 @@ upgrade primitive.
 - Treat a **no-op run as a first-class outcome**: when nothing needs updating,
   do nothing and create no PR.
 
-**Non-goals**
+### Non-goals
 
 - **No dependency-anchor mechanism.** The anchor-record workflow
   (`docs/dependencies/*.md` + tracking issues, "fix-or-anchor" judgment) was an

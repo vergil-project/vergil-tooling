@@ -27,10 +27,12 @@
 Add a wrapper returning the committer date (epoch seconds) of a worktree's `HEAD`. Using `HEAD` (not a branch name) is correct because a canonical worktree always has its branch checked out, so `HEAD` resolves to the branch tip.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/git.py` (add function after `commit_sha`, ~line 127)
 - Test: `tests/vergil_tooling/test_git.py`
 
 **Interfaces:**
+
 - Consumes: `read_output(*args) -> str` (existing).
 - Produces: `committer_timestamp(path: str | Path) -> int` — epoch seconds of `HEAD`'s committer date in the worktree at `path`. Raises `subprocess.CalledProcessError` on git failure (fail loud).
 
@@ -89,10 +91,12 @@ vrg-commit --type feat --scope git --message "add committer_timestamp helper (#1
 Add a private helper in `lib/worktrees.py` that returns the newest filesystem mtime across a worktree's tracked + untracked-non-ignored files. `.gitignore` exclusion is delegated to `git ls-files --exclude-standard` (git's contract — not separately unit-tested); this task's tests cover *our* logic: the tracked∪untracked union, the missing-file skip, and the empty case.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/worktrees.py` (add module-level helper near `_probe_pr_workflow`, ~line 146)
 - Test: `tests/vergil_tooling/test_worktrees.py`
 
 **Interfaces:**
+
 - Consumes: `git.read_output(*args) -> str` (existing).
 - Produces: `_newest_mtime(path: Path) -> float | None` — max `st_mtime` over tracked + untracked-non-ignored files under `path`; `None` when no eligible files exist.
 
@@ -179,10 +183,12 @@ vrg-commit --type feat --scope worktrees --message "add _newest_mtime walk helpe
 Add the two timestamp fields to `WorktreeStatus` and populate them in `gather_worktree_status` (both the normal and PR-lookup-failed return paths). Because `gather_worktree_status` now calls `git.committer_timestamp` and `_newest_mtime`, the existing `test_gather_*` tests — which patch `git.read_output` to `""` — would break (`int("")`); an autouse stub fixture neutralizes that across the module without touching each test.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/worktrees.py` (`WorktreeStatus` dataclass ~line 44; `gather_worktree_status` ~line 171)
 - Test: `tests/vergil_tooling/test_worktrees.py`
 
 **Interfaces:**
+
 - Consumes: `git.committer_timestamp` (Task 1), `_newest_mtime` (Task 2).
 - Produces: `WorktreeStatus.last_commit_ts: float | None` and `WorktreeStatus.last_modified_ts: float | None`, populated by `gather_worktree_status` (both default `None`).
 
@@ -273,10 +279,12 @@ vrg-commit --type feat --scope worktrees --message "attach commit/modified times
 Add the relative-age formatter to `bin/vrg_worktree_status.py`, mirroring `vrg_vm._format_age` but with an `" ago"` suffix, a `"-"` for `None`, and a future-clamp so clock skew never yields a negative age.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_worktree_status.py` (add module-level helper near `_workflow_cell`, ~line 46)
 - Test: `tests/vergil_tooling/test_vrg_worktree_status.py`
 
 **Interfaces:**
+
 - Produces: `_format_age(ts: float | None, now: float) -> str`.
 
 - [ ] **Step 1: Write the failing test**
@@ -348,10 +356,12 @@ vrg-commit --type feat --scope worktree-status --message "add _format_age relati
 Append the two columns, thread a single `now` into row rendering, and update the `_row` signature. The existing `_row` tests and the `_status` test helper need updating to pass `now` and the new fields.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_worktree_status.py` (`_COLUMNS` ~line 31; `_row` ~line 54; `main` ~line 102)
 - Test: `tests/vergil_tooling/test_vrg_worktree_status.py`
 
 **Interfaces:**
+
 - Consumes: `_format_age` (Task 4); `WorktreeStatus.last_commit_ts` / `last_modified_ts` (Task 3).
 - Produces: `_row(status: WorktreeStatus, now: float) -> tuple[str, ...]` (9-tuple); `_COLUMNS` gains `"LAST COMMIT"`, `"LAST MODIFIED"` at the end.
 
@@ -392,7 +402,7 @@ def _status(
     )
 ```
 
-2. Update the three existing `_row(...)` calls to pass `now`:
+1. Update the three existing `_row(...)` calls to pass `now`:
 
 ```python
 def test_row_renders_loaded_workflow_status_verbatim() -> None:
@@ -410,7 +420,7 @@ def test_row_renders_unknown_on_workflow_read_error() -> None:
     assert row[_WORKFLOW_COL] == "unknown"
 ```
 
-3. Add the new column-index constants (after `_WORKFLOW_COL = 4`) and tests:
+1. Add the new column-index constants (after `_WORKFLOW_COL = 4`) and tests:
 
 ```python
 _LAST_COMMIT_COL = 7
@@ -477,7 +487,7 @@ _COLUMNS = (
 )
 ```
 
-2. Update `_row` to take `now` and emit the two age cells:
+1. Update `_row` to take `now` and emit the two age cells:
 
 ```python
 def _row(status: WorktreeStatus, now: float) -> tuple[str, ...]:
@@ -495,7 +505,7 @@ def _row(status: WorktreeStatus, now: float) -> tuple[str, ...]:
     )
 ```
 
-3. In `main`, compute `now` once and pass it to `_row`. Add `import datetime` to the imports, then change the render line:
+1. In `main`, compute `now` once and pass it to `_row`. Add `import datetime` to the imports, then change the render line:
 
 ```python
     now = datetime.datetime.now(tz=datetime.UTC).timestamp()
@@ -550,6 +560,7 @@ Then tell the human the branch is ready for `vrg-submit-pr`.
 ## Self-Review
 
 **Spec coverage:**
+
 - LAST COMMIT column → Tasks 1, 3, 5. ✓
 - LAST MODIFIED (newest mtime, gitignore-respecting) → Tasks 2, 3, 5. ✓
 - Relative-age format, future-clamp → Task 4. ✓

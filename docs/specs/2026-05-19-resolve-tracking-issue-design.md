@@ -78,6 +78,7 @@ Behavior is preserved exactly.
 Standard `parse_args()` + `main()` pattern.
 
 **Arguments:**
+
 - `--commit` (optional, default: `HEAD`) — the merge commit to inspect.
 
 **`_extract_pr_number(subject: str) -> int | None`:**

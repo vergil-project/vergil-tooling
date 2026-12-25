@@ -62,7 +62,7 @@ kept in sync. The Claude marketplace ref was the unguarded third.
 
 ## Goals and non-goals
 
-**Goals**
+### Goals
 
 - Make the Claude marketplace `source.ref` a version-derived reference, written
   by the same `update_deps` machinery that maintains the workflow pins.
@@ -72,7 +72,7 @@ kept in sync. The Claude marketplace ref was the unguarded third.
   `develop`.
 - Bring every repo carrying a `vergil.toml` into compliance.
 
-**Non-goals**
+### Non-goals
 
 - Changing how the workflow pins are derived or rewritten today (we extend the
   pattern, we do not alter it).

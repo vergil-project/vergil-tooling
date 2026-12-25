@@ -253,16 +253,19 @@ vergil-vm/
 The single `vergil-agent` image contains:
 
 **Operating system:**
+
 - Ubuntu LTS (24.04 or current LTS at build time)
 - Minimal server install, security updates applied at build
 
 **Core utilities:**
+
 - Git, gh (GitHub CLI)
 - uv (Python package manager)
 - curl, wget, jq, yq, ripgrep, fzf
 - zsh (default shell for the `agent` user)
 
 **Vergil tooling (dynamically managed, not baked in):**
+
 - vergil-tooling is NOT pre-installed in the base image
 - Installed and updated dynamically at VM startup via
   `uv tool install` (see Dynamic Tooling Management below)
@@ -270,16 +273,19 @@ The single `vergil-agent` image contains:
 - `vrg-*` commands available on PATH after startup
 
 **Container runtime:**
+
 - Rootless containerd + nerdctl
 - Configured to pull from GHCR (vergil-docker images)
 - No Docker daemon, no Docker Desktop dependency
 
 **Network configuration:**
+
 - SSH server for host-to-VM access
 - Egress filtering support (iptables DNAT rules for HAProxy
   integration)
 
 **Developer convenience tools:**
+
 - Text editors: nano, vim (with vim-plug)
 - Terminal multiplexer: tmux
 - Shell: zsh with a clean default configuration
@@ -287,11 +293,13 @@ The single `vergil-agent` image contains:
   included for developer comfort during interactive sessions
 
 **User environment:**
+
 - `agent` user (uid 1000), passwordless sudo
 - Home directory at `/home/agent`
 - Workspace mounts at host-path-preserving locations via virtiofs
 
 **What is explicitly NOT included:**
+
 - Language runtimes (Python, Ruby, Go, etc.) — these are in
   Docker images (Layer 2)
 - Cloud provider CLIs (AWS, GCP, Azure) — these are either in
@@ -311,6 +319,7 @@ cd vergil-vm
 ```
 
 The build process:
+
 1. Render the Lima YAML template with version placeholders
    resolved
 2. Boot a fresh VM from the template
@@ -328,6 +337,7 @@ The build process:
 **CI pipeline:**
 
 On PR:
+
 - Lint provisioning scripts (shellcheck)
 - Build a test VM
 - Run the full test suite inside it
@@ -335,6 +345,7 @@ On PR:
 - Verify containerd can pull and run a vergil-docker image
 
 On merge to main:
+
 - Build the release image
 - Tag with version from `VERSION` file
 - Publish to GHCR (OCI artifact) or GitHub Releases
@@ -450,7 +461,7 @@ vergil-tooling current.
 
 ### Relationship to Corral
 
-Corral (https://gitlab.com/dmorel69/corral) provides its own VM
+Corral (<https://gitlab.com/dmorel69/corral>) provides its own VM
 provisioning via Lima YAML templates and bootstrap scripts. The
 vergil-vm approach is architecturally similar but differs in
 scope:

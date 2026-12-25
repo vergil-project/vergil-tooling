@@ -23,6 +23,7 @@ This is a single-file, single-step change.
 ### Task 1: Add the verification step to cd-release.yml
 
 **Files:**
+
 - Modify: `/Users/pmoore/dev/github/standard-actions/.github/workflows/cd-release.yml:269`
 
 The step goes between "Tag and release" (ends at line 268) and "Generate app token for bump PR" (starts at line 270).
@@ -115,6 +116,7 @@ Ref wphillipmoore/standard-tooling#664"
 ### Task 2: Commit the spec and plan in standard-tooling
 
 **Files:**
+
 - Commit: `/Users/pmoore/dev/github/standard-tooling/docs/specs/2026-05-09-post-publish-tag-verification-design.md`
 - Commit: `/Users/pmoore/dev/github/standard-tooling/docs/specs/2026-05-09-post-publish-tag-verification-plan.md`
 

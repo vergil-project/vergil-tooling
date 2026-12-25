@@ -514,7 +514,7 @@ consumer's migration has these steps:
 
 1. Add `standard-tooling` to `[dependency-groups].dev` and declare
    the git-URL source in `[tool.uv.sources]` (snippet in
-   [Python consumer dev-dep declaration](#python-consumer-dev-dep-declaration-required)).
+   [Python consumer dev-dep declaration](#python-consumers)).
 2. Run `uv sync --group dev`; commit `pyproject.toml` + `uv.lock`.
 3. Replace any existing `core.hooksPath` setting and hook file with
    the new `.githooks/pre-commit` env-var gate.
@@ -616,7 +616,7 @@ other Python project on the machine.
 
 ### Uniform requirement for Python consumers
 
-Covered in [Why MUST, not SHOULD](#why-must-not-should). The
+Covered in Why MUST, not SHOULD. The
 consistency cost of optional adoption exceeds the per-repo cost of
 a two-line `pyproject.toml` addition and a lockfile bump.
 

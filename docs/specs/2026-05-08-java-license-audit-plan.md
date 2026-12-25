@@ -10,9 +10,10 @@
 
 ---
 
-### Task 1: Add failing test for Java audit allowlist flag
+## Task 1: Add failing test for Java audit allowlist flag
 
 **Files:**
+
 - Modify: `tests/standard_tooling/test_validate_commands.py:126-129`
 
 - [ ] **Step 1: Update `test_java_audit_commands` to assert the `-D` flags**
@@ -40,6 +41,7 @@ Expected: FAIL — the current Java audit command has no `-D` flags.
 ### Task 2: Add failing allowlist integrity test
 
 **Files:**
+
 - Modify: `tests/standard_tooling/test_validate_commands.py` (add after `test_java_audit_commands`)
 
 - [ ] **Step 1: Add `test_java_audit_maven_licenses_allowlist_intact`**
@@ -70,6 +72,7 @@ Expected: FAIL — no `-Dlicense.includedLicenses=` argument exists yet.
 ### Task 3: Add the allowlist constant and update the Java audit entry
 
 **Files:**
+
 - Modify: `src/standard_tooling/lib/validate_commands.py:54` (add constant after `_GO_LICENSES_ALLOWLIST`)
 - Modify: `src/standard_tooling/lib/validate_commands.py:89-92` (update Java audit entry)
 
@@ -125,12 +128,13 @@ Expected: All tests PASS. No other language entries are affected.
 
 - [ ] **Step 5: Commit**
 
-```
+```text
 git add src/standard_tooling/lib/validate_commands.py tests/standard_tooling/test_validate_commands.py
 ```
 
 Commit message:
-```
+
+```text
 feat(validate): add Java license allowlist to centralized audit (#600)
 ```
 
@@ -148,6 +152,6 @@ Expected: All checks pass (lint, typecheck, test, audit).
 
 If `st-validate` flags formatting or lint issues, fix and commit separately:
 
-```
+```text
 fix(validate): address lint/format issues from st-validate
 ```

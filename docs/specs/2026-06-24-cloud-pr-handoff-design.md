@@ -121,7 +121,7 @@ removes the cloud blocker for the MQ work today.
 
 The agent writes the handoff payload to a reserved, namespaced ref:
 
-```
+```text
 refs/vergil/pr-workflow/<branch>
 ```
 
@@ -186,7 +186,7 @@ refinement, deferred until the provider-dispatch refactor settles.)
 
 On the Mac, against a branch a cloud agent prepared:
 
-```
+```text
 vrg-git fetch origin 'refs/vergil/pr-workflow/*' <branch>
 vrg-git checkout <branch>
 vrg-submit-pr            # reads metadata from the fetched ref, submits as HUMAN
@@ -198,7 +198,7 @@ Safety properties, all cheap to enforce:
    branch tip at handoff. The guard runs **on acquire, before any rebase or submit
    work**, comparing the *freshly fetched remote branch tip* against the relayed
    `head_sha`; a mismatch fails loudly ("the relayed metadata is for SHA abc123 but
-   origin/<branch> is at def456 — re-fetch"). It validates "the branch I fetched is
+   `origin/<branch>` is at def456 — re-fetch"). It validates "the branch I fetched is
    the one this metadata describes" — **not** "HEAD never changes." Any rebase that
    `vrg-submit-pr` performs afterward (it already rebases onto base, #1557) is out of
    the guard's scope, so the guard and `--force-with-lease` are complementary, not

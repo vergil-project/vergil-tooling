@@ -95,25 +95,25 @@ Each prompt presents valid enum values from the existing
 `config.py` schema. Later prompts adjust defaults based on earlier
 answers.
 
-3. **Repository type** —
+1. **Repository type** —
    `library | application | infrastructure | tooling | documentation`
-4. **Primary language** —
+2. **Primary language** —
    `python | go | java | ruby | rust | shell | none | claude-plugin`
-5. **Branching model** —
+3. **Branching model** —
    `library-release | application-promotion | docs-single-branch`
-6. **Versioning scheme** —
+4. **Versioning scheme** —
    `library | semver | application | none`
-7. **Release model** —
+5. **Release model** —
    `artifact-publishing | tagged-release | environment-promotion | none`
-8. **CI versions** — free-text, comma-separated. Defaults by
+6. **CI versions** — free-text, comma-separated. Defaults by
    language (Python: `3.12, 3.13, 3.14`; shell: `latest`).
-9. **Integration tests?** — yes/no (default: no)
-10. **Publish releases?** — yes/no (default: yes if
+7. **Integration tests?** — yes/no (default: no)
+8. **Publish releases?** — yes/no (default: yes if
     tagged-release, no if release-model is none)
-11. **Publish docs?** — yes/no (default: yes)
-12. **Vergil dependency version** — default: current latest
+9. **Publish docs?** — yes/no (default: yes)
+10. **Vergil dependency version** — default: current latest
     (e.g., `v2.0`)
-13. **License** — `GPL-3.0 | MIT | Apache-2.0 | none`
+11. **License** — `GPL-3.0 | MIT | Apache-2.0 | none`
 
 Defaults are shown in brackets (e.g., `[MIT]`) and accepted with
 Enter.
@@ -316,6 +316,7 @@ to `develop` and `main`.
   `develop` already exist, skip. Set default branch to `develop`
   if not already.
 - **Steps 8-9:** identical.
+
 ### Existing vergil.toml Handling
 
 If one exists, the wizard pre-fills prompts from it. The user can
@@ -328,7 +329,7 @@ accept or change each value.
 The tool scans `git log --oneline` for `chore(init): step N -`
 markers. Each detected marker means that step is complete:
 
-```
+```text
 Step 3 (vergil.toml): already completed, skipping
 Step 4 (config files): already completed, skipping
 Step 5 (CI workflow): resuming from here...
@@ -375,7 +376,7 @@ incomplete step. No special flag is needed.
 
 ### Internal Organization
 
-```
+```text
 src/vergil_tooling/bin/vrg_github_repo_init.py    # argparse, main()
 src/vergil_tooling/lib/repo_init.py                # step logic, wizard, templates
 ```

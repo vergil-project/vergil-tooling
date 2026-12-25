@@ -274,6 +274,7 @@ two-repo, release-ordered change:
 
 (Three implementation plans across two repos; this is one cohesive design. The provider-
 neutral interface is extracted in phase 3 — with two real consumers to shape it — not phase
+
 1. Phase 2 is the vergil-vm change and gates phase-3 e2e.)
 
 ## Alternatives considered

@@ -125,7 +125,7 @@ dispatcher keyed on the composed spec, and every verb and pipeline stage calls
 
 ### File layout
 
-```
+```text
 src/vergil_tooling/lib/
   vm_backend.py    Backend protocol + select_backend(spec) -> Backend
   vm_transport.py  Transport protocol: run() / pipe() / exec_session()
@@ -150,7 +150,7 @@ backend-neutral.
 **`Transport`** — the seam between `limactl` and the IAP tunnel. Three operations,
 because that is all the guest-side code needs:
 
-```
+```text
 Transport:
   run(*args, workdir=...) -> CompletedProcess   # capture output (queries, cat-into-file writes)
   pipe(cmd, input_data, workdir=...) -> None     # stream a payload into the guest (cred files)
@@ -169,7 +169,7 @@ This is the no-drift guarantee for credential and tooling injection.
 
 **`Backend`** — owns the lifecycle, which genuinely differs:
 
-```
+```text
 Backend:
   provider_label -> str                  # "local" | "gcp"  (list BACKEND column)
   transport(target) -> Transport
@@ -230,7 +230,7 @@ hyphen-only, ≤63 chars — no dots). So the two uses are separated:
 
 State is keyed by the canonical instance name:
 
-```
+```text
 ~/.config/vergil/tofu/<instance-name>/<provider>/
   volume.tfstate   # precious — proves the disk exists; recoverable via tofu import from labels
   vm.tfstate       # disposable — the VM is ephemeral

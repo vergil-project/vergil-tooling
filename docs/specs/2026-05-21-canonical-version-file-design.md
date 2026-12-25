@@ -63,7 +63,7 @@ files are always at their ecosystem-standard locations.
 3. If the language has a separate version file (python, rust, java,
    ruby, go, claude-plugin):
    - If the language file exists, read it and compare. Hard error
-     on mismatch: "VERSION contains X but <language-file> contains Y".
+     on mismatch: "VERSION contains X but `<language-file>` contains Y".
    - If the language file does not exist (bootstrap scenario), emit
      a warning to stderr and skip the cross-check.
 4. If the language is `shell` or `none`: skip cross-check.
@@ -123,7 +123,7 @@ cleanup without requiring a coordinated rollout.
 ## Init wizard changes
 
 `vrg-github-repo-init` (`src/vergil_tooling/bin/vrg_github_repo_init.py`
-+ `src/vergil_tooling/lib/repo_init.py`) is updated.
+\- `src/vergil_tooling/lib/repo_init.py`) is updated.
 
 **Prompting:** The initial version question (default: `0.1.0`) is
 collected during the existing interactive question-gathering phase

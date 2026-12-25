@@ -24,6 +24,7 @@
 ### Task 1: Add failing test for Go license allowlist
 
 **Files:**
+
 - Modify: `tests/standard_tooling/test_validate_commands.py:82-85`
 
 - [ ] **Step 1: Add a dedicated allowlist test**
@@ -61,6 +62,7 @@ git commit -m "test: add failing test for Go license allowlist (#604)"
 ### Task 2: Add Go license allowlist constant and update registry
 
 **Files:**
+
 - Modify: `src/standard_tooling/lib/validate_commands.py:41-67`
 
 - [ ] **Step 1: Add the `_GO_LICENSES_ALLOWLIST` constant**
@@ -122,6 +124,7 @@ git commit -m "feat: add Go license allowlist to centralized audit (#604)"
 ### Task 3: Update existing Go audit test assertion
 
 **Files:**
+
 - Modify: `tests/standard_tooling/test_validate_commands.py:82-85`
 
 - [ ] **Step 1: Strengthen the existing `test_go_audit_commands` test**

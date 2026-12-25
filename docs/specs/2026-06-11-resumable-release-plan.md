@@ -39,7 +39,7 @@ and lands as its own PR; later phases depend on earlier ones.
   `preflight` into validate/acquire-branch, give `prepare` sub-step idempotency,
   `bump` adopt-existing, and add the per-stage hydrate paths that repopulate
   `ReleaseContext` from reality. Wires the checklist into `tracking` (body create
-  + tick). Detailed in its own plan once Phase 1 lands.
+  - tick). Detailed in its own plan once Phase 1 lands.
 - **Phase 3 — Resume orchestration & CLI.** Move issue creation to after
   read-only validation, add the `--resume` flag and issue adoption, enter the
   pipeline at the first unchecked box, and gate `close-finalize` on the
@@ -51,7 +51,7 @@ function bodies at that time). This plan covers Phase 1 in full.
 
 ---
 
-# Phase 1 — Checklist module
+## Phase 1 — Checklist module
 
 **Outcome:** `vergil_tooling.lib.release.checklist` with `render`, `upsert`,
 `parse`, `first_unchecked`, `tick`, and a `ChecklistError`. The block is
@@ -62,6 +62,7 @@ body. The stage list is supplied by callers (Phase 3 passes the names from
 ### Task 1: Module skeleton and markers
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/release/checklist.py`
 - Test: `tests/vergil_tooling/test_release_checklist.py`
 
@@ -126,6 +127,7 @@ vrg-commit --type feat --scope release --message "add checklist module skeleton"
 ### Task 2: `render` — build the block
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/checklist.py`
 - Test: `tests/vergil_tooling/test_release_checklist.py`
 
@@ -185,6 +187,7 @@ vrg-commit --type feat --scope release --message "render checklist block" --body
 ### Task 3: `parse` — read the block back
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/checklist.py`
 - Test: `tests/vergil_tooling/test_release_checklist.py`
 
@@ -254,6 +257,7 @@ vrg-commit --type feat --scope release --message "parse checklist block" --body 
 ### Task 4: `upsert` — insert or replace the block in a body
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/checklist.py`
 - Test: `tests/vergil_tooling/test_release_checklist.py`
 
@@ -311,6 +315,7 @@ vrg-commit --type feat --scope release --message "upsert checklist block into a 
 ### Task 5: `first_unchecked` with the version-skew guard
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/checklist.py`
 - Test: `tests/vergil_tooling/test_release_checklist.py`
 
@@ -380,6 +385,7 @@ vrg-commit --type feat --scope release --message "first-unchecked cursor with ve
 ### Task 6: `tick` — flip one box, preserving the rest
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/checklist.py`
 - Test: `tests/vergil_tooling/test_release_checklist.py`
 
@@ -446,6 +452,7 @@ checked-set from `parse`. Extract that once now that both exist. Pure
 refactor — no behavior change, tests stay green.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/checklist.py`
 
 - [ ] **Step 1: Confirm the baseline is green**
@@ -517,6 +524,7 @@ vrg-commit --type refactor --scope release --message "extract shared names/check
 ### Task 8: Full validation and coverage
 
 **Files:**
+
 - (no source change)
 
 - [ ] **Step 1: Run the full validation suite**

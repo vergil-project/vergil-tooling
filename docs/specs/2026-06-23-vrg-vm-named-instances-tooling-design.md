@@ -310,7 +310,7 @@ indistinguishable in its SCOPE-only output. `volumes` is a global enumerator (no
 
 ## State paths, labels, and volumes
 
-```
+```text
 ~/.config/vergil/tofu/<identity>--<org>--<repo>--<name>/<provider>/
   volume.tfstate   # precious; re-importable from labels
   vm.tfstate       # ephemeral

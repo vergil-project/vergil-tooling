@@ -77,7 +77,7 @@ Returns `True` when the count is greater than zero.
 
 ### Updated `wait_for_checks` flow
 
-```
+```text
 1. repo = current_repo()
 2. sha  = head_sha(pr)
 3. Poll _checks_registered(repo, sha) until true or timeout

@@ -23,10 +23,12 @@
 ### Task 1: Add `deferred_publish_failures` to the release context
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/context.py:54`
 - Test: `tests/vergil_tooling/test_release_context.py`
 
 **Interfaces:**
+
 - Produces: `ReleaseContext.deferred_publish_failures: list[str]` (default `[]`) — list of failed CD job *families* (e.g. `["docker-publish", "docs"]`), consumed by Tasks 3–8.
 
 - [ ] **Step 1: Write the failing test**
@@ -82,10 +84,12 @@ Ref #1853"
 ### Task 2: Classification helpers in `confirm.py` (exact release gate + deferred sweep)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/confirm.py` (add constant + two helpers near the other `_verify_*` helpers, ~line 156)
 - Test: `tests/vergil_tooling/test_release_confirm.py`
 
 **Interfaces:**
+
 - Consumes: the existing `_job(name, status, conclusion)` test helper and `ReleaseError`.
 - Produces:
   - `_RELEASE_JOB_NAME = "release / release"` (str constant)
@@ -226,10 +230,12 @@ Ref #1853"
 ### Task 3: Rewire `confirm_main` to defer non-release job failures
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/confirm.py:27-36` (`confirm_main`)
 - Test: `tests/vergil_tooling/test_release_confirm.py`
 
 **Interfaces:**
+
 - Consumes: `_verify_release_job`, `_collect_deferred_publish` (Task 2); `_watch_cd`, `_settled_run_jobs`, `_verify_artifacts` (existing); `ctx.deferred_publish_failures` (Task 1).
 - Produces: `confirm_main(ctx)` populates `ctx.deferred_publish_failures` and never raises for a non-release job failure.
 
@@ -330,10 +336,12 @@ Ref #1853"
 ### Task 4: Rewire `confirm_develop` to defer a docs failure (unified path)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/confirm.py:39-46` (`confirm_develop`); remove now-unused `_MAIN_EXPECTED_JOBS`, `_DEVELOP_EXPECTED_JOBS`, `_verify_jobs` if no callers remain.
 - Test: `tests/vergil_tooling/test_release_confirm.py` (update the two `_*_EXPECTED_JOBS` assertions — they are being removed)
 
 **Interfaces:**
+
 - Consumes: `_collect_deferred_publish` (Task 2); `_watch_cd`, `_settled_run_jobs`; `ctx.deferred_publish_failures`.
 - Produces: `confirm_develop(ctx)` records a failed `docs` job into `ctx.deferred_publish_failures` and never raises for it.
 
@@ -414,10 +422,12 @@ Ref #1853"
 ### Task 5: Add the terminal `publish-status` stage
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/orchestrator.py` (add `_publish_status_stage`; append the `Stage` in `build_stages`)
 - Test: `tests/vergil_tooling/test_release_orchestrator.py`
 
 **Interfaces:**
+
 - Consumes: `ReleaseState.ctx.deferred_publish_failures`; `ReleaseError` (already imported).
 - Produces: `_publish_status_stage(state: ReleaseState) -> None` (raises when the list is non-empty); a `Stage("publish-status", _publish_status_stage, mode="fail_defer")` as the **last** stage.
 
@@ -525,10 +535,12 @@ Ref #1853"
 ### Task 6: `comment_publish_deferred` remediation helper
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/tracking.py` (add public helper using `_comment`)
 - Test: `tests/vergil_tooling/test_release_tracking.py`
 
 **Interfaces:**
+
 - Consumes: `ctx.deferred_publish_failures`, `ctx.cd_run_url`, `ctx.tag`, `ctx.version`; existing `_comment(ctx, body)`.
 - Produces: `comment_publish_deferred(ctx: ReleaseContext, jobs: list[str]) -> None`.
 
@@ -610,10 +622,12 @@ Ref #1853"
 ### Task 7: `close-finalize` leaves the issue open on a deferred publish
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/finalize.py:12` (import) and `:37-54` (`close_and_finalize`)
 - Test: `tests/vergil_tooling/test_release.py` (or `test_release_finalize.py` if present)
 
 **Interfaces:**
+
 - Consumes: `ctx.deferred_failures` (existing), `ctx.deferred_publish_failures` (Task 1), `comment_publish_deferred` (Task 6), `close_tracking_issue`, `_build_summary`.
 - Produces: `close_and_finalize` with three branches — (a) `deferred_failures` → resume path (unchanged); (b) `deferred_publish_failures` → comment + leave open, then still run cleanup; (c) clean → close + cleanup.
 
@@ -736,10 +750,12 @@ Ref #1853"
 ### Task 8: `consumer-refresh` hold-warning guard
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/handoff.py:15-41` (`consumer_refresh`)
 - Test: `tests/vergil_tooling/test_release.py` (or `test_release_handoff.py` if present)
 
 **Interfaces:**
+
 - Consumes: `ctx.deferred_publish_failures`.
 - Produces: `consumer_refresh` prints a hold-warning and sets `ctx.consumer_refresh_commands = None` when the list is non-empty, before reading any config.
 

@@ -58,7 +58,7 @@ trail; only judgment can check its *truthfulness*. That is the engine's purpose.
 
 ## 2. Goals and non-goals
 
-**Goals**
+### Goals
 
 - Replace the two-YAML handshake with one oracle-driven state file.
 - Make the audit step real: a pluggable, extensible registry of non-mechanizable
@@ -69,7 +69,7 @@ trail; only judgment can check its *truthfulness*. That is the engine's purpose.
 - Support a `--no-audit` solo mode for small, high-confidence changes, with the
   bypass recorded (not silent) and the PR-phase audit still mandatory.
 
-**Non-goals (deferred)**
+### Non-goals (deferred)
 
 - The post-PR GitHub transport implementation (the interface is locked now; the
   implementation is later work).
@@ -142,7 +142,7 @@ for work, and decide they are done — differs.
 
 **Transport interface (two implementations):**
 
-```
+```text
 next_work(role, since)  -> Directive | DONE   # blocks cheaply; see below
 record(role, result)                          # commit results + advance
 current_range()         -> "base..HEAD"
@@ -154,7 +154,7 @@ The crucial design choice that keeps the PR extension possible: **turn detection
 and termination detection are owned by the transport, not the engine.** The engine
 loop imposes nothing:
 
-```
+```text
 since = null
 loop:
     work = transport.next_work(role, since)   # blocks; may return DONE
@@ -274,7 +274,7 @@ Notes:
 The audit step is a registry of **judgment-only** checks. Each entry is a prompt,
 not code — the audit's work is to *run a prompt*, not execute a function.
 
-```
+```text
 check_id  ->  { prompt, output_instructions }
 ```
 
@@ -405,7 +405,7 @@ loop, never the merge gate.
 
 ## 8. State machine and transitions
 
-```
+```text
 init (USER first `next`)
   ├─ --no-audit → mode=solo, owner=user → implement → report-ready → approved (DONE)
   └─ paired → mode=paired, owner=audit, wait for AUDIT ack (§8.1)

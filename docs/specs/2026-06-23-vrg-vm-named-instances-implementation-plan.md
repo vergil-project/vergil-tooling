@@ -30,10 +30,12 @@
 ### Task 1: Parse the per-identity `instances` namespace
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/config.py` (`RoleOverlay` dataclass ~110-129; `_parse_role_overlay` 218-237; `parse_vm_stanza` 240-280)
 - Test: `tests/vergil_tooling/test_config.py`
 
 **Interfaces:**
+
 - Consumes: existing `RoleOverlay`, `VmStanza`, `_parse_role_overlay`, `parse_vm_stanza`, `ConfigError`.
 - Produces: `RoleOverlay.instances: dict[str, RoleOverlay]` (default `{}`), populated from `[vm.<identity>.instances.<name>]`. A role named `instances` directly under `[vm]` raises `ConfigError` (no all-identity tier). Invalid instance names raise `ConfigError` at parse time.
 
@@ -180,6 +182,7 @@ Expected: PASS (all three new tests).
 - [ ] **Step 6: Refactor**
 
 Look for:
+
 - Duplicated RoleOverlay construction between the top-level role parse and the instance-overlay parse — both build a `RoleOverlay` from the same scalar/list set. Confirm the recursive `_parse_role_overlay(..., allow_instances=False)` reuse is the only construction path (don't fork a second builder).
 - Naming: the `instances={}` default on `RoleOverlay` must not break existing positional constructions in tests — grep `RoleOverlay(` in tests and confirm.
 
@@ -197,10 +200,12 @@ vrg-commit --type feat --scope vm --message "parse [vm.<identity>.instances.<nam
 ### Task 2: Naming validators + tier-5 composition
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_spec.py` (add validators near 282-303; extend `compose_vm_spec` 169-251)
 - Test: `tests/vergil_tooling/test_vm_spec.py`
 
 **Interfaces:**
+
 - Consumes: `_apply_overlay`, `_Acc`, `ComposedSpec`, `SpecError`, `RoleOverlay`.
 - Produces:
   - `validate_instance_name(name: str) -> None` — raises `ValueError` unless `name` matches `^[a-z0-9]+(?:-[a-z0-9]+)*$`.
@@ -394,6 +399,7 @@ Expected: PASS.
 - [ ] **Step 6: Refactor**
 
 Look for:
+
 - The tier-5 block accesses `role.instances` twice (available list + overlay lookup); bind it once to a local.
 - `validate_instance_name`/`validate_repo_segment` error messages should match the existing `SpecError` message style in this module (identity-prefixed where relevant).
 
@@ -418,10 +424,12 @@ Expected: PASS (whole suite green; default path unchanged).
 ### Task 3: Lima instance name gains the fourth segment
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_spec.py` (`instance_name` 305-333)
 - Test: `tests/vergil_tooling/test_vm_spec.py`
 
 **Interfaces:**
+
 - Produces: `instance_name(identity, org, repo, name=None, *, home=None) -> str` — appends `.name` for a named instance; the truncation+hash digest input includes `name` so distinct instances hash distinctly.
 
 - [ ] **Step 1: Write the failing test**
@@ -508,6 +516,7 @@ Expected: PASS (new tests plus existing `instance_name` tests).
 - [ ] **Step 5: Refactor**
 
 Look for:
+
 - `segments` is built once and reused for both `full` (the readable join) and `digest_src` (the hash input) — confirm there's no second place that re-joins identity/org/repo/name.
 - Naming: the new `name` parameter should not shadow the module-level `name` usages; confirm the function body reads clearly.
 
@@ -525,12 +534,14 @@ vrg-commit --type feat --scope vm --message "append named-instance segment to Li
 ### Task 4: Readable state slug, hashed cloud name, instance label
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_spec.py` (add `state_slug`)
 - Modify: `src/vergil_tooling/lib/vm_cloud.py` (`cloud_resource_name` 42-51; `cloud_labels` 54-60; `OffPlatformBackend.__init__` 920-931)
 - Modify: `src/vergil_tooling/lib/vm_backend.py` (`select_backend` 26-43)
 - Test: `tests/vergil_tooling/test_vm_spec.py`, `tests/vergil_tooling/test_vm_cloud.py`
 
 **Interfaces:**
+
 - Produces:
   - `vm_spec.state_slug(identity, org=None, repo=None, name=None) -> str` — `identity` / `identity--org--repo` / `identity--org--repo--name`.
   - `vm_cloud.cloud_resource_name(slug: str) -> str` — `vrg-<sha256(slug)[:12]>` (signature changed from `(identity, org, repo)`).
@@ -705,6 +716,7 @@ Expected: PASS. If existing `test_vm_cloud.py` tests call `cloud_resource_name(i
 - [ ] **Step 8: Refactor**
 
 Look for:
+
 - Remove the now-unused `_MAX_NAME`/`_HASH_LEN` constants (grep first to confirm no other reference).
 - `OffPlatformBackend` should obtain its slug via `state_slug(...)` (done) rather than re-joining segments — confirm no duplicate slug-building remains in `vm_cloud.py`.
 - Update every `cloud_resource_name(...)`/`cloud_labels(...)` caller to the new signatures (grep both names across `src/` and `tests/`).
@@ -723,11 +735,13 @@ vrg-commit --type feat --scope vm --message "derive readable state slug, hashed 
 ### Task 5: Sidecar carries `name`; `recover_handle`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/lima.py` (`write_instance_meta` 284-293; `read_instance_meta` 296-309)
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (`recover_triple` 288-300 → `recover_handle`; create-time write 614; `discover_dedicated` 1396-1404; `update --all` site 1116)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Produces:
   - `lima.write_instance_meta(instance, identity, org, repo, name=None)` — payload `{"schema": 2, "identity", "org", "repo", "name"}` (`name` is `""` when absent).
   - `vrg_vm.recover_handle(instance) -> tuple[str, str|None, str|None, str|None]` — `(identity, org, repo, name)`; legacy/parse fallback yields `name=None`.
@@ -885,6 +899,7 @@ Expected: PASS. Then run the full `test_vrg_vm.py` to catch any remaining `recov
 - [ ] **Step 7: Refactor**
 
 Look for:
+
 - Extract the name-normalization (`str(meta.get("name") or "") or None`) if it reads awkwardly inline.
 - Grep `recover_triple` across `src/` and `tests/` to confirm zero remaining references after the rename to `recover_handle`.
 - Confirm `read_instance_meta`'s schema-1 back-compat (`setdefault("name", "")`) is exercised by a test or note it.
@@ -910,10 +925,12 @@ Expected: PASS.
 ### Task 6: Add `--name` to verbs and thread it through resolution
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (`Target` 104-112; `_add_workspace_arg` 2134-2140 or a new `_add_name_arg`; verb parsers 2151-2255; `_resolve_target` 212-259; `_resolve_instance` 262-278)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`, `tests/vergil_tooling/test_vrg_vm_resolve.py`
 
 **Interfaces:**
+
 - Produces:
   - `Target.instance_name_arg: str | None` — the requested instance name (the handle's fourth segment).
   - `--name` flag on `create`/`session`/`rebuild`/`destroy`/`stop`/`start`/`restart`/`update`/`destroy-volume`.
@@ -1096,6 +1113,7 @@ Expected: PASS (resolve + destroy-volume + update named tests).
 - [ ] **Step 8: Refactor**
 
 Look for:
+
 - The repeated `getattr(args, "name", None)` across `_resolve_target`/`_resolve_instance` — consider a tiny `_requested_name(args)` accessor.
 - `validate_repo_segment` is now called in two resolvers; ensure consistent placement (right after `org`/`repo` are known).
 - `_add_name_arg` is attached to many parsers — confirm one helper, not copy-pasted `add_argument` calls (session is the one intentional exception).
@@ -1123,10 +1141,12 @@ Expected: PASS. Confirm a bare verb (no `--name`) still resolves the default ins
 ### Task 7: Recorded-state enumerator for a handle
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (add `_recorded_state_for_handle` near `_off_platform_vms` 1623)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Produces: `_recorded_state_for_handle(identity, org, repo, name) -> RecordedState`, a dataclass with:
   - `lima_instance: str | None` — the derived Lima name if that instance exists.
   - `tofu_dirs: list[tuple[str, Path]]` — `(provider, provider_state_dir)` for every `~/.config/vergil/tofu/<slug>/<provider>/` carrying `volume.tfstate` or `vm.tfstate`.
@@ -1219,6 +1239,7 @@ Expected: PASS.
 - [ ] **Step 5: Refactor**
 
 Look for:
+
 - The `volume.tfstate`/`vm.tfstate` existence check now appears here and in `_off_platform_vms`; if it becomes a third site in Task 8/10, extract a small `_has_tofu_state(provider_dir)` helper.
 - Naming: confirm `RecordedState` fields (`lima_instance`, `tofu_dirs`) read clearly at the call sites in Tasks 8/9.
 
@@ -1236,10 +1257,12 @@ vrg-commit --type feat --scope vm --message "enumerate all recorded state for a 
 ### Task 8: `destroy` tears down all recorded backends with a confirmation contract
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (`_cmd_destroy` 1249-1268; `_cloud_destroy` 1235-1246; `p_destroy` parser 2210-2217)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Consumes: `_recorded_state_for_handle`, `_resolve`, `vm_cloud.fetch_modules`/`destroy_vm`, `delete_vm`, `resolve_vm_tag`.
 - Produces: `_cmd_destroy` enumerates recorded state for the handle and tears down the Lima box and every provider's `vm.tfstate`; prints the listing first; prompts on a TTY; `--yes` proceeds; non-interactive without `--yes` refuses. `--name` and a new `--yes` flag on `p_destroy`.
 
@@ -1396,6 +1419,7 @@ Expected: PASS. Then run the existing destroy tests: `vrg-container-run -- uv ru
 - [ ] **Step 6: Refactor**
 
 Look for:
+
 - `_destroy_recorded`'s fetch-modules / `shutil.rmtree(modules_root.parent)` pattern now mirrors `_cmd_destroy_volume` (and the deleted `_cloud_destroy`); if it is repeated, extract a `_with_fetched_modules(tag)` context manager.
 - Confirm the dead `_cloud_destroy` is removed (grep to verify no remaining caller).
 - The confirmation listing + prompt could be a single `_confirm_destroy(rs, args)` helper if it clutters `_cmd_destroy`.
@@ -1414,10 +1438,12 @@ vrg-commit --type feat --scope vm --message "destroy tears down all recorded bac
 ### Task 9: `stop`/`start`/`restart` resolve by handle, Lima-only
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (`_cmd_stop` 978-987; `_cmd_start` 922-957 already uses `_resolve_target`; `_cmd_restart` 990+)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - `stop`/`start`/`restart` keep rejecting off-platform (`_reject_if_off_platform` / `_EPHEMERAL_MSG`) and now address the handle's Lima instance via `--name`. No new enumeration — the `--name` threading from Task 6 already makes `_resolve_instance`/`_resolve_target` handle-aware; this task adds the regression test that confirms the Lima-only contract holds under a named instance.
 
 - [ ] **Step 1: Write the failing/contract test**
@@ -1471,6 +1497,7 @@ Expected: PASS.
 - [ ] **Step 5: Refactor**
 
 Look for:
+
 - This is a test-only task — no production refactor expected. Reuse the existing `_FakeTarget`/`_FakeIdentity` fixtures rather than re-declaring them; grep the test module first.
 - If a production change was needed (a verb dropping `--name`), recheck it routes through the shared resolvers rather than re-deriving the instance.
 
@@ -1495,10 +1522,12 @@ Expected: PASS.
 ### Task 10: `list` INSTANCE column + `no-vm` volume rows
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (`_cmd_list` 1680-1717; `_list_rows`; `_cloud_list_rows` 1657-1677; `OffPlatformVm` ~1580; `_off_platform_vms` 1623-1654)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - `OffPlatformVm` gains `instance: str | None` (from the `vergil-instance` label).
 - `_cloud_list_rows` emits an `instance` field and a `no-vm` STATUS row carrying the volume size when the volume state exists but the VM is gone.
 - `_cmd_list` prints an INSTANCE column between SCOPE and BACKEND; local rows pass the dedicated row's `instance_name` (from Task 5's `DedicatedRow.instance_name`), `—` for the default.
@@ -1638,6 +1667,7 @@ Expected: PASS. Reconcile any existing `list` tests that assert the old header/c
 - [ ] **Step 6: Refactor**
 
 Look for:
+
 - The per-row format string with the INSTANCE column is now duplicated between the local-row and cloud-row loops in `_cmd_list` (and again in `volumes`, Task 12). Extract a single row-formatting helper / shared width constants.
 - `OffPlatformVm`'s new fields (`instance`, `volume_size`, `vm_present`) need defaults so existing constructions stay valid — grep `OffPlatformVm(` and confirm.
 
@@ -1655,11 +1685,13 @@ vrg-commit --type feat --scope vm --message "add INSTANCE column and no-vm volum
 ### Task 11: `list` off-platform orphan classification (SPEC column for cloud rows)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_spec.py` (add `split_state_slug` near `state_slug`)
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (add `_classify_off_platform`; thread it into `_cloud_list_rows` 1657-1677 and `_cmd_list` 1711-1715)
 - Test: `tests/vergil_tooling/test_vm_spec.py`, `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Consumes: `_off_platform_vms` (now carrying `instance`/`vm_present` from Task 10), `read_config`, `compose_vm_spec`, `_base_footprint`, `config.identities`.
 - Produces:
   - `vm_spec.split_state_slug(slug) -> tuple[str, str|None, str|None, str|None]` — exact reverse of `state_slug` via `split('--')` (1 segment = base, 3 = default dedicated, 4 = named); unambiguous because identity/org/repo contain no `--`.
@@ -1837,6 +1869,7 @@ Expected: PASS.
 - [ ] **Step 7: Refactor**
 
 Look for:
+
 - `_classify_off_platform` and the local `_classify_instance` both answer "does the repo still compose this handle?"; if the compose+compare logic overlaps cleanly, extract a shared helper (but keep the off-platform provider comparison distinct).
 - Note the deliberate symmetry between `split_state_slug` (`--`) and `parse_instance_name` (`.`) — document it, but do NOT merge them; the delimiters and segment rules differ.
 
@@ -1854,10 +1887,12 @@ vrg-commit --type feat --scope vm --message "classify off-platform orphans in li
 ### Task 12: `volumes` INSTANCE column
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (`_volume_rows`; `_cmd_volumes` 1807-1843)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - `_volume_rows` emits an `instance` field (from the `vergil-instance` label); `_cmd_volumes` prints an INSTANCE column so sibling instances of one repo are distinguishable.
 
 - [ ] **Step 1: Write the failing test**
@@ -1930,6 +1965,7 @@ Expected: PASS. Reconcile existing `volumes` tests that assert the old header (i
 - [ ] **Step 6: Refactor**
 
 Look for:
+
 - The INSTANCE column width/format here duplicates Task 10's `list` rendering; consolidate into the shared column helper introduced in Task 10 (or introduce it now and back-apply).
 - `_volume_rows`' `instance` field should source the `vergil-instance` label the same way `_off_platform_vms` does — avoid a second, divergent label lookup.
 

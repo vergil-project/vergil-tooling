@@ -64,7 +64,7 @@ versions — is absorbed by the mechanized, human-run
 optimization, not a prerequisite: until it exists, action-pin bumps
 flow through the same ensure-pushed path as any other
 workflow-touching change, so this permission model does not block on
-#918. An elevated "admin" identity remains
+\# 918. An elevated "admin" identity remains
 **defined as a reserved architectural slot**, filled only when a
 concrete use case requires it. This is the YAGNI-disciplined
 outcome: we keep the slot and its governing invariant, not a

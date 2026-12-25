@@ -10,9 +10,10 @@
 
 ---
 
-### Task 1: Create `lib/linkage.py` with shared regex patterns
+## Task 1: Create `lib/linkage.py` with shared regex patterns
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/linkage.py`
 - Test: `tests/vergil_tooling/test_linkage.py`
 
@@ -146,6 +147,7 @@ Commit message: `feat(linkage): add shared issue-linkage regex module`
 ### Task 2: Refactor `vrg_pr_issue_linkage.py` to use shared module
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_pr_issue_linkage.py`
 - Verify: `tests/vergil_tooling/test_vrg_pr_issue_linkage.py` (existing, unchanged)
 
@@ -244,6 +246,7 @@ Commit message: `refactor(pr-issue-linkage): use shared linkage module`
 ### Task 3: Implement `vrg_resolve_tracking_issue.py` CLI tool
 
 **Files:**
+
 - Create: `src/vergil_tooling/bin/vrg_resolve_tracking_issue.py`
 - Test: `tests/vergil_tooling/test_vrg_resolve_tracking_issue.py`
 
@@ -529,6 +532,7 @@ Commit message: `feat(resolve-tracking-issue): add CLI tool to extract tracking 
 ### Task 4: Register console script and add integration test
 
 **Files:**
+
 - Modify: `pyproject.toml:14-35` (add console script entry)
 - Modify: `tests/vergil_tooling/test_vrg_resolve_tracking_issue.py` (add integration test)
 
@@ -584,6 +588,7 @@ Commit message: `feat(resolve-tracking-issue): register console script and add i
 ### Task 5: Run full validation and update documentation
 
 **Files:**
+
 - Modify: `CLAUDE.md` (add tool to CLI tool list)
 
 - [ ] **Step 1: Run full validation**

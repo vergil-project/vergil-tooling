@@ -34,7 +34,7 @@ mq-rest-admin-java. The Maven license plugin matches against the
 list includes both SPDX identifiers and human-readable variants
 (notably three Apache variants). Pipe-delimited per Maven convention:
 
-```
+```text
 Apache 2.0|Apache-2.0|The Apache License, Version 2.0|BSD-2-Clause|BSD-3-Clause|GPL-3.0-or-later|ISC|MIT License|MPL-2.0
 ```
 

@@ -107,15 +107,15 @@ A new console script entry point in vergil-tooling, registered in
 | Parenthesized        | `(git reset --hard)`                         |
 | Backtick / `$()`     | `` `git commit` ``, `$(gh api ...)`          |
 
-5. **Matching rule:** Match `git` and `gh` as standalone commands,
+1. **Matching rule:** Match `git` and `gh` as standalone commands,
    not as substrings. `vrg-git` and `vrg-gh` must NOT match. The
    regex must use a negative lookbehind or equivalent to ensure
    that a preceding `vrg-` prefix excludes the match (e.g.,
    `(?<!vrg-)git\b` or a two-step check: match `git`, then verify
    the preceding context is not `vrg-`).
-6. If matched: output deny JSON. For `git` commands, direct to
+2. If matched: output deny JSON. For `git` commands, direct to
    `vrg-git`. For `gh` commands, direct to `vrg-gh`.
-7. If not matched: exit 0.
+3. If not matched: exit 0.
 
 The regex does not need to be perfect — it is a guardrail, not a
 security boundary. The goal is to catch the patterns that agents

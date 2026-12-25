@@ -79,7 +79,7 @@ specced separately.
 
 ### What Changes in `vergil-tooling`
 
-**1. Pre-commit hook POSIX rewrite**
+#### 1. Pre-commit hook POSIX rewrite
 
 Replace bash-specific syntax in `.githooks/pre-commit` with POSIX
 `sh` equivalents. Change shebang from `#!/usr/bin/env bash` to
@@ -87,7 +87,7 @@ Replace bash-specific syntax in `.githooks/pre-commit` with POSIX
 file is 36 lines; the logic (env var checks and a case statement) is
 fully expressible in POSIX `sh`.
 
-**2. Documentation: Supported Host Platforms**
+#### 2. Documentation: Supported Host Platforms
 
 Add a "Supported Host Platforms" section to the project `CLAUDE.md`
 (which serves as the authoritative project reference) and to
@@ -108,7 +108,7 @@ status:
 instructions and link to `vergil-vm` for hypervisor provisioning
 and VM lifecycle management.
 
-**3. No platform abstraction module**
+#### 3. No platform abstraction module
 
 A centralized `lib/platform.py` was considered and rejected. The
 architecture detection code in `docker.py` will be reworked during

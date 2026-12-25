@@ -29,11 +29,13 @@
 - `tests/vergil_tooling/test_vrg_vm.py` — `recover_triple` + sidecar-write wiring tests.
 
 > **Dev-tree setup (once per shell, from the worktree root):**
+>
 > ```bash
 > cd /Users/pmoore/dev/projects/vergil-project/vergil-tooling/.worktrees/issue-1750-vm-name-length
 > UV_PROJECT_ENVIRONMENT=.venv-host uv sync --group dev
 > export PATH="$(pwd)/.venv-host/bin:$PATH"
 > ```
+>
 > All `uv run pytest` steps below assume this venv.
 
 ---
@@ -41,10 +43,12 @@
 ### Task 1: Home-aware name budget
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_spec.py` (add import + helper near the `_TIER_SEP` block, ~line 279)
 - Test: `tests/vergil_tooling/test_vm_spec.py`
 
 **Interfaces:**
+
 - Consumes: nothing.
 - Produces: `lima_name_budget(home: str | None = None) -> int`, and module constant `_UNIX_PATH_MAX = 104`. Budget formula: `(_UNIX_PATH_MAX - 1) - len(home) - (len("/.lima/") + len("/ssh.sock.") + 16)`, i.e. `70 - len(home)`. When `home is None`, uses `str(Path.home())`.
 
@@ -103,10 +107,12 @@ vrg-commit --type feat --scope vm \
 ### Task 2: Length-bounded `instance_name`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_spec.py` (the `instance_name` function, ~line 282)
 - Test: `tests/vergil_tooling/test_vm_spec.py`
 
 **Interfaces:**
+
 - Consumes: `lima_name_budget` (Task 1); existing `SpecError`, `hashlib`, `_TIER_SEP`.
 - Produces: updated `instance_name(identity: str, org: str | None, repo: str | None, *, home: str | None = None) -> str`. Unchanged for base boxes and for dotted names within budget; over budget returns `f"{full[:budget-7].rstrip('._-')}-{sha256(f'{identity}/{org}/{repo}')[:6]}"`. Raises `SpecError` when `budget < len(identity) + 7`.
 
@@ -210,10 +216,12 @@ vrg-commit --type fix --scope vm \
 ### Task 3: Per-instance sidecar read/write
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/lima.py` (add after `_serial_dir`, ~line 280; add `import json` is already present)
 - Test: `tests/vergil_tooling/test_vm_guest.py` *(new functions; or create `tests/vergil_tooling/test_lima_meta.py`)* — use `test_lima_meta.py`.
 
 **Interfaces:**
+
 - Consumes: existing `_serial_dir(instance) -> Path`, `json`, `Path`.
 - Produces:
   - `write_instance_meta(instance: str, identity: str, org: str, repo: str) -> None` — writes `_serial_dir(instance)/"vergil-meta.json"` = `{"schema": 1, "identity": ..., "org": ..., "repo": ...}` (creates the dir if absent).
@@ -315,10 +323,12 @@ vrg-commit --type feat --scope vm \
 ### Task 4: `recover_triple` and switch the recovery sites
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (imports near line 46; add helper; change lines 991 and 1222)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Consumes: `read_instance_meta` (Task 3, import from `vergil_tooling.lib.lima`); `parse_instance_name` (already imported).
 - Produces: `recover_triple(instance: str) -> tuple[str, str | None, str | None]` — sidecar triple when present, else `parse_instance_name(instance)`.
 
@@ -371,13 +381,16 @@ def recover_triple(instance: str) -> tuple[str, str | None, str | None]:
 Then change the two recovery sites (the `except ValueError: continue` stays — `parse_instance_name` still raises `ValueError` for genuinely unparseable legacy names):
 
 - Line ~991 in `_all_update_targets`:
+
   ```python
               try:
                   ident, org, repo = recover_triple(inst)
               except ValueError:
                   continue
   ```
+
 - Line ~1222 in `discover_dedicated`:
+
   ```python
           try:
               ident, org, repo = recover_triple(name)
@@ -404,10 +417,12 @@ vrg-commit --type fix --scope vm \
 ### Task 5: Write the sidecar at create time
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (`_create_from_target`, ~line 573)
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Consumes: `write_instance_meta` (imported in Task 4); `Target.identity_name`, `Target.org`, `Target.repo`, `Target.instance`.
 - Produces: side effect — after a dedicated box is created, its sidecar exists. Base boxes write no sidecar.
 
@@ -516,6 +531,7 @@ Then stop — the human runs `vrg-submit-pr`.
 ## Self-Review
 
 **1. Spec coverage:**
+
 - Name generation (base unchanged / dotted-when-fits / truncate+hash) → Task 2. ✓
 - Computed budget (`70 - len(home)`, injectable, guard) → Tasks 1 & 2. ✓
 - Sidecar write/read → Task 3; written at create → Task 5. ✓

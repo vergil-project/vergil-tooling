@@ -28,6 +28,7 @@ No new files. No changes to `docker.py` or other commands.
 The existing tests call `main()` with a real `build_docker_args`-free code path. After the refactor, `main()` will call `build_docker_args()`. We need tests that mock it (like the scorecard tests do) and verify `vrg_container_docs`'s own logic: port splicing, `uv sync` wrapping, prefix handling, and the removal of the sibling mount.
 
 **Files:**
+
 - Modify: `tests/vergil_tooling/test_vrg_container_docs.py`
 
 - [ ] **Step 1: Write the failing test for `build_docker_args` delegation**
@@ -174,6 +175,7 @@ Commit message: `test(638): add tests for build_docker_args delegation in vrg-co
 ### Task 2: Refactor `vrg_container_docs.py` to use `build_docker_args`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_container_docs.py:14,93-113`
 
 - [ ] **Step 1: Update the import**
@@ -227,6 +229,7 @@ Commit message: `feat(638): replace hand-built docker args with build_docker_arg
 The original tests mock at a lower level (`os.execvp` and `os.environ`) and assert on the raw arg list. Some will break because the arg structure changed (e.g., `--pull=always` is now present, `docker_platform` is no longer imported directly). Update them to either mock `build_docker_args` or adjust assertions.
 
 **Files:**
+
 - Modify: `tests/vergil_tooling/test_vrg_container_docs.py`
 
 - [ ] **Step 1: Delete `test_common_sibling_mount`**
@@ -524,6 +527,7 @@ Expected: all checks pass (lint, typecheck, tests, audit, common checks).
 - [ ] **Step 2: Fix any issues found**
 
 If validation fails, fix the issue and re-run. Common things to watch for:
+
 - Ruff may flag the removed `docker_platform` import if you forgot to remove it
 - Mypy may flag type mismatches if `build_docker_args` return type doesn't match usage
 - Unused import of `docker_platform` if not fully cleaned up

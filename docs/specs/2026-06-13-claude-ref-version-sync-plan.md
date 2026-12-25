@@ -9,6 +9,7 @@
 **Tech Stack:** Python 3.12, `tomllib`, `json`, `re`, `pytest`, `uv`. House tooling: `vrg-git`, `vrg-commit`.
 
 **Conventions for every task:**
+
 - Run a single test: `uv run pytest <path>::<test> -v`
 - Commit: `vrg-commit --type <type> --scope <scope> --message "<msg>"` (stage with `vrg-git add <paths>` first). Never raw `git commit`.
 - Work inside the worktree: `.worktrees/issue-1654-claude-ref-version-sync/`.
@@ -33,6 +34,7 @@
 ## Task 1: Shared derivation module `vergil_refs.py`
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/vergil_refs.py`
 - Test: `tests/vergil_tooling/test_vergil_refs.py`
 
@@ -241,6 +243,7 @@ vrg-commit --type feat --scope deps --message "add shared vergil ref derivation 
 ## Task 2: Re-point `vergil_eco` onto the shared helpers (no behavior change)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/update_deps/updaters/vergil_eco.py`
 
 This keeps `format_version`, `read_source_version`, `set_source_version`, `normalize_refs`, and `VergilUpdater` importable from `vergil_eco` (existing tests import them) while the derivation lives in `vergil_refs`.
@@ -305,6 +308,7 @@ vrg-commit --type refactor --scope deps --message "source vergil ref derivation 
 ## Task 3: JSON-aware `normalize_claude_ref` writer
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/update_deps/updaters/vergil_eco.py`
 - Test: `tests/vergil_tooling/test_update_deps_vergil_eco.py`
 
@@ -412,6 +416,7 @@ vrg-commit --type feat --scope deps --message "add JSON-aware claude marketplace
 ## Task 4: Wire the writer into `VergilUpdater.apply`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/update_deps/updaters/vergil_eco.py`
 - Test: `tests/vergil_tooling/test_update_deps_vergil_eco.py`
 
@@ -506,6 +511,7 @@ vrg-commit --type feat --scope deps --message "normalize claude marketplace ref 
 ## Task 5: Audit the marketplace ref in `repo_config`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/repo_config.py`
 - Test: `tests/vergil_tooling/test_repo_config.py`
 
@@ -677,6 +683,7 @@ vrg-commit --type feat --scope audit --message "assert claude marketplace ref ma
 ## Task 6: Audit the workflow pins (unified guard)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/repo_config.py`
 - Test: `tests/vergil_tooling/test_repo_config.py`
 
@@ -780,6 +787,7 @@ vrg-commit --type feat --scope audit --message "assert workflow pins match vergi
 ## Task 7: Seed the ref in `repo_init`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/repo_init.py` (around lines 746–750)
 - Test: `tests/vergil_tooling/test_repo_init.py`
 
@@ -884,6 +892,7 @@ Cut/simulate a patch so `vrg-promote` force-moves `v2.1` to a newer commit. On t
 - [ ] **Step 3: Verify the install advanced**
 
 Confirm the install now reflects the new commit the moved tag points to.
+
 - **PASS** → the design ships as written (moving `vX.Y` tag).
 - **FAIL** (install stuck on the old commit) → adopt the `release/X.Y` **branch** fallback: change `expected_claude_ref` and `read_source_version`'s consumers to derive `release/X.Y` for the marketplace ref (workflow pins stay on `vX.Y`), update the corresponding tests, and re-run Tasks 4–7. Record the outcome in the spec's refresh-gate section.
 
@@ -910,6 +919,7 @@ Run the `repo_config` audit across the fleet; expect zero `marketplace_ref` / `w
 ## Self-Review
 
 **Spec coverage:**
+
 - Shared derivation helpers → Task 1. ✓
 - Write side (`normalize_claude_ref` + wiring) → Tasks 2–4. ✓
 - Audit side (marketplace ref + workflow pins, unified) → Tasks 5–6. ✓

@@ -151,6 +151,7 @@ def run(ctx: ReleaseContext) -> int:
 ```
 
 **Rules:**
+
 - If it is a stage, it is in the list. No inline one-offs.
 - The list is the complete, readable spec of what the command does — in the order it does it.
 - `run_pipeline` returns 0 on full success, 1 if any `fail_defer` or `fail_fast` stage failed.
@@ -179,11 +180,13 @@ the common case and already carries the captured output.
 Every stage declares exactly one failure mode. There are three:
 
 ### `warn`
+
 The stage failed but this is not considered an error. Show a yellow `⚠` in the progress
 display and note it in the final summary. Exit code is not affected. Use sparingly — most
 failures are not truly ignorable.
 
 ### `fail_defer`
+
 The stage failed and this is a real error, but subsequent stages can still run. Record the
 failure, show a red `✗` in the progress display, set the global error condition, and continue.
 After all stages complete, the final summary reports a `PipelineError` naming every deferred
@@ -195,6 +198,7 @@ This is the correct mode for stages whose failure does not invalidate later stag
 complete and the image build failure is reported at the end.
 
 ### `fail_fast`
+
 The stage failed and continuing is meaningless or dangerous. Raise immediately, skip all
 remaining stages, print the error and a pointer to the log. Exit code: 1.
 
@@ -221,7 +225,7 @@ which is a different feature this framework does not provide. The rule is enforc
 declaring a `skip_flag` on a non-`fail_fast` stage raises an error at CLI parser
 construction, so the mistake fails on the developer's first run.
 
-```
+```text
 $ vrg release 2.1.2 --skip-audit
 ⚠ audit — skipped via --skip-audit
 ✓ changelog — 3.2s
@@ -263,6 +267,7 @@ containerized runs auto-detect to `PlainRenderer`. This is the intended behavior
 ### `RichRenderer` (TTY)
 
 Uses `rich` live display. While a stage is running:
+
 - Completed stages show as `✓ name  elapsed` (green) or `✗ name  elapsed` (red) or `⚠ name` (yellow)
 - The active stage shows a spinner, name, and a rolling window of the last N lines of its output
 - Output older than the window is not shown on screen (it goes to the log file)
@@ -282,7 +287,7 @@ output is emitted inside the group — no truncation.
 Sequential flat output: a start marker, all subprocess output, then a completion marker.
 No cursor movement. Works identically in any CI system and when output is piped locally.
 
-```
+```text
 → audit  starting...
 [all audit output]
 ✓ audit  2.1s
@@ -302,6 +307,7 @@ in the terminal window.
 **Path:** `.vergil/<command>-YYYYMMDD-HHMMSS.log`
 
 Examples:
+
 - `.vergil/vrg-release-20260605-143022.log`
 - `.vergil/vrg-validate-20260605-091145.log`
 
@@ -324,7 +330,7 @@ history ("what happened in last week's release?"); pruning only bounds the count
 After all stages complete (or after a `fail_fast` abort), the framework always prints a
 structured summary:
 
-```
+```text
 ─────────────────────────────────────────────
 ⚠  warnings (non-fatal):
    audit — skipped via --skip-audit flag
@@ -340,7 +346,7 @@ PipelineError: 1 stage failed (build-images) · exit 1
 
 On full success:
 
-```
+```text
 ─────────────────────────────────────────────
 ✓  release 2.1.2 complete  (total: 00:58)
    full log → .vergil/vrg-release-20260605-143022.log

@@ -87,7 +87,7 @@ onto those two; `report-fixes` is removed.
 
 Slim `WorkflowState` to the fields the run-and-done path actually uses:
 
-```
+```text
 issue, branch, base, pr_metadata, git (base_sha/head_sha),
 submitted, created_at, updated_at, schema_version
 ```
@@ -114,13 +114,13 @@ a silent failure), and it clears itself the next time that worktree runs
   the ABC seam — only the dead polling methods go.
 - Keep: atomic read/write helpers.
 
-**Delete entirely**
+#### Delete entirely
 
 - `src/vergil_tooling/lib/pr_workflow/registry.py` (the check registry —
   but see §3: the prompt files it loaded are preserved, not deleted).
 - `src/vergil_tooling/lib/pr_workflow/settings.py` `max_rounds` (no rounds).
 
-**Keep**
+#### Keep
 
 - `src/vergil_tooling/lib/pr_workflow/submission.py` (`read_pr_fields`,
   `record_submission`) — still feeds `vrg-submit-pr`.

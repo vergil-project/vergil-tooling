@@ -10,9 +10,10 @@
 
 ---
 
-### Task 1: Add `head_sha()` to `github.py`
+## Task 1: Add `head_sha()` to `github.py`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/github.py` (after `current_repo()`, around line 406)
 - Test: `tests/vergil_tooling/test_github.py`
 
@@ -58,7 +59,7 @@ Expected: PASS
 
 - [ ] **Step 5: Commit**
 
-```
+```text
 vrg-git add src/vergil_tooling/lib/github.py tests/vergil_tooling/test_github.py
 vrg-commit --type feat --scope github --message "add head_sha() to resolve PR HEAD commit"
 ```
@@ -68,6 +69,7 @@ vrg-commit --type feat --scope github --message "add head_sha() to resolve PR HE
 ### Task 2: Replace `_checks_registered()` with SHA-pinned REST API query
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/github.py:313-321`
 - Test: `tests/vergil_tooling/test_github.py:245-260`
 
@@ -127,7 +129,7 @@ Expected: PASS
 
 - [ ] **Step 5: Commit**
 
-```
+```text
 vrg-git add src/vergil_tooling/lib/github.py tests/vergil_tooling/test_github.py
 vrg-commit --type fix --scope github --message "replace _checks_registered with SHA-pinned REST API query"
 ```
@@ -137,6 +139,7 @@ vrg-commit --type fix --scope github --message "replace _checks_registered with 
 ### Task 3: Update `wait_for_checks()` to use SHA-pinned flow and drop `--fail-fast`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/github.py:324-355`
 - Test: `tests/vergil_tooling/test_github.py:68-124`
 
@@ -289,7 +292,7 @@ Expected: PASS
 
 - [ ] **Step 5: Commit**
 
-```
+```text
 vrg-git add src/vergil_tooling/lib/github.py tests/vergil_tooling/test_github.py
 vrg-commit --type fix --scope github --message "make wait_for_checks commit-aware and drop fail-fast"
 ```
@@ -299,6 +302,7 @@ vrg-commit --type fix --scope github --message "make wait_for_checks commit-awar
 ### Task 4: Remove unused `_NO_CHECKS_PHRASE` constant
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/github.py:228`
 
 - [ ] **Step 1: Verify `_NO_CHECKS_PHRASE` is no longer referenced**
@@ -321,7 +325,7 @@ Expected: all tests pass
 
 - [ ] **Step 4: Commit**
 
-```
+```text
 vrg-git add src/vergil_tooling/lib/github.py
 vrg-commit --type refactor --scope github --message "remove unused _NO_CHECKS_PHRASE constant"
 ```

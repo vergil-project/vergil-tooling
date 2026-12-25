@@ -115,11 +115,11 @@ Phase 2 (consumer sweep) can resume in a separate window if needed.
 
 ### Phase 1 — Core repos
 
-**Step 1: Create the org**
+#### Step 1: Create the org
 
 Create `vergil-project` GitHub org with the owner account.
 
-**Step 2: Rename, transfer, update, and release in dependency order**
+#### Step 2: Rename, transfer, update, and release in dependency order
 
 The four repos have a dependency chain that determines sequencing:
 

@@ -43,7 +43,7 @@ requiring human triage.
 
 ## CLI Interface
 
-```
+```text
 vrg-release              # release current version (patch)
 vrg-release minor        # bump to next minor, then release
 vrg-release major        # bump to next major, then release
@@ -56,6 +56,7 @@ vrg-release = "vergil_tooling.bin.vrg_release:main"
 ```
 
 Exit codes:
+
 - `0` — release completed successfully
 - `1` — failure (diagnostics on stderr and tracking issue)
 
@@ -74,7 +75,7 @@ process.
 
 ### Module Layout
 
-```
+```text
 src/vergil_tooling/
   bin/
     vrg_release.py            # CLI entry point (parse args, call orchestrator)
@@ -208,11 +209,13 @@ tracking issue, then re-raises to terminate.
 ### Phase Markers
 
 `comment_phase_complete()` writes a comment to the tracking issue with:
+
 - A machine-parseable HTML comment:
   `<!-- vrg-release:<phase-name>:complete -->`
 - Human-readable details: PR URLs, merge SHAs, workflow run URLs, etc.
 
 `comment_phase_failed()` writes a comment with:
+
 - A machine-parseable HTML comment:
   `<!-- vrg-release:<phase-name>:failed -->`
 - Full diagnostics: error message, command, relevant URLs
@@ -446,6 +449,7 @@ development activity, not a release activity. They are tracked as a
 separate command (`vrg-dependency-update`) in issue #918.
 
 The human workflow becomes:
+
 1. `vrg-release` — release the current version
 2. (when appropriate) `vrg-dependency-update` — refresh dependencies
    on develop
