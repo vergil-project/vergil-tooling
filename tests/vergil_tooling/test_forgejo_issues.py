@@ -201,6 +201,117 @@ def test_list_comments_whose_count_differs_from_the_issue_is_an_error() -> None:
     assert _ref(1).slug in exc.value.message
 
 
+def _reviews_path(n: int) -> str:
+    return f"/api/v1/repos/{OWNER}/{REPO}/pulls/{n}/reviews"
+
+
+def test_list_comments_of_a_pr_counts_its_published_reviews_in_the_count() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, pull=True)
+        fake.add_comment(1, "one", author="agent")
+        fake.add_comment(1, "two", author="agent")
+        fake.add_review(1, state="COMMENT", body="")
+        fake.add_review(1, state="APPROVED")
+        assert fake.issues[1]["comments"] == 4  # two comments and two published reviews
+        got = issues.list_comments(_c(fake), _ref(1))
+        paths = [r[1].split("?")[0] for r in fake.calls("GET")]
+    assert [c.body for c in got] == ["one", "two"]
+    assert paths == [
+        f"/api/v1{_path(1)}",
+        _reviews_path(1),
+        f"/api/v1{_path(1)}/comments",
+    ]
+
+
+def test_list_comments_of_a_pr_does_not_subtract_pending_or_requested_reviews() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, pull=True)
+        fake.add_comment(1, "one", author="agent")
+        fake.add_review(1, state="PENDING")
+        fake.add_review(1, state="REQUEST_REVIEW")
+        assert fake.issues[1]["comments"] == 1  # neither state has a comment row
+        got = issues.list_comments(_c(fake), _ref(1))
+    assert [c.body for c in got] == ["one"]
+
+
+def test_list_comments_of_a_pr_reads_every_review_page() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, pull=True)
+        fake.add_comment(1, "one", author="agent")
+        for _ in range(51):  # past one page of the server's cap
+            fake.add_review(1, state="COMMENT")
+        got = issues.list_comments(_c(fake), _ref(1))
+        review_reads = [r for r in fake.calls("GET") if r[1].startswith(_reviews_path(1))]
+    assert [c.body for c in got] == ["one"]
+    assert len(review_reads) == 2
+
+
+def test_list_comments_of_a_pr_with_a_short_read_is_still_refused() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, pull=True)
+        fake.add_comment(1, "one", author="agent")
+        fake.add_review(1, state="APPROVED")
+        fake.force("GET", f"/api/v1{_path(1)}/comments", 200, [])
+        message = "returned 0 comments, but the issue says it has 2 (1 reviews of the PR subtracted"
+        with pytest.raises(ForgejoError, match=re.escape(message)) as exc:
+            issues.list_comments(_c(fake), _ref(1))
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/issues/1/comments"
+    assert _ref(1).slug in exc.value.message
+
+
+def test_list_comments_of_a_pr_whose_reviews_outnumber_its_count_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, pull=True)
+        fake.add_review(1, state="COMMENT")
+        fake.issues[1]["comments"] = 0
+        with pytest.raises(ForgejoError, match="fewer than the 1 reviews") as exc:
+            issues.list_comments(_c(fake), _ref(1))
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/issues/1"
+    assert _ref(1).slug in exc.value.message
+
+
+@pytest.mark.parametrize(
+    ("value", "needle"),
+    [
+        (_MISSING, "'state'"),
+        (None, "null 'state'"),
+        (3, "non-text 'state'"),
+    ],
+)
+def test_list_comments_of_a_pr_with_a_damaged_review_is_an_error(
+    value: object, needle: str
+) -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, pull=True)
+        fake.add_review(1, state="COMMENT")
+        _put(fake.reviews[1][0], ("state",), value)
+        with pytest.raises(ForgejoError, match=re.escape(needle)) as exc:
+            issues.list_comments(_c(fake), _ref(1))
+    assert _ref(1).slug in exc.value.message
+
+
+def test_list_comments_of_a_pr_whose_reviews_read_is_not_a_list_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, pull=True)
+        fake.force("GET", _reviews_path(1), 200, {"x": 1})
+        with pytest.raises(ForgejoError, match="did not return a list") as exc:
+            issues.list_comments(_c(fake), _ref(1))
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/pulls/1/reviews"
+
+
+def test_list_comments_of_an_issue_reads_no_reviews_and_keeps_its_check() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1)
+        fake.add_comment(1, "one", author="agent")
+        fake.issues[1]["comments"] = 3
+        message = "returned 1 comments, but the issue says it has 3"
+        with pytest.raises(ForgejoError, match=message) as exc:
+            issues.list_comments(_c(fake), _ref(1))
+        paths = [r[1].split("?")[0] for r in fake.calls("GET")]
+    assert "subtracted" not in exc.value.message
+    assert not any("/pulls/" in p for p in paths)
+
+
 def test_list_comments_whose_issue_has_no_count_is_an_error() -> None:
     with ForgeFake() as fake:
         fake.add_issue(1)
@@ -294,6 +405,8 @@ def test_list_issues_raises_a_failed_page_naming_the_repo() -> None:
 
 def test_create_issue_with_labels_by_name() -> None:
     with ForgeFake() as fake:
+        fake.add_label("bug")
+        fake.add_label("x")
         ref = issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["bug", "x"])
         got = issues.get_issue(_c(fake), ref)
     assert ref == _ref(100)
@@ -364,9 +477,52 @@ def test_remove_label_from_a_row_whose_label_has_a_null_id_is_an_error() -> None
 def test_add_and_remove_label() -> None:
     with ForgeFake() as fake:
         fake.add_issue(1, labels=("keep",))
+        fake.add_label("gone")
         issues.add_labels(_c(fake), _ref(1), ["gone"])
         issues.remove_label(_c(fake), _ref(1), "gone")
         assert issues.get_issue(_c(fake), _ref(1)).labels == frozenset({"keep"})
+
+
+def test_add_a_label_the_repo_lacks_is_a_422_naming_it_and_adds_nothing() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, labels=("keep",))
+        with pytest.raises(ForgejoError) as exc:
+            issues.add_labels(_c(fake), _ref(1), ["nope"])
+        assert issues.get_issue(_c(fake), _ref(1)).labels == frozenset({"keep"})
+    assert exc.value.status == 422
+    assert exc.value.method == "POST"
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/issues/1/labels"
+    assert "'nope'" in exc.value.message
+    assert "so it was not added to org/repo#1" in exc.value.message
+
+
+def test_add_a_mix_names_only_the_label_the_repo_lacks() -> None:
+    with ForgeFake() as fake:
+        fake.add_label("known")
+        fake.add_issue(1)
+        with pytest.raises(ForgejoError) as exc:
+            issues.add_labels(_c(fake), _ref(1), ["known", "nope"])
+        assert issues.get_issue(_c(fake), _ref(1)).labels == frozenset({"known"})
+    assert "'nope'" in exc.value.message
+    assert "'known'" not in exc.value.message
+
+
+def test_add_labels_whose_reply_is_not_a_list_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.add_label("bug")
+        fake.add_issue(1)
+        fake.force("POST", f"/api/v1/repos/{OWNER}/{REPO}/issues/1/labels", 200, {"name": "bug"})
+        with pytest.raises(ForgejoError, match="did not return a list") as exc:
+            issues.add_labels(_c(fake), _ref(1), ["bug"])
+    assert exc.value.status == 200
+
+
+def test_create_issue_with_a_label_the_repo_lacks_names_the_created_issue() -> None:
+    with ForgeFake() as fake, pytest.raises(ForgejoError) as exc:
+        issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["nope"])
+    assert exc.value.status == 422
+    assert "'nope'" in exc.value.message
+    assert "issue org/repo#100 was created, but labelling it failed" in exc.value.message
 
 
 def test_remove_label_the_issue_lacks_is_an_error() -> None:

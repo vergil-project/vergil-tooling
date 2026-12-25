@@ -156,6 +156,8 @@ def test_create_with_epic_adds_membership(
     fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     fake.add_issue(1, labels=("epic",))
+    fake.add_label("x")
+    fake.add_label("y")
 
     rc, out, _ = _run(
         ["create", "--repo", _SLUG, "--title", "T", "--body-file", _body(tmp_path),
@@ -255,8 +257,22 @@ def test_comment(fake: ForgeFake, capsys: pytest.CaptureFixture[str], tmp_path: 
     assert fake.comments[1][0]["body"] == "hi"
 
 
+def test_label_add_of_an_unknown_label_exits_1_naming_it(
+    fake: ForgeFake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_issue(1, labels=("keep",))
+    rc, out, err = _run(["label", "add", f"{_SLUG}#1", "nope"], capsys)
+    assert (rc, out) == (1, "")
+    assert "vrg-forge-issue:" in err
+    assert "'nope'" in err
+    c = ForgejoClient(fake.origin, "t")
+    assert issues.get_issue(c, _ref(1)).labels == frozenset({"keep"})
+
+
 def test_label_add_and_remove(fake: ForgeFake, capsys: pytest.CaptureFixture[str]) -> None:
     fake.add_issue(1, labels=("keep",))
+    fake.add_label("a")
+    fake.add_label("b")
     assert _run(["label", "add", f"{_SLUG}#1", "a", "b"], capsys)[0] == 0
     assert _run(["label", "remove", f"{_SLUG}#1", "a", "keep"], capsys)[0] == 0
     c = ForgejoClient(fake.origin, "t")
