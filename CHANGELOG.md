@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.390] - 2026-12-25
+
+### Bug fixes
+
+- count a PR's published reviews in the comments completeness check (#6022)
+- refuse a label add the repo has no label for (#6024)
+
+### Testing
+
+- pin the stage timers in the restart/start summary comparison (#6018) (#6019)
+
 ## [2.1.389] - 2026-12-24
 
 ### Bug fixes
