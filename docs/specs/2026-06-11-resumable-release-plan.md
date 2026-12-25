@@ -39,7 +39,7 @@ and lands as its own PR; later phases depend on earlier ones.
   `preflight` into validate/acquire-branch, give `prepare` sub-step idempotency,
   `bump` adopt-existing, and add the per-stage hydrate paths that repopulate
   `ReleaseContext` from reality. Wires the checklist into `tracking` (body create
-  - tick). Detailed in its own plan once Phase 1 lands.
+  and tick). Detailed in its own plan once Phase 1 lands.
 - **Phase 3 — Resume orchestration & CLI.** Move issue creation to after
   read-only validation, add the `--resume` flag and issue adoption, enter the
   pipeline at the first unchecked box, and gate `close-finalize` on the

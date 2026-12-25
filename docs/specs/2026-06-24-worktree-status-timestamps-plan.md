@@ -371,96 +371,96 @@ In `tests/vergil_tooling/test_vrg_worktree_status.py`:
 
 1. Extend the `_status` helper signature with the two new keyword args and pass them through:
 
-```python
-def _status(
-    branch: str,
-    state: WorktreeState,
-    *,
-    pr: int | None = None,
-    ahead: int = 0,
-    dirty: bool = False,
-    detail: str | None = None,
-    workflow_status: str | None = None,
-    workflow_error: str | None = None,
-    pr_prepared: bool = False,
-    last_commit_ts: float | None = None,
-    last_modified_ts: float | None = None,
-) -> WorktreeStatus:
-    wt = Worktree(path=Path(f"/repo/.worktrees/{branch.replace('/', '-')}"), branch=branch)
-    return WorktreeStatus(
-        worktree=wt,
-        state=state,
-        pr_number=pr,
-        ahead=ahead,
-        dirty=dirty,
-        detail=detail,
-        workflow_status=workflow_status,
-        workflow_error=workflow_error,
-        pr_prepared=pr_prepared,
-        last_commit_ts=last_commit_ts,
-        last_modified_ts=last_modified_ts,
-    )
-```
+   ```python
+   def _status(
+       branch: str,
+       state: WorktreeState,
+       *,
+       pr: int | None = None,
+       ahead: int = 0,
+       dirty: bool = False,
+       detail: str | None = None,
+       workflow_status: str | None = None,
+       workflow_error: str | None = None,
+       pr_prepared: bool = False,
+       last_commit_ts: float | None = None,
+       last_modified_ts: float | None = None,
+   ) -> WorktreeStatus:
+       wt = Worktree(path=Path(f"/repo/.worktrees/{branch.replace('/', '-')}"), branch=branch)
+       return WorktreeStatus(
+           worktree=wt,
+           state=state,
+           pr_number=pr,
+           ahead=ahead,
+           dirty=dirty,
+           detail=detail,
+           workflow_status=workflow_status,
+           workflow_error=workflow_error,
+           pr_prepared=pr_prepared,
+           last_commit_ts=last_commit_ts,
+           last_modified_ts=last_modified_ts,
+       )
+   ```
 
-1. Update the three existing `_row(...)` calls to pass `now`:
+2. Update the three existing `_row(...)` calls to pass `now`:
 
-```python
-def test_row_renders_loaded_workflow_status_verbatim() -> None:
-    row = _row(_status("feature/1-x", WorktreeState.NO_PR, ahead=1, workflow_status="approved"), _NOW)
-    assert row[_WORKFLOW_COL] == "approved"
-
-
-def test_row_renders_dash_when_no_workflow_file() -> None:
-    row = _row(_status("feature/1-x", WorktreeState.NO_PR, ahead=1), _NOW)
-    assert row[_WORKFLOW_COL] == "-"
+   ```python
+   def test_row_renders_loaded_workflow_status_verbatim() -> None:
+       row = _row(_status("feature/1-x", WorktreeState.NO_PR, ahead=1, workflow_status="approved"), _NOW)
+       assert row[_WORKFLOW_COL] == "approved"
 
 
-def test_row_renders_unknown_on_workflow_read_error() -> None:
-    row = _row(_status("feature/1-x", WorktreeState.NO_PR, ahead=1, workflow_error="bad json"), _NOW)
-    assert row[_WORKFLOW_COL] == "unknown"
-```
-
-1. Add the new column-index constants (after `_WORKFLOW_COL = 4`) and tests:
-
-```python
-_LAST_COMMIT_COL = 7
-_LAST_MODIFIED_COL = 8
+   def test_row_renders_dash_when_no_workflow_file() -> None:
+       row = _row(_status("feature/1-x", WorktreeState.NO_PR, ahead=1), _NOW)
+       assert row[_WORKFLOW_COL] == "-"
 
 
-def test_row_renders_relative_ages() -> None:
-    row = _row(
-        _status(
-            "feature/1-x",
-            WorktreeState.NO_PR,
-            ahead=1,
-            last_commit_ts=_NOW - 3 * 86400,
-            last_modified_ts=_NOW - 2 * 3600,
-        ),
-        _NOW,
-    )
-    assert row[_LAST_COMMIT_COL] == "3d ago"
-    assert row[_LAST_MODIFIED_COL] == "2h ago"
+   def test_row_renders_unknown_on_workflow_read_error() -> None:
+       row = _row(_status("feature/1-x", WorktreeState.NO_PR, ahead=1, workflow_error="bad json"), _NOW)
+       assert row[_WORKFLOW_COL] == "unknown"
+   ```
+
+3. Add the new column-index constants (after `_WORKFLOW_COL = 4`) and tests:
+
+   ```python
+   _LAST_COMMIT_COL = 7
+   _LAST_MODIFIED_COL = 8
 
 
-def test_row_renders_dash_for_missing_timestamps() -> None:
-    row = _row(_status("feature/1-x", WorktreeState.NO_PR, ahead=1), _NOW)
-    assert row[_LAST_COMMIT_COL] == "-"
-    assert row[_LAST_MODIFIED_COL] == "-"
+   def test_row_renders_relative_ages() -> None:
+       row = _row(
+           _status(
+               "feature/1-x",
+               WorktreeState.NO_PR,
+               ahead=1,
+               last_commit_ts=_NOW - 3 * 86400,
+               last_modified_ts=_NOW - 2 * 3600,
+           ),
+           _NOW,
+       )
+       assert row[_LAST_COMMIT_COL] == "3d ago"
+       assert row[_LAST_MODIFIED_COL] == "2h ago"
 
 
-def test_main_includes_timestamp_headers(capsys: pytest.CaptureFixture[str]) -> None:
-    statuses = [_status("feature/1-a", WorktreeState.NO_PR, ahead=1)]
-    with (
-        patch(_MOD + ".git.repo_root", return_value=Path("/repo")),
-        patch(_MOD + ".worktrees.list_worktrees", return_value=[s.worktree for s in statuses]),
-        patch(_MOD + ".worktrees.gather_worktree_status", side_effect=statuses),
-    ):
-        rc = main([])
-    out = capsys.readouterr().out
-    assert rc == 0
-    assert "LAST COMMIT" in out
-    assert "LAST MODIFIED" in out
-```
+   def test_row_renders_dash_for_missing_timestamps() -> None:
+       row = _row(_status("feature/1-x", WorktreeState.NO_PR, ahead=1), _NOW)
+       assert row[_LAST_COMMIT_COL] == "-"
+       assert row[_LAST_MODIFIED_COL] == "-"
+
+
+   def test_main_includes_timestamp_headers(capsys: pytest.CaptureFixture[str]) -> None:
+       statuses = [_status("feature/1-a", WorktreeState.NO_PR, ahead=1)]
+       with (
+           patch(_MOD + ".git.repo_root", return_value=Path("/repo")),
+           patch(_MOD + ".worktrees.list_worktrees", return_value=[s.worktree for s in statuses]),
+           patch(_MOD + ".worktrees.gather_worktree_status", side_effect=statuses),
+       ):
+           rc = main([])
+       out = capsys.readouterr().out
+       assert rc == 0
+       assert "LAST COMMIT" in out
+       assert "LAST MODIFIED" in out
+   ```
 
 - [ ] **Step 2: Run tests to verify they fail**
 
@@ -473,39 +473,39 @@ In `src/vergil_tooling/bin/vrg_worktree_status.py`:
 
 1. Append to `_COLUMNS`:
 
-```python
-_COLUMNS = (
-    "WORKTREE",
-    "BRANCH",
-    "PR",
-    "STATE",
-    "WORKFLOW",
-    "AHEAD",
-    "DIRTY",
-    "LAST COMMIT",
-    "LAST MODIFIED",
-)
-```
+   ```python
+   _COLUMNS = (
+       "WORKTREE",
+       "BRANCH",
+       "PR",
+       "STATE",
+       "WORKFLOW",
+       "AHEAD",
+       "DIRTY",
+       "LAST COMMIT",
+       "LAST MODIFIED",
+   )
+   ```
 
-1. Update `_row` to take `now` and emit the two age cells:
+2. Update `_row` to take `now` and emit the two age cells:
 
-```python
-def _row(status: WorktreeStatus, now: float) -> tuple[str, ...]:
-    pr = f"#{status.pr_number}" if status.pr_number is not None else "-"
-    return (
-        status.worktree.path.name,
-        status.worktree.branch,
-        pr,
-        status.state.value,
-        _workflow_cell(status),
-        str(status.ahead),
-        "yes" if status.dirty else "-",
-        _format_age(status.last_commit_ts, now),
-        _format_age(status.last_modified_ts, now),
-    )
-```
+   ```python
+   def _row(status: WorktreeStatus, now: float) -> tuple[str, ...]:
+       pr = f"#{status.pr_number}" if status.pr_number is not None else "-"
+       return (
+           status.worktree.path.name,
+           status.worktree.branch,
+           pr,
+           status.state.value,
+           _workflow_cell(status),
+           str(status.ahead),
+           "yes" if status.dirty else "-",
+           _format_age(status.last_commit_ts, now),
+           _format_age(status.last_modified_ts, now),
+       )
+   ```
 
-1. In `main`, compute `now` once and pass it to `_row`. Add `import datetime` to the imports, then change the render line:
+3. In `main`, compute `now` once and pass it to `_row`. Add `import datetime` to the imports, then change the render line:
 
 ```python
     now = datetime.datetime.now(tz=datetime.UTC).timestamp()

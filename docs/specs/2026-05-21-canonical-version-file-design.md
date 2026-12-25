@@ -123,7 +123,7 @@ cleanup without requiring a coordinated rollout.
 ## Init wizard changes
 
 `vrg-github-repo-init` (`src/vergil_tooling/bin/vrg_github_repo_init.py`
-\- `src/vergil_tooling/lib/repo_init.py`) is updated.
++ `src/vergil_tooling/lib/repo_init.py`) is updated.
 
 **Prompting:** The initial version question (default: `0.1.0`) is
 collected during the existing interactive question-gathering phase

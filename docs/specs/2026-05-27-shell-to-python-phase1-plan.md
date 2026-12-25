@@ -803,11 +803,11 @@ In `config.py`, make these changes:
 
 1. Update the enum to remove `shell`, `none`, `claude-plugin`:
 
-```python
-"primary-language": {"python", "go", "java", "ruby", "rust"},
-```
+   ```python
+   "primary-language": {"python", "go", "java", "ruby", "rust"},
+   ```
 
-1. Change `primary-language` from required to optional in `_PROJECT_FIELDS` handling. Remove it from the mandatory check loop and handle it separately:
+2. Change `primary-language` from required to optional in `_PROJECT_FIELDS` handling. Remove it from the mandatory check loop and handle it separately:
 
 In `_parse_raw_config`, replace the existing `primary-language` validation with logic that:
 
@@ -815,9 +815,9 @@ In `_parse_raw_config`, replace the existing `primary-language` validation with 
 - If present and non-empty, validates against the 5-language enum
 - Sets `primary_language` to `None` when absent or empty
 
-1. Change `ProjectConfig.primary_language` type from `str` to `str | None`.
+3. Change `ProjectConfig.primary_language` type from `str` to `str | None`.
 
-2. Update existing tests that construct configs with `shell`, `none`, or `claude-plugin` to use one of the five valid languages or omit the field.
+4. Update existing tests that construct configs with `shell`, `none`, or `claude-plugin` to use one of the five valid languages or omit the field.
 
 - [ ] **Step 4: Run config tests**
 
