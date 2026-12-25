@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.389] - 2026-12-24
+
+### Bug fixes
+
+- name the plain push for a closed PR's held-lock refusal (#6012)
+- read a release author's id from REST and check Capture's queries against the schema (#6014)
+
+### Chores
+
+- uv lock --upgrade
+
 ## [2.1.388] - 2026-12-23
 
 ### Bug fixes
