@@ -19,15 +19,18 @@
 ## File Structure
 
 **New** `src/vergil_tooling/lib/pr_workflow/prompts/`:
+
 - `__init__.py` — package marker (so setuptools discovers it and `importlib.resources` can address it).
 - `site-docs-reflection.md`, `docstring-accuracy.md`, `pr-description-fidelity.md`, `commit-message-fidelity.md`, `scope-coherence.md`, `test-adequacy.md` — one prompt per check.
 
 **Modified:**
+
 - `src/vergil_tooling/lib/pr_workflow/registry.py` — add `check_prompt(check_id) -> str`.
 - `pyproject.toml` — declare the prompts as package data.
 - `src/vergil_tooling/bin/vrg_pr_workflow.py` — `_next_audit` inlines the prompt into the directive.
 
 **New tests** under `tests/vergil_tooling/pr_workflow/`:
+
 - `test_prompts.py` — each prompt file exists and is structurally conformant (names its check id, the three statuses, and a JSON/`check.v1` output instruction).
 - `test_registry.py` (extend) — `check_prompt` loads each id's text and rejects unknown ids.
 - `test_cli_orchestration.py` (extend) — the audit directive carries the current check's prompt text.
@@ -39,6 +42,7 @@ Each prompt has one responsibility (one judgment). The registry stays the single
 ## Task 1: The six judgment-check prompts (package data)
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_workflow/prompts/__init__.py`
 - Create: the six `.md` prompt files (below)
 - Modify: `pyproject.toml`
@@ -382,6 +386,7 @@ vrg-commit --type feat --scope prw --message "author the six judgment-check prom
 ## Task 2: `registry.check_prompt` loader
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/pr_workflow/registry.py`
 - Test: `tests/vergil_tooling/pr_workflow/test_registry.py`
 
@@ -479,6 +484,7 @@ vrg-commit --type feat --scope prw --message "load check prompts via importlib.r
 ## Task 3: Inline the current check's prompt into the audit directive
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_pr_workflow.py` (the `_next_audit` function)
 - Test: `tests/vergil_tooling/pr_workflow/test_cli_orchestration.py`
 

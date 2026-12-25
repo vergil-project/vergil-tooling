@@ -39,10 +39,12 @@ A function `def f(instance: str, ...)` that calls `shell_run(instance, *args, wo
 ## Task 1: `Transport` protocol + `LimaTransport`
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/vm_transport.py`
 - Test: `tests/vergil_tooling/test_vm_transport.py`
 
 **Interfaces:**
+
 - Consumes: nothing.
 - Produces:
   - `class Transport(Protocol)` with `run(self, *args: str, workdir: str = "/tmp") -> subprocess.CompletedProcess[str]`, `pipe(self, cmd: str, input_data: str, *, workdir: str = "/tmp") -> None`, `exec_session(self, workdir: str, inner: str) -> NoReturn`.
@@ -200,6 +202,7 @@ vrg-commit --type feat --scope off-platform --message "add Transport protocol + 
 This task moves the credential + tooling functions from `lima.py` to `vm_guest.py`, reshaped to take a `Transport`. The behavior is identical; only the first parameter changes (`instance: str` → `transport: Transport`) and the internal `shell_run(instance, ...)`/`shell_pipe(instance, ...)` calls become `transport.run(...)`/`transport.pipe(...)`.
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/vm_guest.py`
 - Modify: `src/vergil_tooling/lib/lima.py` (remove the moved functions)
 - Test: `tests/vergil_tooling/test_vm_guest.py`
@@ -209,6 +212,7 @@ This task moves the credential + tooling functions from `lima.py` to `vm_guest.p
 `inject_credentials`, `_inject_host_git_identity`, `_read_host_git_config`, `_inject_identity_mode`, `_inject_claude_token`, `install_tooling`, `update_tooling`, `try_update_tooling`, `get_tooling_version`, `_uv_tool_install`, `copy_claude_config`, `link_claude_dirs`, plus module constants they use (`_TOOLING_TAG_FILE`, `_TOOLING_INSTALL`, `_BASHRC_MODE_LINE`, `_BASHRC_SOURCE_LINE`). `_read_host_git_config` reads the **host** git config (not the guest), so it keeps its plain `subprocess.run` and gains no `Transport` param; `_inject_host_git_identity(transport)` calls it and then `transport.run(...)`.
 
 **Interfaces:**
+
 - Consumes: `Transport` (Task 1); `Identity` (from `lib.identity`).
 - Produces (new signatures, used by `vrg_vm.py` and Plan 2):
   - `inject_credentials(transport: Transport, identity: Identity) -> None`
@@ -342,6 +346,7 @@ vrg-commit --type refactor --scope off-platform --message "move guest cred/tooli
 ## Task 3: Move probe/fingerprint helpers to `vm_guest.py`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_guest.py` (add the probe helpers)
 - Modify: `src/vergil_tooling/lib/lima.py` (remove them)
 - Modify: `tests/vergil_tooling/test_vm_guest.py`, `tests/vergil_tooling/test_lima.py`
@@ -349,6 +354,7 @@ vrg-commit --type refactor --scope off-platform --message "move guest cred/tooli
 **Functions to move:** `vm_probe`, `read_fingerprint`, `vm_spec_status`, `vm_occupancy`, and `VmUnreachableError`. Apply the transformation rule (these call `shell_run(instance, ...)` → `transport.run(...)`).
 
 **Interfaces:**
+
 - Produces:
   - `vm_probe(transport: Transport, *, fingerprint: bool = False) -> tuple[int, int, str | None]`
   - `read_fingerprint(transport: Transport) -> str | None`
@@ -399,11 +405,13 @@ vrg-commit --type refactor --scope off-platform --message "move probe/fingerprin
 ## Task 4: `Backend` protocol + `LimaBackend` + `select_backend`
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/vm_backend.py`
 - Create: `src/vergil_tooling/lib/vm_lima.py`
 - Test: `tests/vergil_tooling/test_vm_backend.py`
 
 **Interfaces:**
+
 - Consumes: `ComposedSpec` (from `lib.vm_spec`), `LimaTransport`, the `lima` primitives, the `vm_guest` helpers.
 - Produces:
   - `class Backend(Protocol)`: `provider_label: str`; `transport(self, instance: str) -> Transport`; `status(self, instance: str) -> str`.
@@ -519,14 +527,17 @@ vrg-commit --type feat --scope off-platform --message "add Backend protocol, Lim
 ## Task 5: Route `vrg_vm.py` through the backend + transport
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py`
 - Modify: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Consumes: `select_backend`, `LimaTransport`, the relocated `vm_guest` helpers.
 - Produces: no new public surface; `vrg_vm.py`'s lifecycle stages now obtain a `Transport` via `backend.transport(target.instance)` and call `vm_guest` functions with it.
 
 **Changes:**
+
 1. Replace the `from vergil_tooling.lib.lima import (…)` block. Keep only the lifecycle/query primitives imported from `lima` (`create_vm`, `start_vm`, `stop_vm`, `delete_vm`, `fetch_template`, `vm_status`, `list_vms`, `vm_age_days`, `nested_virt_unsupported_reason`, `shell_run`, `update_plugins`). Import the relocated guest helpers from `vm_guest` (`inject_credentials`, `install_tooling`, `update_tooling`, `try_update_tooling`, `get_tooling_version`, `copy_claude_config`, `link_claude_dirs`, `vm_probe`, `vm_spec_status`). `copy_claude_config` and `get_tooling_version` were moved to `vm_guest` in Task 2 — they must NOT remain in the `lima` import list.
 2. Add `from vergil_tooling.lib.vm_backend import select_backend`.
 3. In each `_st_*` guest stage and the inline `_cmd_session`/`_cmd_restart` credential calls, build `transport = LimaTransport(state.target.instance)` (or `LimaTransport(instance)`) and pass it to the `vm_guest` functions instead of the instance name. Example transformation:

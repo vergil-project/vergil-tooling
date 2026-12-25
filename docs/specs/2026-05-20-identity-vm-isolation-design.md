@@ -169,12 +169,14 @@ The human interacts with agent sessions via SSH into the identity
 VM, running Claude Code inside the VM's terminal environment:
 
 **Today:**
+
 ```bash
 cd ~/dev/projects/vergil-project/vergil-tooling
 claude
 ```
 
 **With identity VM:**
+
 ```bash
 vrg-session vergil-tooling
 # Wraps: ssh agent@vergil-vm -t \
@@ -187,6 +189,7 @@ Claude Code is a terminal application; SSH is a terminal. The
 experience is functionally identical.
 
 For ad-hoc access:
+
 ```bash
 ssh agent@vergil-vm
 ```

@@ -1,7 +1,7 @@
 # PR Workflow Oracle — Phase 1 (Engine Core) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
+>
 > **Amendment (post-implementation):** During Phase 2 planning the review mechanism
 > changed from **all-at-once** (`submit-review` taking all six checks in one payload,
 > `review.v1`) to **per-check, CLI-sequenced** (`submit-check` taking one check at a
@@ -54,6 +54,7 @@ Each engine concern is its own module-level function so it can be unit-tested in
 ## Task 1: Package scaffold, `WorkflowError`, and the state model
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_workflow/__init__.py`
 - Create: `src/vergil_tooling/lib/pr_workflow/errors.py`
 - Create: `src/vergil_tooling/lib/pr_workflow/state.py`
@@ -321,6 +322,7 @@ vrg-commit --type feat --scope prw --message "add the PR workflow state model an
 ## Task 2: The check-ID registry
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_workflow/registry.py`
 - Test: `tests/vergil_tooling/pr_workflow/test_registry.py`
 
@@ -405,6 +407,7 @@ vrg-commit --type feat --scope prw --message "add the judgment-check ID registry
 ## Task 3: Engine — init, handshake, and the ownership guard
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_workflow/engine.py`
 - Test: `tests/vergil_tooling/pr_workflow/test_engine_init.py`
 
@@ -591,6 +594,7 @@ vrg-commit --type feat --scope prw --message "add engine init, handshake, and ow
 ## Task 4: Engine — reports, rollup, escalate, resolve
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/pr_workflow/engine.py`
 - Test: `tests/vergil_tooling/pr_workflow/test_engine_reports.py`
 
@@ -972,6 +976,7 @@ vrg-commit --type feat --scope prw --message "add engine report, review, rollup,
 ## Task 5: Engine — directives
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/pr_workflow/engine.py`
 - Test: `tests/vergil_tooling/pr_workflow/test_engine_directives.py`
 
@@ -1130,6 +1135,7 @@ vrg-commit --type feat --scope prw --message "add engine directive generation" \
 ## Task 6: The transport interface
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_workflow/transport.py`
 - Test: covered by the contract test (Task 8) and `LocalFileTransport` tests (Task 7); no standalone test for the abstract base.
 
@@ -1201,6 +1207,7 @@ vrg-commit --type feat --scope prw --message "add the transport interface" \
 ## Task 7: `LocalFileTransport`
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_workflow/local_transport.py`
 - Test: `tests/vergil_tooling/pr_workflow/test_local_transport.py`
 
@@ -1416,6 +1423,7 @@ vrg-commit --type feat --scope prw --message "add LocalFileTransport" \
 ## Task 8: The shared transport contract test
 
 **Files:**
+
 - Test: `tests/vergil_tooling/pr_workflow/test_transport_contract.py`
 
 This suite asserts the behavior every transport must honor. It is parametrized over a transport-factory fixture; Phase 1 supplies only `LocalFileTransport`, and a future `GitHubTransport` joins the same `params` list later.
@@ -1525,6 +1533,7 @@ vrg-commit --type test --scope prw --message "add the shared transport contract 
 ## Task 8b: The `pr-workflow` settings reader (runaway-round cap)
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_workflow/settings.py`
 - Test: `tests/vergil_tooling/pr_workflow/test_settings.py`
 
@@ -1630,6 +1639,7 @@ vrg-commit --type feat --scope prw --message "add the pr-workflow settings reade
 ## Task 9: The `vrg-pr-workflow` CLI
 
 **Files:**
+
 - Create: `src/vergil_tooling/bin/vrg_pr_workflow.py`
 - Modify: `pyproject.toml` (add the console-script entry)
 - Test: driven by the e2e tests in Tasks 10–11.
@@ -1898,6 +1908,7 @@ vrg-commit --type feat --scope prw --message "add the vrg-pr-workflow CLI" \
 ## Task 10: CLI end-to-end (solo path + guards)
 
 **Files:**
+
 - Test: `tests/vergil_tooling/pr_workflow/test_cli_e2e.py`
 
 Drives the installed CLI as a subprocess against a real temporary git repo. The solo path involves no blocking, so it exercises the whole stack (CLI → engine → transport → git) deterministically.
@@ -2015,6 +2026,7 @@ vrg-commit --type test --scope prw --message "add CLI end-to-end tests for the s
 ## Task 11: Paired-flow integration (engine + transport, deterministic)
 
 **Files:**
+
 - Test: `tests/vergil_tooling/pr_workflow/test_integration_paired.py`
 
 The paired CLI flow involves blocking waits, which are flaky to drive in a single process. This test exercises the full paired loop deterministically by stepping the **engine + `LocalFileTransport`** directly (the same code the CLI calls between waits), asserting the ledger, ownership flips, and history through a changes round and an approval.
@@ -2119,6 +2131,7 @@ vrg-commit --type test --scope prw --message "add deterministic paired-flow inte
 ## Task 11b: CLI handshake orchestration, stale-file, and abort coverage
 
 **Files:**
+
 - Create: `tests/vergil_tooling/pr_workflow/test_cli_orchestration.py`
 - Modify: `tests/vergil_tooling/pr_workflow/test_cli_e2e.py`
 

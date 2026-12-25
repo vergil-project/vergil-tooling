@@ -49,7 +49,7 @@ Changes to `src/standard_tooling/bin/st_submit_pr.py`:
 - **Remove the Testing section from the PR body.** The body becomes
   three sections:
 
-  ```
+  ```text
   # Pull Request
 
   ## Summary
@@ -151,7 +151,7 @@ they are commit-level distinctions, not issue-level categories.
 
 | Field | Reason |
 |-------|--------|
-| Title prefix `[Issue]: ` | Noise in every issue title |
+| Title prefix `[Issue]:` | Noise in every issue title |
 | Intro markdown block | No value — the form is self-explanatory |
 | Summary (separate from Problem) | Redundant — merged into Problem / Goal |
 | Acceptance criteria clarity checkbox | Cannot conditionally hide the textarea; contradicts the required textarea that says "write Obvious if obvious" |

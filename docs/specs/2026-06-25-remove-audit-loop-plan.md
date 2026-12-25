@@ -47,6 +47,7 @@ only the in-repo tooling change.
 ## File Structure
 
 **Production (modify):**
+
 - `src/vergil_tooling/lib/pr_workflow/state.py` — slim `WorkflowState` to the run-and-done fields; `SCHEMA_VERSION = 2`.
 - `src/vergil_tooling/lib/pr_workflow/engine.py` — keep `init_state`, `apply_report_ready`, `apply_submitted`, `_reject_autoclose`; delete all loop functions.
 - `src/vergil_tooling/bin/vrg_pr_workflow.py` — `report-ready` (self-initializing, now requires `--issue`) + `status`; delete all other subcommands.
@@ -55,16 +56,19 @@ only the in-repo tooling change.
 - `src/vergil_tooling/bin/vrg_submit_pr.py` — reword `_print_pr_watch` (drop "BOTH agent sessions").
 
 **Production (delete):**
+
 - `src/vergil_tooling/lib/pr_workflow/registry.py`
 - `src/vergil_tooling/lib/pr_workflow/settings.py`
 - `src/vergil_tooling/lib/pr_workflow/prompts/` (after relocating the markdown)
 
 **Production (unchanged, verified safe):**
+
 - `src/vergil_tooling/lib/pr_workflow/submission.py` (uses only retained fields/`apply_submitted`)
 - `src/vergil_tooling/lib/pr_workflow/batch.py`, `errors.py`
 - `src/vergil_tooling/lib/worktrees.py` (`_probe_pr_workflow` reads only `status`/`pr_metadata`/`submitted`)
 
 **New:**
+
 - `docs/audit-criteria/<six>.md` + `docs/audit-criteria/README.md`
 
 **Tests (rewrite):** `test_state.py`, `test_engine_init.py`, `test_engine_reports.py`, `test_cli_e2e.py`, `test_transport_contract.py`, `test_local_transport.py`, `test_submission.py`, `conftest.py`.
@@ -84,6 +88,7 @@ task the suite is green: the soon-to-be-deleted modules (`registry`,
 are simply no longer referenced by the core.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/pr_workflow/state.py`
 - Modify: `src/vergil_tooling/lib/pr_workflow/engine.py`
 - Modify: `src/vergil_tooling/bin/vrg_pr_workflow.py`
@@ -92,6 +97,7 @@ are simply no longer referenced by the core.
 - Update fixtures: `tests/vergil_tooling/test_worktrees.py`, `tests/vergil_tooling/test_vrg_submit_pr.py`
 
 **Interfaces:**
+
 - Produces — `state.WorkflowState(issue, branch, base, status, created_at, updated_at, git, pr_metadata=None, submitted=None, schema_version=2)`; `state.SCHEMA_VERSION = 2`; `state.STATUSES = ("implementing", "ready")`.
 - Produces — `engine.init_state(*, issue, branch, base, head_sha, base_sha, now) -> WorkflowState`.
 - Produces — `engine.apply_report_ready(state, *, title, summary, notes, linkage, head_sha, now) -> WorkflowState` (idempotent; sets `status="ready"`).
@@ -805,12 +811,14 @@ After Task 1 nothing calls the wait/heartbeat methods, so they can be removed
 from both the ABC and the local implementation.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/pr_workflow/transport.py`
 - Modify: `src/vergil_tooling/lib/pr_workflow/local_transport.py`
 - Rewrite: `tests/vergil_tooling/pr_workflow/test_transport_contract.py`, `test_local_transport.py`
 - Modify: `tests/vergil_tooling/pr_workflow/conftest.py`
 
 **Interfaces:**
+
 - Produces — `Transport` ABC with abstract `read`/`write`/`head_sha`/`merge_base` only.
 - Produces — `LocalFileTransport(worktree_root, *, base="origin/develop")` (no `poll_interval`).
 
@@ -1024,6 +1032,7 @@ After Tasks 1–2 nothing imports `registry` or `settings`. The six prompt
 markdown files become reference criteria under `docs/audit-criteria/`.
 
 **Files:**
+
 - Move: `src/vergil_tooling/lib/pr_workflow/prompts/{six}.md` → `docs/audit-criteria/{six}.md`
 - Create: `docs/audit-criteria/README.md`
 - Delete: `src/vergil_tooling/lib/pr_workflow/prompts/` (incl. `__init__.py`), `registry.py`, `settings.py`
@@ -1114,6 +1123,7 @@ it). No test asserts the old prose, and the existing tests assert only the
 command line, which is retained.
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_submit_pr.py` (`_print_pr_watch`)
 
 - [ ] **Step 1: Reword `_print_pr_watch`**
@@ -1157,6 +1167,7 @@ Update the living docs to the run-and-done reality; mark the old dual-agent
 specs superseded. Keep the audit *identity* described as retained-but-dormant.
 
 **Files:**
+
 - Modify: `CLAUDE.md`
 - Modify: `docs/site/docs/guides/identity-architecture.md`
 - Modify: `docs/site/docs/reference/dev/submit-pr.md`
@@ -1239,10 +1250,12 @@ Expected: clean working tree, PASS.
 - [ ] **Step 2: Grep for any dangling references to removed surface**
 
 Run:
+
 ```bash
 cd /Users/pmoore/dev/projects/vergil-project/vergil-tooling/.worktrees/issue-1872-remove-audit-loop
 grep -rn --include="*.py" -e 'submit-check' -e 'report-fixes' -e 'audit_ack' -e 'directive_for' -e 'next_pending_check' -e 'wait_until_owner' src/ tests/
 ```
+
 Expected: no matches. Investigate and remove any stragglers (this excludes the
 audit-identity files, which legitimately keep the word "audit").
 

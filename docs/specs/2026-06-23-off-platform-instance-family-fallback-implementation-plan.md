@@ -37,10 +37,12 @@
 ## Task 1: Family-fallback ladder (constants + candidate derivation)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_cloud.py` (add after `region_zones`, near the other capacity helpers)
 - Test: `tests/vergil_tooling/test_vm_cloud.py`
 
 **Interfaces:**
+
 - Produces: `NESTED_VIRT_FAMILIES: tuple[str, ...]`, `FALLBACK_SHAPES: frozenset[str]`, `instance_fallback_candidates(requested: str) -> list[str]` (requested type first, then same-shape ladder siblings, deduped; `[requested]` only when the shape is unsupported).
 
 - [ ] **Step 1: Write the failing tests**
@@ -162,10 +164,12 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ## Task 2: `instance_override` on `vm_vars` (conformance-preserving)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_cloud.py` — `OffPlatformBackend.vm_vars` (currently `def vm_vars(self, *, zone: str, volume_id: str)`)
 - Test: `tests/vergil_tooling/test_vm_cloud.py`
 
 **Interfaces:**
+
 - Consumes: nothing new.
 - Produces: `OffPlatformBackend.vm_vars(self, *, zone: str, volume_id: str, instance_override: str | None = None) -> dict[str, object]` — sets `"instance_type": instance_override or self.spec.instance`; `provision_env`'s `SPEC_FINGERPRINT` is always `spec_fingerprint(self.spec)` of the unmutated declared spec.
 
@@ -261,10 +265,12 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ## Task 3: Family sweep in `apply_vm_with_zone_fallback`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_cloud.py` — `apply_vm_with_zone_fallback`
 - Test: `tests/vergil_tooling/test_vm_cloud.py`
 
 **Interfaces:**
+
 - Consumes: `instance_fallback_candidates` (Task 1) is *not* called here — the caller passes the ready list; `vm_vars(..., instance_override=...)` (Task 2).
 - Produces: `apply_vm_with_zone_fallback(..., *, zone, volume_id, fallback_zones, fallback_instances: list[str] | None = None)`. On a capacity error it sweeps `fallback_instances` in the pinned zone (same `volume_id`, no `destroy_volume`), then the existing `fallback_zones` sweep. With neither list it re-raises the original error (unchanged reattach-with-nothing behavior).
 
@@ -476,10 +482,12 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ## Task 4: Wire the ladder at the call site (reattach-only)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` — `_CloudState` dataclass, `_cs_tofu_volume`, `_cs_tofu_vm`
 - Test: `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Consumes: `vm_cloud.instance_fallback_candidates` (Task 1); `apply_vm_with_zone_fallback(..., fallback_instances=...)` (Task 3).
 - Produces: `_CloudState.fallback_instances: list[str]`, populated only when `volume.tfstate` exists (reattach).
 
@@ -622,11 +630,13 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ## Task 5: Surface the landed family from `vm.tfstate` in `vrg-vm volumes`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_cloud.py` — add `parse_vm_machine_type`
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` — `_volume_rows`, `_cmd_volumes`
 - Test: `tests/vergil_tooling/test_vm_cloud.py`, `tests/vergil_tooling/test_vrg_vm.py`
 
 **Interfaces:**
+
 - Produces: `parse_vm_machine_type(state_file: Path) -> str | None` — the bare machine type from a `vm.tfstate`'s `google_compute_instance.vm`, or `None`. `_volume_rows` rows gain a `"vm_type"` key.
 
 - [ ] **Step 1a: Write the failing parser test**
@@ -838,6 +848,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ## Self-Review
 
 **1. Spec coverage:**
+
 - Ladder (one family list + `FALLBACK_SHAPES`, candidate derivation, edge case) → Task 1.
 - `FALLBACK_SHAPES` gate against invalid types → Task 1 (`test_unsupported_shape_yields_no_fallback`).
 - Ladder-aware conformance / no rebuild loop (instance_override; fingerprint from declared spec; no spec mutation) → Task 2.

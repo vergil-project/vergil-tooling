@@ -53,6 +53,7 @@ DiffItem(
 ```
 
 Failure modes:
+
 - **Key unset** (rc=1, empty stdout): actual = `"not configured"`.
 - **Key set to wrong value**: actual = the wrong value.
 - **Not a git repo** (rc=128 or similar): treated the same as

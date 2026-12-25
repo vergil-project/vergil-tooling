@@ -100,7 +100,7 @@ loader so its schema stays single-sourced.
 
 ## Data flow
 
-```
+```text
 list_worktrees(repo_root)
   → for each Worktree:
       gather_worktree_status(wt, target=…)

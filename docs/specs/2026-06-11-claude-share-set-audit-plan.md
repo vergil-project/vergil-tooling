@@ -39,6 +39,7 @@
 ## Task 1: Remove the vestigial `~/.claude/sessions` mount
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/lima.py` (`create_vm`, ~lines 215-240)
 - Test: `tests/vergil_tooling/test_lima.py` (`test_adds_claude_submounts` ~280, `test_creates_host_claude_dirs` ~300)
 
@@ -151,6 +152,7 @@ Ref #1603"
 ## Task 2: Document the projects-vs-sessions persistence model
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/lima.py` (comment block at `_CLAUDE_LINK_DIRS`, ~lines 622-636)
 - Create: `docs/site/docs/guides/agent-vm-claude-share-set.md`
 - Modify: `docs/site/mkdocs.yml` (nav, ~line 128-132)
@@ -300,6 +302,7 @@ Ref #1603"
 ## Task 3: Add the `update_plugins` VM-local refresh primitive
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/lima.py` (add `update_plugins` after `update_tooling`, ~line 580)
 - Test: `tests/vergil_tooling/test_lima.py` (new `TestUpdatePlugins` class)
 
@@ -375,6 +378,7 @@ Ref #1603"
 ## Task 4: Fold the plugin refresh into `vrg-vm update`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (import `update_plugins`; call it in `_update_instance`, ~line 533)
 - Test: `tests/vergil_tooling/test_vrg_vm.py` (`TestUpdate` class, ~line 907; existing tests need a new patch)
 
@@ -493,6 +497,7 @@ Ref #1603"
 ## Task 5: Refresh plugins on VM start and rebuild (warn-mode stage)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_vm.py` (`_st_update_plugins` after `_st_update_tooling` ~line 349; add to `_start_stages` ~375 and `_rebuild_stages` ~388)
 - Test: `tests/vergil_tooling/test_vrg_vm.py` (new stage-presence test; existing `TestStart`/`TestStartStaleness`/`TestRebuild` tests need a new patch)
 
@@ -687,6 +692,7 @@ limactl shell <vm> -- bash -c "$PE && claude plugin list"
 ```
 
 Pass conditions:
+
 - `command -v claude` resolves (Step 1 of this verification). **If it does not**, the explicit PATH in `update_plugins` is wrong for this VM — note where `command -v claude` actually points, update the PATH (or use the absolute path) in `lima.py`, update the `TestUpdatePlugins` assertions, and re-run Task 3's tests.
 - `vrg-vm update` advances at least one plugin's version (or reports already-current), with no error from the `update-plugins` stage.
 

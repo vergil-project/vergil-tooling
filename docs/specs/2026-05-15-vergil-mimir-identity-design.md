@@ -215,18 +215,18 @@ A single PR in `vergil-tooling` renames `-agent` to `-vergil`:
 
 ### Phase 2 — Tooling Rename (PR)
 
-8. Log out the old `wphillipmoore-agent` account from `gh auth`
+1. Log out the old `wphillipmoore-agent` account from `gh auth`
    and revoke its outside-collaborator access on `vergil-project`
    repos. This formally retires the shadow-banned account.
-9. Single PR: `-agent` → `-vergil` across code, specs, docs, tests.
+2. Single PR: `-agent` → `-vergil` across code, specs, docs, tests.
    Includes reverting the `_get_token` workaround (PR #799).
-10. Verify `vrg-gh` discovers the new `-vergil` account correctly
+3. Verify `vrg-gh` discovers the new `-vergil` account correctly
     with normal credential selection restored.
 
 ### Phase 3 — Mimir Org Seeding
 
-11. Create `mimir-project` GitHub org.
-12. Create `mimir-project/.github` repo.
-13. Add org profile README, contributing guide, and Mimir-flavored
+ 1. Create `mimir-project` GitHub org.
+ 2. Create `mimir-project/.github` repo.
+ 3. Add org profile README, contributing guide, and Mimir-flavored
     account setup guide.
-14. Grant `wphillipmoore-mimir` outside-collaborator access.
+ 4. Grant `wphillipmoore-mimir` outside-collaborator access.

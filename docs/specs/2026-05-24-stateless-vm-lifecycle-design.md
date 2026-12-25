@@ -212,7 +212,7 @@ tuned based on experience.
 
 **Error message:**
 
-```
+```text
 ERROR: VM 'vergil-agent' is 5 days old (threshold: 3 days).
 Rebuild with: vrg-vm rebuild vergil-agent
 Override with: vrg-vm start --allow-stale-vm vergil-agent

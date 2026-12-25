@@ -28,7 +28,7 @@ CONTRIBUTING.md so future contributors understand the model.
 
 ## Section 1: Repository Structure
 
-```
+```text
 vergil-project/.github/
 ├── profile/
 │   └── README.md                  # Org profile page (public-facing)

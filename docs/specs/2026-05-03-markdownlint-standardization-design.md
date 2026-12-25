@@ -1,6 +1,6 @@
 # Standardize markdownlint configuration across the fleet
 
-Ref: https://github.com/wphillipmoore/standard-tooling/issues/476
+Ref: <https://github.com/wphillipmoore/standard-tooling/issues/476>
 
 ## Problem
 
@@ -114,6 +114,7 @@ Order of operations:
    `standard-tooling-docker`'s `ci.yml`.
 
 Per-repo cleanup:
+
 - Delete `.markdownlint.yaml` / `.markdownlint.json`
 - Delete `.markdownlintignore`
 - Delete `releases/.markdownlint.json` (stale directory-level override)

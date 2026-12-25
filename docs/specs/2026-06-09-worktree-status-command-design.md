@@ -120,7 +120,7 @@ Enumeration or `git` failures surface as errors, not empty output.
 
 Plain table to stdout. Example (illustrative):
 
-```
+```text
 WORKTREE                          BRANCH                            PR     STATE     AHEAD  DIRTY
 issue-1534-pr-workflow-oracle     feature/1534-pr-workflow-oracle   #1544  open-pr   2      -
 issue-1543-vrg-mechanization-spec feature/1543-vrg-mechanization-…  -      no-pr     1      -
@@ -191,8 +191,7 @@ guard-based path (there is no worktree to classify).
 
 ### Safety check against today's state
 
-Applied to the 10 current worktrees, the guards keep all live work:
-#1534 and #1547 (open PRs → no closed/merged PR → skipped), #1543 (no
+Applied to the 10 current worktrees, the guards keep all live work: #1534 and #1547 (open PRs → no closed/merged PR → skipped), #1543 (no
 PR → skipped). Only the 7 with merged PRs, commits ahead, and clean
 trees are swept. The 7 stragglers are intentionally being left in
 place as a live integration test: after this fix ships, the next

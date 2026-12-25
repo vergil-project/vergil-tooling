@@ -4366,7 +4366,7 @@ Not a command on `PATH`: the module `vrg-validate` runs as its common
 stage. Shared validation checks for all repos: the
 [repo-profile](lint/repo-profile.md) check (`vergil.toml` and the
 `README.md` structure), markdownlint on published markdown
-(`docs/site/**/*.md`, `docs/security/**/*.md`, `README.md` and `epics/**/*.md`, plus
+(`docs/site/**/*.md`, `docs/security/**/*.md`, `docs/specs/**/*.md`, `README.md` and `epics/**/*.md`, plus
 the repo's `[markdownlint].paths` extras) using the bundled canonical config,
 the docs-links guard (over the default markdown less `epics/archive/`; the
 `[markdownlint].paths` extras are not in its scope, a link

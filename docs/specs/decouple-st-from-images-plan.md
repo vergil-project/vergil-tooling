@@ -389,12 +389,14 @@ implemented.
 #### 2.1 Delete dockerfile fragments
 
 Delete:
+
 - `docker/common/standard-tooling-uv.dockerfile`
 - `docker/common/standard-tooling-pip.dockerfile`
 
 #### 2.2 Remove `@include` directives
 
 In each Dockerfile template:
+
 - `base/Dockerfile.template`: remove `# @include common/standard-tooling-uv.dockerfile`
 - `python/Dockerfile.template`: remove `# @include common/standard-tooling-uv.dockerfile`
 - `go/Dockerfile.template`: remove `# @include common/standard-tooling-pip.dockerfile`
@@ -481,12 +483,14 @@ parser. Out of scope for this plan.
 File: `.github/workflows/publish.yml`
 
 Remove:
+
 - "Generate cross-repo token for docker dispatch" step (and its
   `actions/create-github-app-token` usage — verify the same secrets
   are not used by the bump PR step before removing)
 - "Trigger standard-tooling-docker rebuild" step
 
 Keep:
+
 - "Generate app token for bump PR" step (uses the same secrets for a
   different purpose)
 
@@ -529,6 +533,7 @@ Key sections to rewrite:
 File: `CLAUDE.md`
 
 Update the Consumption Model table (lines 229-235):
+
 - Replace the "Dev container image" row with a note that non-Python
   repos get standard-tooling injected at runtime by `st-docker-run`.
 

@@ -62,7 +62,7 @@ task's body.
   proven machinery, no new REST/version-header surface.
 - Satisfies the requirement fully: the runnable-vs-blocked rollup only needs to
   know each blocker's ref and open/closed state, both available from the reflink
-  + a normal issue-state read.
+  and a normal issue-state read.
 
 **Native is not precluded — it is deferred and additive.** Task 4's `blockers_of`
 prefers a native source and falls back to the reflink, so a future

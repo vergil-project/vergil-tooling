@@ -69,7 +69,7 @@ GitHub App is the recommended path; fine-grained PATs are a
 simpler fallback for contributors who accept the merge-control
 tradeoff.
 
-**Tier 1 — Per-Contributor GitHub App (Recommended)**
+#### Tier 1 — Per-Contributor GitHub App (Recommended)
 
 Each contributor registers a GitHub App for their agent identity.
 The App is installed on the orgs they contribute to. Work created
@@ -89,7 +89,7 @@ This provides:
   1 hour. The VM holds the App's private key and refreshes tokens
   transparently. A leaked token is dead in an hour.
 
-**Tier 2 — Fine-Grained PAT (Fallback)**
+#### Tier 2 — Fine-Grained PAT (Fallback)
 
 A contributor who does not want to set up a GitHub App can
 provision a fine-grained PAT from their own account into the VM.
@@ -396,7 +396,7 @@ discipline.
    convention (e.g., `<username>-vergil`, `vergil-<username>`,
    or something else). Decide during Phase 1 App registration.
 
-3. **Relationship between per-contributor agent Apps and
+4. **Relationship between per-contributor agent Apps and
    `vergil-release[bot]`.** Whether the release App should also
    become per-contributor or remain shared is deferred to
    implementation.

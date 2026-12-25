@@ -2,8 +2,8 @@
 
 Runs inside the dev container via ``vrg-container-run``:
   1. Repository profile validation (includes README structural checks)
-  2. markdownlint on docs/site/, docs/security/, README.md and epics/, plus
-     the extra ``[markdownlint].paths`` the repo lists (issue #5448), in one
+  2. markdownlint on docs/site/, docs/security/, docs/specs/, README.md and
+     epics/, plus the extra ``[markdownlint].paths`` the repo lists (issue #5448), in one
      pass against the bundled config, which disables MD013 line-length (issue #4103);
      :func:`lint_markdown` lints given files the same way, for
      ``vrg-validate --markdown`` (issue #4589)
@@ -232,7 +232,8 @@ def _check_docs_links(
     version number after the site name. A bare site root is allowed. A link to
     a site that the org does not publish returns 404 whatever its path, so it
     is refused too. The scope is markdownlint's (``docs/site/**/*.md``,
-    ``docs/security/**/*.md``, ``README.md``, ``epics/**/*.md``) less
+    ``docs/security/**/*.md``, ``docs/specs/**/*.md``, ``README.md``,
+    ``epics/**/*.md``) less
     ``epics/archive/``, and independent of ``[markdownlint].ignore``: a file
     left out of the lint still publishes its links. The sites are the lists in
     :mod:`vergil_tooling.lib.doc_sites`, so no network is used.
@@ -251,7 +252,7 @@ def _check_docs_links(
         return 0
     print(
         f"Running: docs-links ({len(scan.files)} files in docs/site/, docs/security/, "
-        "README.md, "
+        "docs/specs/, README.md, "
         "epics/ less epics/archive/)"
     )
     for hit in scan.hits:
@@ -582,7 +583,7 @@ def _find_repo_sh_files(repo_root: Path) -> list[str]:
     return found
 
 
-_MARKDOWN_SCOPE = "docs/site/, docs/security/, README.md, epics/"
+_MARKDOWN_SCOPE = "docs/site/, docs/security/, docs/specs/, README.md, epics/"
 
 
 def _markdown_scope(extra_paths: Sequence[str]) -> str:
@@ -652,15 +653,16 @@ def _find_markdown_files(
     repo_root: Path, ignore: list[str] | None = None, paths: list[str] | None = None
 ) -> list[str]:
     """Discover the markdown markdownlint checks: ``docs/site/**/*.md``,
-    ``docs/security/**/*.md``, ``README.md`` and ``epics/**/*.md``, plus the
-    repo's extra ``[markdownlint].paths`` (issue #5448).
+    ``docs/security/**/*.md``, ``docs/specs/**/*.md``, ``README.md`` and
+    ``epics/**/*.md``, plus the repo's extra ``[markdownlint].paths`` (issue #5448).
 
     All of it is linted in one pass against the bundled config (issue #4103).
     ``docs/security/`` holds published security records such as the
-    Scorecard snapshots (issue #5012); the rest of ``docs/`` stays out. The
+    Scorecard snapshots (issue #5012); ``docs/specs/`` holds the design specs
+    (issue #6023). The rest of ``docs/`` stays out. The
     ``[markdownlint].ignore`` paths drop files under ``docs/site/``,
-    ``docs/security/``, ``epics/`` and the extra paths; ``README.md`` is
-    always linted.
+    ``docs/security/``, ``docs/specs/``, ``epics/`` and the extra paths;
+    ``README.md`` is always linted.
 
     Each extra path is repo-relative: a directory is searched recursively for
     ``*.md``, a file is taken as it is. A listed path that does not exist, or
@@ -677,6 +679,7 @@ def _find_markdown_files(
     for tree in (
         repo_root / "docs" / "site",
         repo_root / "docs" / "security",
+        repo_root / "docs" / "specs",
         repo_root / "epics",
     ):
         if tree.is_dir():

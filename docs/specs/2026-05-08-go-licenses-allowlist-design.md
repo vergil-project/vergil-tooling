@@ -27,7 +27,7 @@ the existing Python pattern (`_PIP_LICENSES_ALLOWLIST` passed to
 The initial set comes from the accumulated bespoke job in
 mq-rest-admin-go:
 
-```
+```text
 Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT, ISC, MPL-2.0, GPL-3.0
 ```
 

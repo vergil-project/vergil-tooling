@@ -22,6 +22,7 @@
 Add a test for the case where `.githooks/pre-commit` exists but no git repo is initialized (so `git config core.hooksPath` fails).
 
 **Files:**
+
 - Modify: `tests/vergil_tooling/test_repo_config.py` (inside `TestGithooks`, after line 76)
 
 - [ ] **Step 1: Write the failing test**
@@ -104,6 +105,7 @@ vrg-commit --type feat --scope repo-config --message "add core.hooksPath audit c
 Add a test for the case where `core.hooksPath` is configured but set to the wrong value.
 
 **Files:**
+
 - Modify: `tests/vergil_tooling/test_repo_config.py` (inside `TestGithooks`)
 
 - [ ] **Step 1: Write the failing test**
@@ -155,6 +157,7 @@ vrg-commit --type test --scope repo-config --message "add test for wrong core.ho
 Add a test for the happy path where `core.hooksPath` is set to `.githooks`.
 
 **Files:**
+
 - Modify: `tests/vergil_tooling/test_repo_config.py` (inside `TestGithooks`)
 
 - [ ] **Step 1: Write the failing test**
@@ -198,6 +201,7 @@ vrg-commit --type test --scope repo-config --message "add test for correctly con
 The existing `_write_compliant_repo()` helper scaffolds a fully compliant repo, but it doesn't `git init` or set `core.hooksPath`. The new check will cause `test_compliant_repo` to fail. Fix by initializing a git repo and setting the config.
 
 **Files:**
+
 - Modify: `tests/vergil_tooling/test_repo_config.py` (`_write_compliant_repo()` at line 262, and `TestIntegration` at line 272)
 
 - [ ] **Step 1: Run the existing integration test to confirm it fails**

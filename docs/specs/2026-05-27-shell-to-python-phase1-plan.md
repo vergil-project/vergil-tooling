@@ -43,6 +43,7 @@
 ### Task 1: Output Module — `lib/output.py`
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/output.py`
 - Create: `tests/vergil_tooling/test_output.py`
 
@@ -269,7 +270,7 @@ Expected: All tests PASS
 
 - [ ] **Step 5: Commit**
 
-```
+```text
 vrg-commit --type feat --scope output --message "add TTY-aware CI/interactive output module" --body "Ref #1192"
 ```
 
@@ -278,6 +279,7 @@ vrg-commit --type feat --scope output --message "add TTY-aware CI/interactive ou
 ### Task 2: Language Metadata Module — `lib/languages.py`
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/languages.py`
 - Rename: `tests/vergil_tooling/test_validate_commands.py` → `tests/vergil_tooling/test_languages.py`
 
@@ -625,7 +627,7 @@ Expected: All tests PASS (including all backward-compatibility tests)
 
 - [ ] **Step 6: Commit**
 
-```
+```text
 vrg-commit --type feat --scope languages --message "add unified language metadata registry with ecosystem data" --body "Ref #1192, #1184"
 ```
 
@@ -634,6 +636,7 @@ vrg-commit --type feat --scope languages --message "add unified language metadat
 ### Task 3: Migrate Callers from `validate_commands` to `languages`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_validate.py` (line 18)
 - Modify: `src/vergil_tooling/lib/repo_init.py` (grep for `validate_commands`)
 - Modify: `src/vergil_tooling/lib/github_config.py` (grep for `validate_commands`)
@@ -645,15 +648,19 @@ vrg-commit --type feat --scope languages --message "add unified language metadat
 - [ ] **Step 1: Update production code imports**
 
 In each file, replace:
+
 ```python
 from vergil_tooling.lib.validate_commands import CheckKind, language_commands
 ```
+
 with:
+
 ```python
 from vergil_tooling.lib.languages import CheckKind, language_commands
 ```
 
 Files to update (check each one — some use `from vergil_tooling.lib.validate_commands import` inside a function body or `TYPE_CHECKING` block):
+
 - `src/vergil_tooling/bin/vrg_validate.py` — top-level import
 - `src/vergil_tooling/lib/repo_init.py` — inside a function (lazy import)
 - `src/vergil_tooling/lib/github_config.py` — inside a function (lazy import)
@@ -662,10 +669,13 @@ Files to update (check each one — some use `from vergil_tooling.lib.validate_c
 - [ ] **Step 2: Update test imports**
 
 In `tests/vergil_tooling/test_vrg_validate.py`, replace:
+
 ```python
 from vergil_tooling.lib.validate_commands import CheckKind
 ```
+
 with:
+
 ```python
 from vergil_tooling.lib.languages import CheckKind
 ```
@@ -681,7 +691,7 @@ Expected: All checks pass. No import errors.
 
 - [ ] **Step 5: Commit**
 
-```
+```text
 vrg-commit --type refactor --scope languages --message "migrate all callers from validate_commands to languages" --body "Ref #1192"
 ```
 
@@ -690,6 +700,7 @@ vrg-commit --type refactor --scope languages --message "migrate all callers from
 ### Task 4: Config Cleanup — Make `primary-language` Optional
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/config.py`
 - Modify: `tests/vergil_tooling/test_config.py`
 
@@ -791,16 +802,18 @@ Expected: FAIL — the new tests fail (optional language not yet supported, reje
 In `config.py`, make these changes:
 
 1. Update the enum to remove `shell`, `none`, `claude-plugin`:
-```python
-"primary-language": {"python", "go", "java", "ruby", "rust"},
-```
+
+   ```python
+   "primary-language": {"python", "go", "java", "ruby", "rust"},
+   ```
 
 2. Change `primary-language` from required to optional in `_PROJECT_FIELDS` handling. Remove it from the mandatory check loop and handle it separately:
 
-In `_parse_raw_config`, replace the existing `primary-language` validation with logic that:
-- Allows the field to be absent or empty string
-- If present and non-empty, validates against the 5-language enum
-- Sets `primary_language` to `None` when absent or empty
+   In `_parse_raw_config`, replace the existing `primary-language` validation with logic that:
+
+   - Allows the field to be absent or empty string
+   - If present and non-empty, validates against the 5-language enum
+   - Sets `primary_language` to `None` when absent or empty
 
 3. Change `ProjectConfig.primary_language` type from `str` to `str | None`.
 
@@ -813,7 +826,7 @@ Expected: All tests PASS
 
 - [ ] **Step 5: Commit**
 
-```
+```text
 vrg-commit --type feat --scope config --message "make primary-language optional, restrict to five real languages" --body "Remove shell, none, and claude-plugin from the primary-language enum.
 Repos without a toolchain omit the field (primary_language becomes None).
 
@@ -825,6 +838,7 @@ Ref #1192"
 ### Task 5: Version Module Cleanup
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/version.py`
 - Modify: `tests/vergil_tooling/test_version.py`
 
@@ -834,11 +848,11 @@ Ref #1192"
 2. Remove `"claude-plugin"` from `_DEFAULT_VERSION_FILES`, `_LANGUAGES_WITH_SEPARATE_VERSION`, `_read_version()`, and `_write_version()`.
 3. Replace the `claude-plugin` behavior with **presence-based secondary version file detection**. Add a module-level dict of auto-detected secondary version files:
 
-```python
-_SECONDARY_VERSION_FILES: dict[str, str] = {
-    ".claude-plugin/plugin.json": "claude-plugin",
-}
-```
+   ```python
+   _SECONDARY_VERSION_FILES: dict[str, str] = {
+       ".claude-plugin/plugin.json": "claude-plugin",
+   }
+   ```
 
 4. In `_cross_check_language_file` and `bump`, after the language-based version file check, also scan for secondary version files by checking whether each path in `_SECONDARY_VERSION_FILES` exists in the repo root. If found, cross-check and update it using the existing `_read_version`/`_write_version` machinery (keep the `claude-plugin` format handlers in those functions, keyed by the format name `"claude-plugin"` from the dict value, not by the primary-language field).
 5. Update `_cross_check_language_file` and `bump` to handle `primary_language` being `None` — when `None`, skip the language-based version file check but still scan for secondary version files.
@@ -854,7 +868,7 @@ Expected: All tests PASS
 
 - [ ] **Step 4: Commit**
 
-```
+```text
 vrg-commit --type refactor --scope version --message "remove shell, none, and claude-plugin from version handling" --body "Ref #1192"
 ```
 
@@ -863,6 +877,7 @@ vrg-commit --type refactor --scope version --message "remove shell, none, and cl
 ### Task 6: repo_init and github_config Cleanup
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/repo_init.py`
 - Modify: `src/vergil_tooling/lib/github_config.py`
 
@@ -887,7 +902,7 @@ Expected: All checks pass
 
 - [ ] **Step 4: Commit**
 
-```
+```text
 vrg-commit --type refactor --scope config --message "handle optional primary-language in repo_init and github_config" --body "Ref #1192"
 ```
 
@@ -896,6 +911,7 @@ vrg-commit --type refactor --scope config --message "handle optional primary-lan
 ### Task 7: CLI — `vrg-ecosystem-resolve` (#1184)
 
 **Files:**
+
 - Create: `src/vergil_tooling/bin/vrg_ecosystem_resolve.py`
 - Create: `tests/vergil_tooling/test_vrg_ecosystem_resolve.py`
 - Modify: `pyproject.toml` (add entry point)
@@ -1027,6 +1043,7 @@ if __name__ == "__main__":
 - [ ] **Step 4: Add entry point to `pyproject.toml`**
 
 In the `[project.scripts]` section, add:
+
 ```toml
 vrg-ecosystem-resolve = "vergil_tooling.bin.vrg_ecosystem_resolve:main"
 ```
@@ -1038,7 +1055,7 @@ Expected: All tests PASS
 
 - [ ] **Step 6: Commit**
 
-```
+```text
 vrg-commit --type feat --scope ecosystem --message "add vrg-ecosystem-resolve CLI for language metadata lookup" --body "Ref #1192, #1184"
 ```
 
@@ -1047,6 +1064,7 @@ vrg-commit --type feat --scope ecosystem --message "add vrg-ecosystem-resolve CL
 ### Task 8: CLI — `vrg-release-validate-inputs` (#1185)
 
 **Files:**
+
 - Create: `src/vergil_tooling/bin/vrg_release_validate_inputs.py`
 - Create: `tests/vergil_tooling/test_vrg_release_validate_inputs.py`
 - Modify: `pyproject.toml` (add entry point)
@@ -1191,6 +1209,7 @@ if __name__ == "__main__":
 - [ ] **Step 4: Add entry point to `pyproject.toml`**
 
 In the `[project.scripts]` section, add:
+
 ```toml
 vrg-release-validate-inputs = "vergil_tooling.bin.vrg_release_validate_inputs:main"
 ```
@@ -1202,7 +1221,7 @@ Expected: All tests PASS
 
 - [ ] **Step 6: Commit**
 
-```
+```text
 vrg-commit --type feat --scope release --message "add vrg-release-validate-inputs CLI" --body "Ref #1192, #1185"
 ```
 
@@ -1227,6 +1246,6 @@ Expected: Both entry points listed
 
 - [ ] **Step 4: Commit any final fixes if needed, then push**
 
-```
+```text
 vrg-git push -u origin feature/1192-shell-to-python
 ```

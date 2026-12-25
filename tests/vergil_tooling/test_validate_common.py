@@ -361,11 +361,34 @@ def test_find_markdown_files_outside_scope_skipped(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     docs.mkdir()
     (docs / "notes.md").write_text("# Notes\n")
-    for other in ("plans", "specs"):
-        (docs / other).mkdir()
-        (docs / other / "x.md").write_text("# X\n")
+    (docs / "plans").mkdir()
+    (docs / "plans" / "x.md").write_text("# X\n")
     (tmp_path / "CHANGELOG.md").write_text("# Changelog\n")
     assert _find_markdown_files(tmp_path) == []
+
+
+def test_find_markdown_files_specs_nested(tmp_path: Path) -> None:
+    # issue #6023: docs/specs/ is in scope, nested files included; docs/plans/ stays out.
+    specs = tmp_path / "docs" / "specs"
+    (specs / "forge").mkdir(parents=True)
+    (specs / "forge-live-checks.md").write_text("# Forge\n")
+    (specs / "forge" / "a.md").write_text("# A\n")
+    (tmp_path / "docs" / "plans").mkdir()
+    (tmp_path / "docs" / "plans" / "p.md").write_text("# P\n")
+    result = _find_markdown_files(tmp_path)
+    assert result == [
+        str(specs / "forge-live-checks.md"),
+        str(specs / "forge" / "a.md"),
+    ]
+
+
+def test_find_markdown_files_ignore_specs(tmp_path: Path) -> None:
+    specs = tmp_path / "docs" / "specs"
+    (specs / "old").mkdir(parents=True)
+    (specs / "keep.md").write_text("# Keep\n")
+    (specs / "old" / "drop.md").write_text("# Drop\n")
+    result = _find_markdown_files(tmp_path, ignore=["docs/specs/old"])
+    assert result == [str(specs / "keep.md")]
 
 
 def test_find_markdown_files_security_nested(tmp_path: Path) -> None:
@@ -775,12 +798,15 @@ def test_main_markdownlint_missing_extra_path_fails(
 
 
 def test_main_markdownlint_one_pass_covers_every_scope(tmp_path: Path) -> None:
-    """docs/site, README and epics/ lint in one markdownlint invocation, against
-    the bundled config."""
+    """docs/site, docs/specs, README and epics/ lint in one markdownlint invocation,
+    against the bundled config."""
     (tmp_path / "vergil.toml").write_text(_MINIMAL_TOML)
     site = tmp_path / "docs" / "site"
     site.mkdir(parents=True)
     (site / "index.md").write_text("# Hello\n")
+    specs = tmp_path / "docs" / "specs"
+    specs.mkdir()
+    (specs / "forge-live-checks.md").write_text("# Forge\n")
     (tmp_path / "README.md").write_text("# Project\n")
     epic = tmp_path / "epics" / "epic-1"
     epic.mkdir(parents=True)
@@ -809,6 +835,7 @@ def test_main_markdownlint_one_pass_covers_every_scope(tmp_path: Path) -> None:
     assert call[2].endswith("markdownlint.yaml")
     md_args = call[3:]
     assert any(a.endswith("index.md") for a in md_args)
+    assert any(a.endswith("forge-live-checks.md") for a in md_args)
     assert any(a.endswith("README.md") for a in md_args)
     assert any(a.endswith("spec.md") for a in md_args)
 
@@ -2053,7 +2080,7 @@ def test_docs_links_clean_passes(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "rel",
-    ["README.md", "docs/site/docs/guides/a.md", "epics/12-x/spec.md"],
+    ["README.md", "docs/site/docs/guides/a.md", "docs/specs/a.md", "epics/12-x/spec.md"],
 )
 def test_docs_links_each_scope_refused(
     tmp_path: Path, rel: str, capsys: pytest.CaptureFixture[str]
@@ -2084,6 +2111,15 @@ def test_docs_links_outside_scope_skipped(tmp_path: Path) -> None:
     _md(tmp_path, "CLAUDE.md", f"Wrong: {_DEEP}\n")
     _md(tmp_path, "docs/plans/p.md", f"<{_DEEP}>\n")
     assert _check_docs_links(tmp_path) == 0
+
+
+def test_docs_links_specs_nested_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # issue #6023: the docs-links scan reads docs/specs/ through the same discovery.
+    _md(tmp_path, "docs/specs/forge/a.md", f"# A\n\n<{_DEEP}>\n")
+    assert _check_docs_links(tmp_path) == 1
+    assert "docs/specs/forge/a.md:3:" in capsys.readouterr().err
 
 
 def test_docs_links_ignores_markdownlint_ignore(tmp_path: Path) -> None:

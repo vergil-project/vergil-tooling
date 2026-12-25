@@ -50,6 +50,7 @@
 ### Task 1: `.vergil/` Gitignore Convention
 
 **Files:**
+
 - Modify: `.gitignore`
 
 - [ ] **Step 1: Add `.vergil/` to `.gitignore`**
@@ -73,6 +74,7 @@ vrg-commit --type chore --scope gitignore --message "add .vergil/ scratch direct
 ### Task 2: Identity Detection Module
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/identity.py`
 - Create: `tests/vergil_tooling/test_identity.py`
 
@@ -241,12 +243,14 @@ vrg-commit --type feat --scope identity --message "add identity detection module
 ### Task 3: `vrg-gh` Allowlist Restrictions and Identity-Aware Messages
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_gh.py`
 - Modify: `tests/vergil_tooling/test_vrg_gh.py`
 
 **Architecture note:** This task modifies `vrg-gh`, the *wrapper script* layer — not the hook guard. The two layers have distinct responsibilities: (1) the hook guard (`vrg-hook-guard`) is a dumb gate that blocks raw `git`/`gh` and redirects to `vrg-git`/`vrg-gh` — it knows nothing about subcommands or identity; (2) the wrapper scripts (`vrg-gh`, `vrg-git`) parse subcommands, apply identity-aware allowlists, and redirect to custom tools like `vrg-submit-pr`. No changes to the hook guard are needed for this task.
 
 This task converts `vrg-gh` from a static allowlist to an identity-aware system:
+
 - User agents lose: `issue close`, `issue reopen`, `issue edit`, `pr edit`, `pr merge`
 - Audit agents can only use: `pr view`, `pr diff`, `pr list`, `pr checks`, `pr comment`, `pr review`
 - `pr create` denied message stops mentioning `vrg-submit-pr` for agent identities
@@ -744,6 +748,7 @@ The existing `_ALLOWED_PAIRS` and `_DENIED_PAIRS` parametrized tests run without
 **4a.** Remove `("pr", "merge")` from `_ALLOWED_PAIRS` — it's tested separately in `TestHumanAllowlist`:
 
 Replace:
+
 ```python
 _ALLOWED_PAIRS: list[tuple[str, str]] = [
     ("issue", "view"),
@@ -770,6 +775,7 @@ _ALLOWED_PAIRS: list[tuple[str, str]] = [
 ```
 
 With (removed `pr merge`):
+
 ```python
 _ALLOWED_PAIRS: list[tuple[str, str]] = [
     ("issue", "view"),
@@ -804,6 +810,7 @@ _ALLOWED_PAIRS: list[tuple[str, str]] = [
 **4e.** Update `test_pr_review_approve_denied` to set the user identity (without it, human mode allows approve):
 
 Replace:
+
 ```python
 def test_pr_review_approve_denied(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["pr", "review", "--approve"]) != 0
@@ -812,6 +819,7 @@ def test_pr_review_approve_denied(capsys: pytest.CaptureFixture[str]) -> None:
 ```
 
 With:
+
 ```python
 def test_pr_review_approve_denied_for_user(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -843,6 +851,7 @@ vrg-commit --type feat --scope vrg-gh --message "add identity-aware allowlists a
 ### Task 4: PR Template Library
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_template.py`
 - Create: `tests/vergil_tooling/test_pr_template.py`
 
@@ -1146,10 +1155,12 @@ vrg-commit --type feat --scope pr-template --message "add PR template library fo
 ### Task 5: `vrg-submit-pr` Redesign — Template Mode and Identity Gate
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_submit_pr.py`
 - Modify: `tests/vergil_tooling/test_vrg_submit_pr.py`
 
 The tool gains three major changes:
+
 1. **Identity gate:** Aborts immediately for any agent identity.
 2. **Template mode:** When no `--issue`/`--summary`/`--title` CLI args are provided, reads `.vergil/pr-template.yml` instead. Template mode prompts for confirmation before creating the PR.
 3. **Ensure-pushed:** Before creating the PR, the tool pushes the branch to the remote using the human's host credentials. Because `vrg-submit-pr` runs in the human's context (the superset of any agent's rights, per the spec's Foundational Assumption), this push succeeds even when the branch touches `.github/workflows/` — which the agent's own push would have been rejected for. This is how workflow-touching changes reach the remote without any agent holding `workflows: write`. The agent never pushed (its push of a workflow-touching branch would fail), so template mode must push, not assume the branch is already on the remote.
@@ -1579,6 +1590,7 @@ The existing tests pass `--issue`, `--summary`, `--title` as CLI args, so they u
 **5a.** Remove `test_parse_args_title_is_required` — title is no longer `required` in argparse. The equivalent validation is in `TestTemplateMode.test_partial_cli_args_errors` which tests that partial CLI args return an error from `main()`.
 
 Replace:
+
 ```python
 def test_parse_args_title_is_required() -> None:
     with pytest.raises(SystemExit):
@@ -1590,6 +1602,7 @@ With nothing — delete the test entirely.
 **5b.** Rename `test_parse_args_required` — the args are no longer `required` by argparse (they default to `None`). The test still validates that values parse correctly when provided:
 
 Replace:
+
 ```python
 def test_parse_args_required() -> None:
     args = parse_args(["--issue", "42", "--summary", "Fix bug", "--title", "fix: bug"])
@@ -1601,6 +1614,7 @@ def test_parse_args_required() -> None:
 ```
 
 With:
+
 ```python
 def test_parse_args_cli_fields() -> None:
     args = parse_args(["--issue", "42", "--summary", "Fix bug", "--title", "fix: bug"])
@@ -1630,13 +1644,15 @@ vrg-commit --type feat --scope vrg-submit-pr --message "add template mode and id
 ### Task 6: `vrg-git` Push Workflow Error Detection
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_git.py`
 - Modify: `tests/vergil_tooling/test_vrg_git.py`
 
 When `vrg-git push` fails because the GitHub App token lacks `workflows` permission, the wrapper detects the specific error and provides identity-aware guidance instead of raw stderr. The agent is told to stop and escalate — not to work around the failure.
 
 The GitHub error pattern:
-```
+
+```text
 refusing to allow a GitHub App to create or update workflow `.github/workflows/...` without `workflows` permission
 ```
 
@@ -1838,6 +1854,7 @@ but surfaced as advisory. A fetch failure must abort the merge — never
 silently pass (no silent failures).
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/pr_provenance.py`
 - Create: `tests/vergil_tooling/test_pr_provenance.py`
 - Create: `src/vergil_tooling/bin/vrg_finalize_pr.py`

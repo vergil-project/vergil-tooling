@@ -43,10 +43,12 @@
 ## Task 1: Cloud-safe resource naming + structured labels
 
 **Files:**
+
 - Create: `src/vergil_tooling/lib/vm_cloud.py` (start the module)
 - Test: `tests/vergil_tooling/test_vm_cloud.py`
 
 **Interfaces:**
+
 - Produces:
   - `cloud_resource_name(identity: str, org: str, repo: str) -> str` — RFC1035, ≤59 chars (leaves room for the module's `-ssh` suffix), deterministic.
   - `cloud_labels(identity: str, org: str, repo: str) -> dict[str, str]` — `{"vergil-identity":…, "vergil-org":…, "vergil-repo":…}`, each value RFC1035-label-safe.
@@ -155,10 +157,12 @@ vrg-commit --type feat --scope off-platform --message "derive cloud-safe GCP res
 ## Task 2: Module tarball fetch
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_cloud.py`
 - Test: `tests/vergil_tooling/test_vm_cloud.py`
 
 **Interfaces:**
+
 - Produces: `fetch_modules(tag: str) -> Path` — downloads `opentofu-modules-<tag>.tar.gz` from the vergil-vm release at `tag`, extracts to a temp dir, returns the extracted `opentofu/modules` root path. Validates the tag (`vN.N[.N]`) like `fetch_template`; raises `SystemExit(1)` with a clear message on a bad tag or download/extract failure.
 
 - [ ] **Step 1: Write the failing test**
@@ -242,10 +246,12 @@ vrg-commit --type feat --scope off-platform --message "fetch the vergil-vm OpenT
 ## Task 3: `IapTransport`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_transport.py`
 - Test: `tests/vergil_tooling/test_vm_transport.py`
 
 **Interfaces:**
+
 - Produces: `class IapTransport` with `__init__(self, instance: str, zone: str, project: str)` implementing the `Transport` protocol via `gcloud compute ssh <instance> --tunnel-through-iap --zone <zone> --project <project> --command …` for `run`/`pipe`, and `--` interactive form for `exec_session`.
 
 - [ ] **Step 1: Write the failing test**
@@ -357,10 +363,12 @@ vrg-commit --type feat --scope off-platform --message "add IapTransport (gcloud 
 ## Task 4: `tofu` runner + two-state apply/destroy
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_cloud.py`
 - Test: `tests/vergil_tooling/test_vm_cloud.py`
 
 **Interfaces:**
+
 - Produces:
   - `tofu_state_dir(instance_name: str, provider: str) -> Path` — `~/.config/vergil/tofu/<instance_name>/<provider>`.
   - `_run_tofu(module_dir: Path, state: Path, action: str, tofu_vars: dict[str, str]) -> None` — runs `tofu -chdir=<module_dir> init` then `<action>` with `-input=false`, `TF_IN_AUTOMATION=1`, `-auto-approve` (apply/destroy), `-state=<state>`, `-var k=v…`, `TF_PLUGIN_CACHE_DIR` set; streams output; raises on non-zero.
@@ -419,10 +427,12 @@ vrg-commit --type feat --scope off-platform --message "tofu two-state runner (vo
 ## Task 5: `provision.env` rendering (shared with Lima param set)
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/lima.py` (extract the param assembly), `src/vergil_tooling/lib/vm_cloud.py`
 - Test: `tests/vergil_tooling/test_vm_cloud.py`, `tests/vergil_tooling/test_lima.py`
 
 **Interfaces:**
+
 - Produces: `provision_params(spec, fingerprint) -> dict[str, str]` (shared) returning `{EXTRA_PACKAGES, APT_REPOS, VAGRANT_PLUGINS, NESTED_VIRT, PORT_FORWARDS, SPEC_FINGERPRINT}` with the **exact** encodings `create_vm` uses today; `render_provision_env(params, *, vergil_user, home) -> str` (cloud) → newline-joined `KEY=value` body.
 
 - [ ] **Step 1: Write the failing test**
@@ -468,10 +478,12 @@ vrg-commit --type feat --scope off-platform --message "share provisioning param 
 ## Task 6: `OffPlatformBackend` + `select_backend` wiring
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_cloud.py`, `src/vergil_tooling/lib/vm_backend.py`
 - Test: `tests/vergil_tooling/test_vm_cloud.py`, `tests/vergil_tooling/test_vm_backend.py`
 
 **Interfaces:**
+
 - Produces: `class OffPlatformBackend` with `provider_label` (the spec's `provider`, e.g. `"gcp"`), `transport(instance, zone, project)` → `IapTransport`, `status(...)` (from vm state / `gcloud` describe, mocked), and lifecycle helpers used by the cloud stages. `select_backend(spec)` returns `OffPlatformBackend(spec)` when `spec.off_platform` (replacing Plan 1's `NotImplementedError`).
 
 - [ ] **Step 1: Write the failing test**

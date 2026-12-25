@@ -15,9 +15,10 @@
 
 ---
 
-### Task 1: Update tests to expect new PR body format (no Testing section)
+## Task 1: Update tests to expect new PR body format (no Testing section)
 
 **Files:**
+
 - Modify: `tests/standard_tooling/test_st_submit_pr.py`
 
 The existing tests import and exercise `_extract_testing_section`. Those tests must be removed, and the dry-run tests must assert the new 3-section body format.
@@ -37,6 +38,7 @@ from standard_tooling.bin.st_submit_pr import (
 ```
 
 Delete these three functions entirely (lines 73-94):
+
 - `test_extract_testing_section_no_template`
 - `test_extract_testing_section_with_template`
 - `test_extract_testing_section_testing_at_end`
@@ -77,6 +79,7 @@ Expected: `test_dry_run_body_has_no_testing_section` FAILS because the code stil
 ### Task 2: Update `st-submit-pr` to remove Testing section
 
 **Files:**
+
 - Modify: `src/standard_tooling/bin/st_submit_pr.py`
 
 - [ ] **Step 1: Delete `_extract_testing_section()` and update the module docstring**
@@ -127,7 +130,7 @@ Expected: All tests PASS, including the new `test_dry_run_body_has_no_testing_se
 
 - [ ] **Step 4: Commit**
 
-```
+```text
 refactor(st-submit-pr): remove Testing section from PR body
 
 The Testing section was extracted from the PR template and pasted
@@ -144,6 +147,7 @@ Ref #650
 ### Task 3: Replace PR template with stub
 
 **Files:**
+
 - Modify: `.github/pull_request_template.md`
 
 - [ ] **Step 1: Replace the PR template**
@@ -157,7 +161,7 @@ Replace the entire contents of `.github/pull_request_template.md` with:
 
 - [ ] **Step 2: Commit**
 
-```
+```text
 refactor(templates): replace PR template with redirect stub
 
 st-submit-pr is the required path for creating PRs. The template
@@ -171,6 +175,7 @@ Ref #650
 ### Task 4: Replace issue template with 3-field form
 
 **Files:**
+
 - Modify: `.github/ISSUE_TEMPLATE/issue.yml`
 
 - [ ] **Step 1: Replace the issue template**
@@ -214,7 +219,7 @@ body:
 
 - [ ] **Step 2: Commit**
 
-```
+```text
 refactor(templates): redesign issue template as 3-field form
 
 Trimmed from 7 fields to 3 (issue type, problem/goal, acceptance
@@ -230,6 +235,7 @@ Ref #650
 ### Task 5: Fix `st-submit-pr` documentation
 
 **Files:**
+
 - Modify: `docs/site/docs/reference/dev/submit-pr.md`
 
 - [ ] **Step 1: Rewrite the documentation**
@@ -313,11 +319,13 @@ st-submit-pr \
 | ---- | ------- |
 | 0 | PR created |
 | 1 | Validation failure |
-```
+
+```text
 
 - [ ] **Step 2: Commit**
 
 ```
+
 docs(st-submit-pr): fix stale documentation
 
 Corrected source path, removed nonexistent auto-merge references,
@@ -326,7 +334,8 @@ as required, removed Testing section references, and updated
 examples to include --title.
 
 Ref #650
-```
+
+```text
 
 ---
 
@@ -394,7 +403,7 @@ with:
 
 This commit happens in the `standard-tooling-plugin` repo, not the standard-tooling worktree. Use `st-commit` from that repo's checkout.
 
-```
+```text
 refactor(pr-workflow): align skill with template redesign
 
 The PR template is now a stub — st-submit-pr constructs the entire
@@ -487,6 +496,7 @@ Expected: Repository archived successfully.
 ### Task 10: Fleet rollout — push templates to all consuming repos
 
 **Files:** Creates or replaces in each of 22 repos:
+
 - `.github/pull_request_template.md`
 - `.github/ISSUE_TEMPLATE/issue.yml`
 - `.github/ISSUE_TEMPLATE/config.yml` (only if missing)
@@ -498,12 +508,14 @@ The rollout is mechanical — the same two files go to every repo. Use the GitHu
 Create two local files to use as the source content:
 
 `/tmp/fleet-pr-template.md`:
+
 ```markdown
 > **Do not create PRs manually.**
 > Use [`st-submit-pr`](https://wphillipmoore.github.io/standard-tooling/reference/dev/submit-pr/).
 ```
 
 `/tmp/fleet-issue-template.yml`:
+
 ```yaml
 name: Issue
 description: Track work with explicit acceptance criteria.
@@ -540,6 +552,7 @@ body:
 ```
 
 `/tmp/fleet-config.yml`:
+
 ```yaml
 blank_issues_enabled: false
 ```
@@ -581,7 +594,8 @@ c. Get the current tree SHA: `gh api repos/wphillipmoore/<repo>/git/commits/<com
 d. Create a new tree with the three files using the GitHub Trees API (`POST repos/{owner}/{repo}/git/trees`), basing on the current tree.
 
 e. Create a commit with message:
-```
+
+```text
 refactor(templates): align PR and issue templates with standard-tooling
 
 Replace PR template with redirect stub (st-submit-pr is the

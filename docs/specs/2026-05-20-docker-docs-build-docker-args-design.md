@@ -34,6 +34,7 @@ No changes to `build_docker_args()` or `vergil.toml`.
 1. **Import `build_docker_args`** from `vergil_tooling.lib.docker`.
 
 2. **Replace the hand-built argument list** (lines 93-112) with:
+
    ```python
    docker_args = build_docker_args(
        repo_root, image, ["bash", "-c", container_cmd],

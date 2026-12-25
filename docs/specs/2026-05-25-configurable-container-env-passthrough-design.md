@@ -83,11 +83,13 @@ vergil-tooling changes.
 - Add `"container"` to `_KNOWN_SECTIONS`.
 - Add `"container": frozenset({"env-prefixes"})` to `_KNOWN_KEYS`.
 - New dataclass:
+
   ```python
   @dataclass
   class ContainerConfig:
       env_prefixes: list[str]
   ```
+
 - Add `container: ContainerConfig` to `VergilConfig`, defaulting to
   `ContainerConfig(env_prefixes=[])` when the section is absent.
 - Validation: if `[container]` is present, `env-prefixes` must be a

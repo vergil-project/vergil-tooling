@@ -13,15 +13,16 @@ Validation targets these files:
 | ------ | ------- |
 | Documentation site | `docs/site/**/*.md` |
 | Security records, such as the Scorecard snapshots | `docs/security/**/*.md` |
+| Design specs | `docs/specs/**/*.md` |
 | Project README | `README.md` |
 | Epic specs, plans and retrospectives | `epics/**/*.md` |
 | Extra paths the repo lists in `[markdownlint].paths` | a listed directory's `**/*.md`, or a listed `.md` file |
 
 Other markdown files (changelogs, release notes, internal docs, and the
-rest of `docs/`, such as plans and specs) are not validated by this
+rest of `docs/`, such as plans) are not validated by this
 check unless the repo lists them in `[markdownlint].paths`. The
 `[markdownlint].ignore` paths in `vergil.toml` drop files under
-`docs/site/`, `docs/security/`, `epics/` and the extra paths.
+`docs/site/`, `docs/security/`, `docs/specs/`, `epics/` and the extra paths.
 
 ### Extra paths
 

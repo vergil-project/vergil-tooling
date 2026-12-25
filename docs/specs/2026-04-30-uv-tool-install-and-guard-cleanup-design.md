@@ -3,6 +3,7 @@
 **Status:** Approved
 **Issues:** [#427](https://github.com/wphillipmoore/standard-tooling/issues/427), [#429](https://github.com/wphillipmoore/standard-tooling/issues/429)
 **Related:**
+
 - [standard-tooling-docker#103](https://github.com/wphillipmoore/standard-tooling-docker/issues/103) — add `~/.local/bin` to default PATH in dev container images
 - [standard-actions#287](https://github.com/wphillipmoore/standard-actions/issues/287) — guard-pattern cleanup in composite actions
 - [standard-tooling-plugin#218](https://github.com/wphillipmoore/standard-tooling-plugin/issues/218) — guard-pattern cleanup in plugin
@@ -132,6 +133,7 @@ the host install is missing.
 a docs workflow failure as a soft warning (exit code 0, "finalize
 itself succeeded"). Under principle 6, this changes: if
 `_check_docs_workflow_status` returns a failure, `main()` returns
+
 1. The "soft warning" comment and the advisory framing ("Docs
 publish is async — investigate before the next merge") are removed.
 A failed docs workflow means finalize failed.

@@ -63,7 +63,7 @@ network at all, so a republished tag is never noticed.
 
 ## Goals / non-goals
 
-**Goals**
+### Goals
 
 - A cached image is reused only if it was built from the base image currently
   published under its tag.
@@ -74,7 +74,7 @@ network at all, so a republished tag is never noticed.
 - Offline / registry-unreachable runs degrade gracefully rather than breaking the
   dev loop.
 
-**Non-goals**
+### Non-goals
 
 - Throttling the freshness check. We check on every container run for simplicity
   (the user accepted the per-run cost). A timestamp-based throttle is a trivial
@@ -89,7 +89,7 @@ network at all, so a republished tag is never noticed.
 
 `compute_cache_hash` gains the base image's content digest as an input:
 
-```
+```text
 hash = sha256( sorted(dep file bytes) + base_digest + salt )[:8]
 ```
 
@@ -153,7 +153,7 @@ including when the base image has moved.
 
 ## Data flow
 
-```
+```text
 ensure_cached_image(repo_root, lang, base_image)
   files            = cache_sensitive_files(...)        # unchanged
   base_digest, ok  = resolve_base_digest(base_image)   # NEW: pull + inspect

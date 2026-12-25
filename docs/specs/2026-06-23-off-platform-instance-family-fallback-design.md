@@ -12,7 +12,7 @@ that disk's zone — a zonal `pd-ssd` can only attach to a VM in the same zone.
 When the pinned zone is out of capacity for the requested machine type, the apply
 fails with a transient capacity stockout:
 
-```
+```text
 Error waiting for instance to create: The zone '…' does not have enough
 resources available to fulfill the request.  (ZONE_RESOURCE_POOL_EXHAUSTED)
 ```
@@ -79,7 +79,7 @@ e.g. `n2-standard-8 → ("n2", "standard-8")`. If `shape ∈ FALLBACK_SHAPES`, t
 candidate list is the requested family first, then the remaining
 `NESTED_VIRT_FAMILIES`, each combined with that same shape:
 
-```
+```text
 n2-standard-8  →  [n2-standard-8, c2-standard-8]
 ```
 
@@ -189,7 +189,7 @@ per-instance meta sidecar, which #1831 is concurrently reshaping (see §4).
 
 Every attempt and the outcome are logged loudly to stderr, e.g.:
 
-```
+```text
   zone us-central1-f: n2-standard-8 out of capacity — trying n2d-standard-8...
   landed on n2d-standard-8
 ```
@@ -243,6 +243,7 @@ as unsupported. So the AMD families **n2d and c2d are NOT eligible** and were
 dropped — the original draft ladder (`n2/n2d/c2/c2d`) would have booted VMs with no
 `/dev/kvm`. The shipped ladder is Intel-only: **`["n2", "c2"]`**, and both offer
 `standard-8` and `standard-16`. Sources:
+
 - nested-virt overview — `docs.cloud.google.com/compute/docs/instances/nested-virtualization/overview`
   ("L1 VMs cannot use ... AMD and Arm processors").
 - general-purpose machine docs — corroborating "N2D VMs don't support ... nested

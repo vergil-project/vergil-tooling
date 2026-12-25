@@ -6,7 +6,7 @@
 
 ## 1. Problem
 
-#2017 denied raw `vrg-gh issue create` for every identity and routed all
+\#2017 denied raw `vrg-gh issue create` for every identity and routed all
 creation through `vrg-issue-create`, which **requires** `--epic`. That assumed
 every issue is a task born linked to an epic. Two legitimate shapes then had no
 sanctioned path:

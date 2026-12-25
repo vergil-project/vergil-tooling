@@ -204,6 +204,7 @@ prior release, 1 = versions equal (not bumped).
 
 **Structured output:** In addition to exit codes, the CLI writes output
 keys so the calling action can distinguish between result states:
+
 - `write_output("status", "diverged" | "first-release" | "equal")`
 - `write_output("head_version", ...)`
 - `write_output("main_version", ...)` (empty string for first-release)

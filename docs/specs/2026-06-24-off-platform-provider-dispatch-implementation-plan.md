@@ -42,10 +42,12 @@ The design spec (`docs/specs/2026-06-24-off-platform-scaleway-elastic-metal-desi
 ## Task 1: Provider dispatch in `select_backend`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_backend.py` (the `select_backend` body, currently lines 39–44)
 - Test: `tests/vergil_tooling/test_vm_backend.py` (`TestSelectBackend`)
 
 **Interfaces:**
+
 - Consumes: `ComposedSpec.off_platform` (bool), `ComposedSpec.provider` (str); `OffPlatformBackend(spec, identity, org, repo, name)`.
 - Produces: `select_backend(...)` raises `ValueError` for an off-platform spec whose `provider` is not a supported off-platform provider; `"gcp"` continues to return `OffPlatformBackend`. The provider branch is where Azure/Scaleway add their cases.
 
@@ -122,10 +124,12 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ## Task 2: Dev-fetch override in `fetch_modules`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/vm_cloud.py` (`fetch_modules`, currently lines 72–98; add `_MODULES_REF_URL` near `_MODULES_URL` ~line 68)
 - Test: `tests/vergil_tooling/test_vm_cloud.py` (`TestFetchModules`)
 
 **Interfaces:**
+
 - Consumes: `os.environ` (`VRG_MODULES_PATH`, `VRG_MODULES_REF`); existing `_MODULES_URL`, `_TAG_RE`.
 - Produces: `fetch_modules(tag)` resolves, in order — `VRG_MODULES_PATH` (a local vergil-vm checkout → its `opentofu/modules`), `VRG_MODULES_REF` (a git ref/branch → `archive/{ref}.tar.gz`, tag validation skipped), else the existing v-tag path unchanged.
 
@@ -249,6 +253,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ## Self-Review
 
 **1. Spec coverage (this phase only):**
+
 - §2 dispatch half — provider branch in `select_backend` → Task 1.
 - §10 dev-fetch override (`VRG_MODULES_PATH`/`VRG_MODULES_REF`) → Task 2.
 - §9 engine extraction — **explicitly deferred to Phase 3** (scope note), validated there by the Scaleway backend. Azure's collision point (`select_backend`) is covered by Task 1.

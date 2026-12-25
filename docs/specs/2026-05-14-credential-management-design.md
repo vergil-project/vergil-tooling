@@ -71,12 +71,14 @@ Both accounts use classic PATs. Fine-grained PATs are abandoned for
 the reasons stated in the Problem section.
 
 **Human account PAT scopes:**
+
 - `repo` (full repository access)
 - `admin:org` (org settings, collaborator management)
 - `workflow` (GitHub Actions)
 - `read:org` (org membership visibility)
 
 **Agent account PAT scopes:**
+
 - `repo` (full repository access)
 - `read:org` (org membership visibility)
 
@@ -403,6 +405,7 @@ The setup process for a new contributor:
    agent accounts)
 2. Generate classic PATs for both accounts
 3. Log both accounts into `gh auth`:
+
    ```bash
    # Human account (order matters — log in the human account first)
    echo "<human-pat>" | gh auth login --with-token
@@ -410,12 +413,15 @@ The setup process for a new contributor:
    # Agent account (gh resolves the username from the token)
    echo "<agent-pat>" | gh auth login --with-token
    ```
+
 4. Verify both accounts are visible:
+
    ```bash
    gh auth status              # Should list both accounts
    gh auth token -u <username>          # Returns human PAT
    gh auth token -u <username>-vergil    # Returns agent PAT
    ```
+
 5. Org owner invites `<username>-vergil` as outside collaborator
    to each org
 6. Install vergil-tooling (`uv tool install`)

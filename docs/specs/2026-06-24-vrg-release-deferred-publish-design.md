@@ -12,7 +12,7 @@ the `confirm-main` gate — including artifact-publish jobs (`docker-publish`,
 The `confirm-main` stage runs in `fail_fast` mode and sits **before**
 `back-merge-bump` in the pipeline:
 
-```
+```text
 prepare → merge-release → confirm-main (fail_fast) → back-merge-bump → ...
 ```
 
@@ -208,7 +208,7 @@ added then, against a concrete need.
 
 ## Data flow
 
-```
+```text
 confirm-main  (fail_fast)
   ├─ watch cd.yml run on main → terminal (no overall-status veto)
   ├─ release job success?  ── no ─▶ raise (fatal)

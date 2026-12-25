@@ -38,6 +38,7 @@
 ## Task 1: Update ReleaseContext
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/context.py`
 - Test: `tests/vergil_tooling/test_release_context.py`
 
@@ -122,6 +123,7 @@ vrg-commit --type feat --scope release --message "add promote and develop CD fie
 ## Task 2: Add --no-promote Flag to CLI
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_release.py`
 - Test: `tests/vergil_tooling/test_vrg_release.py`
 
@@ -238,6 +240,7 @@ vrg-commit --type feat --scope release --message "add --no-promote flag to vrg-r
 ## Task 3: Simplify Preflight
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/preflight.py`
 - Modify: `tests/vergil_tooling/test_release_preflight.py`
 
@@ -686,6 +689,7 @@ vrg-commit --type refactor --scope release --message "simplify preflight: use ve
 ## Task 4: Simplify Prepare Phase
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/prepare.py`
 - Modify: `tests/vergil_tooling/test_release_prepare.py`
 
@@ -991,6 +995,7 @@ vrg-commit --type refactor --scope release --message "simplify prepare: use lib/
 ## Task 5: Rewrite Confirm Phase
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/confirm.py`
 - Modify: `tests/vergil_tooling/test_release_confirm.py`
 
@@ -1389,6 +1394,7 @@ vrg-commit --type refactor --scope release --message "rewrite confirm phase: kno
 ## Task 6: Rewrite Bump Phase as Back-Merge
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/bump.py`
 - Modify: `tests/vergil_tooling/test_release_bump.py`
 
@@ -1666,6 +1672,7 @@ vrg-commit --type refactor --scope release --message "rewrite bump phase: orches
 ## Task 7: Update Finalize Summary
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/finalize.py`
 - Modify: `tests/vergil_tooling/test_release_finalize.py`
 
@@ -1762,6 +1769,7 @@ vrg-commit --type refactor --scope release --message "update finalize summary: b
 ## Task 8: Update Orchestrator Phase Sequence
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/release/orchestrator.py`
 - Modify: `tests/vergil_tooling/test_release_orchestrator.py`
 

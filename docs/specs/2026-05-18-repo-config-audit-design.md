@@ -226,7 +226,7 @@ GitHub API configuration checks.
 
 **CLI interface:**
 
-```
+```text
 vrg-github-repo-config audit [--repo OWNER/REPO] [--config PATH]
 vrg-github-repo-config diff  [--repo OWNER/REPO] [--config PATH]
 vrg-github-repo-config apply [--repo OWNER/REPO] [--config PATH]
@@ -255,6 +255,7 @@ only reported. Correcting a drifted CLAUDE.md or `.claude/settings.json`
 requires human judgment that the Python code cannot provide.
 
 Local checks produce three possible outcomes per file:
+
 - **correct** — pass
 - **wrong** (exists but fails audit) — fail, report the diff
 - **missing** — fail, report as absent
@@ -308,14 +309,14 @@ verbatim, the check fails.
 
 Local check results print before GitHub check results:
 
-```
+```text
   local: compliant
   owner/repo: compliant
 ```
 
 Or:
 
-```
+```text
   local: NON-COMPLIANT (3 issues)
     local.vergil_toml: expected='present', actual='missing'
     local.claude_md: expected='template present', actual='not found'
@@ -348,6 +349,7 @@ renamed CLI tool. Update vergil-tooling's own CLAUDE.md. Validate
 with `vrg-container-run -- uv run vrg-validate`.
 
 **Phase 2 (separate issues):** Sweep all consuming repos:
+
 - Update CLAUDE.md to include the template block verbatim
 - Update `.claude/settings.json` where needed
 - Replace all references to `vrg-github-config` with
@@ -355,6 +357,7 @@ with `vrg-container-run -- uv run vrg-validate`.
 - Run `vrg-github-repo-config audit` to verify compliance
 
 **Repos to sweep:**
+
 - vergil-actions
 - vergil-claude-plugin
 - vergil-docker

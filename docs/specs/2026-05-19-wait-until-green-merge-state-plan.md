@@ -10,9 +10,10 @@
 
 ---
 
-### Task 1: Add `merge_status()` helper to `github.py`
+## Task 1: Add `merge_status()` helper to `github.py`
 
 **Files:**
+
 - Modify: `src/vergil_tooling/lib/github.py:267-277`
 - Test: `tests/vergil_tooling/test_github.py`
 
@@ -83,6 +84,7 @@ cd .worktrees/issue-806-merge-state && vrg-commit -m "feat(github): add merge_st
 ### Task 2: Update `vrg_wait_until_green.py` to check merge state after loop
 
 **Files:**
+
 - Modify: `src/vergil_tooling/bin/vrg_wait_until_green.py:40-52`
 - Test: `tests/vergil_tooling/test_vrg_wait_until_green.py`
 
@@ -276,6 +278,7 @@ The following existing tests call `main()` and reach the post-loop code, so they
 Update both to add the `merge_status` mock:
 
 In `test_main_updates_branch_when_behind`, add inside the `with` block:
+
 ```python
         patch(
             f"{_MOD}.github.merge_status",
