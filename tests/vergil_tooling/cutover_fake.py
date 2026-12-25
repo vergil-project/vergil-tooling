@@ -5,12 +5,15 @@ releases added to it in the shape the Capture queries ask for, a few nodes a pag
 so that every cursor loop is walked. ``overflow`` names connections to report as
 longer than one read takes. ``rest_releases`` answers the REST release listing
 of a repo, shaped as the default reader returns it; a release's REST author type
-is its GraphQL typename unless the test gives a ``rest_type``.
+is its GraphQL typename unless the test gives a ``rest_type``, and its REST author
+id is :func:`stable_id` of its login.
 
 An actor is ``(login, typename)``, ``(login, typename, id)`` or ``None`` for a
 deleted account. A User or a Bot answers its ``databaseId``: the given id, or
 :func:`stable_id` of its login when none is given. An id of ``None`` leaves the
-``databaseId`` out, as GitHub does for a fleet author with no numeric id.
+``databaseId`` out, as GitHub does for a fleet author with no numeric id. A
+release's author is answered with its login and typename only, as the releases
+query asks for it; its numeric id comes from the REST listing.
 """
 
 from __future__ import annotations
@@ -48,6 +51,12 @@ def author(actor: Actor) -> dict[str, Any] | None:
         if database_id is not None:
             node["databaseId"] = database_id
     return node
+
+
+def release_author(actor: Actor) -> dict[str, Any] | None:
+    """A release's author as the releases query asks for it: its login and typename only."""
+    node = author(actor)
+    return None if node is None else {"login": node["login"], "__typename": node["__typename"]}
 
 
 class FakeOrg:
@@ -150,7 +159,7 @@ class FakeOrg:
             {
                 "databaseId": database_id,
                 "tagName": tag,
-                "author": author(by),
+                "author": release_author(by),
                 "description": note,
             }
         )
@@ -164,12 +173,12 @@ class FakeOrg:
             for r in self._repo(repo)["releases"]
         ]
 
-    def _rest_author(self, release: dict[str, Any]) -> dict[str, str] | None:
+    def _rest_author(self, release: dict[str, Any]) -> dict[str, Any] | None:
         actor = release["author"]
         if actor is None:
             return None
         found = self.rest_types.get(release["databaseId"], actor["__typename"])
-        return {"login": actor["login"], "type": found}
+        return {"login": actor["login"], "type": found, "id": stable_id(actor["login"])}
 
     # --- the GraphQL answers -------------------------------------------------
 

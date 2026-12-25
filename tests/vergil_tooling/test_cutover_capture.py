@@ -687,6 +687,48 @@ def test_bot_release_rest_login_with_bot_suffix_is_fleet() -> None:
     assert run(fake, lambda org, repo: rest).graph.outside_items == []
 
 
+def test_bot_release_is_a_fleet_item_with_the_rest_author_id() -> None:
+    fake = FakeOrg()
+    fake.release("repo", "v1", by=("github-actions", "User"), rest_type="Bot", note="notes")
+    rest = fake.rest_releases("org", "repo")
+    rest[0]["author"]["id"] = 4242
+    result = run(fake, lambda org, repo: rest)
+    assert result.graph.fleet_items == [
+        FleetItem("release-note", "repo@v1", rest[0]["id"], "github-actions", 4242)
+    ]
+
+
+def test_bot_release_is_a_fleet_item_with_the_stable_id_of_its_login() -> None:
+    fake = FakeOrg()
+    fake.release("repo", "v1", by=("github-actions", "User"), rest_type="Bot", note="notes")
+    result = run(fake)
+    assert result.graph.fleet_items == [
+        FleetItem(
+            "release-note",
+            "repo@v1",
+            fake.repos["repo"]["releases"][0]["databaseId"],
+            "github-actions",
+            stable_id("github-actions"),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda rest: rest[0]["author"].pop("id"),
+        lambda rest: rest[0]["author"].update(id=None),
+        lambda rest: rest[0]["author"].update(id="7"),
+        lambda rest: rest[0]["author"].update(id=7.0),
+        lambda rest: rest[0]["author"].update(id=True),
+    ],
+)
+def test_a_release_rest_author_with_no_usable_id_is_refused(mutate: Any) -> None:
+    fake = _bot_release()
+    with pytest.raises(CaptureError, match="REST author 'github-actions' has no usable id"):
+        run(fake, _with_rest(fake, mutate))
+
+
 def test_release_by_unlisted_user_is_outside() -> None:
     fake = FakeOrg()
     fake.release("repo", "v1", by=OUTSIDER, note="notes")
@@ -756,21 +798,20 @@ def test_release_whose_two_reads_disagree_is_refused(mutate: Any, message: str) 
 
 def test_default_rest_reader_reads_the_release_listing(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, str | None, str | None]] = []
+    listed = {"id": 1, "author": {"login": "github-actions", "type": "Bot", "id": 9}}
 
     def paginated(endpoint: str, key: str | None = None, *, jq: str | None = None) -> list[object]:
         calls.append((endpoint, key, jq))
-        return [{"id": 1, "author": {"login": "github-actions", "type": "Bot"}}]
+        return [listed]
 
     monkeypatch.setattr(github, "read_json_paginated", paginated)
-    assert capture_releases("org", "repo") == [
-        {"id": 1, "author": {"login": "github-actions", "type": "Bot"}}
-    ]
+    assert capture_releases("org", "repo") == [listed]
     assert calls == [
         (
             "repos/org/repo/releases",
             None,
             "[.[] | {id, author: (if .author == null then null"
-            " else {login: .author.login, type: .author.type} end)}]",
+            " else {login: .author.login, type: .author.type, id: .author.id} end)}]",
         )
     ]
 

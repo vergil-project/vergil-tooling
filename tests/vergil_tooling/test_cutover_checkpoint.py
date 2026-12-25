@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -175,3 +176,35 @@ def test_a_valid_section_of_a_pending_read_is_kept(tmp_path: Path) -> None:
         "after": "1",
         "done": False,
     }
+
+
+def mode(path: Path) -> int:
+    return path.stat().st_mode & 0o777
+
+
+def test_a_new_checkpoint_file_is_owner_only_under_a_permissive_umask(tmp_path: Path) -> None:
+    path = tmp_path / "s.json"
+    old = os.umask(0o002)
+    try:
+        Checkpoint(path, IDENTITY).record("repos", ["a"], "1", done=False)
+    finally:
+        os.umask(old)
+    assert mode(path) == 0o600
+
+
+def test_a_saved_file_left_wider_ends_owner_only(tmp_path: Path) -> None:
+    path = tmp_path / "s.json"
+    Checkpoint(path, IDENTITY).record("repos", ["a"], "1", done=False)
+    path.chmod(0o664)
+    Checkpoint(path, IDENTITY).record("repos", ["b"], "2", done=False)
+    assert mode(path) == 0o600
+
+
+def test_a_stale_partial_file_left_wider_is_owner_only_when_written(tmp_path: Path) -> None:
+    path = tmp_path / "s.json"
+    partial = tmp_path / "s.json.partial"
+    partial.write_text("stale")
+    partial.chmod(0o664)
+    Checkpoint(path, IDENTITY).record("repos", ["a"], "1", done=False)
+    assert mode(path) == 0o600
+    assert not partial.exists()
