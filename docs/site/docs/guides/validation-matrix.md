@@ -181,7 +181,7 @@ dev images come from
    `README.md` follows the structural conventions. See the
    [repo-profile reference](../reference/lint/repo-profile.md).
 2. markdownlint on `docs/site/**/*.md`, `docs/security/**/*.md`,
-   `README.md` and `epics/`, in one pass with the canonical config bundled
+   `docs/specs/**/*.md`, `README.md` and `epics/`, in one pass with the canonical config bundled
    in vergil-tooling. A repo may add more files or folders with
    `[markdownlint].paths` in `vergil.toml`; see the
    [Extra paths](../reference/lint/markdown-standards.md#extra-paths)
