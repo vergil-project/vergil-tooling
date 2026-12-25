@@ -63,6 +63,10 @@ class ForgeFake:
 
     # -- model -------------------------------------------------------------
 
+    def add_label(self, name: str) -> None:
+        """Make *name* a label of the repo, as a create would; an add of it then lands."""
+        self.labels.setdefault(name, len(self.labels) + 1)
+
     def add_issue(
         self,
         number: int,
@@ -315,8 +319,11 @@ class ForgeFake:
             comment_id = self.add_comment(number, payload["body"], author=self.login)
             return 201, {"id": comment_id}
         if sub == "labels" and method == "POST":
+            # Forgejo 17 drops a name no label of the repo has, with a 200 and no error;
+            # the 200 body is the issue's full label list after the add.
             for name in payload["labels"]:
-                self.labels.setdefault(name, len(self.labels) + 1)
+                if name not in self.labels:
+                    continue
                 if all(x["name"] != name for x in issue["labels"]):
                     issue["labels"].append({"name": name, "id": self.labels[name]})
             return 200, issue["labels"]
