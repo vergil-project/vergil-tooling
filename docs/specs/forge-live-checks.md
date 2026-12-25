@@ -5,8 +5,8 @@ against Forgejo: audit gap G16, recorded as vergil-project/vergil-tooling#5940 (
 audit, `docs/specs/forge-readiness-audit.md`, vergil-project/vergil-tooling#5926). Written 2026-12-22 against
 the code on this branch.
 
-This document plans the checks and says how each is run. It does not claim any result. Every expected result
-below is an expectation, labelled as such, until the check is run and its row in section 5 is filled in.
+This document plans the checks and says how each is run. The results of the run of 2026-12-25 are recorded in
+section 5. Every expected result below is an expectation, labelled as such; the observed results are in section 5.
 
 Code references are by file and function, under `src/vergil_tooling/` unless a `bin/` path is given. The
 audit's line numbers are stale: the code has moved since it was written.
@@ -56,23 +56,29 @@ paging checks (L1 to L4) therefore cover only the dependencies, blocks and pulls
 
 Create or identify these once, in the trial org, before section 4 runs. Each is disposable.
 
-- **F1, migrated closed issue** in `vergil-project-trial/<fixture repo>`. Identify it with
-  `vrg-forge-issue list --repo vergil-project-trial/<fixture repo> --json`: `migrated` is true and `state` is
-  `closed`.
-- **F2, migrated open issue** in the same repo: `migrated` true and `state` `open`. L13 closes it, and
-  `vrg-forge-issue reopen` restores it afterwards.
+- **F1, migrated closed issue** in `vergil-project-trial/<fixture repo>`, chosen by its issue number. Name it
+  directly, not by the `migrated` field: after `remap-authors` every item reads `migrated: false`, so the field
+  no longer finds migrated items. The run used `vergil-services#129`; check with
+  `vrg-forge-issue list --repo vergil-project-trial/<fixture repo> --json` that its `state` is `closed`.
+- **F2, migrated open issue** in the same repo, chosen by its issue number (the same reason as F1). The run used
+  `vergil-services#106`. L13 closes it, and `vrg-forge-issue reopen` restores it afterwards.
 - **O1, O2 and O3, native open issues**, created by the run: `vrg-forge-issue create --repo
   vergil-project-trial/<fixture repo> --title "live check O1" --body-file <file>`, and likewise O2 and O3. O3 is
   used only by L12.
 - **C1, native closed issue**, created by the run and then closed with `vrg-forge-issue close`.
-- **P1, migrated open PR** whose head branch still exists. If the trial org holds none, L16 is recorded as
-  "no fixture", not as a pass.
-- **B1, slash-named branch** `feature/live-check/slash` in the fixture repo, pushed with `vrg-git push`, with
-  one open PR into `develop`, made by `vrg-forge-pr create --repo vergil-project-trial/<fixture repo> --head
-  feature/live-check/slash --base develop --title "live check slash" --body-file <file>`.
-- **X, a repo the token cannot see.** An existing repo outside `vergil-project-trial` and outside the production
-  org, to which the human's token has no read access. The human picks it: `<invisible owner>/<private repo>`.
-  Only GET requests are sent to it.
+- **P1, migrated open PR** whose head branch still exists. Find it by reading the forge, and use it read only. Look
+  first in the trial org. The run used `vergil-project-trial/vergil-containers#1149`, head
+  `automation/upstream-refresh/51539308295`, in the trial org, read only. If no such PR exists at all, L16 is
+  recorded as "no fixture", not as a pass.
+- **B1, slash-named branch** `feature/<O3>-live-check-slash` in the fixture repo, where `<O3>` is O3's issue number
+  (so O3 is created first). Push it with `vrg-git push`, with one open PR into `develop`, made by
+  `vrg-forge-pr create --repo vergil-project-trial/<fixture repo> --head feature/<O3>-live-check-slash --base develop
+  --title "live check slash" --body-file <file>`. `vrg-git` refuses the name `feature/live-check/slash`, so it is
+  not used. The branch name keeps a `/` after `feature`, which is what the slash checks need.
+- **X, a repo the token cannot see: not available.** No repo on the trial forge is hidden from a signed-in token,
+  because every repo on the forge is public inside the sealed instance (`vergil-project/.github`
+  `epics/2172-forgejo-migration/spec.md` section 7.4: every org and repo on the forge is public inside the sealed instance).
+  L21 is therefore recorded as "no fixture" (section 4, L21). Nothing is sent to an invisible repo.
 - **Largest trial repo**, `<largest repo>`: the trial repo with the most issues and pull requests, used by L4
   and L15.
 - **The fixture repo's `develop` branch** exists (L3, L17 and `vrg-forge-pr create` use it).
@@ -143,7 +149,8 @@ expectation, and the change the code needs if it does not. A result not yet know
 
 A check whose result differs from its expectation files a fix task in vergil-project/vergil-tooling before the
 cutover replay. The fix task needs the human's approval before it is filed. The replay does not start while any
-row is "not run", or while a row differs without an approved fix task.
+row is "not run", or while a row differs without an approved fix task. The owner accepted L1 and L2 as settled
+(section 5, notes), so no fix task is filed for them and they are not held to this rule.
 
 ## 4. The checks
 
@@ -295,6 +302,8 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
   `status 201`. (Expectation.)
 - **Code that changes if it differs.** If the status is 204 or 200, `ok=(201,)` in `remove_dependency` changes to the
   observed code. If the link stays, the forge ignores the body, and `remove_dependency` needs another request form.
+- **Noted (from the run, not a check).** Removing a dependency that is not there answers HTTP 500, not 404. The tool
+  reports it as an error (`vrg-forge-issue` exits 1 with the status). No code changes for it.
 
 ### L10. add_labels by name
 
@@ -362,7 +371,8 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
 - **Call site.** `lib/forge_fetch.py:fetch_archive` (`urllib.parse.quote(ref, safe="/")`, then `_get`, which calls
   `ForgejoClient.request_bytes`). The ref passes `lib/tooling_install.py:check_forge_ref`, whose `_FORGE_REF` allows
   `/`. The caller is `lib/vm_cloud.py` (the archive for `--from-forge`).
-- **Assumes.** `GET /repos/{o}/{r}/archive/feature/live-check/slash.tar.gz` answers 200 with a gzip body.
+- **Assumes.** `GET /repos/{o}/{r}/archive/feature/<O3>-live-check-slash.tar.gz` answers 200 with a gzip body (`<O3>` is
+  the B1 branch's number, as in 3.1).
 - **Command.** Run:
 
   ```text
@@ -374,7 +384,7 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
   data = fetch_archive(repo, ref)
   print("bytes", len(data), "gzip", data[:2] == b"\x1f\x8b",
         "seconds", round(time.monotonic() - start, 2))
-  ' vergil-project-trial/<fixture repo> feature/live-check/slash
+  ' vergil-project-trial/<fixture repo> feature/<O3>-live-check-slash
   ```
 
 - **Expected.** `gzip True`, with a byte count above zero. (Expectation.)
@@ -404,8 +414,11 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
   guard `bin/vrg_git.py:_forge_open_pr_refusal` matches a branch against `head`.
 - **Assumes.** For a migrated open PR whose head branch still exists, `head.ref` is that branch name. A deleted branch
   reads `refs/pull/<N>/head` (#5950, data), so this check uses a live branch.
-- **Command.** `vrg-forge-pr status --repo vergil-project-trial/<fixture repo> --number <P1>`, which prints `head`, and
-  the `open_pulls` snippet of L3 for the same PR.
+- **Command.** `vrg-forge-pr status --repo <repo of P1> --number <P1>`, which prints `head`, and the `open_pulls` snippet
+  of L3 for the same PR (with `<repo of P1>` in place of the fixture repo). P1 is found by reading, and is only read.
+  The run used `vergil-project-trial/vergil-containers#1149` (head `automation/upstream-refresh/51539308295`) in the
+  trial org, read only, because the fixture repo held no migrated open PR with a live head branch. Its result is
+  recorded in section 5.
 - **Expected.** `head` equals the branch name of P1. (Expectation.)
 - **Code that changes if it differs.** A `refs/pull/<N>/head` head on a live branch: `open_pulls` and `pulls_for_branch`
   never match the branch, so `_forge_open_pr_refusal` lets a push to that branch through. The fix is in `_pull` and
@@ -414,8 +427,8 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
 ### L17. An open PR from a slash-named branch
 
 - **Call site.** `lib/forgejo/pulls.py:open_pulls` and `pulls_for_branch`; `vrg-forge-pr create` (`bin/vrg_forge_pr.py`).
-- **Assumes.** `head.ref` for `feature/live-check/slash` is that exact string, with its slash, and `pulls_for_branch`
-  finds the PR by it.
+- **Assumes.** `head.ref` for `feature/<O3>-live-check-slash` (B1's branch, 3.1) is that exact string, with its slash, and
+  `pulls_for_branch` finds the PR by it.
 - **Command.** `vrg-forge-pr status --repo vergil-project-trial/<fixture repo> --number <B1>`, and then:
 
   ```text
@@ -423,12 +436,12 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
   from vergil_tooling.lib.forgejo import pulls
   from vergil_tooling.lib.forgejo.client import forge_client
   found = pulls.pulls_for_branch(forge_client(), "vergil-project-trial/<fixture repo>",
-                                 "feature/live-check/slash", state="open")
+                                 "feature/<O3>-live-check-slash", state="open")
   print("matches", [p.number for p in found])
   '
   ```
 
-- **Expected.** `head` is `feature/live-check/slash`, and `matches` lists B1's number alone. (Expectation.)
+- **Expected.** `head` is `feature/<O3>-live-check-slash`, and `matches` lists B1's number alone. (Expectation.)
 - **Code that changes if it differs.** A different `head` string: `_pull` reads it as `head.ref` (`lib/forgejo/pulls.py`),
   so the change is there. A correct `head` with no match is a comparison defect in `pulls_for_branch`.
 
@@ -448,13 +461,17 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
   vrg-git ls-remote origin 'refs/vergil/pr-workflow/live-check/*'
   vrg-git fetch origin refs/vergil/pr-workflow/live-check/relay
   vrg-git rev-parse FETCH_HEAD
-  vrg-git push --force origin <S2>:refs/vergil/pr-workflow/live-check/relay
+  git push --force origin <S2>:refs/vergil/pr-workflow/live-check/relay
   vrg-git push origin :refs/vergil/pr-workflow/live-check/relay
   ```
 
-- **Expected.** Each push is accepted. `ls-remote` shows `<S1>`. `FETCH_HEAD` equals `<S1>`. The force push is accepted.
-  The delete is accepted, and `ls-remote` is then empty. (Expectation.) If `vrg-git` refuses a push before it reaches the
-  forge, record the guard's message: that is a result of the guard, not of the forge.
+  `vrg-git` denies `--force` by design, so the force push is the one step run with plain `git` in the same scratch
+  clone. Try `vrg-git push --force` first and record the guard's refusal; then run the plain `git` push and record the
+  forge's answer. The run did this.
+
+- **Expected.** Each push is accepted. `ls-remote` shows `<S1>`. `FETCH_HEAD` equals `<S1>`. The force push is accepted
+  (by plain `git`, as above). The delete is accepted, and `ls-remote` is then empty. (Expectation.) If `vrg-git` refuses a
+  push before it reaches the forge, record the guard's message: that is a result of the guard, not of the forge.
 - **Code that changes if it differs.** A forge refusal of the namespace: the relay needs another prefix, so `_REF_PREFIX`
   in `lib/pr_workflow/github_transport.py` and its two copies (`lib/pr_workflow/reported.py`, `lib/in_flight.py`) change
   together. A refused force push only: `GitHubTransport.write` changes.
@@ -502,6 +519,10 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
   `hide_if_unseen` and `_walk_repo` use the same test.
 - **Assumes.** Forgejo answers 404 for a repo the token cannot see, the same as for a repo that does not exist (T1 does
   not record it; audit C10).
+- **No fixture (run of 2026-12-25).** There is no repo the token cannot see (3.1, X): every repo on the forge is public
+  inside the sealed instance (`vergil-project/.github` `epics/2172-forgejo-migration/spec.md` section 7.4: every org and
+  repo on the forge is public inside the sealed instance), so no repo is hidden from a signed-in token.
+  The check is recorded as "no fixture", not as a pass. The steps below stay for a forge that does hide a repo.
 - **Command.** The snippet below, with `<invisible owner>`, `<private repo>` and an issue number `<N>`. It only reads.
 
   ```text
@@ -583,38 +604,63 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
 
 ## 5. Results
 
-Filled in as each check runs (section 3.5). Status is "not run" until a run records a result. A row that differs needs
-its fix task approved before the cutover replay (section 3.6).
+Filled in from the run of 2026-12-25 on the re-migrated trial org (the T1 re-run, vergil-project/vergil-services#95,
+results in its comments 8066821992 and 8068895911). Every check ran as the human identity (`vrg-whoami` reported
+`human`); L20 used plain `git`, as section 4 says. Status is "not run" until a run records a
+result (section 3.5). A row that differs needs its fix task approved before the cutover replay (section 3.6), except
+L1 and L2, which the owner accepted as settled with no fix task (notes below). The
+tooling version is given only where the run records it: 2.1.389 for the first L11 run, and 2.1.390 for its re-run and
+for the two fixes.
 
 | Check | Date run | Result | Matches expected | Change needed | Status |
 |---|---|---|---|---|---|
-| L1 dependencies paging | | | | | not run |
-| L2 blocks paging | | | | | not run |
-| L3 pulls paging | | | | | not run |
-| L4 server cap, MAX_RESPONSE_ITEMS | | | | | not run |
-| L5 add_dependency, open and open | | | | | not run |
-| L6 add_dependency, closed dependent | | | | | not run |
-| L7 add_dependency, closed blocker | | | | | not run |
-| L8 add_dependency, migrated and migrated | | | | | not run |
-| L9 remove_dependency returns 201 | | | | | not run |
-| L10 add_labels by name | | | | | not run |
-| L11 add_labels, unknown label | | | | | not run |
-| L12 close with open blocker, native | | | | | not run |
-| L13 close with open blocker, migrated | | | | | not run |
-| L14 archive for a slash ref | | | | | not run |
-| L15 archive time against 30 s | | | | | not run |
-| L16 migrated open PR head.ref | | | | | not run |
-| L17 slash-branch PR head.ref | | | | | not run |
-| L18 relay refs, refs/vergil/pr-workflow/ | | | | | not run |
-| L19 draft refs, ruling and scope | | | | | not run |
-| L20 release-lock and repo-owner refs | | | | | not run |
-| L21 invisible repo answers 404 | | | | | not run |
-| L22 visible repo, missing issue | | | | | not run |
-| L23 migrated comments count | | | | | not run |
+| L1 dependencies paging | 2026-12-25 | `limit=1` page 1 gave 1 row (#136), page 2 gave the other (#138); no `X-Total-Count`; `dep list` showed both | no (no header) | none; the client reads by page and stops on an empty page | differs, no fix |
+| L2 blocks paging | 2026-12-25 | `limit=1` page 1 gave 2 rows (`limit` ignored), page 2 gave 0; no `X-Total-Count` | no (`limit` ignored) | none; the read ends on the empty page and keeps both rows | differs, no fix |
+| L3 pulls paging | 2026-12-25 | `X-Total-Count` 1; open rows 1; open into develop 1 (#139) | yes | none | pass |
+| L4 server cap, MAX_RESPONSE_ITEMS | 2026-12-25 | `limit=1000` gave 50 rows of `X-Total-Count` 5987; `limit=10` gave 10; `list_issues` read 5987 rows; `MAX_RESPONSE_ITEMS` not confirmed (the app.ini read failed, see notes) | yes (observed cap 50, Forgejo's default) | none for the read; confirm the setting in `app.ini` | open: setting not confirmed, observed cap 50 |
+| L5 add_dependency, open and open | 2026-12-25 | exit 0; `depends on:` lists #136 | yes | none | pass |
+| L6 add_dependency, closed dependent | 2026-12-25 | exit 0; the link is listed on #138 | yes | none | pass |
+| L7 add_dependency, closed blocker | 2026-12-25 | exit 0; #138 listed under `depends on:` of #135 | yes | none | pass |
+| L8 add_dependency, migrated and migrated | 2026-12-25 | exit 0; #129 listed under `depends on:` of #106 | yes | none | pass |
+| L9 remove_dependency returns 201 | 2026-12-25 | `dep remove` exit 0 and link gone; probe DELETE status 201 | yes | none | pass |
+| L10 add_labels by name | 2026-12-25 | `ensure-label` created `live-check`; `label add` exit 0; labels include `live-check` | yes | none | pass |
+| L11 add_labels, unknown label | 2026-12-25 | 2.1.389: exit 0, label not added. 2.1.390 re-run: exit 1, 422 "the repo has no label named" the name, none added | no on 2.1.389; yes on 2.1.390 | #6021 (v2.1.390) | differed, fixed |
+| L12 close with open blocker, native | 2026-12-25 | first close exit 1 "is blocked by open issues" naming #135; probe PATCH status 412, `message` "cannot close this issue because it still has open dependencies"; second close exit 0 | yes | none | pass |
+| L13 close with open blocker, migrated | 2026-12-25 | on #106: close exit 1 naming #140; probe status 412 with the same `message`; close exit 0 once the link was removed; reopen exit 0 | yes | none | pass |
+| L14 archive for a slash ref | 2026-12-25 | ref `feature/137-live-check-slash`: 334651 bytes, gzip True, 2.01 s | yes | none | pass |
+| L15 archive time against 30 s | 2026-12-25 | `vergil-tooling` develop: 6260591 bytes, gzip True, 2.03 s | yes | none | pass |
+| L16 migrated open PR head.ref | 2026-12-25 | read only on `vergil-project-trial/vergil-containers#1149` (trial org); `head` is the branch name, `automation/upstream-refresh/51539308295` (per the results issue; no log) | yes | none | pass (no P1 in the fixture repo) |
+| L17 slash-branch PR head.ref | 2026-12-25 | `head` feature/137-live-check-slash, base develop, state open, `same_repo` True; `pulls_for_branch` matched #139 alone | yes | none | pass |
+| L18 relay refs, refs/vergil/pr-workflow/ | 2026-12-25 | push accepted; `ls-remote` showed S1; `FETCH_HEAD` equal to S1; `vrg-git push --force` denied by the guard; plain `git` force push accepted; delete accepted; `ls-remote` empty | yes (force push by plain git) | none | pass |
+| L19 draft refs, ruling and scope | 2026-12-25 | both pushes and both deletes accepted; `ls-remote` showed both refs, then none | yes | none | pass |
+| L20 release-lock and repo-owner refs | 2026-12-25 | plain `git`: release-lock push, compare-and-swap push (`--force-with-lease`) and delete accepted; repo-owner push and delete accepted; `ls-remote` empty after | yes | none | pass |
+| L21 invisible repo answers 404 | 2026-12-25 | not exercised: no repo the token cannot see (3.1, X) | n/a | none | no fixture |
+| L22 visible repo, missing issue | 2026-12-25 | issue probe status 404 (`IsErrIssueNotExist`); repo probe status 200; `repo visible` True; `issue exists` False | yes | none | pass |
+| L23 migrated comments count | 2026-12-25 | on #106 (an issue): read exit 0; `comments` 0 and 0 comment rows. On a PR with a review: differed before #6020 | yes (issue); PR with a review: no, before the fix | #6020 (v2.1.390) for the PR with a review | pass (issue); PR with a review: differed, fixed |
+
+### Notes on the results
+
+- Evidence: the raw logs are kept outside the repo, under the cutover build directory of the human's checkout, with
+  these names. `run-2026-12-25.log` holds L1 to L7, L9 to L12 (the first L11 run, on 2.1.389), L14, L15, L17 to L20
+  and L22. `run-2026-12-25-fixtures.log` holds L8, L13 and L23 on #106, with the cleanup. `run-2026-12-25-l11.log`
+  holds the L11 re-run on 2.1.390. `l4-app-ini.log` holds the app.ini check. L16 and the PR-with-review half of L23
+  have no log here; their results are the results issue's.
+- L4: `MAX_RESPONSE_ITEMS` is not confirmed. The `app.ini` check (`l4-app-ini.log`) gave the path of the file wrongly, so
+  its output proves nothing about the setting, and it is not evidence that the setting is at its default. The
+  evidence is the observed cap of 50 rows, which is Forgejo's default, read from the rows the probe returns. The row
+  stays open until the human reads `MAX_RESPONSE_ITEMS` in the trial forge's `app.ini` on the forge host, at the
+  correct path.
+- L1 and L2 differ from their expectations and stay "differs, no fix". The owner accepted both as settled, so no fix
+  task is filed for either (section 3.6).
+- Noted, not a check: removing a dependency that is not there answers HTTP 500, not 404, and `vrg-forge-issue` reports
+  it as an error (exit 1). It came up when a cleanup removed a link already removed by L13.
+- The run's fixtures: F1 `vergil-services#129` and F2 `vergil-services#106` (chosen by number, 3.1), O1 to O3 and C1 as
+  created by the run (numbers in the logs), and B1 as a PR from `feature/<O3>-live-check-slash`.
+- L20 also ran a compare-and-swap push with `--force-with-lease`, which section 4 does not list. It passed.
 
 ### Order of runs
 
-1. Fixtures (3.1) are set up first, and the human confirms they are present and flagged.
+1. Fixtures (3.1) are set up first, and the human confirms they are present and of the kind 3.1 names.
 2. Links first: L5 (O1 depends on O2), then L6 (C1 depends on O2), L7 (O1 depends on C1), L8 (F2 depends on F1).
 3. Reads over those links: L1, L2, L3, L4.
 4. L9, which removes O1's link to O2.
