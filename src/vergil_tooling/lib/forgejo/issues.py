@@ -183,6 +183,36 @@ def list_issues(  # noqa: PLR0913
     return [_issue_of(row, IssueRef(owner, name, row_int(row, "number", repo))) for row in rows]
 
 
+# Forgejo 17 counts the comment rows of two types into an issue's ``comments`` field,
+# but its comments route lists only one of them (see :func:`_counted_reviews`).
+_UNCOUNTED_REVIEW_STATES = ("PENDING", "REQUEST_REVIEW")
+
+
+def _counted_reviews(c: ForgejoClient, ref: IssueRef) -> int:
+    """How many of a PR's reviews have a row in the forge's ``comments`` count.
+
+    Forgejo 17 (codeberg.org/forgejo/forgejo, branch v17.0) counts the comment rows of
+    types ``CommentTypeComment`` and ``CommentTypeReview`` into an issue's
+    ``num_comments``: ``models/issues/comment.go``, ``UpdateIssueNumCommentsBuilder``,
+    with the types from ``ConversationCountedCommentType``. A published review gets one
+    ``CommentTypeReview`` row (``models/issues/review.go``, ``SubmitReview``, and
+    ``InsertReviews`` on the migration path). A pending review or a review request gets
+    none. The comments route lists only ``CommentTypeComment`` rows
+    (``routers/api/v1/repo/issue_comment.go``, ``ListIssueComments``), so each published
+    review is in the count and not in the read.
+
+    The reviews route (``routers/api/v1/repo/pull_review.go``, ``ListPullReviews``, via
+    ``FindReviews`` with no type filter) lists pending and requested reviews too, so
+    those states are not counted here. The route is paged, and every page is read. A
+    review without a text ``state`` is an error.
+    """
+    path = f"/repos/{ref.owner}/{ref.repo}/pulls/{ref.number}/reviews"
+    rows = as_rows(c.request("GET", path, paged=True), ref.slug)
+    return sum(
+        1 for row in rows if row_text(row, "state", ref.slug) not in _UNCOUNTED_REVIEW_STATES
+    )
+
+
 def list_comments(c: ForgejoClient, ref: IssueRef) -> list[ForgeComment]:
     """Read every comment of an issue, oldest first, and check the count against the issue.
 
@@ -191,11 +221,28 @@ def list_comments(c: ForgejoClient, ref: IssueRef) -> list[ForgeComment]:
     branch v17.0, commit a6161221d8ee540e12e947f9ce8deca6acde2404; operation
     ``issueGetComments``) lists neither, and the forge returns every comment on
     each page, so a paged read would never end. The comments are therefore one
-    unpaged read, and its row count must equal the issue's own ``comments`` count
-    (read from the issue), else the read is incomplete and raises. A non-list
-    reply is an error.
+    unpaged read.
+
+    The issue's ``comments`` count is the expected row count. For a PR that count
+    also holds one row per published review, so the expected comment rows are the
+    count less the PR's counted reviews (:func:`_counted_reviews`). A PR whose
+    reviews outnumber its count is an error, not a clamp. A read whose row count
+    differs from the expected count is incomplete and raises. A non-list reply is
+    an error.
     """
-    expected = row_int(as_object(c.request("GET", _path(ref)), ref.slug), "comments", ref.slug)
+    issue_path = _path(ref)
+    issue = as_object(c.request("GET", issue_path), ref.slug)
+    count = row_int(issue, "comments", ref.slug)
+    expected, reviews = count, None
+    if issue.get("pull_request") is not None:
+        reviews = _counted_reviews(c, ref)
+        expected = count - reviews
+        if expected < 0:
+            message = (
+                f"the issue says {ref.slug} has {count} comments, fewer than the {reviews} "
+                f"reviews of the PR it counts, so the expected comment rows would be negative"
+            )
+            raise ForgejoError(200, "GET", issue_path, message)
     path = _path(ref, "/comments")
     value = c.request("GET", path)
     if not isinstance(value, list):
@@ -204,8 +251,12 @@ def list_comments(c: ForgejoClient, ref: IssueRef) -> list[ForgeComment]:
     if len(rows) != expected:
         message = (
             f"the comments read of {ref.slug} returned {len(rows)} comments, but the issue "
-            f"says it has {expected}"
+            f"says it has {count}"
         )
+        if reviews is not None:
+            message += (
+                f" ({reviews} reviews of the PR subtracted, so {expected} comments are expected)"
+            )
         raise ForgejoError(200, "GET", path, message)
     return [
         ForgeComment(
