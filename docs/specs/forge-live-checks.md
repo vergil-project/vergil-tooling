@@ -31,7 +31,9 @@ Code on this branch already differs from the audit in three places, so the check
   A forge that caps `limit` below 50 is read in full when it sends the header, and the read ends on an empty
   page when it does not. See `ForgejoClient.request` in `lib/forgejo/client.py`.
 - `list_comments` in `lib/forgejo/issues.py` checks the row count against the issue's own `comments` count
-  (audit C3). L23 tests that the field is present and equal on a migrated issue.
+  (audit C3). For a PR the expected rows are that count less the PR's published reviews, because Forgejo 17
+  counts a review in `comments` and the comments route never lists one. L23 tests that the field is present
+  and equal to the rows on a migrated issue, and that the review adjustment holds on a migrated PR.
 - The repo-visibility 404 is handled in `lib/cutover/replay.py` (`_exists`, `repo_visible`) and in
   `lib/cutover/verify.py` (`_Forge`, audit C10). L21 and L22 test the forge's answers.
 
@@ -531,12 +533,22 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
 ### L23. A migrated issue's comments count, and the comments read
 
 - **Call site.** `lib/forgejo/issues.py:list_comments` (reads `comments` from the issue, then the unpaged comments
-  route, and raises when the counts differ). Its callers are `_close_continuation` (`lib/cutover/replay.py`), the
-  advisories fold (`lib/cutover/advisories.py`) and `_judge_issue` (`lib/cutover/verify.py`).
+  route, and raises when the counts differ). For a PR (an issue row with a non-null `pull_request`) it also reads
+  `GET /repos/{owner}/{repo}/pulls/{n}/reviews` (all pages, via `_counted_reviews`) and expects the comment rows to
+  equal `comments` less the reviews whose state is neither `PENDING` nor `REQUEST_REVIEW`. Its callers are
+  `_close_continuation` (`lib/cutover/replay.py`), the advisories fold (`lib/cutover/advisories.py`) and
+  `_judge_issue` (`lib/cutover/verify.py`).
 - **Assumes.** A migrated issue has a non-null `comments` field equal to the number of rows the comments route returns,
-  and the route returns all of them (audit C3).
+  and the route returns all of them (audit C3). A migrated PR's `comments` field also counts one row per published
+  review, which the comments route does not list. The counting rule is Forgejo 17 source (codeberg.org/forgejo/forgejo,
+  branch v17.0): `models/issues/comment.go` `UpdateIssueNumCommentsBuilder` counts the types in
+  `ConversationCountedCommentType()` (`CommentTypeComment`, `CommentTypeReview`); `routers/api/v1/repo/issue_comment.go`
+  `ListIssueComments` lists only `CommentTypeComment`; `models/issues/review.go` `SubmitReview` and `InsertReviews` create
+  one review row per published review, and a pending review or review request creates none;
+  `routers/api/v1/repo/pull_review.go` `ListPullReviews` lists every review, so the reviews read is filtered by state.
 - **Command.** `vrg-forge-issue read vergil-project-trial/<fixture repo>#<F2>` (exit 0 expected; a count mismatch raises
-  an error that names both counts). Then the field and the rows, with this snippet:
+  an error that names both counts and, for a PR, the reviews subtracted). Then the field, the rows and, for a PR, the
+  reviews, with this snippet:
 
   ```text
   uv run python -I -c '
@@ -546,14 +558,21 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
   issue = c.request("GET", f"/repos/{repo}/issues/<F2>")
   rows = c.request("GET", f"/repos/{repo}/issues/<F2>/comments")
   print("comments field", issue.get("comments"), "comment rows", len(rows))
+  if issue.get("pull_request") is not None:
+      reviews = c.request("GET", f"/repos/{repo}/pulls/<F2>/reviews", paged=True)
+      states = [r["state"] for r in reviews]
+      print("reviews", len(reviews), "counted", sum(s not in ("PENDING", "REQUEST_REVIEW") for s in states))
   '
   ```
 
-- **Expected.** `read` exits 0. The `comments` field is present, and it equals the comment row count. (Expectation.)
+- **Expected.** `read` exits 0. For an issue, the `comments` field is present, and it equals the comment row count. For a
+  PR, the `comments` field equals the comment row count plus the counted reviews, so the rows alone no longer equal the
+  field when the PR has a published review; the field minus the counted reviews equals the rows. (Expectation.)
 - **Code that changes if it differs.** A missing or null `comments` field: `list_comments` raises naming the ref (loud), so
-  its completeness check needs another source and `list_comments` changes. A count mismatch: the comments route is paged or
-  incomplete for this issue, and `list_comments` (which reads it unpaged) changes; #5917 (comment paging) is the related
-  known gap.
+  its completeness check needs another source and `list_comments` changes. A count mismatch on an issue: the comments route
+  is paged or incomplete for this issue, and `list_comments` (which reads it unpaged) changes; #5917 (comment paging) is the
+  related known gap. A count mismatch on a PR that the reviews subtraction does not explain: the reviews read or the
+  Forgejo counting rule above differs, and `_counted_reviews` changes.
 
 ## 5. Results
 

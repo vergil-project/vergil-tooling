@@ -18,6 +18,8 @@ OWNER = "org"
 REPO = "repo"
 # The server's cap on ``limit``: Forgejo 17 answers at most this many rows a page.
 SERVER_LIMIT_CAP = 50
+# The review states that have no comment row on Forgejo 17 (see ``ForgeFake.add_review``).
+_UNPUBLISHED = ("PENDING", "REQUEST_REVIEW")
 
 
 class ForgeFake:
@@ -31,6 +33,7 @@ class ForgeFake:
     def __init__(self) -> None:
         self.issues: dict[int, dict[str, Any]] = {}
         self.comments: dict[int, list[dict[str, Any]]] = {}
+        self.reviews: dict[int, list[dict[str, Any]]] = {}
         self.labels: dict[str, int] = {}
         self.deps: dict[int, list[int]] = {}
         self.requests: list[tuple[str, str, str, Any]] = []
@@ -44,6 +47,7 @@ class ForgeFake:
         self.login = "agent"  # the authenticated account: its ``GET /user`` and its comments
         self._next_number = 100
         self._next_comment = 1
+        self._next_review = 1
         self._server = HTTPServer(("127.0.0.1", 0), self._handler())
         self.origin = f"http://127.0.0.1:{self._server.server_port}/"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
@@ -84,7 +88,7 @@ class ForgeFake:
             "user": {"login": author},
             "original_author": original_author,
             "created_at": created_at,
-            "comments": len(self.comments.get(number, [])),
+            "comments": self._comment_rows(number),
             "pull_request": {"merged": False} if pull else None,
             "repository": {"name": repo, "owner": OWNER, "full_name": f"{OWNER}/{repo}"},
         }
@@ -159,8 +163,36 @@ class ForgeFake:
             }
         )
         if number in self.issues:
-            self.issues[number]["comments"] = len(self.comments[number])
+            self.issues[number]["comments"] = self._comment_rows(number)
         return comment_id
+
+    def add_review(
+        self,
+        number: int,
+        *,
+        state: str = "COMMENT",
+        body: str = "",
+        author: str = "agent",
+    ) -> int:
+        """Add a review of PR *number* in *state*; return its id.
+
+        As on Forgejo 17, only a published review (any state but ``PENDING`` and
+        ``REQUEST_REVIEW``) has a comment row, so only it moves the issue's ``comments``
+        count (:meth:`_comment_rows`). The comments route never lists a review.
+        """
+        review_id = self._next_review
+        self._next_review += 1
+        self.reviews.setdefault(number, []).append(
+            {"id": review_id, "state": state, "body": body, "user": {"login": author}}
+        )
+        if number in self.issues:
+            self.issues[number]["comments"] = self._comment_rows(number)
+        return review_id
+
+    def _comment_rows(self, number: int) -> int:
+        """The issue's ``comments`` count: its comment rows, and one per published review."""
+        published = [r for r in self.reviews.get(number, []) if r["state"] not in _UNPUBLISHED]
+        return len(self.comments.get(number, [])) + len(published)
 
     def force(self, method: str, path: str, status: int, body: Any = None) -> None:
         """Answer *method* *path* with *status* and *body*, whatever the model says."""
@@ -245,6 +277,12 @@ class ForgeFake:
         if found_pull is not None and method == "GET":
             pull = self.pulls.get(int(found_pull.group(1)))
             return (200, pull) if pull is not None else (404, {"message": "not found"})
+        found_reviews = re.fullmatch(rf"{re.escape(base)}/pulls/(\d+)/reviews", path)
+        if found_reviews is not None and method == "GET":
+            number = int(found_reviews.group(1))
+            if number not in self.issues:
+                return 404, {"message": "not found"}
+            return 200, self._page(self.reviews.get(number, []), params)
         if path == f"{base}/labels" and method == "GET":
             rows = [{"id": i, "name": n} for n, i in self.labels.items()]
             return 200, self._page(rows, params)
