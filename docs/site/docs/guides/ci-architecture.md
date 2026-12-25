@@ -456,7 +456,10 @@ Each matrixed reusable workflow (`ci-audit`, `ci-quality`, `ci-test`) fans out
 over the resolved versions. Single-container jobs (`ci-security`,
 `ci-version-bump`, `ci-docs`) run on the primary version. Nothing is
 hand-maintained in `ci.yml`, so the matrix cannot drift from the window.
-Set `VRG_VERSION_WINDOW=<path>` to resolve against a local `window.json` for
+The fetch retries transient failures (HTTP 429 and 5xx, a connection reset, a
+timeout) up to 4 attempts over about 30 s, honouring `Retry-After`, and logs
+each retry on stderr. A 404 or a malformed body fails at once. Set
+`VRG_VERSION_WINDOW=<path>` to resolve against a local `window.json` for
 deliberate offline work; a window that cannot be fetched is an error, never a
 silent default.
 

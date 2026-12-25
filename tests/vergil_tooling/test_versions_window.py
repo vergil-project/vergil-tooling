@@ -28,6 +28,7 @@ from vergil_tooling.lib.versions.window import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 _URL = (
@@ -248,6 +249,136 @@ def test_http_fetch_reads_the_body() -> None:
     ) as urlopen:
         assert _http_fetch(_URL) == b"{}"
     urlopen.assert_called_once_with(_URL, timeout=30)
+
+
+def _http_error(code: int, retry_after: str | None = None) -> urllib.error.HTTPError:
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    return urllib.error.HTTPError(_URL, code, "status text", headers, None)
+
+
+def _ok(body: bytes = b"{}") -> MagicMock:
+    response = MagicMock()
+    response.__enter__.return_value.read.return_value = body
+    return response
+
+
+@pytest.fixture
+def urlopen() -> Iterator[MagicMock]:
+    mock = MagicMock()
+    with patch("vergil_tooling.lib.versions.window.urllib.request.urlopen", new=mock):
+        yield mock
+
+
+@pytest.fixture
+def sleeps() -> Iterator[MagicMock]:
+    # Retries must never really sleep: the backoff sleep is replaced in every test.
+    mock = MagicMock()
+    with patch("vergil_tooling.lib.versions.window.time.sleep", new=mock):
+        yield mock
+
+
+def test_http_fetch_retries_503_then_succeeds(
+    urlopen: MagicMock, sleeps: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    urlopen.side_effect = [_http_error(503), _ok(b"{}")]
+
+    assert _http_fetch(_URL) == b"{}"
+
+    assert urlopen.call_count == 2
+    sleeps.assert_called_once_with(4)
+    err = capsys.readouterr().err
+    assert f"retrying {_URL} in 4s (attempt 2 of 4)" in err
+    assert "HTTP Error 503" in err
+
+
+def test_http_fetch_503_on_every_attempt_fails_naming_attempts(
+    urlopen: MagicMock, sleeps: MagicMock
+) -> None:
+    urlopen.side_effect = _http_error(503)
+
+    with pytest.raises(WindowError) as exc:
+        load_window("v2.1", env={})
+
+    message = str(exc.value)
+    assert _URL in message
+    assert "gave up after 4 attempts" in message
+    assert "HTTP Error 503" in message
+    assert urlopen.call_count == 4
+    assert [c.args[0] for c in sleeps.call_args_list] == [4, 8, 16]
+
+
+def test_http_fetch_404_fails_at_once_without_retry(urlopen: MagicMock, sleeps: MagicMock) -> None:
+    urlopen.side_effect = _http_error(404)
+
+    with pytest.raises(urllib.error.HTTPError):
+        _http_fetch(_URL)
+
+    urlopen.assert_called_once_with(_URL, timeout=30)
+    sleeps.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _http_error(429),
+        _http_error(500),
+        ConnectionResetError("reset by peer"),
+        TimeoutError("timed out"),
+        urllib.error.URLError(TimeoutError("timed out")),
+    ],
+)
+def test_http_fetch_retries_transient_failures(
+    urlopen: MagicMock, sleeps: MagicMock, error: Exception
+) -> None:
+    urlopen.side_effect = [error, _ok()]
+
+    assert _http_fetch(_URL) == b"{}"
+
+    assert urlopen.call_count == 2
+    sleeps.assert_called_once_with(4)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        urllib.error.URLError("no route to host"),
+        ConnectionRefusedError("refused"),
+        urllib.error.URLError(ConnectionRefusedError("refused")),
+    ],
+)
+def test_http_fetch_non_transient_failures_fail_at_once(
+    urlopen: MagicMock, sleeps: MagicMock, error: Exception
+) -> None:
+    urlopen.side_effect = error
+
+    with pytest.raises(type(error)):
+        _http_fetch(_URL)
+
+    urlopen.assert_called_once()
+    sleeps.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "delay"),
+    [
+        ("7", 7),
+        ("9999", 60),
+        (" 5 ", 5),
+        ("soon", 4),
+        ("-1", 4),
+        (None, 4),
+    ],
+)
+def test_http_fetch_honours_retry_after(
+    urlopen: MagicMock, sleeps: MagicMock, retry_after: str | None, delay: int
+) -> None:
+    urlopen.side_effect = [_http_error(503, retry_after), _ok()]
+
+    _http_fetch(_URL)
+
+    sleeps.assert_called_once_with(delay)
 
 
 def test_http_fetch_propagates_404() -> None:

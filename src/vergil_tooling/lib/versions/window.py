@@ -15,6 +15,10 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
+import sys
+import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import date
@@ -34,6 +38,10 @@ WINDOW_URL = (
 WINDOW_ENV = "VRG_VERSION_WINDOW"
 WINDOW_SCHEMA = 1
 _FETCH_TIMEOUT_SECONDS = 30
+# Up to 4 attempts; the waits between them are 4, 8 and 16 s (28 s in all).
+_FETCH_ATTEMPTS = 4
+_BACKOFF_BASE_SECONDS = 4
+_RETRY_AFTER_CAP_SECONDS = 60
 
 
 class WindowError(VersionsError):
@@ -69,11 +77,63 @@ class Window:
     source: str = ""
 
 
-def _http_fetch(url: str) -> bytes:
-    """GET *url*. Every failure, a 404 included, propagates to the caller."""
+def _get_once(url: str) -> bytes:
     with urllib.request.urlopen(url, timeout=_FETCH_TIMEOUT_SECONDS) as resp:  # noqa: S310 - fixed https base URL
         data: bytes = resp.read()
         return data
+
+
+def _is_transient(exc: OSError) -> bool:
+    """A failure worth retrying: 429, 5xx, a connection reset or a timeout."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429 or exc.code >= 500
+    if isinstance(exc, urllib.error.URLError):
+        return isinstance(exc.reason, OSError) and _is_transient(exc.reason)
+    return isinstance(exc, (ConnectionResetError, TimeoutError))
+
+
+def _retry_after(exc: urllib.error.HTTPError) -> int | None:
+    """The ``Retry-After`` delay in seconds, capped; ``None`` when absent or not seconds."""
+    raw = exc.headers.get("Retry-After")
+    if raw is None or not re.fullmatch(r"[0-9]+", raw.strip()):
+        return None
+    return min(int(raw.strip()), _RETRY_AFTER_CAP_SECONDS)
+
+
+def _retry_delay(attempt: int, exc: OSError) -> int:
+    """Seconds to wait after failed *attempt*: ``Retry-After`` if sent, else exponential."""
+    if isinstance(exc, urllib.error.HTTPError):
+        retry_after = _retry_after(exc)
+        if retry_after is not None:
+            return retry_after
+    return _BACKOFF_BASE_SECONDS << (attempt - 1)
+
+
+def _http_fetch(url: str) -> bytes:
+    """GET *url*, retrying transient failures with bounded backoff.
+
+    A 404, a body that fails to read and any other non-transient error propagate
+    at once. After the last attempt the error names the attempts and the last
+    failure, so the caller never falls back to a cached or default window.
+    """
+    attempt = 1
+    while True:
+        try:
+            return _get_once(url)
+        except OSError as exc:
+            if not _is_transient(exc):
+                raise
+            if attempt >= _FETCH_ATTEMPTS:
+                msg = f"gave up after {attempt} attempts; last error: {exc}"
+                raise OSError(msg) from exc
+            delay = _retry_delay(attempt, exc)
+            print(
+                f"retrying {url} in {delay}s (attempt {attempt + 1} of {_FETCH_ATTEMPTS}) "
+                f"after: {exc}",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+            attempt += 1
 
 
 def window_url(vergil_ref: str) -> str:
