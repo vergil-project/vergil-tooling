@@ -21422,7 +21422,10 @@ the required-check computation and the CI setup step (through
 over the resolved versions. Single-container jobs (<code>ci-security</code>,
 <code>ci-version-bump</code>, <code>ci-docs</code>) run on the primary version. Nothing is
 hand-maintained in <code>ci.yml</code>, so the matrix cannot drift from the window.
-Set <code>VRG_VERSION_WINDOW=&lt;path&gt;</code> to resolve against a local <code>window.json</code> for
+The fetch retries transient failures (HTTP 429 and 5xx, a connection reset, a
+timeout) up to 4 attempts over about 30 s, honouring <code>Retry-After</code>, and logs
+each retry on stderr. A 404 or a malformed body fails at once. Set
+<code>VRG_VERSION_WINDOW=&lt;path&gt;</code> to resolve against a local <code>window.json</code> for
 deliberate offline work; a window that cannot be fetched is an error, never a
 silent default.</p>
 <h2 id="implementation-guide">Implementation guide<a class="headerlink" href="#implementation-guide" title="Permanent link">&para;</a></h2>
