@@ -407,7 +407,7 @@ def test_create_issue_with_labels_by_name() -> None:
     with ForgeFake() as fake:
         fake.add_label("bug")
         fake.add_label("x")
-        ref =issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["bug", "x"])
+        ref = issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["bug", "x"])
         got = issues.get_issue(_c(fake), ref)
     assert ref == _ref(100)
     assert (got.title, got.body, got.labels) == ("T", "B", frozenset({"bug", "x"}))
@@ -518,9 +518,8 @@ def test_add_labels_whose_reply_is_not_a_list_is_an_error() -> None:
 
 
 def test_create_issue_with_a_label_the_repo_lacks_names_the_created_issue() -> None:
-    with ForgeFake() as fake:
-        with pytest.raises(ForgejoError) as exc:
-            issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["nope"])
+    with ForgeFake() as fake, pytest.raises(ForgejoError) as exc:
+        issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["nope"])
     assert exc.value.status == 422
     assert "'nope'" in exc.value.message
     assert "issue org/repo#100 was created, but labelling it failed" in exc.value.message
