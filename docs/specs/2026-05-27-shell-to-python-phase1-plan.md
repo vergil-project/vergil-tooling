@@ -809,11 +809,11 @@ In `config.py`, make these changes:
 
 2. Change `primary-language` from required to optional in `_PROJECT_FIELDS` handling. Remove it from the mandatory check loop and handle it separately:
 
-In `_parse_raw_config`, replace the existing `primary-language` validation with logic that:
+   In `_parse_raw_config`, replace the existing `primary-language` validation with logic that:
 
-- Allows the field to be absent or empty string
-- If present and non-empty, validates against the 5-language enum
-- Sets `primary_language` to `None` when absent or empty
+   - Allows the field to be absent or empty string
+   - If present and non-empty, validates against the 5-language enum
+   - Sets `primary_language` to `None` when absent or empty
 
 3. Change `ProjectConfig.primary_language` type from `str` to `str | None`.
 
