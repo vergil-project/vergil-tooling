@@ -848,14 +848,14 @@ Ref #1192"
 2. Remove `"claude-plugin"` from `_DEFAULT_VERSION_FILES`, `_LANGUAGES_WITH_SEPARATE_VERSION`, `_read_version()`, and `_write_version()`.
 3. Replace the `claude-plugin` behavior with **presence-based secondary version file detection**. Add a module-level dict of auto-detected secondary version files:
 
-```python
-_SECONDARY_VERSION_FILES: dict[str, str] = {
-    ".claude-plugin/plugin.json": "claude-plugin",
-}
-```
+   ```python
+   _SECONDARY_VERSION_FILES: dict[str, str] = {
+       ".claude-plugin/plugin.json": "claude-plugin",
+   }
+   ```
 
-1. In `_cross_check_language_file` and `bump`, after the language-based version file check, also scan for secondary version files by checking whether each path in `_SECONDARY_VERSION_FILES` exists in the repo root. If found, cross-check and update it using the existing `_read_version`/`_write_version` machinery (keep the `claude-plugin` format handlers in those functions, keyed by the format name `"claude-plugin"` from the dict value, not by the primary-language field).
-2. Update `_cross_check_language_file` and `bump` to handle `primary_language` being `None` — when `None`, skip the language-based version file check but still scan for secondary version files.
+4. In `_cross_check_language_file` and `bump`, after the language-based version file check, also scan for secondary version files by checking whether each path in `_SECONDARY_VERSION_FILES` exists in the repo root. If found, cross-check and update it using the existing `_read_version`/`_write_version` machinery (keep the `claude-plugin` format handlers in those functions, keyed by the format name `"claude-plugin"` from the dict value, not by the primary-language field).
+5. Update `_cross_check_language_file` and `bump` to handle `primary_language` being `None` — when `None`, skip the language-based version file check but still scan for secondary version files.
 
 - [ ] **Step 2: Update test file**
 
