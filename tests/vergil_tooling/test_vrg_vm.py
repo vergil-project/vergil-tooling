@@ -754,11 +754,22 @@ _RESTART_FAILURES = [
 _PINNED_INSTANT = datetime(2026, 12, 21, 13, 29, 52)  # noqa: DTZ001
 
 
-def _clock_at(instant: datetime) -> Any:
-    """Patch the clock RunLog names its log file by so it reads *instant*."""
+def _clock_at(instant: datetime) -> contextlib.ExitStack:
+    """Pin the clocks a run reads so its output is reproducible.
+
+    The run-log clock is patched to read *instant* (RunLog stamps the log name
+    with it), and the stage timers are patched so every elapsed reads 0.0s.
+    Only ``monotonic`` is pinned; the rest of ``time`` (sleep and so on) still
+    runs for real.
+    """
     clock = MagicMock()
     clock.now.return_value = instant
-    return patch("vergil_tooling.lib.progress.datetime", clock)
+    timer = MagicMock(wraps=time)
+    timer.monotonic.return_value = 0.0
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(patch("vergil_tooling.lib.progress.datetime", clock))
+        stack.enter_context(patch("vergil_tooling.lib.progress.time", timer))
+        return stack.pop_all()
 
 
 class TestRestart:
@@ -938,8 +949,8 @@ class TestRestart:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         def run(verb: str) -> tuple[int, str]:
-            # Both runs read the same pinned clock, so the log name in the
-            # summary (vrg-vm-<stamp>.log) is identical and the comparison exact.
+            # Both runs read the same pinned clocks: the log stamp (vrg-vm-<stamp>.log)
+            # and the stage timers (every elapsed reads 0.0s), so the comparison is exact.
             with _clock_at(_PINNED_INSTANT), patch(failing, side_effect=RuntimeError("boom")):
                 rc = main([verb, "--config", str(config_file)])
             captured = capsys.readouterr()
