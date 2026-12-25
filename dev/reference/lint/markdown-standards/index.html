@@ -20653,6 +20653,10 @@ config bundled in vergil-tooling.</p>
 <td><code>docs/security/**/*.md</code></td>
 </tr>
 <tr>
+<td>Design specs</td>
+<td><code>docs/specs/**/*.md</code></td>
+</tr>
+<tr>
 <td>Project README</td>
 <td><code>README.md</code></td>
 </tr>
@@ -20667,10 +20671,10 @@ config bundled in vergil-tooling.</p>
 </tbody>
 </table>
 <p>Other markdown files (changelogs, release notes, internal docs, and the
-rest of <code>docs/</code>, such as plans and specs) are not validated by this
+rest of <code>docs/</code>, such as plans) are not validated by this
 check unless the repo lists them in <code>[markdownlint].paths</code>. The
 <code>[markdownlint].ignore</code> paths in <code>vergil.toml</code> drop files under
-<code>docs/site/</code>, <code>docs/security/</code>, <code>epics/</code> and the extra paths.</p>
+<code>docs/site/</code>, <code>docs/security/</code>, <code>docs/specs/</code>, <code>epics/</code> and the extra paths.</p>
 <h3 id="extra-paths">Extra paths<a class="headerlink" href="#extra-paths" title="Permanent link">&para;</a></h3>
 <p>A repo that keeps markdown outside the fixed scope, such as a plugin's
 <code>skills/</code> tree, names it in <code>vergil.toml</code>:</p>
