@@ -216,7 +216,11 @@ def test_list_comments_of_a_pr_counts_its_published_reviews_in_the_count() -> No
         got = issues.list_comments(_c(fake), _ref(1))
         paths = [r[1].split("?")[0] for r in fake.calls("GET")]
     assert [c.body for c in got] == ["one", "two"]
-    assert paths == [f"/api/v1{_path(1)}", f"/api/v1{_reviews_path(1)}", f"/api/v1{_path(1)}/comments"]
+    assert paths == [
+        f"/api/v1{_path(1)}",
+        _reviews_path(1),
+        f"/api/v1{_path(1)}/comments",
+    ]
 
 
 def test_list_comments_of_a_pr_does_not_subtract_pending_or_requested_reviews() -> None:
@@ -267,19 +271,20 @@ def test_list_comments_of_a_pr_whose_reviews_outnumber_its_count_is_an_error() -
 
 
 @pytest.mark.parametrize(
-    ("row", "needle"),
+    ("value", "needle"),
     [
-        ({"id": 1}, "no 'state'"),
-        ({"id": 1, "state": None}, "null 'state'"),
-        ({"id": 1, "state": 3}, "non-text 'state'"),
+        (_MISSING, "'state'"),
+        (None, "null 'state'"),
+        (3, "non-text 'state'"),
     ],
 )
 def test_list_comments_of_a_pr_with_a_damaged_review_is_an_error(
-    row: dict[str, Any], needle: str
+    value: object, needle: str
 ) -> None:
     with ForgeFake() as fake:
         fake.add_issue(1, pull=True)
-        fake.force("GET", _reviews_path(1), 200, [row])
+        fake.add_review(1, state="COMMENT")
+        _put(fake.reviews[1][0], ("state",), value)
         with pytest.raises(ForgejoError, match=re.escape(needle)) as exc:
             issues.list_comments(_c(fake), _ref(1))
     assert _ref(1).slug in exc.value.message
@@ -291,7 +296,7 @@ def test_list_comments_of_a_pr_whose_reviews_read_is_not_a_list_is_an_error() ->
         fake.force("GET", _reviews_path(1), 200, {"x": 1})
         with pytest.raises(ForgejoError, match="did not return a list") as exc:
             issues.list_comments(_c(fake), _ref(1))
-    assert exc.value.path == _reviews_path(1)
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/pulls/1/reviews"
 
 
 def test_list_comments_of_an_issue_reads_no_reviews_and_keeps_its_check() -> None:
@@ -299,7 +304,8 @@ def test_list_comments_of_an_issue_reads_no_reviews_and_keeps_its_check() -> Non
         fake.add_issue(1)
         fake.add_comment(1, "one", author="agent")
         fake.issues[1]["comments"] = 3
-        with pytest.raises(ForgejoError, match="returned 1 comments, but the issue says it has 3") as exc:
+        message = "returned 1 comments, but the issue says it has 3"
+        with pytest.raises(ForgejoError, match=message) as exc:
             issues.list_comments(_c(fake), _ref(1))
         paths = [r[1].split("?")[0] for r in fake.calls("GET")]
     assert "subtracted" not in exc.value.message
