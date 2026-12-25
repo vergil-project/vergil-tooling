@@ -405,6 +405,8 @@ def test_list_issues_raises_a_failed_page_naming_the_repo() -> None:
 
 def test_create_issue_with_labels_by_name() -> None:
     with ForgeFake() as fake:
+        fake.add_label("bug")
+        fake.add_label("x")
         ref = issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["bug", "x"])
         got = issues.get_issue(_c(fake), ref)
     assert ref == _ref(100)
@@ -475,9 +477,52 @@ def test_remove_label_from_a_row_whose_label_has_a_null_id_is_an_error() -> None
 def test_add_and_remove_label() -> None:
     with ForgeFake() as fake:
         fake.add_issue(1, labels=("keep",))
+        fake.add_label("gone")
         issues.add_labels(_c(fake), _ref(1), ["gone"])
         issues.remove_label(_c(fake), _ref(1), "gone")
         assert issues.get_issue(_c(fake), _ref(1)).labels == frozenset({"keep"})
+
+
+def test_add_a_label_the_repo_lacks_is_a_422_naming_it_and_adds_nothing() -> None:
+    with ForgeFake() as fake:
+        fake.add_issue(1, labels=("keep",))
+        with pytest.raises(ForgejoError) as exc:
+            issues.add_labels(_c(fake), _ref(1), ["nope"])
+        assert issues.get_issue(_c(fake), _ref(1)).labels == frozenset({"keep"})
+    assert exc.value.status == 422
+    assert exc.value.method == "POST"
+    assert exc.value.path == f"/repos/{OWNER}/{REPO}/issues/1/labels"
+    assert "'nope'" in exc.value.message
+    assert "so it was not added to org/repo#1" in exc.value.message
+
+
+def test_add_a_mix_names_only_the_label_the_repo_lacks() -> None:
+    with ForgeFake() as fake:
+        fake.add_label("known")
+        fake.add_issue(1)
+        with pytest.raises(ForgejoError) as exc:
+            issues.add_labels(_c(fake), _ref(1), ["known", "nope"])
+        assert issues.get_issue(_c(fake), _ref(1)).labels == frozenset({"known"})
+    assert "'nope'" in exc.value.message
+    assert "'known'" not in exc.value.message
+
+
+def test_add_labels_whose_reply_is_not_a_list_is_an_error() -> None:
+    with ForgeFake() as fake:
+        fake.add_label("bug")
+        fake.add_issue(1)
+        fake.force("POST", f"/api/v1/repos/{OWNER}/{REPO}/issues/1/labels", 200, {"name": "bug"})
+        with pytest.raises(ForgejoError, match="did not return a list") as exc:
+            issues.add_labels(_c(fake), _ref(1), ["bug"])
+    assert exc.value.status == 200
+
+
+def test_create_issue_with_a_label_the_repo_lacks_names_the_created_issue() -> None:
+    with ForgeFake() as fake, pytest.raises(ForgejoError) as exc:
+        issues.create_issue(_c(fake), f"{OWNER}/{REPO}", "T", "B", ["nope"])
+    assert exc.value.status == 422
+    assert "'nope'" in exc.value.message
+    assert "issue org/repo#100 was created, but labelling it failed" in exc.value.message
 
 
 def test_remove_label_the_issue_lacks_is_an_error() -> None:

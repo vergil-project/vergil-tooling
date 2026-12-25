@@ -333,8 +333,31 @@ def ensure_label(
 
 
 def add_labels(c: ForgejoClient, ref: IssueRef, labels: list[str]) -> None:
-    """Add labels, by name, to an issue."""
-    c.request("POST", _path(ref, "/labels"), json={"labels": labels}, ok=(200,))
+    """Add labels, by name, to an issue; every name must be a label the repo has.
+
+    Forgejo 17 does not refuse a name the repo lacks. Its ``AddIssueLabels`` route
+    (routers/api/v1/repo/issue_label.go, codeberg.org/forgejo/forgejo branch v17.0)
+    resolves the names with ``GetLabelIDsInRepoByNames`` (models/issues/label.go),
+    which drops any name that matches nothing, adds the rest, and answers 200 with
+    the issue's full label list. So the 200 body is read back here: a name the
+    issue does not then carry is refused as a 422 :class:`ForgejoError` naming it.
+
+    Known names in the same call are added; the unknown ones are not. A non-list
+    reply is an error.
+    """
+    path = _path(ref, "/labels")
+    value = c.request("POST", path, json={"labels": labels}, ok=(200,))
+    if not isinstance(value, list):
+        raise ForgejoError(200, "POST", path, "the label add did not return a list")
+    carried = {row_text(row, "name", ref.slug) for row in as_rows(value, ref.slug)}
+    missing = [name for name in labels if name not in carried]
+    if missing:
+        named = ", ".join(repr(name) for name in missing)
+        message = (
+            f"the repo has no label named {named}; Forgejo drops an unknown label name "
+            f"with a 200, so it was not added to {ref.slug}"
+        )
+        raise ForgejoError(422, "POST", path, message)
 
 
 def remove_label(c: ForgejoClient, ref: IssueRef, label: str) -> None:

@@ -311,14 +311,21 @@ L9 removes O1's link to O2, and L12 and L13 then add their own blocker links.
 ### L11. add_labels with an unknown label
 
 - **Call site.** `lib/forgejo/issues.py:add_labels`. `create_issue` labels through it (audit C9).
-- **Assumes.** An unknown label name is refused with a 4xx and adds nothing. The code does not check for a silent
-  skip.
+- **Assumes.** Forgejo 17 does not refuse an unknown label name on add. The v17.0 source
+  (codeberg.org/forgejo/forgejo, branch v17.0, `routers/api/v1/repo/issue_label.go`, `AddIssueLabels` through
+  `prepareForReplaceOrAdd`) resolves the names with `GetLabelIDsInRepoByNames` (`models/issues/label.go`), a
+  `WHERE repo_id=? AND name IN (...)` find that drops a name matching no label. It then adds the rest and answers 200
+  with the issue's full label list. So the forge answers 200 and the name is silently dropped. (Source reading, not
+  yet observed live.) `add_labels` therefore reads the 200 body back and raises a 422 `ForgejoError` for an absent
+  name. `remove_label` needs no change: it reads the issue's labels first and raises a 404 when the label is absent.
 - **Command.** `vrg-forge-issue label add vergil-project-trial/<fixture repo>#<O1> no-such-live-check-label`, then
   `vrg-forge-issue list --repo vergil-project-trial/<fixture repo> --json`, checking O1's `labels`.
-- **Expected.** A non-zero exit whose message carries a 4xx status, and no label added. (Expectation. A 200 that
-  skips the name would be a silent failure.)
-- **Code that changes if it differs.** A 200 that skips the name: `add_labels` reads the labels back and raises when a
-  requested name is absent. A 5xx: nothing changes, since the error is already loud.
+- **Expected.** A non-zero exit whose message names `no-such-live-check-label` and says the repo has no such label,
+  and no label added. The 422 comes from the client's read-back of the 200 body, not from the forge. (Expectation,
+  from the source reading above. A 200 that skipped the name with no read-back would be a silent failure.)
+- **Code that changes if it differs.** A 4xx for the unknown name: the forge's status and message reach the caller,
+  which is already loud, and the read-back is not reached. A 200 whose body carries the name: the forge created the
+  label, so this expectation is wrong and the spec is revised with the observed answer.
 
 ### L12. close with an open blocker: the 412 shape, and the blockers read
 

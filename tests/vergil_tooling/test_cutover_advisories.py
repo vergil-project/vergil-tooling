@@ -64,6 +64,13 @@ def _c(fake: ForgeFake) -> ForgejoClient:
     return ForgejoClient(fake.origin, "tok")
 
 
+def _forge() -> ForgeFake:
+    """A fake forge whose repo has the ``security`` label, as the cutover makes it."""
+    fake = ForgeFake()
+    fake.add_label(advisories.SECURITY_LABEL)
+    return fake
+
+
 def _fold(fake: ForgeFake, *, close: bool = False) -> advisories.FoldSummary:
     return advisories.fold(_c(fake), GH_ORG, OWNER, close=close)
 
@@ -74,7 +81,7 @@ B = "GHSA-bbbb-bbbb-bbbb"
 
 def test_fold_writes_comment_and_label(monkeypatch: pytest.MonkeyPatch) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         summary = _fold(fake)
         body = fake.comments[1][0]["body"]
@@ -88,7 +95,7 @@ def test_fold_writes_comment_and_label(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_fold_twice_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _fold(fake)
         before = len(fake.calls("POST"))
@@ -100,7 +107,7 @@ def test_fold_twice_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_untracked_advisory_refused_others_written(monkeypatch: pytest.MonkeyPatch) -> None:
     _Gh(monkeypatch, [_adv(A), _adv(B, tracking=(_gh(2),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(2)
         summary = _fold(fake)
         written = fake.comments
@@ -113,7 +120,7 @@ def test_open_advisory_tracking_outside_the_org_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1), _gh(2, "other")))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         summary = _fold(fake)
         written = fake.comments
@@ -123,7 +130,7 @@ def test_open_advisory_tracking_outside_the_org_is_refused(
 
 def test_closed_advisory_folded(monkeypatch: pytest.MonkeyPatch) -> None:
     _Gh(monkeypatch, [_adv(A, state="closed", tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         summary = _fold(fake)
     assert summary.written == 1
@@ -138,7 +145,7 @@ def test_closed_untracked_advisory_listed_apart_exit_0(monkeypatch: pytest.Monke
             _adv(B, state="closed", tracking=(_gh(1), _gh(9, "other"))),
         ],
     )
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         summary = _fold(fake)
     assert summary.refused == []
@@ -152,7 +159,7 @@ def test_closed_untracked_advisory_listed_apart_exit_0(monkeypatch: pytest.Monke
 
 def test_moved_original_skipped_exit_0(monkeypatch: pytest.MonkeyPatch) -> None:
     gh = _Gh(monkeypatch, [_adv(A, state="closed", moved_to=(("elsewhere", B),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         summary = _fold(fake, close=True)
         calls = fake.requests
     assert summary.skipped_moved == [A]
@@ -163,7 +170,7 @@ def test_moved_original_skipped_exit_0(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_close_closes_open_advisory_after_write(monkeypatch: pytest.MonkeyPatch) -> None:
     gh = _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         summary = _fold(fake, close=True)
     assert gh.closed == [A]
@@ -172,7 +179,7 @@ def test_close_closes_open_advisory_after_write(monkeypatch: pytest.MonkeyPatch)
 
 def test_close_leaves_closed_advisory_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     gh = _Gh(monkeypatch, [_adv(A, state="closed", tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         summary = _fold(fake, close=True)
     assert gh.closed == []
@@ -181,7 +188,7 @@ def test_close_leaves_closed_advisory_alone(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_without_close_closes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     gh = _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _fold(fake)
     assert gh.closed == []
@@ -189,7 +196,7 @@ def test_without_close_closes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_close_only_after_all_written(monkeypatch: pytest.MonkeyPatch) -> None:
     gh = _Gh(monkeypatch, [_adv(A, tracking=(_gh(1), _gh(2)))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)  # issue 2 does not exist on the forge
         with pytest.raises(ForgejoError):
             _fold(fake, close=True)
@@ -198,7 +205,7 @@ def test_close_only_after_all_written(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_close_covers_an_already_present_advisory(monkeypatch: pytest.MonkeyPatch) -> None:
     gh = _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _fold(fake)
         summary = _fold(fake, close=True)
@@ -208,7 +215,7 @@ def test_close_covers_an_already_present_advisory(monkeypatch: pytest.MonkeyPatc
 
 def test_triage_advisory_counts_as_open(monkeypatch: pytest.MonkeyPatch) -> None:
     _Gh(monkeypatch, [_adv(A, state="triage")])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         summary = _fold(fake)
     assert summary.refused == [A]
 
@@ -216,7 +223,7 @@ def test_triage_advisory_counts_as_open(monkeypatch: pytest.MonkeyPatch) -> None
 def test_details_file_deleted_after_write(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(advisories.tempfile, "tempdir", str(tmp_path))
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _fold(fake)
     assert list(tmp_path.iterdir()) == []
@@ -227,7 +234,7 @@ def test_details_file_deleted_on_an_exception(
 ) -> None:
     monkeypatch.setattr(advisories.tempfile, "tempdir", str(tmp_path))
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(2),))])
-    with ForgeFake() as fake, pytest.raises(ForgejoError):
+    with _forge() as fake, pytest.raises(ForgejoError):
         _fold(fake)  # issue 2 does not exist
     assert list(tmp_path.iterdir()) == []
 
@@ -243,7 +250,7 @@ def test_details_file_is_private(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 
     monkeypatch.setattr(advisories, "_post", spy)
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _fold(fake)
     assert modes == [0o600]
@@ -253,7 +260,7 @@ def test_text_read_once_for_several_issues_and_not_when_present(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gh = _Gh(monkeypatch, [_adv(A, tracking=(_gh(1), _gh(2)))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         fake.add_issue(2)
         _fold(fake)
@@ -269,7 +276,7 @@ def test_a_marker_posted_by_the_folding_account_is_present(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _marker_comment(A, author="agent", fake=fake)
         summary = _fold(fake)
@@ -283,7 +290,7 @@ def test_a_marker_posted_by_another_account_is_not_present(
     monkeypatch: pytest.MonkeyPatch, poster: str
 ) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _marker_comment(A, author=poster, fake=fake)
         summary = _fold(fake)
@@ -297,7 +304,7 @@ def test_a_marker_posted_by_the_folding_account_in_another_case_is_present(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _marker_comment(A, author="AGENT", fake=fake)
         summary = _fold(fake)
@@ -308,7 +315,7 @@ def test_the_folding_account_is_the_forge_user_read_once_per_fold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),)), _adv(B, tracking=(_gh(2),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.login = "robot"
         fake.add_issue(1)
         fake.add_issue(2)
@@ -324,7 +331,7 @@ def test_the_folding_account_is_the_forge_user_read_once_per_fold(
 
 def test_a_failed_user_read_fails_the_fold(monkeypatch: pytest.MonkeyPatch) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         fake.force("GET", "/api/v1/user", 500, {"message": "down"})
         with pytest.raises(ForgejoError, match="/user"):
@@ -337,7 +344,7 @@ def test_a_user_read_without_a_login_fails_the_fold(
     monkeypatch: pytest.MonkeyPatch, answer: object
 ) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(_gh(1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         fake.force("GET", "/api/v1/user", 200, answer)
         with pytest.raises(ForgejoError, match="did not name a login"):
@@ -347,7 +354,7 @@ def test_a_user_read_without_a_login_fails_the_fold(
 
 def test_forge_org_remaps_refs(monkeypatch: pytest.MonkeyPatch) -> None:
     _Gh(monkeypatch, [_adv(A, tracking=(IssueRef(GH_ORG, REPO, 1),))])
-    with ForgeFake() as fake:
+    with _forge() as fake:
         fake.add_issue(1)
         _fold(fake)
         paths = [r[1] for r in fake.calls("POST")]
