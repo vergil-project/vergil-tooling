@@ -377,8 +377,8 @@ def test_find_markdown_files_specs_nested(tmp_path: Path) -> None:
     (tmp_path / "docs" / "plans" / "p.md").write_text("# P\n")
     result = _find_markdown_files(tmp_path)
     assert result == [
-        str(specs / "forge" / "a.md"),
         str(specs / "forge-live-checks.md"),
+        str(specs / "forge" / "a.md"),
     ]
 
 
@@ -2113,7 +2113,9 @@ def test_docs_links_outside_scope_skipped(tmp_path: Path) -> None:
     assert _check_docs_links(tmp_path) == 0
 
 
-def test_docs_links_specs_nested_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_docs_links_specs_nested_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     # issue #6023: the docs-links scan reads docs/specs/ through the same discovery.
     _md(tmp_path, "docs/specs/forge/a.md", f"# A\n\n<{_DEEP}>\n")
     assert _check_docs_links(tmp_path) == 1
